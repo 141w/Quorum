@@ -39,3 +39,5 @@ fix_build.py
 
 # Runtime data
 backend/data/
+# AI agent local config (not pushed)
+AGENTS.md
