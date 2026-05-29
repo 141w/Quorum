@@ -1,0 +1,54 @@
+{
+  "name": "quorum",
+  "version": "0.1.0",
+  "description": "Quorum ¡ª Multi-agent consensus desktop app",
+  "main": "main.js",
+  "author": "Quorum",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --win",
+    "build:dir": "electron-builder --win --dir"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "electron": "^36.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "com.quorum.desktop",
+    "productName": "Quorum",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js"
+    ],
+    "extraResources": [
+      {
+        "from": "../backend/dist/quorum.exe",
+        "to": "backend/quorum.exe"
+      },
+      {
+        "from": "../desktop-app",
+        "to": "desktop-app"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": false,
+      "deleteAppDataOnUninstall": false,
+      "shortcutName": "Quorum"
+    }
+  }
+}

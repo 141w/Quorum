@@ -1,0 +1,364 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Quorum Desktop — Session</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap');
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  :root {
+    --ink: #201d1d; --ink-deep: #0f0000; --charcoal: #302c2c;
+    --body: #424245; --mute: #646262; --stone: #6e6e73; --ash: #9a9898;
+    --canvas: #fdfcfc; --surface-soft: #f8f7f7; --surface-card: #f1eeee;
+    --surface-dark: #201d1d; --surface-dark-elevated: #302c2c;
+    --hairline: rgba(15,0,0,0.12); --accent: #007aff; --success: #30d158;
+    --warning: #ff9f0a; --danger: #ff3b30;
+    --font: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --r: 4px;
+  }
+  body { font-family: var(--font); background: var(--canvas); color: var(--ink); font-size: 13px; line-height: 1.5; height: 100vh; overflow: hidden; display: flex; }
+
+  /* ── Sidebar ── */
+  .sidebar { width: 200px; min-width: 200px; background: var(--surface-soft); border-right: 1px solid var(--hairline); display: flex; flex-direction: column; padding: 12px 0; }
+  .sidebar-logo { padding: 0 14px 12px; font-size: 14px; font-weight: 700; border-bottom: 1px solid var(--hairline); margin-bottom: 6px; }
+  .sidebar-logo span { color: var(--accent); }
+  .nav-item { display: flex; align-items: center; gap: 8px; padding: 6px 14px; cursor: pointer; color: var(--mute); font-size: 11px; transition: all 0.15s; }
+  .nav-item:hover { background: var(--surface-card); color: var(--ink); }
+  .nav-item.active { color: var(--ink); font-weight: 600; background: var(--surface-card); }
+  .nav-item .icon { width: 14px; text-align: center; font-size: 12px; }
+  .sidebar-bottom { margin-top: auto; padding: 6px 14px; border-top: 1px solid var(--hairline); }
+
+  /* ── Main Layout ── */
+  .main { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+  .titlebar { height: 40px; display: flex; align-items: center; justify-content: space-between; padding: 0 16px; border-bottom: 1px solid var(--hairline); flex-shrink: 0; }
+  .titlebar-left { display: flex; align-items: center; gap: 10px; }
+  .titlebar-title { font-size: 12px; font-weight: 600; max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .titlebar-status { font-size: 10px; padding: 2px 6px; border-radius: var(--r); font-weight: 500; }
+  .status-running { background: rgba(0,122,255,0.1); color: var(--accent); }
+  .status-completed { background: rgba(48,209,88,0.1); color: var(--success); }
+  .titlebar-right { display: flex; align-items: center; gap: 6px; }
+  .tb-btn { font-size: 10px; padding: 3px 8px; border: 1px solid var(--hairline); border-radius: var(--r); background: var(--canvas); color: var(--mute); cursor: pointer; font-family: var(--font); }
+  .tb-btn:hover { border-color: var(--ink); color: var(--ink); }
+
+  /* ── Body: Chat + Right Panel ── */
+  .body { flex: 1; display: flex; overflow: hidden; }
+
+  /* ── Chat Panel ── */
+  .chat-panel { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+  .chat-feed { flex: 1; overflow-y: auto; padding: 16px 20px; }
+
+  /* Agent Message */
+  .msg { margin-bottom: 16px; }
+  .msg-header { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+  .msg-agent { font-size: 12px; font-weight: 600; }
+  .msg-type { font-size: 10px; padding: 1px 5px; border-radius: var(--r); font-weight: 500; }
+  .type-PROPOSE { background: rgba(79,107,255,0.1); color: #4F6BFF; }
+  .type-CHALLENGE { background: rgba(239,68,68,0.1); color: #EF4444; }
+  .type-SUPPORT { background: rgba(16,185,129,0.1); color: #10B981; }
+  .type-RESPOND { background: rgba(139,92,246,0.1); color: #8B5CF6; }
+  .type-CONCLUDE { background: rgba(107,114,128,0.1); color: #6B7280; }
+  .msg-confidence { font-size: 10px; color: var(--ash); margin-left: auto; }
+  .msg-body { font-size: 12px; color: var(--body); line-height: 1.6; padding-left: 2px; }
+  .msg-body code { background: var(--surface-card); padding: 1px 4px; border-radius: 2px; font-size: 11px; }
+
+  /* Tool Execution */
+  .tool-exec { margin: 8px 0; padding: 8px 12px; background: var(--surface-soft); border: 1px solid var(--hairline); border-radius: var(--r); border-left: 3px solid var(--accent); }
+  .tool-exec-header { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; }
+  .tool-exec-header .status-icon { font-size: 10px; }
+  .tool-exec-header .status-icon.ok { color: var(--success); }
+  .tool-exec-header .status-icon.running { color: var(--accent); animation: pulse 1.5s infinite; }
+  .tool-exec-header .time { margin-left: auto; color: var(--ash); font-size: 10px; }
+  .tool-exec-args { font-size: 11px; color: var(--mute); margin-top: 4px; white-space: pre; overflow-x: auto; }
+  .tool-exec-result { font-size: 11px; color: var(--body); margin-top: 4px; padding: 6px 8px; background: var(--surface-dark); color: var(--on-dark); border-radius: 2px; white-space: pre; max-height: 120px; overflow-y: auto; }
+
+  /* System Messages */
+  .sys-msg { font-size: 11px; color: var(--ash); padding: 4px 0; display: flex; align-items: center; gap: 6px; }
+  .sys-msg .dot { width: 6px; height: 6px; border-radius: 50%; }
+
+  /* Confidence Bar */
+  .confidence-bar { display: flex; align-items: center; gap: 8px; padding: 8px 0; }
+  .confidence-track { flex: 1; height: 4px; background: var(--hairline); border-radius: 2px; overflow: hidden; }
+  .confidence-fill { height: 100%; border-radius: 2px; transition: width 0.5s; }
+  .confidence-text { font-size: 11px; font-weight: 600; min-width: 36px; text-align: right; }
+
+  /* Chat Input */
+  .chat-input-bar { padding: 10px 16px; border-top: 1px solid var(--hairline); display: flex; gap: 8px; align-items: flex-end; }
+  .chat-input {
+    flex: 1; font-family: var(--font); font-size: 12px; padding: 8px 12px;
+    border: 1px solid var(--hairline); border-radius: var(--r); background: var(--canvas); color: var(--ink); outline: none; resize: none; min-height: 36px; max-height: 100px;
+  }
+  .chat-input:focus { border-color: var(--accent); }
+  .chat-input::placeholder { color: var(--ash); }
+  .chat-send { font-family: var(--font); font-size: 11px; padding: 8px 14px; background: var(--surface-dark); color: var(--canvas); border: none; border-radius: var(--r); cursor: pointer; font-weight: 500; }
+  .chat-send:hover { background: var(--charcoal); }
+
+  /* ── Right Panel Tabs ── */
+  .right-panel { width: 380px; min-width: 380px; border-left: 1px solid var(--hairline); display: flex; flex-direction: column; overflow: hidden; }
+  .right-tabs { display: flex; border-bottom: 1px solid var(--hairline); flex-shrink: 0; }
+  .right-tab { padding: 8px 14px; font-size: 11px; color: var(--mute); cursor: pointer; border-bottom: 2px solid transparent; transition: all 0.15s; }
+  .right-tab:hover { color: var(--ink); }
+  .right-tab.active { color: var(--ink); font-weight: 600; border-bottom-color: var(--accent); }
+  .right-content { flex: 1; overflow-y: auto; }
+
+  /* Tool Execution Panel */
+  .tool-panel { padding: 12px; }
+  .tool-item { display: flex; align-items: flex-start; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--hairline); font-size: 11px; }
+  .tool-item:last-child { border-bottom: none; }
+  .tool-icon { width: 14px; text-align: center; flex-shrink: 0; margin-top: 1px; }
+  .tool-icon.ok { color: var(--success); }
+  .tool-icon.err { color: var(--danger); }
+  .tool-icon.running { color: var(--accent); animation: pulse 1.5s infinite; }
+  .tool-info { flex: 1; min-width: 0; }
+  .tool-name { font-weight: 600; }
+  .tool-args { color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tool-time { color: var(--ash); font-size: 10px; flex-shrink: 0; }
+
+  /* Decision Tree Panel */
+  .tree-panel { padding: 12px; }
+  .tree-node { padding: 8px 10px; border: 1px solid var(--hairline); border-radius: var(--r); margin-bottom: 6px; cursor: pointer; transition: all 0.15s; }
+  .tree-node:hover { border-color: var(--accent); }
+  .tree-node-header { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; }
+  .tree-node-body { font-size: 11px; color: var(--mute); margin-top: 4px; }
+  .tree-connector { width: 1px; height: 8px; background: var(--hairline); margin-left: 16px; }
+
+  /* Workspace Panel */
+  .ws-panel { padding: 12px; }
+  .file-tree-item { display: flex; align-items: center; gap: 6px; padding: 3px 0; font-size: 11px; cursor: pointer; }
+  .file-tree-item:hover { color: var(--accent); }
+  .file-tree-item .indent { width: 12px; display: inline-block; }
+  .file-tree-item .icon-dir { color: var(--accent); }
+  .file-tree-item .icon-file { color: var(--mute); }
+  .file-tree-item .icon-changed { color: var(--warning); }
+  .file-diff { margin-top: 8px; padding: 8px; background: var(--surface-dark); border-radius: var(--r); font-size: 11px; line-height: 1.5; max-height: 200px; overflow-y: auto; }
+  .diff-add { color: var(--success); }
+  .diff-del { color: var(--danger); }
+  .diff-hunk { color: var(--accent); }
+
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.4; } }
+</style>
+</head>
+<body>
+  <nav class="sidebar">
+    <div class="sidebar-logo">⬡ <span>Quorum</span></div>
+    <div class="nav-item"><span class="icon">◎</span> New Session</div>
+    <div class="nav-item active"><span class="icon">◉</span> Current Session</div>
+    <div class="nav-item"><span class="icon">⊞</span> Agents</div>
+    <div class="nav-item"><span class="icon">≣</span> Token Stats</div>
+    <div class="sidebar-bottom">
+      <div class="nav-item"><span class="icon">⚙</span> Settings</div>
+    </div>
+  </nav>
+
+  <div class="main">
+    <div class="titlebar">
+      <div class="titlebar-left">
+        <span class="titlebar-title">User authentication system with JWT tokens</span>
+        <span class="titlebar-status status-running">● RUNNING</span>
+      </div>
+      <div class="titlebar-right">
+        <button class="tb-btn">⏸ Pause</button>
+        <button class="tb-btn">⏩ Advance</button>
+        <button class="tb-btn">💬 Intervene</button>
+      </div>
+    </div>
+
+    <div class="body">
+      <!-- Chat Panel -->
+      <div class="chat-panel">
+        <div class="chat-feed">
+          <!-- Confidence -->
+          <div class="confidence-bar">
+            <span style="font-size:11px;color:var(--ash)">Confidence</span>
+            <div class="confidence-track"><div class="confidence-fill" style="width:72%;background:var(--warning)"></div></div>
+            <span class="confidence-text" style="color:var(--warning)">72%</span>
+          </div>
+
+          <!-- Architect PROPOSE -->
+          <div class="msg">
+            <div class="msg-header">
+              <span class="msg-agent" style="color:#4F6BFF">Architect</span>
+              <span class="msg-type type-PROPOSE">PROPOSE</span>
+              <span class="msg-confidence">conf: 75</span>
+            </div>
+            <div class="msg-body">I propose a JWT-based auth system with the following architecture:<br><br>
+1. <code>POST /api/auth/register</code> — user registration with password hashing (bcrypt)<br>
+2. <code>POST /api/auth/login</code> — returns access + refresh tokens<br>
+3. <code>GET /api/auth/me</code> — current user profile<br>
+4. Middleware for role-based access: <code>require_role("admin")</code><br><br>
+Frontend: Vue login/register pages with form validation. Store tokens in httpOnly cookies for security.</div>
+          </div>
+
+          <!-- Security Expert CHALLENGE -->
+          <div class="msg">
+            <div class="msg-header">
+              <span class="msg-agent" style="color:#F59E0B">Security Expert</span>
+              <span class="msg-type type-CHALLENGE">CHALLENGE</span>
+              <span class="msg-confidence">conf: 45</span>
+            </div>
+            <div class="msg-body">CHALLENGE: The proposal doesn't address rate limiting on login attempts. Without it, brute-force attacks are trivial. I recommend:<br><br>
+- Max 5 failed attempts per IP per 15 minutes<br>
+- Account lockout after 10 failures<br>
+- <code>slowapi</code> middleware for FastAPI<br><br>
+Also, storing tokens in httpOnly cookies requires CSRF protection. Add <code>SameSite=Strict</code> and CSRF tokens.</div>
+          </div>
+
+          <!-- Tool Execution Example -->
+          <div class="tool-exec">
+            <div class="tool-exec-header">
+              <span class="status-icon ok">✓</span>
+              <span>search_in_files</span>
+              <span class="time">120ms</span>
+            </div>
+            <div class="tool-exec-args">pattern: "rate.limit"  include: "*.py"</div>
+            <div class="tool-exec-result">No matches found for 'rate.limit'</div>
+          </div>
+
+          <!-- Code Reviewer RESPOND -->
+          <div class="msg">
+            <div class="msg-header">
+              <span class="msg-agent" style="color:#8B5CF6">Code Reviewer</span>
+              <span class="msg-type type-RESPOND">RESPOND</span>
+              <span class="msg-confidence">conf: 68</span>
+            </div>
+            <div class="msg-body">Agree with Security Expert on rate limiting. Additionally, I reviewed the existing codebase — there's no auth middleware yet. The proposed <code>require_role()</code> decorator pattern is clean. Suggest using <code>PyJWT</code> for token handling (already in common use with FastAPI).</div>
+          </div>
+
+          <!-- Tool: read_file -->
+          <div class="tool-exec">
+            <div class="tool-exec-header">
+              <span class="status-icon ok">✓</span>
+              <span>read_file</span>
+              <span class="time">45ms</span>
+            </div>
+            <div class="tool-exec-args">path: "backend/main.py"</div>
+            <div class="tool-exec-result">from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+app = FastAPI(title="MyApp")
+...</div>
+          </div>
+
+          <!-- Architect RESPOND -->
+          <div class="msg">
+            <div class="msg-header">
+              <span class="msg-agent" style="color:#4F6BFF">Architect</span>
+              <span class="msg-type type-RESPOND">RESPOND</span>
+              <span class="msg-confidence">conf: 82</span>
+            </div>
+            <div class="msg-body">Good points. Updated proposal:<br><br>
+1. Add <code>slowapi</code> rate limiter: 5 req/15min on <code>/auth/login</code><br>
+2. Use <code>PyJWT</code> with RS256 signing<br>
+3. Access token: 15min, Refresh token: 7 days<br>
+4. <code>SameSite=Strict</code> + CSRF double-submit pattern<br>
+5. Role model: <code>user</code>, <code>admin</code>, <code>moderator</code></div>
+          </div>
+
+          <!-- System: Execution Phase -->
+          <div class="sys-msg"><span class="dot" style="background:var(--success)"></span> Consensus reached (82%) — entering execution phase</div>
+
+          <!-- Tool: write_file -->
+          <div class="tool-exec">
+            <div class="tool-exec-header">
+              <span class="status-icon running">⟳</span>
+              <span>write_file</span>
+            </div>
+            <div class="tool-exec-args">path: "backend/auth/router.py"  content: 248 lines</div>
+          </div>
+        </div>
+
+        <!-- Input Bar -->
+        <div class="chat-input-bar">
+          <textarea class="chat-input" placeholder="Type a message or @mention an agent... (Esc to cancel)"></textarea>
+          <button class="chat-send">Send</button>
+        </div>
+      </div>
+
+      <!-- Right Panel -->
+      <div class="right-panel">
+        <div class="right-tabs">
+          <div class="right-tab active">Tools</div>
+          <div class="right-tab">Decision Tree</div>
+          <div class="right-tab">Files</div>
+          <div class="right-tab">Tasks</div>
+        </div>
+        <div class="right-content">
+          <!-- Tool Execution List -->
+          <div class="tool-panel">
+            <div style="font-size:10px;color:var(--ash);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:8px;font-weight:600">Tool Calls (6)</div>
+
+            <div class="tool-item">
+              <span class="tool-icon ok">✓</span>
+              <div class="tool-info">
+                <div class="tool-name">search_in_files</div>
+                <div class="tool-args">pattern: "rate.limit" include: "*.py"</div>
+              </div>
+              <span class="tool-time">120ms</span>
+            </div>
+
+            <div class="tool-item">
+              <span class="tool-icon ok">✓</span>
+              <div class="tool-info">
+                <div class="tool-name">read_file</div>
+                <div class="tool-args">path: "backend/main.py"</div>
+              </div>
+              <span class="tool-time">45ms</span>
+            </div>
+
+            <div class="tool-item">
+              <span class="tool-icon ok">✓</span>
+              <div class="tool-info">
+                <div class="tool-name">list_directory</div>
+                <div class="tool-args">path: "backend/"</div>
+              </div>
+              <span class="tool-time">32ms</span>
+            </div>
+
+            <div class="tool-item">
+              <span class="tool-icon ok">✓</span>
+              <div class="tool-info">
+                <div class="tool-name">find_files</div>
+                <div class="tool-args">pattern: "*.py" path: "backend/"</div>
+              </div>
+              <span class="tool-time">28ms</span>
+            </div>
+
+            <div class="tool-item">
+              <span class="tool-icon running">⟳</span>
+              <div class="tool-info">
+                <div class="tool-name">write_file</div>
+                <div class="tool-args">path: "backend/auth/router.py"</div>
+              </div>
+              <span class="tool-time">...</span>
+            </div>
+
+            <div style="margin-top:16px;font-size:10px;color:var(--ash);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:8px;font-weight:600">File Changes</div>
+
+            <div class="tool-item">
+              <span class="tool-icon" style="color:var(--success)">+</span>
+              <div class="tool-info">
+                <div class="tool-name" style="color:var(--success)">backend/auth/router.py</div>
+                <div class="tool-args">created · 248 lines</div>
+              </div>
+            </div>
+            <div class="tool-item">
+              <span class="tool-icon" style="color:var(--warning)">~</span>
+              <div class="tool-info">
+                <div class="tool-name" style="color:var(--warning)">backend/main.py</div>
+                <div class="tool-args">modified · +12 lines</div>
+              </div>
+            </div>
+            <div class="tool-item">
+              <span class="tool-icon" style="color:var(--success)">+</span>
+              <div class="tool-info">
+                <div class="tool-name" style="color:var(--success)">backend/auth/models.py</div>
+                <div class="tool-args">created · 45 lines</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

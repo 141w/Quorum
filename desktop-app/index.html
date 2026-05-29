@@ -1,0 +1,107 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Quorum</title>
+  <link rel="stylesheet" href="css/design-system.css">
+  <style>
+    /* App Shell */
+    #app { display: flex; height: 100vh; overflow: hidden; }
+
+    /* Sidebar */
+    .sidebar {
+      width: 220px; min-width: 220px; background: var(--surface-soft);
+      border-right: 1px solid var(--hairline); display: flex; flex-direction: column;
+      padding: 16px 0;
+    }
+    .sidebar-logo {
+      padding: 0 16px 16px; font-size: 15px; font-weight: 700;
+      color: var(--ink); letter-spacing: -0.5px;
+      border-bottom: 1px solid var(--hairline); margin-bottom: 8px;
+      cursor: pointer; user-select: none;
+    }
+    .sidebar-logo span { color: var(--accent); }
+    .nav-item {
+      display: flex; align-items: center; gap: 8px;
+      padding: 7px 16px; cursor: pointer; color: var(--mute); font-size: 12px;
+      transition: all 0.15s;
+    }
+    .nav-item:hover { background: var(--surface-card); color: var(--ink); }
+    .nav-item.active { color: var(--ink); font-weight: 600; background: var(--surface-card); }
+    .nav-item .icon { width: 16px; text-align: center; font-size: 13px; }
+    .nav-section {
+      padding: 12px 16px 4px; font-size: 10px; text-transform: uppercase;
+      letter-spacing: 1px; color: var(--ash);
+    }
+    .sidebar-bottom { margin-top: auto; padding: 8px 16px; border-top: 1px solid var(--hairline); }
+    .sidebar-recent {
+      font-size: 11px; color: var(--ash); padding: 5px 16px; cursor: pointer;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: all 0.15s;
+    }
+    .sidebar-recent:hover { color: var(--ink); background: var(--surface-card); }
+
+    /* Main Area */
+    .main-area { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+
+    /* Titlebar (used by all views) */
+    .titlebar {
+      height: 44px; display: flex; align-items: center; justify-content: space-between;
+      padding: 0 20px; border-bottom: 1px solid var(--hairline);
+      background: var(--canvas); flex-shrink: 0;
+    }
+    .titlebar-left { display: flex; align-items: center; gap: 12px; }
+    .titlebar-title { font-size: 13px; font-weight: 600; }
+    .titlebar-badge {
+      font-size: 10px; padding: 2px 6px; background: var(--surface-card);
+      border-radius: var(--r-sm, 4px); color: var(--mute);
+    }
+    .titlebar-right { display: flex; align-items: center; gap: 8px; }
+    .titlebar-btn {
+      font-family: var(--font); font-size: 11px; padding: 4px 10px;
+      border: 1px solid var(--hairline); border-radius: var(--r-sm, 4px);
+      background: var(--canvas); color: var(--mute); cursor: pointer; transition: all 0.15s;
+    }
+    .titlebar-btn:hover { border-color: var(--ink); color: var(--ink); }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <!-- Sidebar -->
+    <nav class="sidebar" id="sidebar">
+      <div class="sidebar-logo" onclick="Router.navigate('/')">&#x2B21; <span>Quorum</span></div>
+      <div data-nav="/" class="nav-item active"><span class="icon">&#x25CE;</span> New Session</div>
+      <div data-nav="/history" class="nav-item"><span class="icon">&#x25C9;</span> Sessions</div>
+      <div data-nav="/agents" class="nav-item"><span class="icon">&#x229E;</span> Agents</div>
+      <div data-nav="/stats" class="nav-item"><span class="icon">&#x2263;</span> Token Stats</div>
+      <div class="nav-section" id="nav-workspace">Workspace</div>
+      <div class="nav-item"><span class="icon">&#x25EB;</span> File Explorer</div>
+      <div class="nav-item"><span class="icon">&#x21C4;</span> Git</div>
+      <div class="nav-item"><span class="icon">&#x22A1;</span> Tasks</div>
+      <div class="nav-section">Recent</div>
+      <div id="sidebar-recent"></div>
+      <div class="sidebar-bottom">
+        <div class="nav-item" id="lang-toggle" style="cursor:pointer;"><span class="icon">&#x2637;</span> <span id="lang-label">u{4E2D}</span></div>
+      <div data-nav="/settings" class="nav-item"><span class="icon">&#x2699;</span> Settings</div>
+      </div>
+    </nav>
+
+    <!-- Main Area -->
+    <div class="main-area">
+      <div id="view-content"></div>
+    </div>
+  </div>
+  <script src="js/i18n.js"></script>
+
+  <script src="js/api.js"></script>
+  <script src="js/router.js"></script>
+  <script src="js/views/home.js"></script>
+  <script src="js/views/session.js"></script>
+  <script src="js/views/history.js"></script>
+  <script src="js/views/agents.js"></script>
+  <script src="js/views/stats.js"></script>
+  <script src="js/views/settings.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
+

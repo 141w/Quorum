@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+dist/
+build/
+venv/
+.env
+*.db
+
+# Node
+frontend/node_modules/
+frontend/dist/
+desktop/node_modules/
+desktop-app/node_modules/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Reference repos (not part of the project)
+crewAI-main/
+pi-main/
+
+# Temporary diagnostic/fix scripts
+tmp_check/
+fix_build.py
+
+# Runtime data
+backend/data/
