@@ -1,0 +1,181 @@
+/**
+ * Waker：按 Adapter 配置拉起无头会诊实例，超时强杀进程组（方案 4.5 / 6 进程管理）。
+ * 每个 Agent 同时最多 1 个会诊（由 Router 控制）；这里只负责"跑一个、可杀"。
+ */
+import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import type { Agent, WakeSpec } from './types.js';
+import { estimateTokens } from './util.js';
+
+export interface ConsultResult {
+  ok: boolean;
+  text: string;
+  timedOut: boolean;
+  exitCode: number | null;
+  elapsedMs: number;
+  stderrTail: string;
+  tokensEstimated: number;
+}
+
+interface Running {
+  agentId: string;
+  threadId: string;
+  child: ChildProcess;
+  startedAt: number;
+}
+
+export class Waker {
+  private running = new Map<string, Running>();
+  private stopped = false;
+
+  /** 急停：杀掉所有会诊实例 */
+  stopAll(): number {
+    let n = 0;
+    for (const r of this.running.values()) {
+      this.killTree(r.child);
+      n++;
+    }
+    this.running.clear();
+    return n;
+  }
+
+  activeCount(agentId: string): number {
+    let n = 0;
+    for (const r of this.running.values()) if (r.agentId === agentId) n++;
+    return n;
+  }
+
+  private killTree(child: ChildProcess): void {
+    try {
+      if (child.pid) process.kill(-child.pid, 'SIGKILL');
+    } catch {
+      try { child.kill('SIGKILL'); } catch { /* 已退出 */ }
+    }
+  }
+
+  /**
+   * 跑一个会诊实例。prompt 默认经 stdin 送入，stdout 收答案。
+   */
+  async run(agent: Agent, prompt: string, timeoutS: number, threadId: string): Promise<ConsultResult> {
+    const spec: WakeSpec = agent.wake;
+    if (!spec.command) {
+      return { ok: false, text: 'Agent ' + agent.id + ' 未配置 wake.command', timedOut: false, exitCode: null, elapsedMs: 0, stderrTail: '', tokensEstimated: 0 };
+    }
+    const startedAt = Date.now();
+    const env: Record<string, string> = { ...cleanEnv(process.env), ...(spec.env ?? {}) };
+
+    // 起飞前检查：cwd 不存在或可执行文件找不到，都会让 spawn 抛一句看不懂的 ENOENT，
+    // 在这里提前给出可操作的报错（实测踩过：cwd 被写成未展开的路径变量字面量）。
+    const cwd = agent.cwd || process.cwd();
+    if (!existsSync(cwd)) {
+      return {
+        ok: false,
+        text: '会诊实例启动失败：工作目录不存在 ' + cwd + '（Agent ' + agent.id + ' 的 cwd 配置有误；用 agent rm 后重新 agent add --cwd <真实路径> 修正）',
+        timedOut: false, exitCode: null, elapsedMs: Date.now() - startedAt, stderrTail: '', tokensEstimated: estimateTokens(prompt),
+      };
+    }
+    const resolvedCmd = resolveCommand(spec.command, env.PATH ?? '');
+    if (!resolvedCmd) {
+      return {
+        ok: false,
+        text: '会诊实例启动失败：找不到可执行文件 ' + spec.command + '（已在这些目录里找过：' + (env.PATH ?? '').split(':').slice(0, 6).join('、') + ' …）。请在 wake.command 里写绝对路径，或把该命令加进 PATH',
+        timedOut: false, exitCode: null, elapsedMs: Date.now() - startedAt, stderrTail: '', tokensEstimated: estimateTokens(prompt),
+      };
+    }
+
+    const child = spawn(resolvedCmd, spec.args, {
+      cwd,
+      env,
+      detached: true,        // 独立进程组，便于整组强杀
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    const key = agent.id + ':' + threadId;
+    this.running.set(key, { agentId: agent.id, threadId, child, startedAt });
+
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+    child.stdout?.on('data', (d: Buffer) => {
+      if (stdout.length < 2_000_000) stdout += d.toString('utf8');
+    });
+    child.stderr?.on('data', (d: Buffer) => {
+      if (stderr.length < 200_000) stderr += d.toString('utf8');
+    });
+    if (spec.stdinPrompt) {
+      child.stdin?.on('error', () => { /* 实例提前退出时忽略 EPIPE */ });
+      child.stdin?.end(prompt);
+    }
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      this.killTree(child);
+    }, Math.max(1, timeoutS) * 1000);
+
+    const exitCode: number | null = await new Promise((resolve) => {
+      child.on('error', (err) => { stderr += '\n[spawn error] ' + String(err); resolve(null); });
+      child.on('close', (code) => resolve(code));
+    });
+    clearTimeout(timer);
+    this.running.delete(key);
+
+    const elapsedMs = Date.now() - startedAt;
+    const text = parseOutput(spec, stdout);
+    return {
+      ok: !timedOut && exitCode === 0 && text.length > 0,
+      text,
+      timedOut,
+      exitCode,
+      elapsedMs,
+      stderrTail: stderr.slice(-2000),
+      tokensEstimated: estimateTokens(prompt) + estimateTokens(text),
+    };
+  }
+}
+
+/** 在 PATH 里找可执行文件；找不到返回 null（命令本身带路径时只检查存在性） */
+function resolveCommand(cmd: string, pathEnv: string): string | null {
+  if (cmd.includes('/')) return existsSync(cmd) ? cmd : null;
+  for (const dir of pathEnv.split(':')) {
+    if (!dir) continue;
+    const p = dir + '/' + cmd;
+    if (existsSync(p)) return p;
+  }
+  return null;
+}
+
+/** 只透递干净的环境变量，避免把调用方 shell 的全部状态带进会诊实例 */
+function cleanEnv(src: NodeJS.ProcessEnv): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(src)) {
+    if (v === undefined) continue;
+    if (k.startsWith('AGENT_HUB_')) continue;
+    out[k] = v;
+  }
+  out.PATH = src.PATH ?? '/usr/bin:/bin';
+  out.HOME = src.HOME ?? '/tmp';
+  return out;
+}
+
+export function parseOutput(spec: WakeSpec, stdout: string): string {
+  const trimmed = stdout.trim();
+  if (!trimmed) return '';
+  if (spec.parse === 'claude-json') {
+    // claude -p --output-format json：取 result 字段
+    try {
+      const obj = JSON.parse(trimmed) as { result?: string; is_error?: boolean };
+      if (typeof obj.result === 'string') return obj.result;
+    } catch { /* 落到 raw */ }
+  }
+  if (spec.parse === 'jsonl') {
+    const last: string[] = [];
+    for (const line of trimmed.split('\n')) {
+      try {
+        const obj = JSON.parse(line) as { type?: string; text?: string; result?: string };
+        if (typeof obj.result === 'string') last.push(obj.result);
+        else if (typeof obj.text === 'string') last.push(obj.text);
+      } catch { /* 忽略非 JSON 行 */ }
+    }
+    if (last.length) return last.join('\n');
+  }
+  return trimmed;
+}

@@ -1,0 +1,497 @@
+/**
+ * CLI：serve / mcp / agents / ask / reply / threads / log / close / install / uninstall / rollback / stop
+ * 无第三方依赖，手写参数解析。
+ */
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { defaultHome, defaultWakeSpec, HUB_VERSION, loadConfig, makeAgent, saveConfig, resolveAgent, configPath } from './config.js';
+import type { Runtime, WakeSpec } from './types.js';
+import { installMcp, uninstallMcp, rollback, type InstallTarget } from './installers.js';
+
+interface ParsedArgs {
+  _: string[];
+  flags: Record<string, string | boolean>;
+}
+
+export function parseArgs(argv: string[]): ParsedArgs {
+  const _: string[] = [];
+  const flags: Record<string, string | boolean> = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a.startsWith('--')) {
+      const key = a.slice(2);
+      const next = argv[i + 1];
+      if (next === undefined || next.startsWith('--')) {
+        flags[key] = true;
+      } else {
+        flags[key] = next;
+        i++;
+      }
+    } else {
+      _.push(a);
+    }
+  }
+  return { _, flags };
+}
+
+function flagStr(flags: Record<string, string | boolean>, key: string, def?: string): string | undefined {
+  const v = flags[key];
+  if (v === undefined || typeof v === 'boolean') return def;
+  return v;
+}
+
+function flagNum(flags: Record<string, string | boolean>, key: string, def?: number): number | undefined {
+  const v = flagStr(flags, key);
+  if (v === undefined) return def;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : def;
+}
+
+function flagBool(flags: Record<string, string | boolean>, key: string): boolean {
+  return flags[key] === true || flags[key] === 'true';
+}
+
+export function homeFromFlags(flags: Record<string, string | boolean>): string {
+  return flagStr(flags, 'home') ?? process.env.AGENT_HUB_HOME ?? defaultHome();
+}
+
+export function hubUrlFromFlags(flags: Record<string, string | boolean>, home: string): string {
+  const cfg = safeLoadConfig(home);
+  return flagStr(flags, 'url') ?? ('http://127.0.0.1:' + cfg.port);
+}
+
+function safeLoadConfig(home: string) {
+  try { return loadConfig(home); } catch { return loadConfig(home); }
+}
+
+/** CLI 以自己的身份调用 Hub：默认用 id 为 'human' 的 Agent（没有就现场建一个） */
+export function cliIdentity(home: string): { url: string; token: string } {
+  const cfg = loadConfig(home);
+  const url = 'http://127.0.0.1:' + cfg.port;
+  let human = resolveAgent(cfg, 'human');
+  if (!human) {
+    human = makeAgent({ id: 'human', runtime: 'human', displayName: '人类观察员', wakeMode: 'manual', skills: ['审批', '转发'] });
+    cfg.agents.push(human);
+    saveConfig(cfg);
+  }
+  return { url, token: human.token };
+}
+
+async function hub(url: string, token: string, path: string, init: RequestInit = {}): Promise<unknown> {
+  const res = await fetch(url + path, {
+    ...init,
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token, ...(init.headers ?? {}) },
+  });
+  const text = await res.text();
+  let body: unknown = text;
+  try { body = JSON.parse(text); } catch { /* 原文 */ }
+  if (!res.ok) throw new Error('Hub ' + res.status + ': ' + ((body as { error?: string })?.error ?? text));
+  return body;
+}
+
+/** 尽力让运行中的守护进程重载配置（守护进程本身也会按 mtime 自动重载） */
+async function pokeReload(url: string, token: string): Promise<void> {
+  try {
+    await fetch(url + '/v1/reload', { method: 'POST', headers: { Authorization: 'Bearer ' + token } });
+  } catch { /* 守护进程没开：忽略 */ }
+}
+
+export async function runCli(argv: string[]): Promise<number> {
+  const { _, flags } = parseArgs(argv);
+  const cmd = _[0] ?? 'help';
+
+  if (cmd === 'help' || cmd === '--help' || cmd === '-h') {
+    printHelp();
+    return 0;
+  }
+  if (cmd === 'version' || cmd === '--version') {
+    console.log('agent-hub ' + HUB_VERSION);
+    return 0;
+  }
+
+  const home = homeFromFlags(flags);
+
+  switch (cmd) {
+    case 'serve':
+    case 'mcp':
+      return 0; // 由 main.ts 处理（常驻进程）
+
+    case 'agents': {
+      const { url, token } = cliIdentity(home);
+      const r = (await hub(url, token, '/v1/agents')) as { agents: Array<Record<string, unknown>> };
+      if (r.agents.length === 0) {
+        console.log('（还没有注册任何 Agent；用 agent-hub agent add --id X --runtime claude 添加）');
+        return 0;
+      }
+      for (const a of r.agents) {
+        console.log([
+          String(a.id).padEnd(18),
+          ('[' + a.runtime + ']').padEnd(10),
+          a.wake_mode === 'manual' ? 'manual ' : 'consult',
+          String(a.role ?? 'member').padEnd(8),
+          String(a.display_name ?? ''),
+        ].join(' '));
+      }
+      return 0;
+    }
+
+    case 'agent': {
+      const sub = _[1];
+      if (sub === 'add') {
+        const id = flagStr(flags, 'id');
+        if (!id) { console.error('缺少 --id'); return 2; }
+        const cfg = loadConfig(home);
+        if (resolveAgent(cfg, id)) { console.error('Agent 已存在: ' + id); return 2; }
+        const runtime = (flagStr(flags, 'runtime') ?? 'generic') as Runtime;
+        const wakeMode = flagStr(flags, 'wake-mode') === 'manual' ? 'manual' : 'consult';
+        let wake: WakeSpec | undefined;
+        const cmdline = flagStr(flags, 'command');
+        if (cmdline) {
+          wake = {
+            command: cmdline,
+            args: flagStr(flags, 'args') ? flagStr(flags, 'args')!.split(' ') : [],
+            stdinPrompt: !flagBool(flags, 'no-stdin'),
+            parse: (flagStr(flags, 'parse') ?? 'raw') as WakeSpec['parse'],
+          };
+        }
+        const roleFlag = flagStr(flags, 'role');
+        const agent = makeAgent({
+          id, runtime,
+          displayName: flagStr(flags, 'name'),
+          cwd: flagStr(flags, 'cwd'),
+          wakeMode, wake,
+          role: roleFlag === 'steward' || roleFlag === 'human' ? roleFlag : undefined,
+          dispatchable: flags['no-dispatch'] === true ? false : undefined,
+          skills: flagStr(flags, 'skills') ? flagStr(flags, 'skills')!.split(',').map((s) => s.trim()) : undefined,
+        });
+        cfg.agents.push(agent);
+        saveConfig(cfg);
+        console.log('已注册 Agent: ' + id + '（' + runtime + ' / ' + wakeMode + '）');
+        console.log('  token: ' + agent.token);
+        console.log('  配置: ' + configPath(home));
+        const id2 = cliIdentity(home);
+        await pokeReload(id2.url, id2.token);
+        return 0;
+      }
+      if (sub === 'rm') {
+        const id = flagStr(flags, 'id');
+        if (!id) { console.error('缺少 --id'); return 2; }
+        const cfg = loadConfig(home);
+        const idx = cfg.agents.findIndex((a) => a.id === id);
+        if (idx < 0) { console.error('Agent 不存在: ' + id); return 2; }
+        cfg.agents.splice(idx, 1);
+        saveConfig(cfg);
+        console.log('已删除 Agent: ' + id);
+        const id2 = cliIdentity(home);
+        await pokeReload(id2.url, id2.token);
+        return 0;
+      }
+      console.error('用法: agent-hub agent add|rm ...');
+      return 2;
+    }
+
+    case 'ask': {
+      const { url, token } = cliIdentity(home);
+      const to = flagStr(flags, 'to');
+      if (!to) { console.error('缺少 --to'); return 2; }
+      let question = flagStr(flags, 'q') ?? '';
+      const qFile = flagStr(flags, 'q-file');
+      if (qFile) question = readFileSync(qFile, 'utf8');
+      if (!question.trim()) { console.error('问题为空（--q 或 --q-file）'); return 2; }
+      let context: Record<string, unknown> | undefined;
+      const ctxFile = flagStr(flags, 'context-json');
+      if (ctxFile) context = JSON.parse(readFileSync(ctxFile, 'utf8')) as Record<string, unknown>;
+      const timeoutS = flagNum(flags, 'timeout-s');
+      const started = Date.now();
+      const r = (await hub(url, token, '/v1/ask', {
+        method: 'POST',
+        body: JSON.stringify({ to, question, context, timeout_s: timeoutS }),
+      })) as { threadId: string; status: string; answer: string | null; from: string; elapsedMs: number };
+      console.log('线程 ' + r.threadId + ' · 状态 ' + r.status + ' · 来自 ' + r.from + ' · ' + (Date.now() - started) + 'ms');
+      if (r.answer) {
+        console.log('---');
+        console.log(r.answer);
+      } else {
+        console.log('（未拿到答复；用 agent-hub log --thread ' + r.threadId + ' 跟踪）');
+      }
+      return r.status === 'answered' ? 0 : 1;
+    }
+
+    case 'reply': {
+      const { url, token } = cliIdentity(home);
+      const threadId = flagStr(flags, 'thread');
+      const text = flagStr(flags, 'text');
+      if (!threadId || !text) { console.error('缺少 --thread / --text'); return 2; }
+      const r = await hub(url, token, '/v1/reply', { method: 'POST', body: JSON.stringify({ thread_id: threadId, text }) });
+      console.log(JSON.stringify(r));
+      return 0;
+    }
+
+    case 'close': {
+      const { url, token } = cliIdentity(home);
+      const threadId = flagStr(flags, 'thread');
+      if (!threadId) { console.error('缺少 --thread'); return 2; }
+      const r = await hub(url, token, '/v1/threads/' + encodeURIComponent(threadId) + '/close', {
+        method: 'POST', body: JSON.stringify({ resolution: flagStr(flags, 'resolution') ?? 'closed' }),
+      });
+      console.log(JSON.stringify(r));
+      return 0;
+    }
+
+    case 'threads': {
+      const { url, token } = cliIdentity(home);
+      const r = (await hub(url, token, '/v1/threads?limit=' + (flagNum(flags, 'limit') ?? 20))) as { threads: Array<Record<string, unknown>> };
+      for (const t of r.threads) {
+        console.log([
+          String(t.id).padEnd(22),
+          String(t.status).padEnd(10),
+          String(t.fromAgent) + ' -> ' + String(t.toAgent),
+          String(t.title ?? '').slice(0, 40),
+        ].join('  '));
+      }
+      return 0;
+    }
+
+    case 'log': {
+      const { url, token } = cliIdentity(home);
+      const threadId = flagStr(flags, 'thread');
+      if (threadId) {
+        const r = (await hub(url, token, '/v1/threads/' + encodeURIComponent(threadId))) as { thread: Record<string, unknown>; messages: Array<Record<string, unknown>> };
+        console.log('线程 ' + r.thread.id + ' [' + r.thread.status + '] ' + r.thread.fromAgent + ' -> ' + r.thread.toAgent);
+        for (const m of r.messages) {
+          console.log('');
+          console.log('[' + String(m.createdAt).slice(11, 19) + '] ' + m.from + ' (' + m.type + '/' + m.status + '):');
+          console.log(String(m.text));
+        }
+        return 0;
+      }
+      // 事件流
+      if (flagBool(flags, 'follow')) {
+        const res = await fetch(url + '/v1/events', { headers: { Authorization: 'Bearer ' + token } });
+        if (!res.ok || !res.body) throw new Error('无法订阅事件流');
+        console.log('（Ctrl-C 退出）');
+        const reader = res.body.getReader();
+        const dec = new TextDecoder();
+        let buf = '';
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let idx: number;
+          while ((idx = buf.indexOf('\n\n')) >= 0) {
+            const frame = buf.slice(0, idx);
+            buf = buf.slice(idx + 2);
+            const line = frame.split('\n').find((l) => l.startsWith('data: '));
+            if (!line) continue;
+            const ev = JSON.parse(line.slice(6)) as { ts: string; kind: string; threadId: string | null; agentId: string | null; detail: Record<string, unknown> };
+            console.log(ev.ts.slice(11, 19) + '  ' + ev.kind.padEnd(18) + (ev.threadId ?? '-') + '  ' + JSON.stringify(ev.detail));
+          }
+        }
+        return 0;
+      }
+      const r = (await hub(url, token, '/v1/events/history?since=' + (flagNum(flags, 'since') ?? 0))) as { events: Array<Record<string, unknown>> };
+      for (const ev of r.events) {
+        console.log(String(ev.ts).slice(11, 19) + '  ' + String(ev.kind).padEnd(18) + String(ev.threadId ?? '-') + '  ' + JSON.stringify(ev.detail));
+      }
+      return 0;
+    }
+
+    case 'chat': {
+      const { url, token } = cliIdentity(home);
+      const limit = flagNum(flags, 'limit') ?? 60;
+      const r = (await hub(url, token, '/v1/group/messages?limit=' + limit)) as {
+        group_messages: Array<{ from: string; text: string; createdAt: string }>;
+        messages: Array<{ from: string; threadId: string; type: string; text: string; createdAt: string }>;
+      };
+      const rows = [
+        ...r.group_messages.map((m) => ({ at: m.createdAt, from: m.from, kind: '群聊', text: m.text, thread: '' })),
+        ...r.messages.map((m) => ({ at: m.createdAt, from: m.from, kind: m.type, text: m.text, thread: m.threadId })),
+      ].sort((a, b) => a.at.localeCompare(b.at));
+      for (const row of rows) {
+        const where = row.thread ? ' [' + row.thread + ']' : ' [群聊]';
+        console.log('[' + row.at.slice(11, 19) + ']' + where + ' ' + row.from + ' (' + row.kind + '):');
+        console.log(row.text.split('\n').slice(0, 8).join('\n'));
+        console.log('');
+      }
+      return 0;
+    }
+
+    case 'say': {
+      const { url, token } = cliIdentity(home);
+      const text = flagStr(flags, 'text');
+      if (!text) { console.error('缺少 --text'); return 2; }
+      const r = (await hub(url, token, '/v1/group/messages', { method: 'POST', body: JSON.stringify({ text }) })) as { message: { id: string } };
+      console.log('已发到群聊: ' + r.message.id + '（提到 @steward 会触发群主巡检）');
+      return 0;
+    }
+
+    case 'note': {
+      const { url, token } = cliIdentity(home);
+      const threadId = flagStr(flags, 'thread');
+      const text = flagStr(flags, 'text');
+      if (!threadId || !text) { console.error('缺少 --thread / --text'); return 2; }
+      const r = await hub(url, token, '/v1/threads/' + encodeURIComponent(threadId) + '/note', {
+        method: 'POST', body: JSON.stringify({ text }),
+      });
+      console.log(JSON.stringify(r));
+      return 0;
+    }
+
+    case 'steward': {
+      const sub = _[1] ?? 'status';
+      if (sub === 'init') {
+        const cfg = loadConfig(home);
+        const id = flagStr(flags, 'id') ?? cfg.steward.agentId;
+        let agent = resolveAgent(cfg, id);
+        if (!agent) {
+          agent = makeAgent({
+            id, runtime: 'pi', displayName: '群主', role: 'steward', wakeMode: 'consult',
+            skills: ['调度', '分诊', '汇总', '风险提示'], dispatchable: false,
+            wake: defaultWakeSpec('pi'),
+          });
+          cfg.agents.push(agent);
+          console.log('已创建群主 Agent: ' + id);
+        } else {
+          const wasRuntime = agent.runtime;
+          agent.role = 'steward';
+          agent.dispatchable = false;
+          agent.runtime = 'pi';
+          if (wasRuntime !== 'pi' || !agent.wake?.command) agent.wake = defaultWakeSpec('pi');
+          console.log('已更新群主 Agent: ' + id);
+        }
+        const piCli = flagStr(flags, 'pi');
+        if (piCli) agent.wake = { ...agent.wake, command: piCli };
+        cfg.steward.agentId = id;
+        const model = flagStr(flags, 'model');
+        const provider = flagStr(flags, 'provider');
+        if (model) cfg.steward.model = model;
+        if (provider) cfg.steward.provider = provider;
+        if (!flagBool(flags, 'keep-disabled')) cfg.steward.enabled = true;
+        saveConfig(cfg);
+        const me = cliIdentity(home);
+        await pokeReload(me.url, me.token);
+        console.log('  runtime: pi（' + (flagStr(flags, 'model') ?? cfg.steward.model ?? '使用 pi 当前模型') + '）');
+        console.log('  模式:    ' + cfg.steward.mode + '，启用: ' + (cfg.steward.enabled ? '是' : '否'));
+        console.log('  配置:    ' + configPath(home));
+        console.log('  pi:      ' + (flagStr(flags, 'pi') ?? 'vendor/pi 源码构建产物'));
+        return 0;
+      }
+
+      if (sub === 'enable' || sub === 'disable') {
+        const cfg = loadConfig(home);
+        cfg.steward.enabled = sub === 'enable';
+        saveConfig(cfg);
+        const me = cliIdentity(home);
+        await pokeReload(me.url, me.token);
+        console.log('群主已' + (sub === 'enable' ? '启用' : '停用') + '（' + cfg.steward.agentId + ' / ' + cfg.steward.mode + '）');
+        return 0;
+      }
+
+      if (sub === 'review') {
+        const { url, token } = cliIdentity(home);
+        const r = (await hub(url, token, '/v1/steward/review', {
+          method: 'POST',
+          body: JSON.stringify({ wait: true, reason: flagStr(flags, 'reason') ?? 'manual' }),
+        })) as Record<string, unknown>;
+        console.log(JSON.stringify(r, null, 2));
+        return r.ok ? 0 : 1;
+      }
+
+      if (sub === 'status') {
+        const { url, token } = cliIdentity(home);
+        const r = await hub(url, token, '/v1/steward/status');
+        console.log(JSON.stringify(r, null, 2));
+        return 0;
+      }
+
+      console.error('用法: agent-hub steward init|status|review|enable|disable');
+      return 2;
+    }
+
+    case 'install': {
+      const id = flagStr(flags, 'agent') ?? 'human';
+      const target = (flagStr(flags, 'target') ?? 'claude') as InstallTarget;
+      const cfg = loadConfig(home);
+      const agent = resolveAgent(cfg, id);
+      if (!agent) { console.error('Agent 不存在: ' + id + '（先 agent add）'); return 2; }
+      const url = hubUrlFromFlags(flags, home);
+      const r = installMcp({ target, agent, hubUrl: url, profile: flagStr(flags, 'profile'), dryRun: flagBool(flags, 'dry-run') });
+      console.log('目标文件: ' + r.file);
+      if (r.backup) console.log('备份:     ' + r.backup);
+      if (flagBool(flags, 'dry-run')) {
+        console.log('（dry-run，未写入）');
+        console.log(r.preview);
+        return 0;
+      }
+      console.log('已写入 MCP 配置（serverName: agenthub）。重启该 Agent 的会话后生效。');
+      console.log(r.preview);
+      return 0;
+    }
+
+    case 'uninstall': {
+      const target = (flagStr(flags, 'target') ?? 'claude') as InstallTarget;
+      const r = uninstallMcp(target, flagStr(flags, 'profile'));
+      console.log(r.changed ? '已从 ' + r.file + ' 移除 agent-hub 配置（原文件已备份）' : r.file + ' 中没有 agent-hub 配置');
+      return 0;
+    }
+
+    case 'rollback': {
+      const target = (flagStr(flags, 'target') ?? 'claude') as InstallTarget;
+      const r = rollback(target, flagStr(flags, 'profile'));
+      console.log('已回滚 ' + r.file + ' <- ' + r.restored);
+      return 0;
+    }
+
+    case 'stop': {
+      const { url, token } = cliIdentity(home);
+      const r = (await hub(url, token, '/v1/stop', { method: 'POST', body: '{}' })) as { killed: number };
+      console.log('急停完成：杀掉 ' + r.killed + ' 个会诊实例');
+      return 0;
+    }
+
+    case 'doctor': {
+      const { url, token } = cliIdentity(home);
+      const health = (await hub(url, token, '/v1/health')) as { ok: boolean; version: string; agents: number };
+      console.log('Hub ' + url + '  ' + (health.ok ? '在线' : '异常') + ' · v' + health.version + ' · ' + health.agents + ' 个 Agent');
+      console.log('home: ' + home);
+      console.log('配置: ' + configPath(home));
+      return 0;
+    }
+
+    default:
+      console.error('未知命令: ' + cmd);
+      printHelp();
+      return 2;
+  }
+}
+
+function printHelp(): void {
+  console.log(`agent-hub ${HUB_VERSION} — 跨厂商 AI Agent 协作总线（P0 最小 MVP）
+
+用法：
+  agent-hub serve [--port 7676] [--home DIR]     启动 Hub 守护进程（REST + SSE）
+  agent-hub mcp                                   MCP stdio 垫片（由 Agent 运行时的 MCP 配置拉起）
+  agent-hub doctor                               检查 Hub 是否在线
+  agent-hub agents                               列出已注册 Agent
+  agent-hub agent add --id ID --runtime claude [--cwd DIR] [--wake-mode consult|manual]
+                   [--command CMD --args "..."] [--skills a,b] [--name 名字]
+  agent-hub agent rm --id ID
+  agent-hub ask --to ID --q "问题" [--context-json FILE] [--timeout-s 120]
+  agent-hub reply --thread THR --text "答案"      人工回复（网页版 AI 半自动链路）
+  agent-hub close --thread THR --resolution adopted
+  agent-hub threads [--limit 20]
+  agent-hub log [--thread THR] [--follow]         群聊式日志
+  agent-hub chat [--limit 60]                     合并群聊视图（频道 + 各线程消息）
+  agent-hub say --text "…"                        在群聊频道发言（@steward 触发群主）
+  agent-hub note --thread THR --text "…"          在线程里贴条
+  agent-hub steward init [--model M] [--provider P] [--id steward] [--keep-disabled]
+  agent-hub steward status|review|enable|disable  群主状态 / 手动巡检 / 开关
+  agent-hub install --agent ID --target dsh|claude|opencode [--profile desktop] [--dry-run]
+  agent-hub uninstall --target dsh|claude|opencode [--profile desktop]
+  agent-hub rollback --target dsh|claude|opencode [--profile desktop]
+  agent-hub stop                                  急停：杀掉所有会诊实例
+
+环境变量：AGENT_HUB_HOME（配置目录，默认 ~/.agent-hub）
+`);
+}

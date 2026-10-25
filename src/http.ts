@@ -1,0 +1,336 @@
+/**
+ * HTTP 服务：REST + SSE。只监听 127.0.0.1，每个 Agent 一个 token（方案 5）。
+ * 这是 Hub 与外界（MCP 垫片、CLI、将来的 Web UI）的唯一通道。
+ */
+import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
+import { statSync, existsSync, readFileSync } from 'node:fs';
+import { join, dirname, extname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { HubConfig, Agent, Runtime } from './types.js';
+import type { Store } from './store.js';
+import type { Router, EventSink } from './router.js';
+import type { Waker } from './waker.js';
+import type { Steward } from './steward.js';
+import { HUB_VERSION, loadConfig, saveConfig, makeAgent, resolveAgent } from './config.js';
+import { HubError } from './router.js';
+
+export interface HubServices {
+  cfg: HubConfig;
+  store: Store;
+  router: Router;
+  waker: Waker;
+  steward: Steward;
+}
+
+export function createHttpServer(
+  svc: HubServices,
+  broadcast: EventSink,
+  sseClients: Set<ServerResponse>,
+): { server: Server } {
+  const server = createServer(async (req, res) => {
+    try {
+      await handle(svc, req, res, broadcast, sseClients);
+    } catch (err) {
+      if (err instanceof HubError) {
+        sendJson(res, err.status, { error: err.message, code: err.code });
+      } else {
+        sendJson(res, 500, { error: String(err instanceof Error ? err.message : err) });
+      }
+    }
+  });
+  return { server };
+}
+
+async function handle(
+  svc: HubServices,
+  req: IncomingMessage,
+  res: ServerResponse,
+  broadcast: EventSink,
+  sseClients: Set<ServerResponse>,
+): Promise<void> {
+  const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+  const path = url.pathname.replace(/\/+$/, '') || '/';
+  void broadcast;
+
+  // hub.json 被外部（CLI / 手改）修改时自动热重载
+  maybeReload(svc);
+
+  if (req.method === 'GET' && path === '/v1/health') {
+    sendJson(res, 200, { ok: true, version: HUB_VERSION, agents: svc.cfg.agents.length });
+    return;
+  }
+
+  // 静态 Web 控制台托管（访问 / 或静态资源）
+  if (req.method === 'GET' && !path.startsWith('/v1/')) {
+    if (serveStatic(req, res, path)) return;
+  }
+
+  // SSE 事件流（群聊直播）
+  if (req.method === 'GET' && path === '/v1/events') {
+    const agent = authAgent(svc, req);
+    if (!agent) return sendJson(res, 401, { error: '未授权：需要有效的 Agent token' });
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      Connection: 'keep-alive',
+    });
+    res.write(': connected\n\n');
+    sseClients.add(res);
+    req.on('close', () => sseClients.delete(res));
+    return;
+  }
+
+  const agent = authAgent(svc, req);
+  if (!agent) return sendJson(res, 401, { error: '未授权：需要有效的 Agent token（Authorization: Bearer <token>）' });
+
+  if (req.method === 'GET' && path === '/v1/agents') {
+    sendJson(res, 200, { agents: svc.cfg.agents.map((a) => publicAgent(a)) });
+    return;
+  }
+
+  // ---- 群主（steward） ----
+  if (req.method === 'GET' && path === '/v1/steward/status') {
+    sendJson(res, 200, svc.steward.status());
+    return;
+  }
+
+  if (req.method === 'POST' && path === '/v1/steward/review') {
+    const body = await readJson(req);
+    const reason = String(body.reason ?? 'manual');
+    if (body.wait === true) {
+      const result = await svc.steward.review(reason);
+      sendJson(res, result.ok ? 200 : 409, result);
+    } else {
+      void svc.steward.review(reason).catch(() => { /* 已写审计事件 */ });
+      sendJson(res, 202, { ok: true, started: true, reason });
+    }
+    return;
+  }
+
+  // ---- 群聊频道 ----
+  if (req.method === 'GET' && path === '/v1/group/messages') {
+    const limit = Math.max(1, Math.min(500, Number(url.searchParams.get('limit') ?? 100)));
+    sendJson(res, 200, {
+      group_messages: svc.store.listGroupMessages(limit),
+      messages: svc.store.listRecentMessages(limit),
+    });
+    return;
+  }
+
+  if (req.method === 'POST' && path === '/v1/group/messages') {
+    const body = await readJson(req);
+    const msg = svc.router.postGroupMessage(agent, String(body.text ?? ''));
+    sendJson(res, 201, { message: msg });
+    return;
+  }
+
+  if (req.method === 'POST' && path === '/v1/ask') {
+    const body = await readJson(req);
+    const result = await svc.router.ask(agent, {
+      to: String(body.to ?? ''),
+      question: String(body.question ?? ''),
+      context: body.context as Record<string, never> | undefined,
+      timeoutS: typeof body.timeout_s === 'number' ? body.timeout_s : undefined,
+      threadId: typeof body.thread_id === 'string' ? body.thread_id : undefined,
+    });
+    sendJson(res, 200, result);
+    return;
+  }
+
+  if (req.method === 'POST' && path === '/v1/reply') {
+    const body = await readJson(req);
+    const r = svc.router.reply(agent, String(body.thread_id ?? ''), String(body.text ?? ''));
+    sendJson(res, 200, { ...r, message_id: r.messageId });
+    return;
+  }
+
+  if (req.method === 'POST' && path.startsWith('/v1/threads/') && path.endsWith('/close')) {
+    const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/close'.length));
+    const body = await readJson(req);
+    const r = svc.router.closeThread(agent, id, String(body.resolution ?? 'closed'));
+    sendJson(res, 200, r);
+    return;
+  }
+
+  if (req.method === 'GET' && path === '/v1/threads') {
+    const limit = Number(url.searchParams.get('limit') ?? 50);
+    sendJson(res, 200, { threads: svc.store.listThreads(limit) });
+    return;
+  }
+
+  if (req.method === 'POST' && path.startsWith('/v1/threads/') && path.endsWith('/note')) {
+    const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/note'.length));
+    const body = await readJson(req);
+    const r = svc.router.postNote(agent, id, String(body.text ?? ''));
+    sendJson(res, 200, r);
+    return;
+  }
+
+  if (req.method === 'GET' && path.startsWith('/v1/threads/')) {
+    const id = decodeURIComponent(path.slice('/v1/threads/'.length));
+    const thread = svc.store.getThread(id);
+    if (!thread) return sendJson(res, 404, { error: '线程不存在: ' + id });
+    sendJson(res, 200, { thread, messages: svc.store.listMessages(id) });
+    return;
+  }
+
+  if (req.method === 'GET' && path === '/v1/events/history') {
+    const since = Number(url.searchParams.get('since') ?? 0);
+    sendJson(res, 200, { events: svc.store.listEvents(since, 500) });
+    return;
+  }
+
+  // 急停：杀掉所有会诊实例（方案 4.7）
+  if (req.method === 'POST' && path === '/v1/stop') {
+    const n = svc.waker.stopAll();
+    sendJson(res, 200, { ok: true, killed: n });
+    return;
+  }
+
+  // 配置热重载（CLI 改了 hub.json 后调用）
+  if (req.method === 'POST' && path === '/v1/reload') {
+    svc.cfg = loadConfig(svc.cfg.home);
+    svc.router.setConfig(svc.cfg);
+    sendJson(res, 200, { ok: true, agents: svc.cfg.agents.length });
+    return;
+  }
+
+  // 注册 Agent
+  if (req.method === 'POST' && path === '/v1/agents') {
+    const body = await readJson(req);
+    const id = String(body.id ?? '').trim();
+    if (!/^[a-zA-Z0-9._-]+$/.test(id)) return sendJson(res, 400, { error: 'id 只能包含字母数字 . _ -' });
+    if (resolveAgent(svc.cfg, id)) return sendJson(res, 409, { error: 'Agent 已存在: ' + id });
+    const runtime = String(body.runtime ?? 'generic') as Runtime;
+    const a = makeAgent({
+      id,
+      runtime,
+      displayName: body.display_name ? String(body.display_name) : undefined,
+      cwd: body.cwd ? String(body.cwd) : undefined,
+      skills: Array.isArray(body.skills) ? (body.skills as string[]) : undefined,
+      wakeMode: body.wake_mode === 'manual' ? 'manual' : 'consult',
+      wake: body.wake as Agent['wake'] | undefined,
+      role: body.role === 'steward' || body.role === 'human' ? body.role : 'member',
+      dispatchable: typeof body.dispatchable === 'boolean' ? body.dispatchable : undefined,
+      token: body.token ? String(body.token) : undefined,
+    });
+    svc.cfg.agents.push(a);
+    saveConfig(svc.cfg);
+    svc.router.setConfig(svc.cfg);
+    sendJson(res, 201, { agent: publicAgent(a, true) });
+    return;
+  }
+
+  if (req.method === 'DELETE' && path.startsWith('/v1/agents/')) {
+    const id = decodeURIComponent(path.slice('/v1/agents/'.length));
+    const idx = svc.cfg.agents.findIndex((a) => a.id === id);
+    if (idx < 0) return sendJson(res, 404, { error: 'Agent 不存在: ' + id });
+    svc.cfg.agents.splice(idx, 1);
+    saveConfig(svc.cfg);
+    svc.router.setConfig(svc.cfg);
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+
+  sendJson(res, 404, { error: '未知路由: ' + req.method + ' ' + path });
+}
+
+/** 配置文件 mtime 变化则重载（agent add / 手改 hub.json 立即生效） */
+function maybeReload(svc: HubServices): void {
+  try {
+    const p = join(svc.cfg.home, 'hub.json');
+    const mtime = statSync(p).mtimeMs;
+    if (mtime !== svc.cfg.__mtime) {
+      const fresh = loadConfig(svc.cfg.home);
+      fresh.__mtime = mtime;
+      svc.cfg = fresh;
+      svc.router.setConfig(fresh);
+    }
+  } catch { /* 配置文件不存在或读取失败：保持现状 */ }
+}
+
+/**
+ * 对外可见信息。token 只在注册那一刻返回一次（includeToken=true），
+ * 列表与详情一律不回传——否则任何接入方一次请求即可收集全场凭证。
+ */
+function publicAgent(a: Agent, includeToken = false): Record<string, unknown> {
+  return {
+    id: a.id, runtime: a.runtime, display_name: a.displayName, cwd: a.cwd,
+    skills: a.skills, wake_mode: a.wakeMode, role: a.role, dispatchable: a.dispatchable,
+    ...(includeToken ? { token: a.token } : {}),
+  };
+}
+
+function authAgent(svc: HubServices, req: IncomingMessage): Agent | undefined {
+  // 只认 Authorization 头：query 传 token 会落进访问日志与 SSE 历史，已禁用
+  const h = req.headers.authorization ?? '';
+  if (!h.startsWith('Bearer ')) return undefined;
+  const token = h.slice(7).trim();
+  if (!token) return undefined;
+  return svc.cfg.agents.find((a) => a.token === token);
+}
+
+async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  for await (const c of req) chunks.push(c as Buffer);
+  const raw = Buffer.concat(chunks).toString('utf8').trim();
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    throw new HubError('请求体不是合法 JSON', 'bad_json', 400);
+  }
+}
+
+function serveStatic(req: IncomingMessage, res: ServerResponse, pathname: string): boolean {
+  try {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const candidateDirs = [
+      join(here, '..', 'web'),
+      join(process.cwd(), 'web'),
+    ];
+    const webDir = candidateDirs.find((d) => existsSync(d));
+    if (!webDir) return false;
+
+    let targetFile = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+    let fullPath = join(webDir, targetFile);
+
+    if (!existsSync(fullPath) || statSync(fullPath).isDirectory()) {
+      fullPath = join(webDir, 'index.html');
+      if (!existsSync(fullPath)) return false;
+    }
+
+    const ext = extname(fullPath).toLowerCase();
+    const mimeMap: Record<string, string> = {
+      '.html': 'text/html; charset=utf-8',
+      '.css': 'text/css; charset=utf-8',
+      '.js': 'application/javascript; charset=utf-8',
+      '.json': 'application/json; charset=utf-8',
+      '.svg': 'image/svg+xml',
+      '.png': 'image/png',
+      '.jpg': 'image/jpeg',
+      '.ico': 'image/x-icon',
+      '.ttf': 'font/ttf',
+      '.otf': 'font/otf',
+      '.woff': 'font/woff',
+      '.woff2': 'font/woff2',
+    };
+    const contentType = mimeMap[ext] ?? 'application/octet-stream';
+    const content = readFileSync(fullPath);
+
+    res.writeHead(200, {
+      'Content-Type': contentType,
+      'Content-Length': content.length,
+      'Cache-Control': 'no-cache',
+    });
+    res.end(content);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(body));
+}

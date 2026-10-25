@@ -1,0 +1,29 @@
+{
+  "name": "agent-hub",
+  "version": "0.2.0",
+  "description": "跨厂商 AI Agent 协作总线 — P0 最小 MVP：ask_agent / reply + 无头会诊实例",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "bin": {
+    "agent-hub": "dist/main.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "watch": "tsc -p tsconfig.json --watch",
+    "start": "node dist/main.js serve",
+    "smoke": "node scripts/smoke.mjs && node scripts/steward-smoke.mjs",
+    "e2e": "node scripts/e2e.mjs",
+    "smoke:steward": "node scripts/steward-smoke.mjs",
+    "build:pi": "npm --prefix vendor/pi install --ignore-scripts && npm --prefix vendor/pi run build:offline"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.17.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.6.0"
+  }
+}

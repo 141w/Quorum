@@ -1,43 +1,17 @@
-# Python
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-*.egg-info/
+node_modules/
 dist/
-build/
-venv/
-.env
-*.db
-
-# Node
-frontend/node_modules/
-frontend/dist/
-desktop/node_modules/
-desktop-app/node_modules/
-
-# IDE
-.vscode/
-.idea/
-*.swp
-*.swo
-
-# OS
-.DS_Store
-Thumbs.db
-
-# Logs
+.smoke-home/
+.steward-home/
+.e2e-home/
+.fakehome/
+.agent-hub/
+.tmp-pi-home/
+vendor/pi/node_modules/
 *.log
+.DS_Store
 
-# Reference repos (not part of the project)
-crewAI-main/
-pi-main/
-
-# Temporary diagnostic/fix scripts
-tmp_check/
-fix_build.py
-
-# Runtime data
-backend/data/
-# AI agent local config (not pushed)
+# 本地 AI 助手配置（不入库）
 AGENTS.md
+
+# 重构前的旧项目本地备份（旧历史已在 git 中，需要入库可 git add -f）
+archive-*.tar.gz

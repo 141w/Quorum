@@ -1,0 +1,307 @@
+/**
+ * Router：ask_agent / reply / close_thread 的核心流程。
+ * 负责任务：解析 @、建线程、跳数与预算控制、频率限制、拉起会诊实例、落库与事件广播。
+ */
+import type { Agent, ContextPackage, GroupMessage, HubConfig, Message, Thread } from './types.js';
+import type { Store } from './store.js';
+import type { Waker } from './waker.js';
+import { resolveAgent } from './config.js';
+import { normalizeContext, renderConsultPrompt } from './prompt.js';
+import { clamp, estimateTokens, nowIso, shortId } from './util.js';
+
+export type EventSink = (kind: string, threadId: string | null, agentId: string | null, detail: Record<string, unknown>) => void;
+
+export class HubError extends Error {
+  constructor(message: string, readonly code: string, readonly status = 400) {
+    super(message);
+  }
+}
+
+export interface AskInput {
+  to: string;
+  question: string;
+  context?: Partial<ContextPackage>;
+  timeoutS?: number;
+  /** 续接已有线程（跳数 +1） */
+  threadId?: string;
+}
+
+export interface AskResult {
+  threadId: string;
+  status: string;
+  answer: string | null;
+  from: string;
+  elapsedMs: number;
+  tokensEstimated: number;
+  messageId: string;
+}
+
+export class Router {
+  /** 每个 Agent 的求助时间戳滑窗（频率限制） */
+  private askWindow = new Map<string, number[]>();
+
+  constructor(
+    private cfg: HubConfig,
+    private store: Store,
+    private waker: Waker,
+    private emit: EventSink,
+  ) {}
+
+  setConfig(cfg: HubConfig): void {
+    this.cfg = cfg;
+  }
+
+  agentByToken(token: string): Agent | undefined {
+    return this.cfg.agents.find((a) => a.token === token);
+  }
+
+  // ---------------------------------------------------------------- ask_agent
+
+  async ask(fromAgent: Agent, input: AskInput): Promise<AskResult> {
+    const target = resolveAgent(this.cfg, input.to);
+    if (!target) throw new HubError('找不到目标 Agent: ' + input.to + '（可用 id / 运行时 / 显示名）', 'agent_not_found', 404);
+    if (target.id === fromAgent.id) throw new HubError('不能向自己求助', 'self_ask', 400);
+    if (target.role === 'steward') {
+      throw new HubError('群主不接受普通求助；请在群聊里 @steward 发言，由它巡检处理', 'steward_not_consultant', 400);
+    }
+    const question = (input.question ?? '').trim();
+    if (!question) throw new HubError('question 不能为空', 'empty_question', 400);
+
+    const timeoutS = Math.min(Math.max(1, input.timeoutS ?? this.cfg.limits.consultTimeoutS), 600);
+
+    // 并发检查必须放在建线程之前：否则「正在会诊中」的拒绝会留下一条永远 submitted 的孤儿线程
+    // （实测踩过：求助方连问 4 次，前 3 次被 429 拒绝，日志里多了 3 条没有下文的线程）。
+    if (target.wakeMode !== 'manual') {
+      const active = this.waker.activeCount(target.id);
+      if (active >= this.cfg.limits.maxConcurrentPerAgent) {
+        throw new HubError('Agent ' + target.id + ' 正在会诊中（并发上限 ' + this.cfg.limits.maxConcurrentPerAgent + '），请稍后重试', 'agent_busy', 429);
+      }
+    }
+
+    // 线程：新建或续接
+    let thread: Thread;
+    if (input.threadId) {
+      const existing = this.store.getThread(input.threadId);
+      if (!existing) throw new HubError('线程不存在: ' + input.threadId, 'thread_not_found', 404);
+      if (existing.status === 'canceled' || existing.status === 'failed') {
+        throw new HubError('线程已结束，不能续接: ' + input.threadId, 'thread_closed', 400);
+      }
+      const hop = existing.hop + 1;
+      if (hop > this.cfg.limits.maxHops) {
+        this.blockThread(existing, '跳数超限（>' + this.cfg.limits.maxHops + '），自动挂起并通知人');
+        throw new HubError('线程跳数超过上限 ' + this.cfg.limits.maxHops + '，已挂起', 'hop_limit', 429);
+      }
+      thread = existing;
+      this.store.updateThread(thread.id, { hop, status: 'working', updatedAt: nowIso() });
+      thread.hop = hop;
+    } else {
+      thread = {
+        id: shortId('thr'),
+        fromAgent: fromAgent.id,
+        toAgent: target.id,
+        title: question.slice(0, 60),
+        status: 'submitted',
+        hop: 1,
+        tokensUsed: 0,
+        resolution: '',
+        createdAt: nowIso(),
+        updatedAt: nowIso(),
+      };
+      this.store.insertThread(thread);
+      this.emit('thread.created', thread.id, fromAgent.id, { to: target.id, title: thread.title });
+    }
+
+    const ctx = normalizeContext(input.context, question);
+    const msg: Message = {
+      id: shortId('msg'),
+      threadId: thread.id,
+      from: fromAgent.id,
+      to: [target.id],
+      type: 'question',
+      text: question,
+      context: ctx,
+      hop: thread.hop,
+      status: 'pending',
+      createdAt: nowIso(),
+    };
+    this.store.insertMessage(msg);
+    this.emit('message.created', thread.id, fromAgent.id, { messageId: msg.id, type: 'question', to: target.id });
+
+    // 预算检查（粗估）
+    const estIn = estimateTokens(renderConsultPrompt({ from: fromAgent, target, question, context: ctx, threadId: thread.id }));
+    if (thread.tokensUsed + estIn > this.cfg.limits.budgetTokens) {
+      this.blockThread(thread, 'token 预算超限（>' + this.cfg.limits.budgetTokens + '），自动挂起并通知人');
+      throw new HubError('线程 token 预算超限，已挂起', 'budget_limit', 429);
+    }
+
+    // 频率限制（每 Agent 每分钟）
+    this.checkRate(fromAgent.id);
+
+    // 模式 C：人工转发（网页版 AI 等）——不阻塞，等人/其他 Agent  reply
+    if (target.wakeMode === 'manual') {
+      this.store.updateThread(thread.id, { status: 'working', updatedAt: nowIso() });
+      this.emit('ask.pending_manual', thread.id, target.id, { note: '目标为 manual 模式，等待人工或其他 Agent 回复' });
+      return { threadId: thread.id, status: 'pending', answer: null, from: target.id, elapsedMs: 0, tokensEstimated: 0, messageId: msg.id };
+    }
+
+    // 拉起会诊实例（方案 4.5 模式 A）——并发检查已在建线程前做过
+    this.store.updateThread(thread.id, { status: 'working', updatedAt: nowIso() });
+    this.store.updateMessageStatus(msg.id, 'delivered');
+    this.emit('consult.started', thread.id, target.id, { agent: target.id, runtime: target.runtime, timeoutS });
+
+    const prompt = renderConsultPrompt({ from: fromAgent, target, question, context: ctx, threadId: thread.id });
+    const res = await this.waker.run(target, prompt, timeoutS, thread.id);
+
+    if (res.timedOut) {
+      this.store.updateMessageStatus(msg.id, 'expired');
+      this.store.updateThread(thread.id, { status: 'failed', updatedAt: nowIso() });
+      this.emit('consult.timeout', thread.id, target.id, { timeoutS });
+      return { threadId: thread.id, status: 'expired', answer: null, from: target.id, elapsedMs: res.elapsedMs, tokensEstimated: res.tokensEstimated, messageId: msg.id };
+    }
+
+    const answer = clamp(res.text || ('[会诊实例无输出] exit=' + String(res.exitCode) + ' stderr=' + res.stderrTail.slice(0, 300)), this.cfg.limits.maxReplyChars);
+    const answerMsg: Message = {
+      id: shortId('msg'),
+      threadId: thread.id,
+      from: target.id,
+      to: [fromAgent.id],
+      type: 'answer',
+      text: answer,
+      context: null,
+      hop: thread.hop,
+      status: 'answered',
+      createdAt: nowIso(),
+    };
+    this.store.insertMessage(answerMsg);
+    this.store.updateMessageStatus(msg.id, 'answered');
+    // 起不来 / 非零退出 / 空输出都算失败：线程记 failed，答案消息仍插入（让求助方看到失败原因）
+    this.store.updateThread(thread.id, {
+      status: res.ok ? 'completed' : 'failed',
+      tokensUsed: thread.tokensUsed + res.tokensEstimated,
+      updatedAt: nowIso(),
+    });
+    this.emit('consult.finished', thread.id, target.id, {
+      ok: res.ok, elapsedMs: res.elapsedMs, tokensEstimated: res.tokensEstimated, exitCode: res.exitCode,
+    });
+    this.emit('message.created', thread.id, target.id, { messageId: answerMsg.id, type: 'answer', to: fromAgent.id });
+
+    return {
+      threadId: thread.id,
+      status: res.ok ? 'answered' : 'failed',
+      answer,
+      from: target.id,
+      elapsedMs: res.elapsedMs,
+      tokensEstimated: res.tokensEstimated,
+      messageId: answerMsg.id,
+    };
+  }
+
+  // ---------------------------------------------------------------- reply
+
+  reply(fromAgent: Agent, threadId: string, text: string): { ok: true; messageId: string } {
+    const thread = this.store.getThread(threadId);
+    if (!thread) throw new HubError('线程不存在: ' + threadId, 'thread_not_found', 404);
+    // 身份校验：只有被求助方本人能作答；manual（人工 / 网页版 AI 代答）是受信例外
+    if (fromAgent.id !== thread.toAgent && fromAgent.wakeMode !== 'manual') {
+      throw new HubError('只有被求助方（' + thread.toAgent + '）能在本线程作答', 'not_participant', 403);
+    }
+    const body = (text ?? '').trim();
+    if (!body) throw new HubError('text 不能为空', 'empty_text', 400);
+    const clamped = clamp(body, this.cfg.limits.maxReplyChars);
+    const msg: Message = {
+      id: shortId('msg'),
+      threadId,
+      from: fromAgent.id,
+      to: [thread.fromAgent, thread.toAgent],
+      type: 'answer',
+      text: clamped,
+      context: null,
+      hop: thread.hop,
+      status: 'answered',
+      createdAt: nowIso(),
+    };
+    this.store.insertMessage(msg);
+    this.store.updateThread(threadId, { status: 'completed', updatedAt: nowIso() });
+    this.emit('message.created', threadId, fromAgent.id, { messageId: msg.id, type: 'answer', manual: true });
+    return { ok: true, messageId: msg.id };
+  }
+
+  // ---------------------------------------------------------------- 群主贴条
+
+  /** 群主在某个线程里贴一条 note；不改线程状态，不冒充被求助方作答 */
+  postNote(fromAgent: Agent, threadId: string, text: string): { ok: true; messageId: string } {
+    const thread = this.store.getThread(threadId);
+    if (!thread) throw new HubError('线程不存在: ' + threadId, 'thread_not_found', 404);
+    const isParticipant = fromAgent.id === thread.fromAgent || fromAgent.id === thread.toAgent;
+    if (!isParticipant && fromAgent.role !== 'steward' && fromAgent.role !== 'human' && fromAgent.wakeMode !== 'manual') {
+      throw new HubError('只有参与方、群主或人类可以在本线程贴条', 'not_participant', 403);
+    }
+    const body = (text ?? '').trim();
+    if (!body) throw new HubError('text 不能为空', 'empty_text', 400);
+    const msg: Message = {
+      id: shortId('msg'),
+      threadId,
+      from: fromAgent.id,
+      to: [thread.fromAgent, thread.toAgent],
+      type: 'note',
+      text: clamp(body, this.cfg.limits.maxReplyChars),
+      context: null,
+      hop: thread.hop,
+      status: 'delivered',
+      createdAt: nowIso(),
+    };
+    this.store.insertMessage(msg);
+    this.emit('message.created', threadId, fromAgent.id, {
+      messageId: msg.id, type: 'note', text: msg.text, steward: fromAgent.role === 'steward',
+    });
+    return { ok: true, messageId: msg.id };
+  }
+
+  /** 群聊频道发言（不属于任何线程）；群主公告、人类插话都走这里 */
+  postGroupMessage(fromAgent: Agent, text: string): GroupMessage {
+    const body = (text ?? '').trim();
+    if (!body) throw new HubError('text 不能为空', 'empty_text', 400);
+    const msg: GroupMessage = {
+      id: shortId('gmsg'),
+      from: fromAgent.id,
+      text: clamp(body, this.cfg.limits.maxReplyChars),
+      createdAt: nowIso(),
+    };
+    this.store.insertGroupMessage(msg);
+    this.emit('group.message', null, fromAgent.id, { messageId: msg.id, text: msg.text, from: fromAgent.id });
+    return msg;
+  }
+
+  // ---------------------------------------------------------------- close_thread
+
+  closeThread(fromAgent: Agent, threadId: string, resolution: string): { ok: true } {
+    const thread = this.store.getThread(threadId);
+    if (!thread) throw new HubError('线程不存在: ' + threadId, 'thread_not_found', 404);
+    if (thread.status === 'canceled' || thread.status === 'failed') {
+      throw new HubError('线程已关闭（' + thread.status + '），不能重复关闭', 'already_closed', 400);
+    }
+    if (fromAgent.id !== thread.fromAgent && fromAgent.id !== thread.toAgent && fromAgent.wakeMode !== 'manual' && fromAgent.role !== 'steward') {
+      throw new HubError('只有线程参与方或群主可以关闭线程', 'not_participant', 403);
+    }
+    this.store.updateThread(threadId, { status: 'canceled', resolution, updatedAt: nowIso() });
+    this.emit('thread.closed', threadId, fromAgent.id, { resolution });
+    return { ok: true };
+  }
+
+  // ---------------------------------------------------------------- 内部
+
+  private blockThread(thread: Thread, reason: string): void {
+    this.store.updateThread(thread.id, { status: 'failed', resolution: reason, updatedAt: nowIso() });
+    this.emit('limit.hit', thread.id, thread.fromAgent, { reason, maxHops: this.cfg.limits.maxHops, budgetTokens: this.cfg.limits.budgetTokens });
+  }
+
+  private checkRate(agentId: string): void {
+    const now = Date.now();
+    const win = (this.askWindow.get(agentId) ?? []).filter((t) => now - t < 60_000);
+    if (win.length >= this.cfg.limits.ratePerMin) {
+      throw new HubError('触发频率限制（' + this.cfg.limits.ratePerMin + ' 次/分钟），已挂起并通知人', 'rate_limit', 429);
+    }
+    win.push(now);
+    this.askWindow.set(agentId, win);
+  }
+}
