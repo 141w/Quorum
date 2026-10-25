@@ -157,15 +157,18 @@ e2e 实测（2026-10-25，本机）：求助方 46s 内拿到答复，会诊实�
 
 实测中暴露并已修复的问题：求助方被「会诊中」429 拒绝后连续重试，曾留下 3 条没有下文的 `submitted` 线程（并发检查已提到建线程之前）；cwd 配置写错只报一句 `spawn ENOENT`（已加起飞前检查）；会诊失败曾被记成 `completed`（已改 `failed`）。
 
-**当前运行状态**：Hub 已在 `127.0.0.1:7676` 常驻运行（home `~/.agent-hub`），已注册 5 个 Agent：
+**当前运行状态**（2026-10-26 更新）：Hub 运行于 `127.0.0.1:7676`（home `~/.agent-hub`；重启：`node dist/main.js serve`），已注册 6 个 Agent：
 
 | id | 角色 | 唤醒模式 |
 | --- | --- | --- |
 | `human` | 人类观察员（CLI 代问/代答） | manual |
 | `claude-consult` | 无头 claude 会诊实例 | consult（已拉起成功） |
 | `claude-main` / `dsh-main` / `opencode-main` | 三个运行时的求助方身份 | manual |
+| `steward` | 群主（vendor/pi 源码构建，只读决策） | consult（已注册但 `steward.enabled=false`：未配 provider 凭据前不空跑；配好后 `agent-hub steward enable`） |
 
 MCP 垫片已写进三个真实配置（写入前均已备份，`rollback` 可一键恢复）：`~/.claude.json`、`~/.dsh/profiles/desktop/cordis.patch.yml`、`~/.config/opencode/opencode.json`。重启对应会话后，那个 Agent 就拥有 `ask_agent` 工具。
+
+> 2026-10-26 项目目录改名（`Agent-Hub` → `Quorum`）后已修正所有过期路径：`hub.json` 里各 Agent 的 `cwd` 与 steward 的 pi 可执行文件路径、三家 MCP 配置里的垫片路径均指向当前仓库；Agent token 未变，无需重新 install 以外的操作。
 
 ## 架构（对应方案 4.1）
 
@@ -267,6 +270,10 @@ scripts/
 vendor/
   pi/                 pi 源码快照（不含 node_modules / test / docs）
                       npm run build:pi 从源码构建到 packages/coding-agent/dist/bundle/cli.js
+web/
+  index.html/app.js/style.css + assets/
+                      Warp 风格静态原型，由 Hub 在 / 托管；仅急停按钮接了 API，
+                      数据仍是本地 mock——真正的 Web UI 是 P1，见「明确没做」
 ```
 
 ## 明确没做（P0 范围外）

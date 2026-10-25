@@ -333,3 +333,5 @@ Hub 侧再校验并执行，群主没有直接写库/起进程的权力：
 - 正在运行的 Hub 仍是旧构建；要用群主，需要重启 `agent-hub serve`，并提供 provider 凭据后 `agent-hub steward enable`。
 - 仍未做：Web UI（P1）、`ask_agent` 异步轮询、`check_inbox`（P2）、网页版 AI 半自动（P3）。
 
+**2026-10-26 更新（重构收尾）**：Hub 已用当前构建重启（v0.2.0，`~/.agent-hub`，6 个 Agent，MCP 垫片握手与 `list_agents` 实测通过）；项目目录改名 `Agent-Hub` → `Quorum` 后，`hub.json` 各 Agent 的 cwd、steward 的 pi 路径、三家 MCP 配置的垫片路径均已修正（token 未变）。steward 仍为 `enabled=false`，真实模型分诊仍待 provider 凭据。
+
