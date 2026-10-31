@@ -164,8 +164,15 @@
       agentId: null,
       state: null,
       hiddenByModal: false
+    },
+    cliPane: {
+      mode: false,
+      agentId: null,
+      state: null
     }
   };
+  let cliTerm = null;
+  let cliFit = null;
 
   function loadGroups() {
     try {
@@ -228,8 +235,10 @@
     btnSegOfficialUI: document.getElementById('btnSegOfficialUI'),
     btnSegWebIframe: document.getElementById('btnSegWebIframe'),
     btnSegDesktop: document.getElementById('btnSegDesktop'),
+    btnSegCli: document.getElementById('btnSegCli'),
     btnReloadWebPane: document.getElementById('btnReloadWebPane'),
     webPaneSlot: document.getElementById('webPaneSlot'),
+    cliPaneSlot: document.getElementById('cliPaneSlot'),
     btnViewMcpConfig: document.getElementById('btnViewMcpConfig'),
     btnOpenExternal: document.getElementById('btnOpenExternal'),
     officialUiWrapper: document.getElementById('officialUiWrapper'),
@@ -259,6 +268,7 @@
     btnCloseMcpModalBtn: document.getElementById('btnCloseMcpModalBtn'),
     mcpConfigModalTitle: document.getElementById('mcpConfigModalTitle'),
     mcpConfigFilePath: document.getElementById('mcpConfigFilePath'),
+    mcpConfigNote: document.getElementById('mcpConfigNote'),
     mcpConfigCode: document.getElementById('mcpConfigCode'),
     btnCopyMcpCode: document.getElementById('btnCopyMcpCode')
   };
@@ -423,7 +433,7 @@
         </div>
         <div class="block-inline-header">
           <span class="hdr-prompt">❯</span>
-          <span class="hdr-path">${escapeHtml(msg.path || '~/Agent-Hub')}</span>
+          <span class="hdr-path">${escapeHtml(msg.path || '~/Quorum')}</span>
           <span class="hdr-duration">(${escapeHtml(msg.duration || '0.000s')})</span>
           <span class="hdr-time">${timeStr}</span>
         </div>
@@ -696,7 +706,7 @@
       id: 'blk_' + Date.now(),
       type: 'human',
       author: 'human',
-      path: '~/Agent-Hub',
+      path: '~/Quorum',
       time: timeStr,
       text: text
     });
@@ -1027,17 +1037,19 @@
       if (url) dom.agentIframe.src = url;
     });
 
-    // MCP 配置
+    // MCP 配置（浏览器预览：不读取本机真实配置）
     dom.btnViewMcpConfig.addEventListener('click', () => {
       const a = state.agents.find(x => x.id === state.activeId) || state.agents[0];
       dom.mcpConfigModalTitle.textContent = `${a.displayName} // MCP 接入配置`;
-      dom.mcpConfigFilePath.textContent = a.configFile || '~/.claude.json';
+      dom.mcpConfigFilePath.textContent = '浏览器预览模式 · 不读取本机配置';
+      if (dom.mcpConfigNote) dom.mcpConfigNote.textContent = '真实配置路径、安装状态与完整示例请在 Electron 壳中查看；这里只是占位示例，token 由 agent-hub install 写入。';
       dom.mcpConfigCode.textContent = JSON.stringify({
         mcpServers: {
           agenthub: {
+            type: 'stdio',
             command: 'node',
-            args: ['/Users/wweiqi/Desktop/update plan/Agent-Hub/dist/main.js', 'mcp'],
-            env: { AGENT_HUB_TOKEN: 'agtok_xxxxxxxx', AGENT_HUB_AGENT_ID: a.id }
+            args: ['<repo>/dist/mcp-shim.js'],
+            env: { AGENT_HUB_URL: 'http://127.0.0.1:7676', AGENT_HUB_TOKEN: '<由 agent-hub install 写入>' }
           }
         }
       }, null, 2);
@@ -1095,6 +1107,7 @@
     if (dom.btnAttachContext) dom.btnAttachContext.style.display = 'none';
     if (dom.btnSegWebIframe) dom.btnSegWebIframe.textContent = '网页版';
     if (dom.btnSegDesktop) dom.btnSegDesktop.textContent = '桌面应用';
+    if (dom.btnSegCli) dom.btnSegCli.textContent = '命令行';
     if (dom.btnSegOfficialUI) dom.btnSegOfficialUI.textContent = 'Agent 信息';
     if (dom.btnViewMcpConfig) dom.btnViewMcpConfig.textContent = 'MCP 接入';
     if (dom.agentIframe) {
@@ -1111,6 +1124,7 @@
     bindShellEvents();
 
     window.addEventListener('resize', () => requestAnimationFrame(syncPaneBounds));
+    window.addEventListener('resize', () => requestAnimationFrame(fitCliPane));
     if (dom.webPaneSlot && typeof ResizeObserver !== 'undefined') {
       new ResizeObserver(() => syncPaneBounds()).observe(dom.webPaneSlot);
     }
@@ -1142,6 +1156,19 @@
       live.desktopPane.state = state;
       updatePaneHint();
       if (live.desktopPane.mode && state.active) requestAnimationFrame(syncDesktopPaneBounds);
+      publishShellState();
+    });
+
+    SHELL.onPtyData((payload) => {
+      if (!payload || payload.agentId !== live.cliPane.agentId || !cliTerm) return;
+      cliTerm.write(String(payload.data || ''));
+    });
+
+    SHELL.onPtyState((state) => {
+      if (!state || state.agentId !== live.cliPane.agentId) return;
+      live.cliPane.state = state;
+      updatePaneHint();
+      if (live.cliPane.mode && state.status === 'ready') requestAnimationFrame(fitCliPane);
       publishShellState();
     });
 
@@ -1206,11 +1233,13 @@
       dom.btnLayoutToggle.addEventListener('click', () => {
         dom.warpSidebar.style.display = dom.warpSidebar.style.display === 'none' ? 'flex' : 'none';
         setTimeout(syncPaneBounds, 60);
+        setTimeout(fitCliPane, 60);
       });
     }
     if (dom.btnSegOfficialUI) dom.btnSegOfficialUI.addEventListener('click', showShellAgentInfo);
     if (dom.btnSegWebIframe) dom.btnSegWebIframe.addEventListener('click', openShellWebPane);
     if (dom.btnSegDesktop) dom.btnSegDesktop.addEventListener('click', openShellDesktopPane);
+    if (dom.btnSegCli) dom.btnSegCli.addEventListener('click', openShellCliPane);
     if (dom.btnReloadWebPane) dom.btnReloadWebPane.addEventListener('click', () => {
       if (live.desktopPane.mode) {
         SHELL.activateDesktopPane().catch((err) => appendLocalLine('重新定位失败：' + errText(err)));
@@ -1490,6 +1519,7 @@
   }
 
   function selectShellTarget(type, id) {
+    if (live.cliPane.mode && (type !== 'agent' || live.cliPane.agentId !== id)) disposeCliPane(true);
     if (type !== 'agent'
       || (live.webPane.agentId && live.webPane.agentId !== id)
       || (live.desktopPane.agentId && live.desktopPane.agentId !== id)) {
@@ -1527,6 +1557,7 @@
     } else {
       if (live.webPane.agentId) closeShellWebPane();
       if (live.desktopPane.agentId) closeShellDesktopPane();
+      if (live.cliPane.mode) disposeCliPane(true);
       dom.groupChatView.style.display = 'flex';
       dom.agentContainerView.style.display = 'none';
       renderShellFeed();
@@ -1548,9 +1579,24 @@
       const data = live.threadCache.get(threadId);
       const thread = (data && data.thread) || live.threads.find((t) => t.id === threadId);
       dom.sessionNameInput.value = thread ? (thread.title || thread.id) : ('线程 ' + threadId);
-      dom.sessionTypeText.textContent = thread
-        ? `${thread.fromAgent} → ${thread.toAgent} · ${statusLabel(thread.status)} · hop ${thread.hop}`
-        : '加载中…';
+      if (thread) {
+        const agentLink = (id) => {
+          const known = live.agents.some((a) => a.id === id);
+          return known
+            ? `<button type="button" class="thread-agent-link" data-agent="${escapeHtml(id)}" title="打开 Agent：${escapeHtml(id)}">${escapeHtml(id)}</button>`
+            : escapeHtml(id);
+        };
+        dom.sessionTypeText.innerHTML = agentLink(thread.fromAgent) + ' → ' + agentLink(thread.toAgent)
+          + ' · ' + escapeHtml(statusLabel(thread.status)) + ' · hop ' + escapeHtml(String(thread.hop));
+        dom.sessionTypeText.querySelectorAll('.thread-agent-link').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            selectShellTarget('agent', btn.getAttribute('data-agent'));
+          });
+        });
+      } else {
+        dom.sessionTypeText.textContent = '加载中…';
+      }
       dom.currentDispatchTag.textContent = '@线程';
       dom.chatInput.placeholder = '以 human 身份回复该线程…（Enter 发送）';
 
@@ -1742,22 +1788,27 @@
 
   function renderShellAgent() {
     const agent = live.agents.find((a) => a.id === live.selected.id);
+    if (live.cliPane.mode && live.cliPane.agentId !== live.selected.id) disposeCliPane(true);
     const webMode = Boolean(live.webPane.mode && live.webPane.agentId === live.selected.id && agent && agent.webUrl);
     const desktopMode = Boolean(live.desktopPane.mode && live.desktopPane.agentId === live.selected.id && agent && live.desktopApps[agent.id]);
-    const paneMode = webMode || desktopMode;
+    const cliMode = Boolean(live.cliPane.mode && live.cliPane.agentId === live.selected.id && agent);
+    const paneMode = webMode || desktopMode || cliMode;
 
     if (!agent) {
       if (live.webPane.agentId) closeShellWebPane();
       if (live.desktopPane.agentId) closeShellDesktopPane();
+      if (live.cliPane.mode) disposeCliPane(true);
       dom.officialUiWrapper.style.display = 'block';
       dom.webPaneSlot.style.display = 'none';
+      if (dom.cliPaneSlot) dom.cliPaneSlot.style.display = 'none';
       dom.webIframeWrapper.style.display = 'none';
       dom.officialUiWrapper.innerHTML = `<div class="shell-agent-card"><p>Agent 不存在：${escapeHtml(live.selected.id)}</p></div>`;
       return;
     }
 
     dom.officialUiWrapper.style.display = paneMode ? 'none' : 'block';
-    dom.webPaneSlot.style.display = paneMode ? 'flex' : 'none';
+    dom.webPaneSlot.style.display = (webMode || desktopMode) ? 'flex' : 'none';
+    if (dom.cliPaneSlot) dom.cliPaneSlot.style.display = cliMode ? 'flex' : 'none';
     dom.webIframeWrapper.style.display = 'none';
 
     if (dom.btnSegOfficialUI) {
@@ -1774,8 +1825,13 @@
       dom.btnSegDesktop.style.display = live.desktopApps[agent.id] ? '' : 'none';
       dom.btnSegDesktop.classList.toggle('active', desktopMode);
     }
+    if (dom.btnSegCli) {
+      dom.btnSegCli.textContent = '命令行';
+      dom.btnSegCli.style.display = runtimeSupportsCli(agent) ? '' : 'none';
+      dom.btnSegCli.classList.toggle('active', cliMode);
+    }
     if (dom.btnReloadWebPane) {
-      dom.btnReloadWebPane.style.display = paneMode ? 'inline-flex' : 'none';
+      dom.btnReloadWebPane.style.display = (webMode || desktopMode) ? 'inline-flex' : 'none';
       dom.btnReloadWebPane.textContent = desktopMode ? '重新定位' : '刷新';
     }
     if (dom.webPaneSlot) {
@@ -1818,7 +1874,7 @@
             `).join('')
             : '<div class="shell-sidebar-empty">还没有与该 Agent 相关的线程</div>'}
         </div>
-        <p class="shell-agent-note">上方「网页版」用独立分区打开该厂商的网页版，登录态独立保存；CLI 面板（pty + xterm）在 M3 接入。</p>
+        <p class="shell-agent-note">上方「网页版」用独立分区打开该厂商的网页版，登录态独立保存；claude / opencode 可切到「命令行」跑真实 CLI，继承真实环境与配置。</p>
         ${agent.webUrl ? `<button class="warp-btn outline" id="shellAgentOpenWeb">外部打开 ${escapeHtml(agent.webUrl)}</button>` : ''}
       </div>
     `;
@@ -1834,6 +1890,7 @@
     }
     if (webMode) requestAnimationFrame(syncWebPaneBounds);
     if (desktopMode) requestAnimationFrame(syncDesktopPaneBounds);
+    if (cliMode) requestAnimationFrame(fitCliPane);
   }
 
   function openShellWebPane() {
@@ -1843,6 +1900,7 @@
       return;
     }
     if (live.desktopPane.mode) closeShellDesktopPane();
+    if (live.cliPane.mode) disposeCliPane(true);
 
     live.webPane.mode = true;
     live.webPane.agentId = agent.id;
@@ -1874,6 +1932,7 @@
       return;
     }
     if (live.webPane.mode) closeShellWebPane();
+    if (live.cliPane.mode) disposeCliPane(true);
 
     live.desktopPane.mode = true;
     live.desktopPane.agentId = agent.id;
@@ -1913,7 +1972,107 @@
     });
   }
 
+  function runtimeSupportsCli(agent) {
+    return Boolean(agent && (agent.runtime === 'claude' || agent.runtime === 'opencode' || agent.runtime === 'codex'));
+  }
+
+  function ensureCliTerminal() {
+    if (cliTerm) return cliTerm;
+    if (!window.Terminal) throw new Error('xterm 资源未加载（vendor/xterm/xterm.js）');
+    const term = new window.Terminal({
+      cursorBlink: true,
+      convertEol: true,
+      scrollback: 3000,
+      fontFamily: "'Hack', 'Menlo', 'Roboto Mono', monospace",
+      fontSize: 12,
+      theme: { background: '#0f1112', foreground: '#e4eef5', cursor: '#6c96b4', selectionBackground: '#33414b' }
+    });
+    const fit = window.FitAddon && window.FitAddon.FitAddon ? new window.FitAddon.FitAddon() : null;
+    if (fit) term.loadAddon(fit);
+    term.onData((data) => {
+      if (live.cliPane.agentId) SHELL.writePty(data).catch(() => {});
+    });
+    term.onResize(({ cols, rows }) => {
+      if (live.cliPane.agentId) SHELL.resizePty(cols, rows).catch(() => {});
+    });
+    cliTerm = term;
+    cliFit = fit;
+    return term;
+  }
+
+  function fitCliPane() {
+    if (!live.cliPane.mode || !cliTerm || !cliFit) return;
+    try {
+      cliFit.fit();
+      SHELL.resizePty(cliTerm.cols, cliTerm.rows).catch(() => {});
+    } catch { /* 面板隐藏时 fit 可能失败 */ }
+  }
+
+  function disposeCliPane(closeIpc) {
+    const existed = Boolean(live.cliPane.agentId);
+    live.cliPane.mode = false;
+    live.cliPane.agentId = null;
+    live.cliPane.state = null;
+    if (cliTerm) {
+      try { cliTerm.dispose(); } catch { /* ignore */ }
+      cliTerm = null;
+    }
+    cliFit = null;
+    if (dom.cliPaneSlot) {
+      dom.cliPaneSlot.innerHTML = '';
+      dom.cliPaneSlot.style.display = 'none';
+    }
+    if (closeIpc && existed) SHELL.closePty().catch(() => {});
+  }
+
+  function closeShellCliPane() {
+    disposeCliPane(true);
+    renderShellAgent();
+    updatePaneHint();
+    publishShellState();
+  }
+
+  function openShellCliPane() {
+    const agent = live.agents.find((a) => a.id === live.selected.id);
+    if (!agent || !runtimeSupportsCli(agent)) {
+      appendLocalLine('该 Agent 没有命令行面板（只支持 claude / opencode / codex）');
+      return;
+    }
+    if (live.cliPane.mode) closeShellCliPane();
+    if (live.webPane.mode) closeShellWebPane();
+    if (live.desktopPane.mode) closeShellDesktopPane();
+
+    live.cliPane.mode = true;
+    live.cliPane.agentId = agent.id;
+    live.cliPane.state = { status: 'starting', agentId: agent.id };
+    renderShellAgent();
+
+    requestAnimationFrame(async () => {
+      try {
+        const term = ensureCliTerminal();
+        if (dom.cliPaneSlot) dom.cliPaneSlot.innerHTML = '';
+        term.open(dom.cliPaneSlot);
+        if (cliFit) cliFit.fit();
+        const state = await SHELL.openPty(agent.id, term.cols, term.rows);
+        live.cliPane.state = state || live.cliPane.state;
+        term.focus();
+      } catch (err) {
+        live.cliPane.state = { status: 'error', agentId: agent.id, error: errText(err) };
+        appendLocalLine('命令行启动失败：' + errText(err));
+        if (dom.cliPaneSlot) {
+          const box = document.createElement('div');
+          box.className = 'shell-sidebar-empty';
+          box.textContent = '命令行启动失败：' + errText(err);
+          dom.cliPaneSlot.appendChild(box);
+        }
+      }
+      updatePaneHint();
+      publishShellState();
+    });
+  }
+
   function showShellAgentInfo() {
+    if (live.cliPane.mode) { closeShellCliPane(); return; }
     if (!live.webPane.mode && !live.desktopPane.mode) return;
     if (live.webPane.mode) {
       live.webPane.mode = false;
@@ -2006,9 +2165,18 @@
 
   function updatePaneHint() {
     if (!dom.containerModeHint) return;
-    if (!live.webPane.mode && !live.desktopPane.mode) {
+    if (!live.webPane.mode && !live.desktopPane.mode && !live.cliPane.mode) {
       dom.containerModeHint.textContent = 'Hub 注册信息 · 只读';
       dom.containerModeHint.title = '';
+      return;
+    }
+    if (live.cliPane.mode) {
+      const c = live.cliPane.state || {};
+      if (c.status === 'error') dom.containerModeHint.textContent = '命令行 · 启动失败';
+      else if (c.status === 'exited') dom.containerModeHint.textContent = '命令行 · 已退出（' + (c.exitCode ?? '?') + '）';
+      else if (c.status === 'starting') dom.containerModeHint.textContent = '命令行 · 启动中…';
+      else dom.containerModeHint.textContent = '命令行 · ' + (c.command || '') + (c.pid ? ' · pid ' + c.pid : '');
+      dom.containerModeHint.title = c.error || c.cwd || '';
       return;
     }
     if (live.desktopPane.mode) {
@@ -2060,17 +2228,18 @@
   function showShellMcpConfig() {
     const agent = live.agents.find((a) => a.id === live.selected.id) || live.agents[0];
     if (!agent) return;
+    const info = agent.mcp || null;
     dom.mcpConfigModalTitle.textContent = agent.displayName + ' // MCP 接入配置';
-    dom.mcpConfigFilePath.textContent = agent.configFile || '（该 Agent 无配置文件元数据）';
-    dom.mcpConfigCode.textContent = JSON.stringify({
-      mcpServers: {
-        agenthub: {
-          command: 'node',
-          args: ['<repo>/dist/main.js', 'mcp'],
-          env: { AGENT_HUB_TOKEN: 'agtok_…（见该 Agent 的 MCP 配置）', AGENT_HUB_AGENT_ID: agent.id }
-        }
-      }
-    }, null, 2);
+    if (!info) {
+      dom.mcpConfigFilePath.textContent = '（该 Agent 不使用 MCP 垫片）';
+      if (dom.mcpConfigNote) dom.mcpConfigNote.textContent = '只有 claude / dsh / opencode 运行时的 Agent 需要 agenthub 垫片；human、generic、pi 不写入 MCP 配置。';
+      dom.mcpConfigCode.textContent = '// 无需配置';
+    } else {
+      const shortPath = String(info.configFile || '').replace(/^\/Users\/[^/]+/, '~');
+      dom.mcpConfigFilePath.textContent = shortPath + ' · ' + (info.installed ? '已安装' : '未安装');
+      if (dom.mcpConfigNote) dom.mcpConfigNote.textContent = (info.tokenNote || '') + (info.installed ? '' : ' 运行 agent-hub install 可写入真实 token。');
+      dom.mcpConfigCode.textContent = info.snippet || '';
+    }
     setWebPaneModal(true);
     setDesktopPaneModal(true);
     dom.mcpConfigModal.style.display = 'flex';
@@ -2301,6 +2470,14 @@
         bounds: live.desktopPane.state ? live.desktopPane.state.bounds : null,
         error: live.desktopPane.state ? live.desktopPane.state.error : null,
         needsAccessibility: live.desktopPane.state ? live.desktopPane.state.needsAccessibility : null
+      },
+      cliPane: {
+        mode: live.cliPane.mode,
+        agentId: live.cliPane.agentId,
+        status: live.cliPane.state ? live.cliPane.state.status : null,
+        command: live.cliPane.state ? live.cliPane.state.command : null,
+        pid: live.cliPane.state ? live.cliPane.state.pid : null,
+        error: live.cliPane.state ? live.cliPane.state.error : null
       },
       dom: {
         sidebarItems: dom.groupChatList ? dom.groupChatList.children.length : 0,
@@ -2614,6 +2791,7 @@
       ['reviewTimeoutS', '单次巡检超时（秒）', '超时按失败处理并记录事件'],
       ['maxActions', '单次巡检最多动作数', '1–10'],
       ['maxDispatchesPerHour', '每小时最多派发次数', 'Hub 侧强制执行'],
+      ['maxReviewsPerHour', '每小时最多自动巡检次数', '手动巡检不受阻断；自动巡检超过后只记录跳过'],
       ['dispatchCooldownS', '派发冷却（秒）', '同目标 + 相近问题不重复派发'],
       ['maxOpenThreads', '未结束线程上限', '达到后只允许 note / escalate'],
       ['maxSnapshotThreads', '快照最多线程数', '控制提示词体积'],
@@ -2824,6 +3002,12 @@
   function init() {
     applyAppearancePrefs();
     if (SHELL) return initShellMode();
+    // 浏览器里直接打开 Hub 时必须明确：这是 mock，不是真实 Hub 数据。
+    document.title = 'Warp // Agent Hub（浏览器预览 / mock）';
+    const banner = document.getElementById('browserPreviewBanner');
+    if (banner) banner.hidden = false;
+    const hint = document.getElementById('streamEmptyHint');
+    if (hint) hint.textContent = '浏览器预览模式：下面是本地 mock 数据；真实 Agent / 线程 / 群主状态请用 Electron 壳打开。';
     cleanupLegacyStorage();
     renderSidebar();
     renderMainStage();

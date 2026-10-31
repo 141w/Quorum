@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Warp // Agent Hub</title>
+  <link rel="stylesheet" href="vendor/xterm/xterm.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body class="warp-body">
@@ -51,6 +52,12 @@
           </button>
         </div>
       </header>
+
+      <!-- 浏览器直接打开时的明确提示：这里的数据是 mock，不是 Hub 真实状态 -->
+      <div class="preview-banner" id="browserPreviewBanner" hidden>
+        <span class="preview-pill">MOCK</span>
+        <span>浏览器预览：当前显示的是本地模拟数据。真实 Agent、线程与群主状态请用 Electron 壳打开（<code>cd shell &amp;&amp; npm start</code>）。</span>
+      </div>
 
       <div class="warp-body-row">
 
@@ -171,6 +178,7 @@
                   <button class="c-seg-btn active" id="btnSegOfficialUI">Agent 信息</button>
                   <button class="c-seg-btn" id="btnSegWebIframe">网页版</button>
                   <button class="c-seg-btn" id="btnSegDesktop" style="display: none;">桌面应用</button>
+                  <button class="c-seg-btn" id="btnSegCli" style="display: none;">命令行</button>
                 </div>
                 <button class="warp-btn outline" id="btnReloadWebPane" style="display: none;">刷新</button>
                 <button class="warp-btn outline" id="btnViewMcpConfig">MCP 配置</button>
@@ -180,6 +188,7 @@
 
             <div class="container-viewport">
               <div class="official-ui-wrapper" id="officialUiWrapper"></div>
+              <div class="cli-pane-slot" id="cliPaneSlot" style="display: none;"></div>
               <div class="web-pane-slot" id="webPaneSlot"><span>正在加载…</span></div>
               <div class="web-iframe-wrapper" id="webIframeWrapper" style="display: none;">
                 <div class="iframe-address-bar">
@@ -271,6 +280,7 @@
       </div>
       <div class="modal-main">
         <div class="config-label" id="mcpConfigFilePath">~/.claude.json</div>
+        <div class="config-note" id="mcpConfigNote"></div>
         <pre class="warp-pre"><code id="mcpConfigCode"></code></pre>
       </div>
       <div class="modal-bottom">
@@ -280,6 +290,8 @@
     </div>
   </div>
 
+  <script src="vendor/xterm/xterm.js"></script>
+  <script src="vendor/xterm/addon-fit.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
