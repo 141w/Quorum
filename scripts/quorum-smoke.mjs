@@ -129,6 +129,23 @@ async function main() {
   const legacyAgent = (await (await fetch(URL_BASE + '/v1/agents', { headers: H })).json()).agents
     .find((a) => a.id === 'steward-legacy');
   check('旧角色名 steward 归一为 quorum', legacyAgent?.role === 'quorum', JSON.stringify(legacyAgent));
+
+  // MCP 配置元数据：claude/dsh/opencode 有，generic 没有；示例不含 token。
+  const mcpAgentRes = await fetch(URL_BASE + '/v1/agents', {
+    method: 'POST', headers: H,
+    body: JSON.stringify({
+      id: 'claude-mcp-test', runtime: 'claude', wake_mode: 'manual', cwd: ROOT,
+      wake: { command: process.execPath, args: [join(HOME, 'fake-worker.mjs')], stdinPrompt: true, parse: 'raw' },
+    }),
+  });
+  check('claude Agent 注册成功（用于 MCP 元数据）', mcpAgentRes.status === 201);
+  const listed = (await (await fetch(URL_BASE + '/v1/agents', { headers: H })).json()).agents;
+  const mcpAgent = listed.find((a) => a.id === 'claude-mcp-test');
+  check('claude Agent 带 MCP target/configFile', mcpAgent?.mcp?.target === 'claude' && String(mcpAgent.mcp.configFile).endsWith('.claude.json'), JSON.stringify(mcpAgent?.mcp));
+  check('MCP 示例不含 token', !/agtok_/.test(String(mcpAgent?.mcp?.snippet)));
+  const cfgAgents = (await (await fetch(URL_BASE + '/v1/config', { headers: H })).json()).agents;
+  check('/v1/config 也带 MCP 元数据', cfgAgents.find((a) => a.id === 'claude-mcp-test')?.mcp?.target === 'claude');
+  check('generic Agent 的 MCP 元数据为 null', listed.find((a) => a.id === 'worker')?.mcp === null);
   const askQuorum = await fetch(URL_BASE + '/v1/ask', {
     method: 'POST', headers: H, body: JSON.stringify({ to: 'quorum', question: '在吗' }),
   });
@@ -380,8 +397,12 @@ async function main() {
   const mcpOff = JSON.parse(readFileSync(join(HOME, 'pi', 'mcp.json'), 'utf8'));
   const offEntry = mcpOff.mcpServers['chrome-devtools'];
   check('关闭时 mcp.json 条目被显式断开', offEntry && offEntry.enabled === false, JSON.stringify(offEntry && offEntry.enabled));
-  check('工具白名单只有 10 个且含 take_snapshot', offEntry && Object.keys(offEntry.toolExposure).length === 10 && offEntry.toolExposure.take_snapshot === 'direct', JSON.stringify(offEntry && Object.keys(offEntry.toolExposure)));
-  check('wrapper 拒绝清单含 evaluate_script', offEntry && String(offEntry.env.GUARD_DENY_TOOLS).includes('evaluate_script'), JSON.stringify(offEntry && offEntry.env));
+  check('工具白名单只有 10 个且含 take_snapshot / press_key，不含 click',
+    offEntry && Object.keys(offEntry.toolExposure).length === 10 && offEntry.toolExposure.take_snapshot === 'direct' && offEntry.toolExposure.press_key === 'direct' && !('click' in offEntry.toolExposure),
+    JSON.stringify(offEntry && Object.keys(offEntry.toolExposure)));
+  check('wrapper 拒绝清单含 evaluate_script 和 click，且不含 press_key',
+    offEntry && String(offEntry.env.GUARD_DENY_TOOLS).includes('evaluate_script') && String(offEntry.env.GUARD_DENY_TOOLS).includes('click') && !String(offEntry.env.GUARD_DENY_TOOLS).split(',').includes('press_key'),
+    JSON.stringify(offEntry && offEntry.env.GUARD_DENY_TOOLS));
   check('wrapper 指向仓库内脚本', offEntry && String(offEntry.args[0]).includes('scripts/mcp-url-guard.mjs'), JSON.stringify(offEntry && offEntry.args));
   // 9.4 每小时额度：先开着，再把额度打到 0，browse_blocked 必须是额度原因
   const onCfg = await fetch(URL_BASE + '/v1/quorum/config', { method: 'POST', headers: H, body: JSON.stringify({ browse: { enabled: true } }) });
@@ -399,6 +420,12 @@ async function main() {
   // 9.5 状态段完整
   const st2 = await (await fetch(URL_BASE + '/v1/quorum/status', { headers: H })).json();
   check('status 暴露 browse 段与 wrapper 就绪标志', st2.browse && typeof st2.browse.guard_ready === 'boolean' && Array.isArray(st2.browse.allow_hosts), JSON.stringify(st2.browse));
+  check('status 暴露巡检小时预算', typeof st2.reviews_last_hour === 'number' && typeof st2.max_reviews_per_hour === 'number', JSON.stringify({ reviews_last_hour: st2.reviews_last_hour, max_reviews_per_hour: st2.max_reviews_per_hour }));
+  // 9.6 自动巡检小时上限：手动 review 已计入窗口，自动巡检应被跳过
+  await fetch(URL_BASE + '/v1/quorum/config', { method: 'POST', headers: H, body: JSON.stringify({ maxReviewsPerHour: 1 }) });
+  const budgetReview = await fetch(URL_BASE + '/v1/quorum/review', { method: 'POST', headers: H, body: JSON.stringify({ wait: true, reason: 'interval' }) });
+  const budgetBody = await budgetReview.json();
+  check('巡检小时上限阻断自动巡检', budgetBody.ok === false && String(budgetBody.skipped || '').includes('上限'), JSON.stringify(budgetBody).slice(0, 240));
   serve.kill('SIGTERM');
   await sleep(400);
   console.log(failures === 0 ? '\n群主 Quorum 冒烟测试全部通过' : '\n有 ' + failures + ' 项失败');

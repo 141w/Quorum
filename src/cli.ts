@@ -8,6 +8,8 @@ import { join } from 'node:path';
 import { defaultHome, defaultWakeSpec, HUB_VERSION, loadConfig, makeAgent, saveConfig, resolveAgent, configPath } from './config.js';
 import type { Runtime, WakeSpec } from './types.js';
 import { installMcp, uninstallMcp, rollback, type InstallTarget } from './installers.js';
+import { buildLaunchAgentPlist, buildServiceSpec, installService, serviceStatus, startService, stopService, uninstallService, waitForHealth } from './service.js';
+import { runDoctor } from './doctor.js';
 
 interface ParsedArgs {
   _: string[];
@@ -50,6 +52,11 @@ function flagNum(flags: Record<string, string | boolean>, key: string, def?: num
 
 function flagBool(flags: Record<string, string | boolean>, key: string): boolean {
   return flags[key] === true || flags[key] === 'true';
+}
+
+function maskToken(token: string): string {
+  if (token.length <= 12) return '****';
+  return token.slice(0, 8) + '…' + token.slice(-4);
 }
 
 export function homeFromFlags(flags: Record<string, string | boolean>): string {
@@ -170,7 +177,8 @@ export async function runCli(argv: string[]): Promise<number> {
         cfg.agents.push(agent);
         saveConfig(cfg);
         console.log('已注册 Agent: ' + id + '（' + runtime + ' / ' + wakeMode + '）');
-        console.log('  token: ' + agent.token);
+        console.log('  token: ' + (flagBool(flags, 'show-token') ? agent.token : maskToken(agent.token)));
+        if (!flagBool(flags, 'show-token')) console.log('  （完整 token 见 hub.json；--show-token 可显示）');
         console.log('  配置: ' + configPath(home));
         const id2 = cliIdentity(home);
         await pokeReload(id2.url, id2.token);
@@ -453,6 +461,21 @@ export async function runCli(argv: string[]): Promise<number> {
         return r.ok ? 0 : 1;
       }
 
+      if (sub === 'browse') {
+        const mode = _[2];
+        if (mode !== 'on' && mode !== 'off') {
+          console.error('用法: agent-hub quorum browse on|off');
+          return 2;
+        }
+        const { url, token } = cliIdentity(home);
+        const r = (await hub(url, token, '/v1/quorum/config', {
+          method: 'POST',
+          body: JSON.stringify({ browse: { enabled: mode === 'on' } }),
+        })) as { quorum?: { browse?: { enabled?: boolean } } };
+        console.log('浏览器中继已' + (mode === 'on' ? '开启' : '关闭') + (r.quorum?.browse?.enabled === (mode === 'on') ? '' : '（配置回执异常）'));
+        return 0;
+      }
+
       if (sub === 'status') {
         const { url, token } = cliIdentity(home);
         const r = await hub(url, token, '/v1/quorum/status');
@@ -505,13 +528,91 @@ export async function runCli(argv: string[]): Promise<number> {
       return 0;
     }
 
+    case 'service': {
+      const sub = _[1] ?? 'status';
+      const port = flagNum(flags, 'port');
+      const plistDir = flagStr(flags, 'plist-dir');
+      const dryRun = flagBool(flags, 'dry-run');
+      const print = flagBool(flags, 'print');
+      if (sub === 'install') {
+        const r = await installService({ home, port, plistDir, dryRun, print });
+        if (!r.ok) {
+          console.error('服务安装失败：' + r.error);
+          return 1;
+        }
+        if (dryRun || print) {
+          console.log(r.text);
+          return 0;
+        }
+        console.log('已安装 LaunchAgent：' + r.label);
+        console.log('plist: ' + r.plistPath);
+        const health = await waitForHealth(port ?? loadConfig(home).port, 8000);
+        console.log(health ? 'Hub 已启动：v' + health.version + ' · ' + health.agents + ' 个 Agent' : '服务已加载，但 Hub 8 秒内未就绪；用 agent-hub service logs 查看日志');
+        console.log('日志: ' + home + '/logs/hub.out.log / hub.err.log');
+        return health ? 0 : 1;
+      }
+      if (sub === 'print') {
+        const { spec } = buildServiceSpec(home, { port, plistDir });
+        console.log(buildLaunchAgentPlist(spec));
+        return 0;
+      }
+      if (sub === 'uninstall') {
+        const r = uninstallService(home, plistDir);
+        if (!r.ok) { console.error('卸载失败：' + r.error); return 1; }
+        console.log('已卸载 LaunchAgent：' + r.label + '（plist 已删除）');
+        return 0;
+      }
+      if (sub === 'start' || sub === 'restart') {
+        if (sub === 'restart') {
+          const stopped = stopService(home, plistDir);
+          if (!stopped.ok) { console.error('重启失败（停止阶段）：' + stopped.error); return 1; }
+          await new Promise((r) => setTimeout(r, 1000));
+        }
+        const r = startService(home, plistDir);
+        if (!r.ok) { console.error('启动失败：' + r.error); return 1; }
+        const health = await waitForHealth(port ?? loadConfig(home).port, 8000);
+        console.log('服务已' + (sub === 'restart' ? '重启' : '启动') + '：' + r.label + (health ? ' · Hub 在线' : ' · Hub 未就绪'));
+        return health ? 0 : 1;
+      }
+      if (sub === 'stop') {
+        const r = stopService(home, plistDir);
+        if (!r.ok) { console.error('停止失败：' + r.error); return 1; }
+        console.log('服务已停止：' + r.label + '（plist 保留，未启动不会被重新拉起）');
+        return 0;
+      }
+      if (sub === 'logs') {
+        const s = await serviceStatus(home, { port, plistDir });
+        console.log('stdout: ' + s.outLog);
+        console.log('stderr: ' + s.errLog);
+        return 0;
+      }
+      if (sub === 'status') {
+        const s = await serviceStatus(home, { port, plistDir });
+        console.log('服务: ' + s.label);
+        console.log('  plist: ' + (s.installed ? '已安装' : '未安装') + ' · launchd: ' + (s.loaded ? '已加载' : '未加载'));
+        console.log('  Hub: ' + (s.online ? '在线' : '离线') + (s.health ? ' · v' + s.health.version + ' · ' + s.health.agents + ' 个 Agent' : ''));
+        console.log('  日志: ' + s.outLog);
+        return s.online ? 0 : 1;
+      }
+      console.error('用法: agent-hub service install|uninstall|start|stop|restart|status|logs [--dry-run|--print] [--home DIR]');
+      return 2;
+    }
+
     case 'doctor': {
-      const { url, token } = cliIdentity(home);
-      const health = (await hub(url, token, '/v1/health')) as { ok: boolean; version: string; agents: number };
-      console.log('Hub ' + url + '  ' + (health.ok ? '在线' : '异常') + ' · v' + health.version + ' · ' + health.agents + ' 个 Agent');
-      console.log('home: ' + home);
-      console.log('配置: ' + configPath(home));
-      return 0;
+      const result = await runDoctor(home, { json: flagBool(flags, 'json') });
+      if (flagBool(flags, 'json')) {
+        console.log(JSON.stringify(result, null, 2));
+      } else {
+        for (const c of result.checks) {
+          const tag = c.level === 'ok' ? '[OK]  ' : c.level === 'warn' ? '[WARN]' : '[FAIL]';
+          console.log(tag + ' ' + c.id + ': ' + c.message);
+        }
+        console.log('');
+        console.log(result.ok ? '自检通过（无 FAIL 项）' : '自检存在 FAIL 项，先处理上面标红的项');
+        console.log('home: ' + home);
+        console.log('配置: ' + configPath(home));
+      }
+      return result.ok ? 0 : 1;
     }
 
     default:
@@ -527,10 +628,12 @@ function printHelp(): void {
 用法：
   agent-hub serve [--port 7676] [--home DIR]     启动 Hub 守护进程（REST + SSE）
   agent-hub mcp                                   MCP stdio 垫片（由 Agent 运行时的 MCP 配置拉起）
-  agent-hub doctor                               检查 Hub 是否在线
+  agent-hub doctor [--json]                      交付前自检（Node/dist/配置/pi/中继/服务/壳）
+  agent-hub service install|uninstall|start|stop|restart|status|logs [--dry-run|--print]
+                                                  macOS LaunchAgent 服务化（开机/崩溃拉起）
   agent-hub agents                               列出已注册 Agent
   agent-hub agent add --id ID --runtime claude [--cwd DIR] [--wake-mode consult|manual]
-                   [--command CMD --args "..."] [--skills a,b] [--name 名字]
+                   [--command CMD --args "..."] [--skills a,b] [--name 名字] [--show-token]
   agent-hub agent rm --id ID
   agent-hub ask --to ID --q "问题" [--context-json FILE] [--timeout-s 120]
   agent-hub reply --thread THR --text "答案"      人工回复（网页版 AI 半自动链路）
@@ -545,6 +648,7 @@ function printHelp(): void {
   agent-hub note --thread THR --text "…"          在线程里贴条
   agent-hub quorum init [--model M] [--provider P] [--id quorum] [--keep-disabled]
   agent-hub quorum status|review|enable|disable  群主 Quorum：状态 / 手动巡检 / 开关
+  agent-hub quorum browse on|off                  开/关浏览器中继（写入 Hub 配置并热生效）
                    （steward 是旧名，以上命令写成 steward 同样有效）
   agent-hub install --agent ID --target dsh|claude|opencode [--profile desktop] [--dry-run]
   agent-hub uninstall --target dsh|claude|opencode [--profile desktop]

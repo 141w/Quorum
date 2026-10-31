@@ -13,6 +13,7 @@ import { Router, type EventSink } from './router.js';
 import { Quorum } from './quorum.js';
 import { createHttpServer, type HubServices } from './http.js';
 import { runCli, parseArgs, homeFromFlags } from './cli.js';
+import { loadHomeEnv } from './env.js';
 
 async function main(): Promise<number> {
   const argv = process.argv.slice(2);
@@ -27,6 +28,9 @@ async function main(): Promise<number> {
   if (cmd === 'serve') {
     const { flags } = parseArgs(argv);
     const home = homeFromFlags(flags);
+    const env = loadHomeEnv(home);
+    if (env.error) console.error('[agent-hub] env 读取失败: ' + env.error);
+    else if (env.loaded.length > 0) console.log('[agent-hub] env: 已加载 ' + env.loaded.join(', ') + '（' + env.path + '）');
     const cfg = loadConfig(home);
     if (flags.port) cfg.port = Number(flags.port);
 

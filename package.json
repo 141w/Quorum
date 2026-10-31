@@ -14,9 +14,12 @@
     "build": "tsc -p tsconfig.json",
     "watch": "tsc -p tsconfig.json --watch",
     "start": "node dist/main.js serve",
-    "smoke": "node scripts/smoke.mjs && node scripts/quorum-smoke.mjs",
+    "smoke": "node scripts/smoke.mjs && node scripts/quorum-smoke.mjs && node scripts/service-smoke.mjs && node scripts/guard-smoke.mjs",
     "e2e": "node scripts/e2e.mjs",
     "smoke:quorum": "node scripts/quorum-smoke.mjs",
+    "smoke:service": "node scripts/service-smoke.mjs",
+    "smoke:guard": "node scripts/guard-smoke.mjs",
+    "verify": "npm run build && npm run smoke && npm --prefix shell run build && npm --prefix shell run pty-smoke",
     "build:pi": "npm --prefix vendor/pi install --ignore-scripts && npm --prefix vendor/pi run build:offline"
   },
   "dependencies": {

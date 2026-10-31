@@ -91,6 +91,14 @@ function judge(msg) {
     audit(name, '-', false, 'not-in-allowlist');
     return errorResult('工具 ' + name + ' 不在本次巡检的放行清单里');
   }
+  // 提交只能按 Enter；不允许键盘快捷键/组合键，避免用键盘绕过点击限制。
+  if (name === 'press_key') {
+    const key = String(params.arguments?.key ?? '');
+    if (key !== 'Enter') {
+      audit(name, '-', false, 'key-not-allowed');
+      return errorResult('press_key 只允许 Enter；当前为 ' + (key || '空'));
+    }
+  }
   const url = pickUrl(params);
   if (url) {
     const v = hostOf(url);

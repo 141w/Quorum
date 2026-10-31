@@ -138,6 +138,8 @@ export interface QuorumConfig {
   maxActions: number;
   /** 每小时最多派发次数 */
   maxDispatchesPerHour: number;
+  /** 每小时最多自动巡检次数；手动 review 不受阻断（仍计入窗口） */
+  maxReviewsPerHour: number;
   /** 同一目标 + 相近问题的派发冷却（秒） */
   dispatchCooldownS: number;
   /** 群内未结束线程超过这个数就不再派发，先让人处理 */

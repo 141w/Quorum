@@ -36,6 +36,7 @@ export function defaultQuorumConfig(home = defaultHome()): QuorumConfig {
     reviewTimeoutS: 180,
     maxActions: 3,
     maxDispatchesPerHour: 20,
+    maxReviewsPerHour: 12,
     dispatchCooldownS: 600,
     maxOpenThreads: 20,
     maxSnapshotThreads: 30,
