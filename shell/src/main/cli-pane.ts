@@ -1,0 +1,113 @@
+/**
+ * CLI 面板：node-pty 托管真实 claude / opencode 进程。
+ *
+ * 安全边界：renderer 只能传 agentId；命令映射与 cwd 由 main 决定，绝不接受
+ * renderer 传来的 command / args / env。M3 只支持有真实交互 CLI 的 runtime。
+ */
+import * as pty from 'node-pty';
+import { existsSync, statSync } from 'node:fs';
+
+export type CliStatus = 'idle' | 'starting' | 'ready' | 'closed' | 'exited' | 'error';
+
+export interface CliState {
+  status: CliStatus;
+  agentId: string | null;
+  runtime?: string;
+  command?: string;
+  cwd?: string;
+  pid?: number;
+  exitCode?: number | null;
+  signal?: number;
+  error?: string;
+}
+
+export interface CliAgent {
+  id: string;
+  runtime: string;
+  cwd?: string;
+}
+
+/** 运行时 → 真实交互命令。没有列出的 runtime（dsh/generic/human/pi）不开 CLI 面板。 */
+const RUNTIME_COMMANDS: Record<string, string> = {
+  claude: 'claude',
+  opencode: 'opencode',
+  codex: 'codex',
+};
+
+type Sender = (channel: string, payload: unknown) => void;
+
+export class CliPane {
+  private term: pty.IPty | null = null;
+  private state: CliState = { status: 'idle', agentId: null };
+
+  constructor(private readonly send: Sender) {}
+
+  open(agent: CliAgent, cols: number, rows: number): CliState {
+    this.close();
+    const command = RUNTIME_COMMANDS[agent.runtime];
+    if (!command) throw new Error('runtime ' + agent.runtime + ' 没有命令行面板（只支持 claude / opencode / codex）');
+    let cwd = process.cwd();
+    if (agent.cwd) {
+      try {
+        if (existsSync(agent.cwd) && statSync(agent.cwd).isDirectory()) cwd = agent.cwd;
+      } catch { /* 用 main 的 cwd */ }
+    }
+    const env: Record<string, string> = {};
+    for (const [k, v] of Object.entries(process.env)) {
+      if (typeof v === 'string') env[k] = v;
+    }
+    env.TERM = 'xterm-256color';
+    env.COLORTERM = 'truecolor';
+    this.state = { status: 'starting', agentId: agent.id, runtime: agent.runtime, command, cwd };
+    this.send('pty:state', this.state);
+    try {
+      const term = pty.spawn(command, [], {
+        name: 'xterm-256color',
+        cols: Math.max(20, Math.round(cols) || 80),
+        rows: Math.max(5, Math.round(rows) || 24),
+        cwd,
+        env,
+      });
+      this.term = term;
+      this.state = { status: 'ready', agentId: agent.id, runtime: agent.runtime, command, cwd, pid: term.pid };
+      term.onData((data) => this.send('pty:data', { agentId: agent.id, data }));
+      term.onExit(({ exitCode, signal }) => {
+        if (this.term === term) this.term = null;
+        this.state = { status: 'exited', agentId: agent.id, runtime: agent.runtime, command, cwd, exitCode, signal };
+        this.send('pty:state', this.state);
+      });
+      this.send('pty:state', this.state);
+      return this.state;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.state = { status: 'error', agentId: agent.id, runtime: agent.runtime, command, cwd, error: message };
+      this.send('pty:state', this.state);
+      throw err;
+    }
+  }
+
+  write(data: string): void {
+    if (this.term) this.term.write(data);
+  }
+
+  resize(cols: number, rows: number): void {
+    if (!this.term) return;
+    try {
+      this.term.resize(Math.max(20, Math.round(cols) || 80), Math.max(5, Math.round(rows) || 24));
+    } catch { /* 进程退出瞬间 resize 可能失败 */ }
+  }
+
+  close(): void {
+    const term = this.term;
+    if (!term) return;
+    this.term = null;
+    const agentId = this.state.agentId;
+    this.state = { status: 'closed', agentId };
+    try { term.kill(); } catch { /* already gone */ }
+    this.send('pty:state', this.state);
+  }
+
+  getState(): CliState {
+    return this.state;
+  }
+}

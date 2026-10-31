@@ -46,8 +46,16 @@ contextBridge.exposeInMainWorld('shell', {
   hideDesktopPane: () => ipcRenderer.invoke('desktoppane:hide'),
   closeDesktopPane: () => ipcRenderer.invoke('desktoppane:close'),
   desktopPaneState: () => ipcRenderer.invoke('desktoppane:state'),
+  openPty: (agentId: string, cols: number, rows: number) =>
+    ipcRenderer.invoke('ptypane:open', { agentId, cols, rows }),
+  writePty: (data: string) => ipcRenderer.invoke('ptypane:input', data),
+  resizePty: (cols: number, rows: number) => ipcRenderer.invoke('ptypane:resize', cols, rows),
+  closePty: () => ipcRenderer.invoke('ptypane:close'),
+  ptyState: () => ipcRenderer.invoke('ptypane:state'),
   onEvent: (cb: EventCallback) => subscribe('hub:event', cb),
   onStatus: (cb: EventCallback) => subscribe('hub:status', cb),
   onWebPaneState: (cb: EventCallback) => subscribe('webpane:state', cb),
   onDesktopPaneState: (cb: EventCallback) => subscribe('desktoppane:state', cb),
+  onPtyData: (cb: EventCallback) => subscribe('pty:data', cb),
+  onPtyState: (cb: EventCallback) => subscribe('pty:state', cb),
 });

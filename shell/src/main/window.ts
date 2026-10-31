@@ -1,4 +1,5 @@
 import { BrowserWindow } from 'electron';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
 /** 单窗口主壳。renderer 复用仓库里的 web/ 原型（不复制，避免两份 UI 漂移）。 */
@@ -21,7 +22,10 @@ export function createMainWindow(preloadPath: string): BrowserWindow {
     },
   });
 
-  // __dirname = shell/dist-electron/main
-  void win.loadFile(join(__dirname, '../../../web/index.html'));
+  // __dirname = shell/dist-electron/main。
+  // 开发时 web/ 在仓库根；打包时 package-app 把 web/ 放进 app 根，路径要同时兼容。
+  const packaged = join(__dirname, '../../web/index.html');
+  const dev = join(__dirname, '../../../web/index.html');
+  void win.loadFile(existsSync(packaged) ? packaged : dev);
   return win;
 }

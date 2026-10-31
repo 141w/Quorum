@@ -27,6 +27,14 @@ export interface HubAgent {
   wake_mode: string;
   role: string;
   dispatchable: boolean;
+  mcp?: {
+    target: string;
+    configFile: string;
+    installed: boolean;
+    shim: string;
+    snippet: string;
+    tokenNote: string;
+  } | null;
 }
 
 export interface HubThread {

@@ -3,7 +3,7 @@
 > 方向决策（2026-10-26，用户确认）：**转向壳/工作台——真实嵌入各厂商应用**。
 > 本文件是 Phase 1 详细设计 + Phase 2–4 路线图。评审通过后才开工。
 >
-> 实施状态（2026-10-26）：**M1 + M2 薄壳已落地**（真实 Hub REST/SSE、线程/频道/Agent、群主状态、急停、离线降级；未做 pty 面板）。**网页版 WebContentsView 已接**（DeepSeek/Claude 页面实测；dsh 本地 UI 未接）；**桌面 App 浮窗覆盖已接**（DeepSeek Harness 实测，Accessibility 定位 + 还原）。实现与验收见 [README.md](./README.md)。
+> 实施状态（2026-10-31）：**M1–M4 已落地**。真实 Hub REST/SSE、线程/频道/Agent、群主状态、急停、离线降级；网页版 WebContentsView（DeepSeek/Claude 实测，dsh 本地 UI 未接）；桌面 App 浮窗覆盖（DSH 实测）；CLI 面板（node-pty + xterm，claude 实测）；线程 Agent 链接、侧栏 busy 状态；打包 `.app` + `.dmg`（ad-hoc 签名）。实现与验收见 [README.md](./README.md)，交付步骤见 [../docs/DELIVERY.md](../docs/DELIVERY.md)。
 
 ## 0. 目标与边界
 
@@ -81,11 +81,11 @@ shell/
   dist-electron/          # tsc 产物（gitignore）
 ```
 
-> 实施偏差（2026-10-26）：renderer 没有复制到 `shell/renderer`。Electron 直接
-> `loadFile('../../web/index.html')`，`web/app.js` 检测到 `window.shell` 才切到壳模式；
-> 浏览器里打开仍是 mock。这样 Hub 自带控制台与壳共用一份 UI，避免两份漂移。
+> 实施偏差（2026-10-31）：renderer 没有复制到 `shell/renderer`。Electron 直接
+> `loadFile` 仓库根 `web/index.html`（打包后读 app 内的 `web/`），`web/app.js` 检测到 `window.shell` 才切到壳模式；
+> 浏览器里打开显示 MOCK 横幅。这样 Hub 自带控制台与壳共用一份 UI，避免两份漂移。
 > M1/M2 的 web/desktop 适配器实际为 `src/main/web-pane.ts` 与 `desktop-pane.ts`；
-> `panes/` 与 `PaneHost` 留给 M3（CLI）。
+> M3 没有引入独立 `PaneHost` 抽象，直接由 `src/main/cli-pane.ts` 管单个 CLI 面板；`panes/` 目录未使用。
 > UI 调整：移除侧栏底部（身份 + 急停）与底部状态栏；急停保留在顶部工具栏；
 > 会话头并入消息流滚动区，作为吸顶标题；频道群聊消息改为左右气泡，human 气泡悬停显示日期/编辑/复制。
 > 群主巡检按钮按 Hub `/v1/quorum/status` 的 `enabled` 置灰并给出悬停说明，未启用时不会发出 `/v1/quorum/review` 请求。
@@ -98,7 +98,7 @@ shell/
 | @xterm/xterm + @xterm/addon-fit | 终端渲染 | 事实标准；fit 插件处理 resize |
 | @electron/rebuild | 原生模块重编 | node-pty 必须 |
 
-构建：**plain tsc + electron .**，不引 bundler——与仓库现有极简风格一致（Hub 也只有 tsc）。打包（dmg）留到 Phase 3 后用 @electron/packager。
+构建：**plain tsc + electron .**，不引 bundler——与仓库现有极简风格一致（Hub 也只有 tsc）。打包已用 `@electron/packager` 落地（2026-10-31）：`npm run package:app` 生成 ad-hoc 签名 `.app` + dmg；公证仍需 Developer ID。
 
 ## 4. 核心接口设计
 
@@ -157,7 +157,7 @@ export interface PaneAdapter {
 | desktoppane:bounds / activate / hide / close | R→M | 浮窗跟随/前置/隐藏/关闭并还原 |
 | desktoppane:state | M→R | active/bounds/error/needsAccessibility |
 
-M1/M2 实际已实现 `shell:snapshot/threads/thread/sendGroupMessage/replyThread/emergencyStop/quorumReview/refreshConnection/openExternal` 与 `webpane:*`、`desktoppane:*`；`pty:*` 仍是 M3。
+M1/M2 实际已实现 `shell:snapshot/threads/thread/sendGroupMessage/replyThread/emergencyStop/quorumReview/refreshConnection/openExternal` 与 `webpane:*`、`desktoppane:*`；M3 增加的 `ptypane:open/input/resize/close/state` 与 `pty:data`/`pty:state` 事件已实现并实测（2026-10-31）。
 
 WebContentsView 是 main 进程的原生视图，叠在 BrowserWindow 之上；renderer 在面板区放占位 div 并把 bounds 同步给 main（窗口 resize / 视图切换时都要发）。
 
@@ -185,8 +185,8 @@ WebContentsView 是 main 进程的原生视图，叠在 BrowserWindow 之上；r
 
 - M1 壳骨架：cd shell && npm start 起 Electron 窗，现有 UI 原样可见（群聊仍 mock）。
 - M2 侧栏接真数据：HubClient + SSE；群聊频道显示真实消息、线程列表、quorum status、急停可用；Hub 离线有提示。
-- M3 CLI 面板：node-pty + xterm.js 托管真实 claude 与 opencode；输入/输出/resize/退出/重开正确。
-- M4 联动打磨：点侧栏 Agent 开对应面板；点线程里的 Agent 聚焦其面板；busy 状态实时。
+- M3 CLI 面板（已完成 2026-10-31）：node-pty + xterm.js 托管真实 claude / opencode / codex；输入/输出/resize/退出/重开正确。`selftest:pty` 读到 Claude Code TUI 并验证 close。
+- M4 联动打磨（已完成）：侧栏 Agent 打开 Agent 容器（网页版/桌面/命令行按分段选择）；线程头部的 Agent 可点回 Agent；`busyShellAgents()` 实时显示会诊中；侧栏与线程随 SSE 刷新。
 
 **验收标准**：
 1. 壳内在 claude 面板正常交互；在该 claude 里 ask_agent 会诊 → 侧栏 2 秒内出现线程，并实时看到 consult.started/finished 与答复。
@@ -198,7 +198,7 @@ WebContentsView 是 main 进程的原生视图，叠在 BrowserWindow 之上；r
 ## 7. Phase 2–4 路线图
 
 - Phase 2 — dsh 本地面板：端口发现（lsof 扫 DeepSeek 进程监听端口 + 缓存/变化检测）→ 探明 401 鉴权机制（cookie 还是 token）→ WebContentsView + persist:dsh-main partition + preload 注入 →「原厂界面」嵌入真实的 dsh GUI。公共网页版 AI 的 WebContentsView 已在 main 落地（web-pane.ts）；dsh 剩余的是本地端口与鉴权。降级路径：「外部打开」按钮。
-- Phase 3 — 其他厂商网页版与打包：分区/登录态扩展；桌面 App 映射扩展（`shell-apps.json`，目前只有 dsh-main）；manual 人工中继（agent-hub reply）完善；codex/Warp Oz 等 CLI 即插即用；@electron/packager 打包。群主浏览器中继（方案 C）已落地：`quorum.browse.*` 开关 + 域名白名单 + wrapper 审计；壳侧只做可见性（FG 区「上网中」状态）与急停，不执行任何浏览器动作。
+- Phase 3 — 其他厂商网页版与打包：分区/登录态扩展；桌面 App 映射扩展（`shell-apps.json`，目前只有 dsh-main）；manual 人工中继（agent-hub reply）完善；codex/Warp Oz 等 CLI 即插即用。**打包已完成 2026-10-31**：`npm run package:app` 生成 ad-hoc 签名 `.app` + dmg（约 160MB）；签名/公证仍需 Developer ID。群主浏览器中继（方案 C）已落地：`quorum.browse.*` 开关 + 域名白名单 + wrapper 审计；壳侧只做可见性（FG 区「上网中」状态）与急停，不执行任何浏览器动作。
 - Phase 4 — 深度融合：Hub 侧 check_inbox（方案 P2）让壳里跑的**真实会话**可被 @（告别只会诊无头副本）；线程↔面板深度联动（点击线程跳转/高亮、上下文包一键带入面板）。
 
 ## 8. 风险与对策
@@ -224,5 +224,5 @@ WebContentsView 是 main 进程的原生视图，叠在 BrowserWindow 之上；r
 
 - 不做应用内自动化/读屏/点击代理——保持「原封不动」。桌面浮窗只做窗口位置/尺寸/前置，不读也不点 App 内部。
 - 不做壳自己的消息持久化——一切以 Hub 为准。
-- Phase 1 只接公共网页版 AI 的 WebContentsView；dsh 本地 UI 与桌面原生 App 不在本期。
-- 不做跨机器、不做打包分发（Phase 3 再说）。
+- dsh 本地 UI 的 401 鉴权仍未接；桌面原生 App 通过浮窗覆盖，不读也不点内部。
+- 不做跨机器；打包已提供未公证 dmg，签名/公证不在本仓库能力范围内（需要证书）。

@@ -7,12 +7,16 @@ import { createMainWindow } from './window';
 import { registerIpc } from './ipc';
 import { WebPaneHost } from './web-pane';
 import { DesktopPaneHost } from './desktop-pane';
+import { CliPane } from './cli-pane';
 
 let mainWindow: BrowserWindow | null = null;
 let hub: HubClient | null = null;
 let webPane: WebPaneHost | null = null;
 let desktopPane: DesktopPaneHost | null = null;
+let cliPane: CliPane | null = null;
 let ipcReady = false;
+/** 自检产物的可写目录。打包后的 app.asar 只读，必须用 SHELL_SELFTEST_OUT 指到 /tmp 或 userData。 */
+const SELFTEST_DIR = process.env.SHELL_SELFTEST_OUT || join(__dirname, '../..');
 
 function send(channel: string, payload: unknown): void {
   for (const win of BrowserWindow.getAllWindows()) {
@@ -34,12 +38,15 @@ function openWindow(): BrowserWindow {
   mainWindow = win;
   webPane = new WebPaneHost(win, send);
   desktopPane = new DesktopPaneHost(win, send);
+  cliPane = new CliPane(send);
 
   win.on('closed', () => {
     webPane?.close();
     webPane = null;
     desktopPane?.close();
     desktopPane = null;
+    cliPane?.close();
+    cliPane = null;
     if (mainWindow === win) mainWindow = null;
   });
 
@@ -52,7 +59,7 @@ function openWindow(): BrowserWindow {
 app.whenReady().then(() => {
   const client = ensureHub();
   if (!ipcReady) {
-    registerIpc(client, () => webPane, () => desktopPane);
+    registerIpc(client, () => webPane, () => desktopPane, () => cliPane);
     ipcReady = true;
   }
   client.start();
@@ -69,6 +76,7 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', () => {
+  cliPane?.close();
   hub?.stop();
 });
 
@@ -160,11 +168,11 @@ async function runSelfTest(win: BrowserWindow): Promise<void> {
     await delay(1_500);
     threadState = await win.webContents.executeJavaScript('window.__shellState ?? null', true);
     threadDetail = await win.webContents.executeJavaScript(
-      "({ sessionType: (document.getElementById('sessionTypeText') || {}).textContent, cards: document.querySelectorAll('.agent-surface-card').length, firstCard: ((document.querySelector('.agent-card-body') || {}).innerText || '').slice(0, 160) })",
+      "({ sessionType: (document.getElementById('sessionTypeText') || {}).textContent, agentLinks: document.querySelectorAll('.thread-agent-link').length, cards: document.querySelectorAll('.agent-surface-card').length, firstCard: ((document.querySelector('.agent-card-body') || {}).innerText || '').slice(0, 160) })",
       true,
     );
     const threadImage = await win.webContents.capturePage();
-    writeFileSync(join(__dirname, '../../selftest-thread.png'), threadImage.toPNG());
+    writeFileSync(join(SELFTEST_DIR, 'selftest-thread.png'), threadImage.toPNG());
     await win.webContents.executeJavaScript(
       "(() => { const items = document.querySelectorAll('#groupChatList .warp-list-item'); if (items[0]) items[0].click(); })()",
       true,
@@ -182,7 +190,7 @@ async function runSelfTest(win: BrowserWindow): Promise<void> {
     );
     await delay(700);
     const agentImage = await win.webContents.capturePage();
-    writeFileSync(join(__dirname, '../../selftest-agent.png'), agentImage.toPNG());
+    writeFileSync(join(SELFTEST_DIR, 'selftest-agent.png'), agentImage.toPNG());
     agentShot = true;
     await win.webContents.executeJavaScript(
       "(() => { const items = document.querySelectorAll('#groupChatList .warp-list-item'); if (items[0]) items[0].click(); })()",
@@ -191,6 +199,62 @@ async function runSelfTest(win: BrowserWindow): Promise<void> {
     await delay(400);
   } catch (err) {
     consoleLogs.push('[agent-click] ' + String(err));
+  }
+
+  let ptyTest: unknown = null;
+  if (process.env.SHELL_SELFTEST_PTY === '1') {
+    try {
+      const picked = await win.webContents.executeJavaScript(
+        `(() => {
+          const items = [...document.querySelectorAll('#agentList .warp-list-item')];
+          const target = items.find((el) => /claude|opencode/i.test(el.textContent)) || items[1];
+          if (!target) return null;
+          target.click();
+          return target.textContent.trim().slice(0, 80);
+        })()`,
+        true,
+      );
+      await delay(700);
+      const btnVisible = await win.webContents.executeJavaScript(
+        "(() => { const b = document.getElementById('btnSegCli'); return !!b && b.style.display !== 'none'; })()",
+        true,
+      );
+      await win.webContents.executeJavaScript(
+        "document.getElementById('btnSegCli')?.click()",
+        true,
+      );
+      let state: unknown = null;
+      const deadline = Date.now() + 20_000;
+      while (Date.now() < deadline) {
+        state = cliPane?.getState() ?? null;
+        const s = state as { status?: string } | null;
+        if (s && (s.status === 'ready' || s.status === 'error' || s.status === 'exited')) break;
+        await delay(300);
+      }
+      await delay(2_000);
+      const uiState = await win.webContents.executeJavaScript('window.__shellState?.cliPane ?? null', true);
+      const cliText = await win.webContents.executeJavaScript(
+        "(() => { const el = document.querySelector('#cliPaneSlot .xterm-rows'); return el ? el.innerText.slice(0, 500) : ''; })()",
+        true,
+      );
+      let captured = false;
+      try {
+        const image = await win.webContents.capturePage();
+        writeFileSync(join(SELFTEST_DIR, 'selftest-cli.png'), image.toPNG());
+        captured = true;
+      } catch (err) {
+        consoleLogs.push('[cli-capture] ' + String(err));
+      }
+      await win.webContents.executeJavaScript(
+        "document.getElementById('btnSegOfficialUI')?.click()",
+        true,
+      );
+      await delay(500);
+      const afterClose = cliPane?.getState() ?? null;
+      ptyTest = { picked, btnVisible, state, uiState, cliText, captured, afterClose };
+    } catch (err) {
+      consoleLogs.push('[pty] ' + String(err));
+    }
   }
 
   let webTest: unknown = null;
@@ -222,7 +286,7 @@ async function runSelfTest(win: BrowserWindow): Promise<void> {
       if (paneContents && !paneContents.isDestroyed()) {
         try {
           const image = await paneContents.capturePage();
-          writeFileSync(join(__dirname, '../../selftest-web-page.png'), image.toPNG());
+          writeFileSync(join(SELFTEST_DIR, 'selftest-web-page.png'), image.toPNG());
           pageCaptured = true;
         } catch (err) {
           consoleLogs.push('[web-page-capture] ' + String(err));
@@ -237,7 +301,7 @@ async function runSelfTest(win: BrowserWindow): Promise<void> {
         await delay(400);
         const windowId = win.getMediaSourceId().split(':')[1];
         if (windowId) {
-          const target = join(__dirname, '../../selftest-web.png');
+          const target = join(SELFTEST_DIR, 'selftest-web.png');
           execFileSync('/usr/sbin/screencapture', ['-x', '-l', windowId, target]);
           const size = nativeImage.createFromPath(target).getSize();
           windowCaptureSize = size;
@@ -256,7 +320,7 @@ async function runSelfTest(win: BrowserWindow): Promise<void> {
           });
           const source = sources.find((s) => s.id === win.getMediaSourceId());
           if (source && !source.thumbnail.isEmpty()) {
-            const target = join(__dirname, '../../selftest-web.png');
+            const target = join(SELFTEST_DIR, 'selftest-web.png');
             writeFileSync(target, source.thumbnail.toPNG());
             windowCaptureSize = source.thumbnail.getSize();
             windowCaptured = windowCaptureSize.width > 1000 && windowCaptureSize.height > 700;
@@ -356,7 +420,7 @@ async function runSelfTest(win: BrowserWindow): Promise<void> {
       let captureSize: { width: number; height: number } | null = null;
       try {
         const b = win.getBounds();
-        const target = join(__dirname, '../../selftest-desktop.png');
+        const target = join(SELFTEST_DIR, 'selftest-desktop.png');
         execFileSync('/usr/sbin/screencapture', [
           '-x', '-R',
           [b.x, b.y, b.width, b.height].join(','),
@@ -489,7 +553,7 @@ async function runSelfTest(win: BrowserWindow): Promise<void> {
       );
 
       const image = await win.webContents.capturePage();
-      writeFileSync(join(__dirname, '../../selftest-bubbles.png'), image.toPNG());
+      writeFileSync(join(SELFTEST_DIR, 'selftest-bubbles.png'), image.toPNG());
 
       const clipboardBefore = await clipboard.readText();
       await win.webContents.executeJavaScript(
@@ -581,6 +645,7 @@ async function runSelfTest(win: BrowserWindow): Promise<void> {
     threadState,
     threadDetail,
     agentShot,
+    ptyTest,
     webTest,
     desktopTest,
     bubbleTest,
@@ -589,7 +654,7 @@ async function runSelfTest(win: BrowserWindow): Promise<void> {
     console: consoleLogs,
   };
 
-  const outDir = join(__dirname, '../..');
+  const outDir = SELFTEST_DIR;
   mkdirSync(outDir, { recursive: true });
   writeFileSync(join(outDir, 'selftest-report.json'), JSON.stringify(report, null, 2));
 
