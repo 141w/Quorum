@@ -2,7 +2,8 @@
   "name": "agent-hub-shell",
   "version": "0.1.0",
   "private": true,
-  "description": "Agent Hub 工作台壳（Phase 1 M1+M2 薄壳）",
+  "license": "MIT",
+  "description": "Agent Hub 工作台壳（M1–M4 + CLI 面板 + 打包）",
   "main": "dist-electron/main/index.js",
   "scripts": {
     "postinstall": "node scripts/ensure-electron.cjs && npm run rebuild:pty",
