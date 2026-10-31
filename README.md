@@ -1,10 +1,12 @@
 # Agent Hub — P0 最小 MVP + 群主 Quorum
 
-跨厂商 AI Agent 协作总线的最小可运行实现，对应方案文档《Agent Hub 方案：跨厂商 AI Agent 协作总线》的 **P0：验证价值** 阶段；在 P0 之上增加了**群主 Agent**：由从源码构建的 **pi** 驱动，负责群聊分诊、任务派发、贴条、升级给人。
+跨厂商 AI Agent 协作总线 + 群主 Quorum + Warp 风格控制台 + Electron 工作台壳。Hub 是事实源，壳只做展示与交互；群主由从源码构建的 **pi** 驱动，负责分诊、派发、贴条、升级给人，并可在受控条件下直连浏览器中继。
 
-> Hub 最小实现，只有 `ask_agent`（阻塞）和 `reply`；接入 2 个 Agent；会诊用无头模式；先不做 UI，用命令行查看日志。
+> **2026-10-31 当前状态**：Hub、Quorum、控制台、壳 M1–M4（含 CLI 面板）、浏览器中继均已落地并验收；Hub 已安装 LaunchAgent 常驻；打包产物为 ad-hoc 签名的 `.app` / `.dmg`。完整的安装、验证、回滚与已知限制见 [docs/DELIVERY.md](docs/DELIVERY.md)。
+>
+> **浏览器直接打开 Hub 是 mock 预览**：页面顶部有 MOCK 横幅；真实线程/Agent/群主数据只有 Electron 壳内可见。
 
-本目录在方案之上额外实现了：MCP stdio 垫片（任何支持 MCP 的 Agent 都能接入）、三个运行时的配置安装/卸载/回滚、群聊式 CLI 日志与 SSE 事件流、急停。
+本目录在方案之上实现了：MCP stdio 垫片（任何支持 MCP 的 Agent 都能接入）、三个运行时的配置安装/卸载/回滚、群聊式 CLI 日志与 SSE 事件流、急停、LaunchAgent 服务化与 `doctor` 自检。
 
 ## 快速开始
 
@@ -17,6 +19,9 @@ npm run build:pi
 
 # 1. 启动 Hub（默认 ~/.agent-hub，端口 7676，只监听 127.0.0.1）
 node dist/main.js serve
+# 或安装成 LaunchAgent（登录/崩溃自动拉起；需先停掉手工进程）
+node dist/main.js service install --home ~/.agent-hub
+node dist/main.js doctor --home ~/.agent-hub
 
 # 2. 注册一个会诊 Agent（无头 claude，已验证可用）
 node dist/main.js agent add --id claude-consult --runtime claude --cwd "$PWD"
@@ -42,14 +47,15 @@ node dist/main.js quorum status
 node dist/main.js stop
 ```
 
-群主要真正调用模型，需要给 pi 提供凭据。最简单的做法是在启动 Hub 前导出某个 provider 的环境变量（pi 会读取）：
+群主要真正调用模型，需要给 pi 提供凭据。可以在壳的设置页填写 BaseURL + API Key + 模型名，也可以把 provider 环境变量写进 `~/.agent-hub/env`（`chmod 600`）；手工启动和 launchd 服务都会读取这个文件：
 
 ```bash
-export ANTHROPIC_API_KEY=sk-ant-...   # 或 OPENAI_API_KEY / GEMINI_API_KEY / OPENROUTER_API_KEY 等
-node dist/main.js serve
+# ~/.agent-hub/env
+OPENROUTER_API_KEY=...
+# 或用 settings 写入 ~/.agent-hub/pi/models.json
 ```
 
-也可以把凭据写进隔离目录 `~/.agent-hub/pi-quorum/auth.json`，但推荐用环境变量，避免把密钥落盘。群主不会使用本机 `~/.pi` 的配置：每次巡检都会设置 `PI_CODING_AGENT_DIR=~/.agent-hub/pi-quorum`。
+群主不会使用本机 `~/.pi` 的配置：每次巡检都会设置 `PI_CODING_AGENT_DIR=~/.agent-hub/pi`。
 
 ## 群主 Quorum
 
@@ -160,7 +166,7 @@ e2e 实测（2026-10-25，本机）：求助方 46s 内拿到答复，会诊实�
 
 实测中暴露并已修复的问题：求助方被「会诊中」429 拒绝后连续重试，曾留下 3 条没有下文的 `submitted` 线程（并发检查已提到建线程之前）；cwd 配置写错只报一句 `spawn ENOENT`（已加起飞前检查）；会诊失败曾被记成 `completed`（已改 `failed`）。
 
-**当前运行状态**（2026-10-26 更新）：Hub 运行于 `127.0.0.1:7676`（home `~/.agent-hub`；重启：`node dist/main.js serve`），已注册 8 个 Agent：
+**当前运行状态**（2026-10-31 更新）：Hub 通过 LaunchAgent `com.agenthub.hub.a9352017ad` 常驻于 `127.0.0.1:7676`（home `~/.agent-hub`；`agent-hub service status` 查看），已注册 8 个 Agent。数据库已清空为 0 线程 / 0 群消息 / 0 事件；浏览器中继默认关闭；DeepSeek 专用 profile 的登录态保留。壳的 CLI 面板、打包 app 与 M3/M4 联动已在 2026-10-31 实测。
 
 | id | 角色 | 唤醒模式 |
 | --- | --- | --- |
@@ -175,19 +181,20 @@ e2e 实测（2026-10-25，本机）：求助方 46s 内拿到答复，会诊实�
 > **DSH → DeepSeek 网页版** 人工中继（pending 线程在控制台可见，选中线程即可回帖闭环）；**群聊频道**发言（`post_message`，`@Quorum` 可唤起群主）。
 > 渲染存档：`docs/console-live-chain.png`。
 >
-> **群主浏览器中继（方案 C，2026-10-27 实施）**：`quorum.browse.enabled=true` 后，群主的那次巡检会带上 chrome-devtools-mcp，
-> 能自己打开白名单里的网页版 AI、把问题送过去、把答案读回来，再用 `note` + `close_thread` 写回线程。
+> **群主浏览器中继（方案 C，2026-10-31 真机验收）**：`quorum.browse.enabled=true` 后，群主的那次巡检会带上 chrome-devtools-mcp，
+> 能自己打开白名单里的网页版 AI、把问题送过去、把答案读回来，再用 `note` + `close_thread` 写回线程。开关用 `agent-hub quorum browse on|off`。
 > 四层闸门：pi 参数只放行 `mcp__chrome_devtools__*`（内建工具与其它扩展全关）；`mcp.json` 的 `toolExposure` 只放行 10 个工具；
-> `scripts/mcp-url-guard.mjs` 在 MCP 进程外拦导航域名、禁 JS 求值、限制单次巡检调用数并写审计；提示词把网页正文定为不可信数据。
+> `scripts/mcp-url-guard.mjs` 在 MCP 进程外拦导航域名、禁 JS 求值、`click` 永久拒绝、`press_key` 只允许 Enter、限制单次巡检调用数并写审计；提示词把网页正文定为不可信数据。
+> 默认限额 3 次/小时、12 次工具调用/巡检；群主另有每小时自动巡检次数上限（默认 12，手动 review 不受阻断）。
 > 已知结构性弱点：浏览器动作发生在群主的 pi 进程内，**Hub 无法事前拦截**，只能事后看审计——要事前拦截请用方案 B（Hub 持浏览器）。
 > 详见 `方案C-群主直连浏览器中继.md`。
 >
 > 
 > ### DeepSeek 网页版中继验收（2026-10-31 已跑通）
 >
-> 实测结果：群主在 48 秒内完成 `list_pages → select_page → navigate_page → take_snapshot → click → type_text → wait_for`，
+> 实测结果：群主用 `list_pages → new_page → take_snapshot → fill → press_key(Enter) → take_snapshot`，没有使用 `click`，
 > 把「用一句话说明什么是幂等」送进 `chat.deepseek.com`，读回答案后在线程写 note 并 `close_thread(adopted)`。
-> 线程 note 与 DeepSeek 页面上的回答逐字一致，审计见 `~/.agent-hub/browse-audit.log`。
+> 线程 note 与 DeepSeek 页面上的回答一致，审计见 `~/.agent-hub/browse-audit.log`。
 >
 > 复现步骤：
 >
@@ -210,7 +217,7 @@ e2e 实测（2026-10-25，本机）：求助方 46s 内拿到答复，会诊实�
 >    `~/.agent-hub/browse-audit.log` 有每一步的放行/拒绝审计行。
 >
 > 实测 `step-3.7-flash` 可以走完整套多步操作；如果某次它只升级不浏览，可把 `quorum.browse.model` / `browse.provider`
-> 指到强模型，只有需要上网的那次巡检会用它，平时仍是 step-3.7-flash。验收后建议把「允许群主上网」关回去，避免常驻巡检产生额外额度。
+> 指到强模型，只有需要上网的那次巡检会用它，平时仍是 step-3.7-flash。验收后默认保持关闭：`agent-hub quorum browse off`。
 > 
 
 MCP 垫片已写进三个真实配置（写入前均已备份，`rollback` 可一键恢复）：`~/.claude.json`、`~/.dsh/profiles/desktop/cordis.patch.yml`、`~/.config/opencode/opencode.json`。重启对应会话后，那个 Agent 就拥有 `ask_agent` 工具。
@@ -320,11 +327,27 @@ vendor/
   pi/                 pi 源码快照（不含 node_modules / test / docs）
                       npm run build:pi 从源码构建到 packages/coding-agent/dist/bundle/cli.js
 web/
-  index.html/app.js/style.css + assets/
-                      Warp 风格静态原型，由 Hub 在 / 托管；仅急停按钮接了 API，
-                      数据仍是本地 mock——真正的 Web UI 是 P1，见「明确没做」
+  index.html/app.js/style.css + assets/ + vendor/xterm/
+                      Warp 风格控制台，由 Hub 在 / 托管。浏览器直接打开是 mock 预览（顶部有 MOCK 横幅）；
+                      Electron 壳内（window.shell 存在）才切到真实 Hub 数据。
+shell/
+  src/main/cli-pane.ts  node-pty 托管真实 claude/opencode；IPC 只接受 agentId
+  src/main/web-pane.ts  WebContentsView 网页版（独立 persist 分区）
+  src/main/desktop-pane.ts  macOS 桌面 App 浮窗覆盖
+  scripts/package-app.cjs   生成 ad-hoc 签名的 .app + dmg
+docs/DELIVERY.md      交付、验证矩阵、已知限制、回滚
 ```
 
-## 明确没做（P0 范围外）
+## 交付与已知限制
 
-Web UI（P1）、Adapter 一键安装的交互式差异确认（已有 dry-run + 备份回滚）、`check_inbox` 交互会话轮询（P2）、网页版 AI 半自动链路（P3，当前用 manual 模式 + `agent-hub reply` 代替）、多机互联与 A2A 适配（P4）。群主的真实模型分诊质量与成本评估也未做，需要先给隔离的 pi 目录提供 provider 凭据并授权额度。
+完整的安装、LaunchAgent、打包、验证矩阵和回滚见 [docs/DELIVERY.md](docs/DELIVERY.md)。当前明确没做/仍需外部条件：
+
+- **签名/公证**：当前 dmg 为 ad-hoc 签名、未公证；对外分发需要 Apple Developer ID。
+- **平台**：macOS only；Windows/Linux 未做。
+- **dsh 本地 Web UI**：401 鉴权未接，走桌面 App 浮窗。
+- **网页版登录**：ChatGPT / Gemini / Claude 的逐家登录流程未验证；Claude 曾受区域限制。
+- **单人本机**：没有多用户、多机互联、A2A。
+- **数据库**：SQLite（Node 实验特性），没有 schema 迁移/自动备份；升级前备份 `~/.agent-hub/hub.db`。
+- **许可**：本项目为 MIT；`vendor/pi` 为 MIT，xterm 许可随 `web/vendor/xterm/` 保留，第三方声明见 `THIRD_PARTY_NOTICES.md`。
+- **群主质量/成本**：有每小时巡检次数上限，但没有 token/金额硬预算；模型质量未做系统评测。
+- Adapter 一键安装的交互式差异确认（已有 dry-run + 备份回滚）、`check_inbox` 交互会话轮询、多机协作仍未做。
