@@ -1,4 +1,4 @@
-# Agent Hub — P0 最小 MVP + 群主（steward）
+# Agent Hub — P0 最小 MVP + 群主 Quorum
 
 跨厂商 AI Agent 协作总线的最小可运行实现，对应方案文档《Agent Hub 方案：跨厂商 AI Agent 协作总线》的 **P0：验证价值** 阶段；在 P0 之上增加了**群主 Agent**：由从源码构建的 **pi** 驱动，负责群聊分诊、任务派发、贴条、升级给人。
 
@@ -21,9 +21,9 @@ node dist/main.js serve
 # 2. 注册一个会诊 Agent（无头 claude，已验证可用）
 node dist/main.js agent add --id claude-consult --runtime claude --cwd "$PWD"
 
-# 3. 创建群主（pi 运行时；默认启用 auto 模式）
-#    还没有 provider 凭据时加 --keep-disabled，配好凭据后再 steward enable
-node dist/main.js steward init --model anthropic/claude-sonnet-4-5
+# 3. 创建群主 Quorum（pi 运行时；默认启用 auto 模式）
+#    还没有 provider 凭据时加 --keep-disabled，配好凭据后再 quorum enable
+node dist/main.js quorum init --model anthropic/claude-sonnet-4-5
 
 # 4. 命令行直接求助（human 身份）
 node dist/main.js ask --to claude-consult --q "会诊实例的超时强杀杀的是进程还是进程组？"
@@ -31,12 +31,12 @@ node dist/main.js ask --to claude-consult --q "会诊实例的超时强杀杀的
 # 5. 看群聊 / 事件流
 node dist/main.js chat                    # 合并群聊视图（频道 + 各线程）
 node dist/main.js log --thread thr_xxxx
-node dist/main.js log --follow            # 实时事件流（含 steward.*）
+node dist/main.js log --follow            # 实时事件流（含 quorum.*）
 
 # 6. 和群主说话
-node dist/main.js say --text "@steward 看一下现在卡住的线程"
-node dist/main.js steward review          # 手动触发一次巡检
-node dist/main.js steward status
+node dist/main.js say --text "@Quorum 看一下现在卡住的线程"
+node dist/main.js quorum review           # 手动触发一次巡检
+node dist/main.js quorum status
 
 # 7. 急停：杀掉所有会诊实例与正在跑的群主巡检
 node dist/main.js stop
@@ -49,14 +49,17 @@ export ANTHROPIC_API_KEY=sk-ant-...   # 或 OPENAI_API_KEY / GEMINI_API_KEY / OP
 node dist/main.js serve
 ```
 
-也可以把凭据写进隔离目录 `~/.agent-hub/pi-steward/auth.json`，但推荐用环境变量，避免把密钥落盘。群主不会使用本机 `~/.pi` 的配置：每次巡检都会设置 `PI_CODING_AGENT_DIR=~/.agent-hub/pi-steward`。
+也可以把凭据写进隔离目录 `~/.agent-hub/pi-quorum/auth.json`，但推荐用环境变量，避免把密钥落盘。群主不会使用本机 `~/.pi` 的配置：每次巡检都会设置 `PI_CODING_AGENT_DIR=~/.agent-hub/pi-quorum`。
 
-## 群主（steward）
+## 群主 Quorum
 
-群主不是“第二个会诊实例”，而是一个**只做决策、不直接执行**的协调者：
+> 命名：2026-10-26 起群主全量改名 **Quorum**（原名 steward）。`@Quorum` / `@steward` / 群里写“群主”都能唤起它。
+> 兼容层：旧名 `steward` 在各处仍然有效——hub.json 旧配置键 `steward`、旧角色名、CLI `agent-hub steward …`、HTTP `/v1/steward/*`、旧事件名 `steward.*`；读取时统一归一成 `quorum`。
+
+Quorum 不是“第二个会诊实例”，而是一个**只做决策、不直接执行**的协调者：
 
 ```
-群事件 / 定时器 / @steward
+群事件 / 定时器 / @Quorum
         ↓
 Steward 组装群状态快照（Agent、线程、最近消息、预算、事件）
         ↓
@@ -64,12 +67,12 @@ Steward 组装群状态快照（Agent、线程、最近消息、预算、事件�
         ↓  只输出 JSON
 Hub 校验并执行：dispatch / note / close_thread / escalate
         ↓
-审计事件 steward.* + 群聊频道消息
+审计事件 quorum.* + 群聊频道消息
 ```
 
 **它能做什么**
 
-- `dispatch`：把任务派给合适的成员。派发会自动建一条 `steward -> 成员` 的线程，并在后台执行，不阻塞巡检。
+- `dispatch`：把任务派给合适的成员。派发会自动建一条 `quorum -> 成员` 的线程，并在后台执行，不阻塞巡检。
 - `note`：在线程里贴说明、补上下文、指出风险；不冒充被求助方作答。
 - `close_thread`：关闭确实该结束的线程（只允许 `submitted` / `working`）。
 - `escalate`：把必须由人拍板的事顶到群聊频道或线程里。
@@ -80,26 +83,26 @@ Hub 校验并执行：dispatch / note / close_thread / escalate
 - 不能读写文件、执行命令、联网：pi 以 `--no-tools --no-extensions --no-mcp` 运行。
 - 不能向自己、human 或其他群主派发；manual 目标只能升级给人。
 - 不能绕过 Hub 的限额：跳数、预算、频率、并发、派发冷却、每小时派发上限都在 Hub 侧再次校验。
-- 不会因为自己的动作再次触发自己：`steward.*` 事件、群主自己发的群消息、群主自己建的线程都会被忽略。
+- 不会因为自己的动作再次触发自己：`quorum.*`（含旧名 `steward.*`）事件、群主自己发的群消息、群主自己建的线程都会被忽略。
 
 **触发方式**
 
-- 事件：新线程、manual 待回复、咨询失败/超时、命中限额、群聊里 `@steward`；防抖默认 3 秒。
+- 事件：新线程、manual 待回复、咨询失败/超时、命中限额、群聊里 `@Quorum`（`@steward` 仍兼容）；防抖默认 3 秒。
 - 定时：默认每 60 秒检查一次，只有存在未结束线程时才真正调用模型。
-- 手动：`agent-hub steward review`（会强制跑一次，即使没有未结束线程）。
+- 手动：`agent-hub quorum review`（会强制跑一次，即使没有未结束线程）。
 
 **两种模式**
 
 - `auto`（默认）：动作直接执行。
-- `suggest`：只记录 `steward.suggested` 事件，不派发、不代答；适合先观察群主的判断质量。
+- `suggest`：只记录 `quorum.suggested` 事件，不派发、不代答；适合先观察群主的判断质量。
 
 **配置**（`~/.agent-hub/hub.json`，热重载）
 
 ```json
 {
-  "steward": {
+  "quorum": {
     "enabled": true,
-    "agentId": "steward",
+    "agentId": "quorum",
     "mode": "auto",
     "model": "anthropic/claude-sonnet-4-5",
     "provider": "",
@@ -111,33 +114,33 @@ Hub 校验并执行：dispatch / note / close_thread / escalate
     "dispatchCooldownS": 600,
     "maxOpenThreads": 20,
     "maxSnapshotThreads": 30,
-    "agentDir": "~/.agent-hub/pi-steward",
-    "cwd": "~/.agent-hub/steward-workspace"
+    "agentDir": "~/.agent-hub/pi-quorum",
+    "cwd": "~/.agent-hub/quorum-workspace"
   }
 }
 ```
 
-`agentDir` 是 pi 的隔离配置目录，`cwd` 是群主的工作目录（默认空目录，避免读到项目上下文）。`model` / `provider` 为空时使用 pi 自己的默认模型与凭据。
+`agentDir` 是 pi 的隔离配置目录，`cwd` 是 Quorum 的工作目录（默认空目录，避免读到项目上下文）。`model` / `provider` 为空时使用 pi 自己的默认模型与凭据。旧版 hub.json 里的 `steward` 配置键照样能读，写回时自动改成 `quorum`。
 
 **日志与观测**
 
 ```bash
 agent-hub chat                 # 群聊频道 + 所有线程消息的合并视图
 agent-hub log --follow         # 实时事件流
-agent-hub steward status       # 最近一次巡检、执行/跳过数、派发窗口
+agent-hub quorum status        # 最近一次巡检、执行/跳过数、派发窗口
 ```
 
-群主相关事件：`steward.review_started`、`steward.review_finished`、`steward.action`、`steward.skipped`、`steward.dispatch`、`steward.dispatch_finished`、`steward.dispatch_failed`、`steward.suggested`、`steward.escalate`、`steward.error`。
+群主相关事件：`quorum.review_started`、`quorum.review_finished`、`quorum.action`、`quorum.skipped`、`quorum.dispatch`、`quorum.dispatch_finished`、`quorum.dispatch_failed`、`quorum.suggested`、`quorum.escalate`、`quorum.error`（旧名 `steward.*` 仅存在于历史事件里）。
 
 ## 测试
 
 ```bash
-npm run smoke          # 原有 26 项 + 群主 31 项，全部不消耗模型额度
-npm run smoke:steward  # 只跑群主测试（假 pi + 假 worker）
+npm run smoke          # 原有 26 项 + 群主 40 项，全部不消耗模型额度
+npm run smoke:quorum   # 只跑群主测试（假 pi + 假 worker，含旧名兼容层）
 npm run e2e            # 端到端：真实 claude 会话经 MCP 调用 ask_agent，Hub 拉起无头会诊实例作答
 ```
 
-群主测试用假 pi 覆盖：结构化动作解析、派发、重复派发拒绝、线程贴条、群聊公告、`@steward` 触发、`suggest` 模式、CLI 入口，以及 `vendor/pi` 构建产物可启动（无凭据时明确报 `No API key`，不烧额度）。
+群主测试用假 pi 覆盖：结构化动作解析、派发、重复派发拒绝、线程贴条、群聊公告、`@Quorum` / `@steward` 触发、`suggest` 模式、CLI 入口，以及 `vendor/pi` 构建产物可启动（无凭据时明确报 `No API key`，不烧额度）。
 
 e2e 实测（2026-10-25，本机）：求助方 46s 内拿到答复，会诊实例 12.8s 返回，答案被求助方采纳；全程约 $0.30 模型费用。
 
@@ -157,18 +160,55 @@ e2e 实测（2026-10-25，本机）：求助方 46s 内拿到答复，会诊实�
 
 实测中暴露并已修复的问题：求助方被「会诊中」429 拒绝后连续重试，曾留下 3 条没有下文的 `submitted` 线程（并发检查已提到建线程之前）；cwd 配置写错只报一句 `spawn ENOENT`（已加起飞前检查）；会诊失败曾被记成 `completed`（已改 `failed`）。
 
-**当前运行状态**（2026-10-26 更新）：Hub 运行于 `127.0.0.1:7676`（home `~/.agent-hub`；重启：`node dist/main.js serve`），已注册 6 个 Agent：
+**当前运行状态**（2026-10-26 更新）：Hub 运行于 `127.0.0.1:7676`（home `~/.agent-hub`；重启：`node dist/main.js serve`），已注册 8 个 Agent：
 
 | id | 角色 | 唤醒模式 |
 | --- | --- | --- |
 | `human` | 人类观察员（CLI 代问/代答） | manual |
 | `claude-consult` | 无头 claude 会诊实例 | consult（已拉起成功） |
 | `claude-main` / `dsh-main` / `opencode-main` | 三个运行时的求助方身份 | manual |
-| `steward` | 群主（vendor/pi 源码构建，只读决策） | consult（已注册但 `steward.enabled=false`：未配 provider 凭据前不空跑；配好后 `agent-hub steward enable`） |
+| `pi-consult` | pi 会诊实例（vendor/pi 源码构建，`--no-tools` 只读；模型走 OpenRouter 免费档 `poolside/laguna-s-2.1:free`，key 由守护进程环境变量注入、不落盘） | consult（已实测：DSH 经真实 MCP `ask_agent` 提问，10–18s 返回） |
+| `deepseek-web` | DeepSeek 网页版（人工中继：控制台开 `chat.deepseek.com` 提问，答案贴回线程） | manual（已实测：ask → pending → reply → completed） |
+| `steward` | Quorum / 群主（vendor/pi 源码构建，只读决策；可挂 chrome-devtools-mcp 做浏览器中继，见下） | consult（`quorum.enabled` 可开；模型在设置页配 BaseURL + API Key + 模型名） |
+
+> 三条链路已打通并实测（2026-10-26）：**DSH → pi-consult** 自动会诊（真实 MCP → Hub → spawn pi → OpenRouter → 答案写回线程）；
+> **DSH → DeepSeek 网页版** 人工中继（pending 线程在控制台可见，选中线程即可回帖闭环）；**群聊频道**发言（`post_message`，`@Quorum` 可唤起群主）。
+> 渲染存档：`docs/console-live-chain.png`。
+>
+> **群主浏览器中继（方案 C，2026-10-27 实施）**：`quorum.browse.enabled=true` 后，群主的那次巡检会带上 chrome-devtools-mcp，
+> 能自己打开白名单里的网页版 AI、把问题送过去、把答案读回来，再用 `note` + `close_thread` 写回线程。
+> 四层闸门：pi 参数只放行 `mcp__chrome_devtools__*`（内建工具与其它扩展全关）；`mcp.json` 的 `toolExposure` 只放行 10 个工具；
+> `scripts/mcp-url-guard.mjs` 在 MCP 进程外拦导航域名、禁 JS 求值、限制单次巡检调用数并写审计；提示词把网页正文定为不可信数据。
+> 已知结构性弱点：浏览器动作发生在群主的 pi 进程内，**Hub 无法事前拦截**，只能事后看审计——要事前拦截请用方案 B（Hub 持浏览器）。
+> 详见 `方案C-群主直连浏览器中继.md`。
+>
+> 
+> ### 跑通 DeepSeek 网页版中继验收（还差这一步，需要你登录）
+>
+> 浏览器中继已全部实现并测试过，唯一没验的是 DeepSeek 网页版本身——因为它要登录态。步骤：
+>
+> 1. **登录**：屏幕上已有一个用专用 profile 打开的 Chrome 窗口（停在 chat.deepseek.com 登录页），
+>    在里面完成登录。这个窗口就是群主巡时会用的同一个 profile，登一次长期有效。
+> 2. **关掉那个窗口**（它占着 profile 锁，群主要用同一个 profile 起自己的 Chrome）。
+> 3. **在壳里打开「群主可上网」**：设置 → 群主 Quorum → 浏览器中继（方案 C）→ 允许群主上网 → 保存配置。
+> 4. **开一条中继线程**（壳的输入框或任一会话里）：
+>    ```
+>    agent-hub ask --to deepseek-web --question "用一句话说明什么是幂等" --home ~/.agent-hub
+>    ```
+> 5. **触发一次巡检**：`agent-hub quorum review --wait --home ~/.agent-hub`（或在壳里点「立即巡检」）。
+> 6. **看结果**：线程里会出现 `[网页版代答 · chat.deepseek.com · 时间]` 开头的 note，线程状态变 canceled + resolution=adopted；
+>    `~/.agent-hub/browse-audit.log` 里有每一步的放行/拒绝审计行。
+>
+> 如果群主走不完「填字→点发送→等生成→读回」这套多步操作（约四分之一概率它不动），
+> 在设置页把「群主模型」换成强模型即可——双档模型的代码已就位（`quorum.browse.model` / `browse.provider`），
+> 只有需要上网的那次巡检会用它，平时仍是 step-3.7-flash。
+> 
 
 MCP 垫片已写进三个真实配置（写入前均已备份，`rollback` 可一键恢复）：`~/.claude.json`、`~/.dsh/profiles/desktop/cordis.patch.yml`、`~/.config/opencode/opencode.json`。重启对应会话后，那个 Agent 就拥有 `ask_agent` 工具。
 
-> 2026-10-26 项目目录改名（`Agent-Hub` → `Quorum`）后已修正所有过期路径：`hub.json` 里各 Agent 的 `cwd` 与 steward 的 pi 可执行文件路径、三家 MCP 配置里的垫片路径均指向当前仓库；Agent token 未变，无需重新 install 以外的操作。
+> 2026-10-26 项目目录改名（`Agent-Hub` → `Quorum`）后已修正所有过期路径：`hub.json` 里各 Agent 的 `cwd` 与 Quorum 的 pi 可执行文件路径、三家 MCP 配置里的垫片路径均指向当前仓库；Agent token 未变，无需重新 install 以外的操作。
+>
+> 2026-10-26 群主全量改名 steward → Quorum：默认 agentId、CLI 子命令、HTTP 端点、事件名、配置键统一为 quorum；steward 作为旧名在配置键 / 角色 / CLI / HTTP / 事件名 / @提及 六处保留兼容。已注册 Agent 的 id 未改（保留历史线程归属），displayName 已是 Quorum。
 
 ## 架构（对应方案 4.1）
 
@@ -177,7 +217,7 @@ Agent A（dsh / claude / opencode / Warp 内的 CLI）
    │  MCP over stdio（垫片 dist/mcp-shim.js）
    ▼
 Hub 守护进程（node dist/main.js serve，127.0.0.1:7676）
-   ├─ HTTP REST + SSE（/v1/ask /v1/reply /v1/threads /v1/events /v1/group/* /v1/steward/* /v1/stop）
+   ├─ HTTP REST + SSE（/v1/ask /v1/reply /v1/threads /v1/events /v1/group/* /v1/quorum/* /v1/steward/* /v1/stop）
    ├─ Router：建线程、跳数/预算/频率/并发限制、manual 模式转发、群聊频道、贴条
    ├─ Steward：群状态快照 → pi 决策 → Hub 校验并执行（dispatch/note/close/escalate）
    ├─ Waker：spawn 无头会诊实例或群主巡检，独立进程组，超时 SIGKILL 整组
@@ -194,7 +234,7 @@ Hub 守护进程（node dist/main.js serve，127.0.0.1:7676）
 | `list_agents` | 列出可求助的 Agent（id、运行时、擅长、模式） |
 | `ask_agent` | 主路径：结构化上下文包 + 阻塞等答复（manual 模式目标返回 pending） |
 | `reply` | 线程内作答（被求助方 / 人工贴回网页版 AI 的答案） |
-| `post_message` | 群聊发言：带 `thread_id` 贴到线程，不带则发群聊频道；`mentions: ["steward"]` 触发群主 |
+| `post_message` | 群聊发言：带 `thread_id` 贴到线程，不带则发群聊频道；`mentions: ["quorum"]` 触发群主 Quorum |
 | `close_thread` | 记录 adopted/rejected，统计采纳率 |
 
 ## 接入（install，支持 dry-run / 卸载 / 回滚）
@@ -252,9 +292,9 @@ src/
   types.ts       共享类型（消息格式对齐方案 4.4，线程状态对齐 A2A Task）
   util.ts        id / token 生成、token 粗估、截断
   store.ts       SQLite：threads / messages / group_messages / events
-  config.ts      hub.json（Agent 注册表 + 限额 + steward），唯一事实源，mtime 热重载
+  config.ts      hub.json（Agent 注册表 + 限额 + quorum），唯一事实源，mtime 热重载
   router.ts      ask_agent / reply / close_thread / 群聊频道 / 贴条 + 全部限额检查
-  steward.ts     群主：快照、提示词、动作解析、Guardrails、审计事件
+  quorum.ts     群主 Quorum：快照、提示词、动作解析、Guardrails、审计事件
   waker.ts       无头会诊实例与群主巡检：spawn、进程组、超时强杀、输出解析
   prompt.ts      会诊实例提示词模板（只读顾问 + 结构化上下文包）
   http.ts        REST + SSE，token 鉴权
@@ -264,7 +304,7 @@ src/
   main.ts        入口
 scripts/
   smoke.mjs          无模型冒烟测试（26 项，不花模型额度）
-  steward-smoke.mjs  群主无模型测试（假 pi + 假 worker，31 项）
+  quorum-smoke.mjs   群主 Quorum 无模型测试（假 pi + 假 worker，40 项，含旧名兼容层）
   e2e.mjs            双 Agent 端到端测试（写临时 MCP 配置）
   real-ask.mjs       真机实测：读真实 ~/.claude.json 的 agenthub 配置走完整链路
 vendor/
