@@ -1,0 +1,146 @@
+import { clipboard, ipcMain, shell } from 'electron';
+import type { HubClient } from './hub-client';
+import type { WebPaneHost } from './web-pane';
+import type { DesktopPaneHost } from './desktop-pane';
+
+/**
+ * IPC 白名单。注意：M1/M2 阶段没有 openPane —— 等到 M3 做 CLI 面板时，
+ * PaneSpec 也不能由 renderer 直接指定 command/env/cwd（见 DESIGN.md P0 建议）。
+ */
+export function registerIpc(
+  hub: HubClient,
+  getWebPane: () => WebPaneHost | null,
+  getDesktopPane: () => DesktopPaneHost | null,
+): void {
+  const webPane = (): WebPaneHost => {
+    const host = getWebPane();
+    if (!host) throw new Error('窗口尚未就绪');
+    return host;
+  };
+  const desktopPane = (): DesktopPaneHost => {
+    const host = getDesktopPane();
+    if (!host) throw new Error('窗口尚未就绪');
+    return host;
+  };
+
+  ipcMain.handle('shell:snapshot', () => hub.snapshot());
+
+  ipcMain.handle('shell:thread', (_evt, id: unknown) => hub.getThread(String(id ?? '')));
+
+  ipcMain.handle('shell:threads', () => hub.getThreads());
+
+  ipcMain.handle('shell:sendGroupMessage', (_evt, text: unknown) =>
+    hub.sendGroupMessage(String(text ?? '')),
+  );
+
+  ipcMain.handle('shell:replyThread', (_evt, threadId: unknown, text: unknown) =>
+    hub.replyThread(String(threadId ?? ''), String(text ?? '')),
+  );
+
+  ipcMain.handle('shell:deleteThread', (_evt, id: unknown) =>
+    hub.deleteThread(String(id ?? '')),
+  );
+
+  ipcMain.handle('shell:clearGroupMessages', () => hub.clearGroupMessages());
+
+  ipcMain.handle('shell:emergencyStop', () => hub.stopAll());
+
+  ipcMain.handle('shell:quorumReview', () => hub.quorumReview());
+
+  ipcMain.handle('shell:getConfig', () => hub.getConfig());
+
+  ipcMain.handle('shell:setQuorumConfig', (_evt, patch: unknown) =>
+    hub.setQuorumConfig((patch ?? {}) as Record<string, unknown>));
+
+  ipcMain.handle('shell:quorumModels', () => hub.quorumModels());
+
+  ipcMain.handle('shell:saveQuorumModel', (_evt, input: unknown) =>
+    hub.saveQuorumModel((input ?? {}) as Record<string, unknown>));
+
+  ipcMain.handle('shell:refreshConnection', () => hub.restart());
+
+  ipcMain.handle('webpane:open', (_evt, payload: unknown) => {
+    const p = (payload ?? {}) as { agentId?: unknown; url?: unknown };
+    return webPane().open(String(p.agentId ?? ''), String(p.url ?? ''));
+  });
+
+  ipcMain.handle('webpane:bounds', (_evt, rect: unknown) => {
+    const r = (rect ?? {}) as Record<string, unknown>;
+    webPane().setBounds({
+      x: Number(r.x) || 0,
+      y: Number(r.y) || 0,
+      width: Number(r.width) || 0,
+      height: Number(r.height) || 0,
+    });
+    return true;
+  });
+
+  ipcMain.handle('webpane:visible', (_evt, visible: unknown) => {
+    webPane().setVisible(Boolean(visible));
+    return true;
+  });
+
+  ipcMain.handle('webpane:reload', () => {
+    webPane().reload();
+    return true;
+  });
+
+  ipcMain.handle('webpane:close', () => {
+    webPane().close();
+    return true;
+  });
+
+  ipcMain.handle('webpane:state', () => webPane().getState());
+
+  ipcMain.handle('desktoppane:apps', () => desktopPane().getApps());
+  ipcMain.handle('desktoppane:open', (_evt, payload: unknown) => {
+    const p = (payload ?? {}) as { agentId?: unknown; rect?: Record<string, unknown> };
+    const r = (p.rect ?? {}) as Record<string, unknown>;
+    return desktopPane().open(String(p.agentId ?? ''), {
+      x: Number(r.x) || 0,
+      y: Number(r.y) || 0,
+      width: Number(r.width) || 0,
+      height: Number(r.height) || 0,
+    });
+  });
+  ipcMain.handle('desktoppane:bounds', (_evt, rect: unknown) => {
+    const r = (rect ?? {}) as Record<string, unknown>;
+    desktopPane().setBounds({
+      x: Number(r.x) || 0,
+      y: Number(r.y) || 0,
+      width: Number(r.width) || 0,
+      height: Number(r.height) || 0,
+    });
+    return true;
+  });
+  ipcMain.handle('desktoppane:activate', () => desktopPane().activate());
+  ipcMain.handle('desktoppane:hide', () => {
+    desktopPane().hide();
+    return true;
+  });
+  ipcMain.handle('desktoppane:close', () => {
+    desktopPane().close();
+    return true;
+  });
+  ipcMain.handle('desktoppane:state', () => desktopPane().getDebugState());
+
+  ipcMain.handle('shell:copyText', (_evt, text: unknown) => {
+    clipboard.writeText(String(text ?? ''));
+    return true;
+  });
+
+  ipcMain.handle('shell:openExternal', async (_evt, rawUrl: unknown) => {
+    const url = String(rawUrl ?? '');
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      throw new Error('无效链接');
+    }
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      throw new Error('只允许打开 http/https 链接');
+    }
+    await shell.openExternal(parsed.toString());
+    return true;
+  });
+}

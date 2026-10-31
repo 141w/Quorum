@@ -2,6 +2,8 @@
 
 > 方向决策（2026-10-26，用户确认）：**转向壳/工作台——真实嵌入各厂商应用**。
 > 本文件是 Phase 1 详细设计 + Phase 2–4 路线图。评审通过后才开工。
+>
+> 实施状态（2026-10-26）：**M1 + M2 薄壳已落地**（真实 Hub REST/SSE、线程/频道/Agent、群主状态、急停、离线降级；未做 pty 面板）。**网页版 WebContentsView 已接**（DeepSeek/Claude 页面实测；dsh 本地 UI 未接）；**桌面 App 浮窗覆盖已接**（DeepSeek Harness 实测，Accessibility 定位 + 还原）。实现与验收见 [README.md](./README.md)。
 
 ## 0. 目标与边界
 
@@ -19,12 +21,12 @@
 
 | 部件 | 现状 | 处理 |
 |---|---|---|
-| 整体布局（工具栏/侧栏/双视图/状态栏/模态） | 真 | 复用为壳的 renderer |
+| 整体布局（工具栏/侧栏/双视图/模态） | 真；状态栏与侧栏底部已移除 | 复用为壳的 renderer |
 | 侧栏「群聊 + 智能体」列表 | 智能体是硬编码 VENDOR_AGENTS | 接 GET /v1/agents 真实注册表，厂商图标元数据保留做展示增强 |
 | 视图 A 群聊消息流 | 假：localStorage + setTimeout 编造的会诊问答（app.js handleSendMessage） | 换 Hub 真实数据：频道消息 + 线程 + SSE 事件增量渲染 |
-| 视图 B「原厂界面」 | 假：renderOfficialUi() 手画的静态 HTML（假 DeepSeek/假 Claude 界面） | 删掉，换真实嵌入：CLI→pty+xterm.js；dsh→WebContentsView（Phase 2） |
-| 视图 B「网页视图」 | 真 iframe 指向厂商官网 | Phase 3 接入登录态；Phase 1 保留原样 |
-| 急停按钮 | 真：POST /v1/stop（全原型唯一真实 API 调用） | 保留 |
+| 视图 B「原厂界面」 | 假：renderOfficialUi() 手画的静态 HTML（假 DeepSeek/假 Claude 界面） | 已删。CLI→pty+xterm（M3）；网页版→WebContentsView（已接）；桌面 App→macOS 浮窗覆盖（已接，DSH 实测） |
+| 视图 B「网页视图」 | iframe 元素是真的，但内容打不开：`chat.deepseek.com` 返回 `frame-ancestors 'none'`，`claude.ai` 返回 `frame-ancestors 'self'` + `X-Frame-Options: SAMEORIGIN`（2026-10-26 实测） | 已接：WebContentsView + 独立 `persist:web:<host>` 分区（公共网页版 AI）；iframe 仅保留占位；dsh 本地 UI 仍属 Phase 2 |
+| 急停按钮 | 实际无效：`handleEmergencyStop()` 调了 `POST /v1/stop`，但 fetch 未带 `Authorization`，而 Hub 要求 Bearer token（`src/http.ts`）→ 401；页面不检查响应，仍追加「急停已触发」消息（2026-10-26 实测） | 改由 main 进程持 token 调用（`hub:stop`，见 4.2），renderer 不直接访问 Hub |
 | 「+ 上下文包」模态 | 已按方案 4.3 结构化 | 保留，ask 时带上 |
 | MCP 配置展示模态 | 静态文案 | Phase 1 可选：main 进程读真实配置文件 |
 
@@ -38,7 +40,7 @@
 │  │   ├─ PaneHost：面板生命周期 + 适配器注册表
 │  │   │   ├─ CliPaneAdapter  → node-pty → 真实 claude / opencode / codex…
 │  │   │   └─ WebPaneAdapter  → WebContentsView（Phase 2 dsh / Phase 3 网页 AI）
-│  │   ├─ HubClient：REST + SSE（fetch 流式读），token 来自 ~/.agent-hub/hub.json
+│  │   ├─ HubClient：REST + SSE（fetch 流式读），token 来自 <AGENT_HUB_HOME>/hub.json
 │  │   └─ IPC 总线（contextBridge 白名单）
 │  └─ renderer（= 现有 web/ 原型嫁接）
 │      ├─ 左侧栏：群聊列表 + Agent 列表（真实注册表 + 在线/会诊中状态）
@@ -79,6 +81,14 @@ shell/
   dist-electron/          # tsc 产物（gitignore）
 ```
 
+> 实施偏差（2026-10-26）：renderer 没有复制到 `shell/renderer`。Electron 直接
+> `loadFile('../../web/index.html')`，`web/app.js` 检测到 `window.shell` 才切到壳模式；
+> 浏览器里打开仍是 mock。这样 Hub 自带控制台与壳共用一份 UI，避免两份漂移。
+> M1/M2 的 web/desktop 适配器实际为 `src/main/web-pane.ts` 与 `desktop-pane.ts`；
+> `panes/` 与 `PaneHost` 留给 M3（CLI）。
+> UI 调整：移除侧栏底部（身份 + 急停）与底部状态栏；急停保留在顶部工具栏；
+> 会话头并入消息流滚动区，作为吸顶标题；频道群聊消息改为左右气泡，human 气泡悬停显示日期/编辑/复制。
+> 群主巡检按钮按 Hub `/v1/quorum/status` 的 `enabled` 置灰并给出悬停说明，未启用时不会发出 `/v1/quorum/review` 请求。
 **依赖选型**：
 
 | 包 | 用途 | 选型理由 |
@@ -138,13 +148,24 @@ export interface PaneAdapter {
 | pty:exit | M→R | paneId, code |
 | hub:event | M→R | HubEvent（SSE 转发，侧栏实时渲染） |
 | hub:stop | R→M | —（急停） |
+| webpane:open | R→M | { agentId, url }，main 侧做域名白名单 |
+| webpane:bounds | R→M | Rectangle（DOMRect；main clamp 到内容区） |
+| webpane:visible | R→M | boolean（模态/切 Agent 信息时隐藏原生视图） |
+| webpane:reload / close | R→M | — |
+| webpane:state | M→R | 状态/标题/可见性/bounds |
+| desktoppane:open | R→M | { agentId, rect }，main 侧映射到 App/bundleId |
+| desktoppane:bounds / activate / hide / close | R→M | 浮窗跟随/前置/隐藏/关闭并还原 |
+| desktoppane:state | M→R | active/bounds/error/needsAccessibility |
+
+M1/M2 实际已实现 `shell:snapshot/threads/thread/sendGroupMessage/replyThread/emergencyStop/quorumReview/refreshConnection/openExternal` 与 `webpane:*`、`desktoppane:*`；`pty:*` 仍是 M3。
 
 WebContentsView 是 main 进程的原生视图，叠在 BrowserWindow 之上；renderer 在面板区放占位 div 并把 bounds 同步给 main（窗口 resize / 视图切换时都要发）。
 
 ### 4.3 HubClient（main 进程）
 
-- **身份**：读 ~/.agent-hub/hub.json 取 human agent 的 token（壳 = 人类观察员控制台）；AGENT_HUB_TOKEN 环境变量可覆盖。
-- **REST**：GET /v1/threads、/v1/threads/:id、/v1/group/messages、/v1/agents、/v1/steward/status；POST /v1/group/messages（发言，支持 @steward）、/v1/stop（急停）。POST /v1/ask（human 代问）与 /v1/reply（人工贴答案）Phase 1 后期接入。
+- **地址**：配置目录以 `AGENT_HUB_HOME` 为准，默认 `~/.agent-hub`（Hub 若用 `--home` 启动，需把同一路径设进 `AGENT_HUB_HOME`）。本机当前运行的实例用的是 `~/.agent-hub`，仓库内另有一份 `.agent-hub/` 配置，不能写死其中任何一份。`port` / `host` 从 `<home>/hub.json` 读，不写死 7676；`serve --port` 只改运行端口、不回写配置，故仍需 `AGENT_HUB_URL` 覆盖。
+- **身份**：token 取 `<home>/hub.json` 的 `agents[]` 中 `id=human` 的条目（壳 = 人类观察员控制台），`AGENT_HUB_TOKEN` 环境变量可覆盖。启动时用 `GET /v1/agents` 验一次 token，失败按「Hub 离线 / 凭证失效」提示。
+- **REST**：GET /v1/threads、/v1/threads/:id、/v1/group/messages、/v1/agents、/v1/quorum/status；POST /v1/group/messages（发言，支持 @quorum）、/v1/stop（急停）。POST /v1/ask（human 代问）与 /v1/reply（人工贴答案）Phase 1 后期接入。
 - **SSE**：GET /v1/events 要求 Authorization 头，EventSource 无法设 header——main 进程用 fetch 拿 ReadableStream 手写解析（约 30 行），断线 1s 重连；连续失败降级为轮询 /v1/events/history?since=<seq>。
 - **Hub 离线**：壳照常启动、CLI 面板照常跑，侧栏显示「Hub 离线」+ 重试中——壳不依赖 Hub 也能用。
 
@@ -156,14 +177,14 @@ WebContentsView 是 main 进程的原生视图，叠在 BrowserWindow 之上；r
 | handleSendMessage() | push 到 localStorage + setTimeout 假会诊 | POST /v1/group/messages（human 身份）；随后由 SSE 事件驱动渲染真实回帖 |
 | state.groups（localStorage） | 唯一数据源 | 降级为纯 UI 状态（当前选中群/视图）；消息全部来自 HubClient |
 | VENDOR_AGENTS（app.js 顶部硬编码） | 智能体列表数据 | 保留为「厂商展示元数据」（图标/官网/描述），列表主体换成 GET /v1/agents，按 id 合并 |
-| 「原厂界面 / 网页视图」分段按钮 | 假容器 vs iframe | Phase 2 起：official = WebContentsView(dsh 本地端口)，网页视图 = iframe(官网) |
+| 「Agent 信息 / 网页版」分段按钮 | 假容器 vs 被厂商 CSP 拦截的 iframe（见 §1） | Agent 信息 = 壳内事实页；网页版 = WebContentsView（公共网页版 AI，已接）；dsh 本地端口 Phase 2 |
 | MCP 配置模态 | 静态文案 | Phase 1 可选：main 进程读真实 ~/.claude.json 等并展示 |
 | busy / 会诊中状态 | 无 | 从 SSE 推导：consult.started → 会诊中，consult.finished → 空闲 |
 
 ## 6. Phase 1 里程碑与验收
 
 - M1 壳骨架：cd shell && npm start 起 Electron 窗，现有 UI 原样可见（群聊仍 mock）。
-- M2 侧栏接真数据：HubClient + SSE；群聊频道显示真实消息、线程列表、steward status、急停可用；Hub 离线有提示。
+- M2 侧栏接真数据：HubClient + SSE；群聊频道显示真实消息、线程列表、quorum status、急停可用；Hub 离线有提示。
 - M3 CLI 面板：node-pty + xterm.js 托管真实 claude 与 opencode；输入/输出/resize/退出/重开正确。
 - M4 联动打磨：点侧栏 Agent 开对应面板；点线程里的 Agent 聚焦其面板；busy 状态实时。
 
@@ -176,8 +197,8 @@ WebContentsView 是 main 进程的原生视图，叠在 BrowserWindow 之上；r
 
 ## 7. Phase 2–4 路线图
 
-- Phase 2 — dsh 面板：端口发现（lsof 扫 DeepSeek 进程监听端口 + 缓存/变化检测）→ 探明 401 鉴权机制（cookie 还是 token）→ WebContentsView + persist:dsh-main partition + preload 注入 →「原厂界面」嵌入真实的 dsh GUI。降级路径：保留「网页视图」iframe 与「外部打开」按钮。
-- Phase 3 — 网页版 AI 与其他厂商：partition 隔离 + 登录引导；manual 人工中继（agent-hub reply）完善；codex/Warp Oz 等 CLI 即插即用；@electron/packager 打包。
+- Phase 2 — dsh 本地面板：端口发现（lsof 扫 DeepSeek 进程监听端口 + 缓存/变化检测）→ 探明 401 鉴权机制（cookie 还是 token）→ WebContentsView + persist:dsh-main partition + preload 注入 →「原厂界面」嵌入真实的 dsh GUI。公共网页版 AI 的 WebContentsView 已在 main 落地（web-pane.ts）；dsh 剩余的是本地端口与鉴权。降级路径：「外部打开」按钮。
+- Phase 3 — 其他厂商网页版与打包：分区/登录态扩展；桌面 App 映射扩展（`shell-apps.json`，目前只有 dsh-main）；manual 人工中继（agent-hub reply）完善；codex/Warp Oz 等 CLI 即插即用；@electron/packager 打包。群主浏览器中继（方案 C）已落地：`quorum.browse.*` 开关 + 域名白名单 + wrapper 审计；壳侧只做可见性（FG 区「上网中」状态）与急停，不执行任何浏览器动作。
 - Phase 4 — 深度融合：Hub 侧 check_inbox（方案 P2）让壳里跑的**真实会话**可被 @（告别只会诊无头副本）；线程↔面板深度联动（点击线程跳转/高亮、上下文包一键带入面板）。
 
 ## 8. 风险与对策
@@ -185,16 +206,23 @@ WebContentsView 是 main 进程的原生视图，叠在 BrowserWindow 之上；r
 | 风险 | 对策 |
 |---|---|
 | node-pty 原生编译与 Electron ABI 不匹配 | @electron/rebuild；备选预编译包 @homebridge/node-pty-prebuilt-multiarch |
-| dsh Web UI 401 鉴权机制未探明（源码在 app.asar 内，shell 工具读不到） | Phase 2 第一件事专门探；降级 = 网页视图 + 外部打开 |
+| dsh Web UI 401 鉴权机制未探明（源码在 app.asar 内，shell 工具读不到） | Phase 2 第一件事专门探；公共网页版 WebContentsView 已可用，dsh 未解时用外部打开 |
 | dsh 端口动态 | lsof -nP -iTCP 发现（已验证本机可行：DeepSeek 进程监听 56932）；失败则设置里手填 |
-| WebContentsView 与 renderer 叠加的 bounds 同步 | 所有布局变化（resize/切视图/开关侧栏）都发 shell:setPaneBounds；xterm fit 同理 |
-| 多 web 面板内存 | 懒加载（点开才 create）+ 关闭即 destroy；dsh 面板默认不开 |
+| WebContentsView 与 renderer 叠加的 bounds 同步 | 渲染层用 `ResizeObserver` + resize/侧栏切换发 `webpane:bounds`；main 侧 clamp 到内容区（当前单 web 面板） |
+| WebContentsView 永远盖在 HTML 之上 | 打开 MCP 模态/切 Agent 信息时 `webpane:visible(false)`，关闭后恢复；已实测 |
+| 厂商登录/区域限制（Claude 本地区域不可用、Google 可能拒绝内嵌登录） | 不做自动登录；登录由用户在内嵌页完成；失败保留「外部打开」。OAuth 弹窗允许为同分区子窗口 |
+| 多 web 面板内存 | 同一时刻只保留一个 WebContentsView；切 Agent/频道即 close，切 Agent 信息只隐藏 |
+| 桌面浮窗需要 Accessibility | 启动前 `isTrustedAccessibilityClient` 检测/提示；未授权时返回可读错误，不静默失败 |
+| 目标 App 在别的 Space | 覆盖期间 `setVisibleOnAllWorkspaces(true)`，让壳跟随到目标 App 的 Space；关闭时恢复 |
+| 目标 App 标题栏占 FG 顶部 | 接受原生标题栏（约 28px）；不做无边框/全屏改造，保证用户仍能拖动/关闭目标窗口 |
+| 浮窗与壳的焦点层级 | 壳前置会盖住 App；点 FG / 「重新定位」重新激活 App；切频道/Agent 时还原目标窗口 bounds |
+| 窗口位置/大小变化后浮窗脱位 | 监听壳 move/resize/maximize/全屏/显示器变化 + 600ms 轮询；目标窗口被拖走/缩放偏差 >3px 自动拉回 FG |
 | SSE 的 token header 问题 | main 进程 fetch 流式读（见 4.3），禁用 EventSource |
 | 壳变胖、边界腐烂 | 壳不存业务状态、不碰应用内部；Hub 是唯一事实源；adapter 是唯一扩展点 |
 
 ## 9. 明确不做（YAGNI）
 
-- 不做应用内自动化/读屏/点击代理——保持「原封不动」。
+- 不做应用内自动化/读屏/点击代理——保持「原封不动」。桌面浮窗只做窗口位置/尺寸/前置，不读也不点 App 内部。
 - 不做壳自己的消息持久化——一切以 Hub 为准。
-- Phase 1 不碰 dsh 与网页 AI 嵌入（避开未探明的鉴权）。
+- Phase 1 只接公共网页版 AI 的 WebContentsView；dsh 本地 UI 与桌面原生 App 不在本期。
 - 不做跨机器、不做打包分发（Phase 3 再说）。

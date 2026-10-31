@@ -1,0 +1,505 @@
+/**
+ * HubClient —— 壳与 Hub 之间的唯一通道。
+ *
+ * 只走 HTTP：REST 用于取数/操作，SSE 用于增量。token 只在 main 进程里持有，
+ * 不进入 renderer。地址与凭证按 Hub 自己的规则解析（AGENT_HUB_HOME / hub.json），
+ * 不写死 7676 或某个固定 home。
+ */
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+export interface HubEvent {
+  seq: number;
+  ts: string;
+  kind: string;
+  threadId: string | null;
+  agentId: string | null;
+  detail: Record<string, unknown>;
+}
+
+export interface HubAgent {
+  id: string;
+  runtime: string;
+  display_name: string;
+  cwd: string;
+  skills: string[];
+  wake_mode: string;
+  role: string;
+  dispatchable: boolean;
+}
+
+export interface HubThread {
+  id: string;
+  fromAgent: string;
+  toAgent: string;
+  title: string;
+  status: string;
+  hop: number;
+  tokensUsed: number;
+  resolution: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface HubMessage {
+  id: string;
+  threadId: string;
+  from: string;
+  to: string[];
+  type: 'question' | 'answer' | 'note' | 'system';
+  text: string;
+  context: Record<string, unknown> | null;
+  hop: number;
+  status: string;
+  createdAt: string;
+}
+
+export interface HubGroupMessage {
+  id: string;
+  from: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface HubStatus {
+  online: boolean;
+  reconnecting: boolean;
+  baseUrl: string;
+  home: string;
+  tokenPresent: boolean;
+  lastEventSeq: number;
+  error: string | null;
+}
+
+export interface Snapshot {
+  hub: HubStatus;
+  agents: HubAgent[];
+  threads: HubThread[];
+  groupMessages: HubGroupMessage[];
+  quorum: Record<string, unknown> | null;
+  events: HubEvent[];
+}
+
+interface ResolvedConfig {
+  home: string;
+  baseUrl: string;
+  token: string;
+  tokenSource: 'env' | 'hub.json' | 'none';
+}
+
+interface HubClientOptions {
+  onEvent: (ev: HubEvent) => void;
+  onStatus: (status: HubStatus) => void;
+}
+
+export class HubRequestError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string | undefined,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'HubRequestError';
+  }
+}
+
+const MAX_EVENTS = 500;
+const REPLAY_BATCH = 500;
+
+export class HubClient {
+  private cfg: ResolvedConfig = {
+    home: join(homedir(), '.agent-hub'),
+    baseUrl: 'http://127.0.0.1:7676',
+    token: '',
+    tokenSource: 'none',
+  };
+
+  private status: HubStatus = {
+    online: false,
+    reconnecting: false,
+    baseUrl: 'http://127.0.0.1:7676',
+    home: join(homedir(), '.agent-hub'),
+    tokenPresent: false,
+    lastEventSeq: 0,
+    error: '尚未连接',
+  };
+
+  private recentEvents: HubEvent[] = [];
+  private closed = false;
+  private stopped = false;
+  private stopController = new AbortController();
+  private runPromise: Promise<void> | null = null;
+
+  constructor(private readonly opts: HubClientOptions) {}
+
+  start(): void {
+    if (this.runPromise) return;
+    this.closed = false;
+    this.stopController = new AbortController();
+    this.runPromise = this.loop().catch((err) => {
+      this.setStatus({ online: false, reconnecting: false, error: messageOf(err) });
+    });
+  }
+
+  stop(): void {
+    this.closed = true;
+    this.stopController.abort();
+    this.setStatus({ online: false, reconnecting: false, error: '连接已关闭' });
+  }
+
+  /** 手动重连：等旧的 SSE 循环退出后再起一条，避免两条循环并存。 */
+  async restart(): Promise<HubStatus> {
+    this.stop();
+    const previous = this.runPromise;
+    this.runPromise = null;
+    if (previous) {
+      try {
+        await previous;
+      } catch {
+        // 旧循环的异常已在 loop 内部处理
+      }
+    }
+    this.start();
+    return this.getStatus();
+  }
+
+  getStatus(): HubStatus {
+    return { ...this.status };
+  }
+
+  async snapshot(): Promise<Snapshot> {
+    try {
+      this.refreshConfig();
+      const [agents, threads, group, quorum] = await Promise.all([
+        this.request<{ agents: HubAgent[] }>('/v1/agents'),
+        this.request<{ threads: HubThread[] }>('/v1/threads?limit=100'),
+        this.request<{ group_messages: HubGroupMessage[] }>('/v1/group/messages?limit=200'),
+        this.request<Record<string, unknown>>('/v1/quorum/status'),
+      ]);
+      this.setStatus({ online: true, reconnecting: false, error: null });
+      return {
+        hub: this.getStatus(),
+        agents: agents.agents ?? [],
+        threads: threads.threads ?? [],
+        groupMessages: group.group_messages ?? [],
+        quorum,
+        events: this.recentEvents.slice(),
+      };
+    } catch (err) {
+      this.setStatus({ online: false, error: messageOf(err), reconnecting: !this.closed });
+      return {
+        hub: this.getStatus(),
+        agents: [],
+        threads: [],
+        groupMessages: [],
+        quorum: null,
+        events: this.recentEvents.slice(),
+      };
+    }
+  }
+
+  async getThread(id: string): Promise<{ thread: HubThread; messages: HubMessage[] }> {
+    return this.request('/v1/threads/' + encodeURIComponent(id));
+  }
+
+  async getThreads(): Promise<HubThread[]> {
+    const data = await this.request<{ threads: HubThread[] }>('/v1/threads?limit=100');
+    return data.threads ?? [];
+  }
+
+  async sendGroupMessage(text: string): Promise<{ message: HubGroupMessage }> {
+    return this.request('/v1/group/messages', { method: 'POST', body: JSON.stringify({ text }) });
+  }
+
+  async replyThread(threadId: string, text: string): Promise<{ ok: boolean; messageId: string }> {
+    return this.request('/v1/reply', {
+      method: 'POST',
+      body: JSON.stringify({ thread_id: threadId, text }),
+    });
+  }
+
+  /** 删除线程（不可恢复）：线程 + 消息 + 相关事件一起删 */
+  async deleteThread(threadId: string): Promise<{ ok: boolean; deleted: boolean }> {
+    return this.request('/v1/threads/' + encodeURIComponent(threadId), { method: 'DELETE' });
+  }
+
+  /** 清空群聊频道消息（不可恢复） */
+  async clearGroupMessages(): Promise<{ ok: boolean; cleared: number }> {
+    return this.request('/v1/group/messages/clear', { method: 'POST' });
+  }
+
+  async stopAll(): Promise<{ ok: boolean; killed: number }> {
+    return this.request('/v1/stop', { method: 'POST' });
+  }
+
+  async quorumReview(): Promise<Record<string, unknown>> {
+    return this.request('/v1/quorum/review', {
+      method: 'POST',
+      body: JSON.stringify({ reason: 'manual', wait: true }),
+    }, 200_000);
+  }
+
+  /** 设置页：读取脱敏配置（不含 token） */
+  async getConfig(): Promise<Record<string, unknown>> {
+    return this.request('/v1/config');
+  }
+
+  /** 设置页：应用群主配置补丁 */
+  async setQuorumConfig(patch: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.request('/v1/quorum/config', {
+      method: 'POST',
+      body: JSON.stringify(patch),
+    });
+  }
+
+  /** 设置页：群主模型（基本形态：BaseURL + API Key + 模型） */
+  async quorumModels(): Promise<Record<string, unknown>> {
+    return this.request('/v1/quorum/models');
+  }
+
+  async saveQuorumModel(input: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.request('/v1/quorum/model', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  // ---------------------------------------------------------------- 内部
+
+  private async loop(): Promise<void> {
+    let backoff = 1000;
+    while (!this.closed) {
+      try {
+        await this.connectOnce();
+        backoff = 1000;
+      } catch (err) {
+        if (this.closed || this.stopped) return;
+        this.setStatus({
+          online: false,
+          reconnecting: true,
+          error: messageOf(err),
+        });
+      }
+      await sleep(backoff, this.stopController.signal);
+      backoff = Math.min(10_000, backoff * 2);
+    }
+  }
+
+  private async connectOnce(): Promise<void> {
+    this.refreshConfig();
+    if (!this.cfg.token) {
+      throw new Error('缺少 human token：请检查 ' + join(this.cfg.home, 'hub.json') + ' 或设置 AGENT_HUB_TOKEN');
+    }
+
+    const ac = new AbortController();
+    const onStop = (): void => ac.abort();
+    this.stopController.signal.addEventListener('abort', onStop, { once: true });
+
+    try {
+      const res = await fetch(this.cfg.baseUrl + '/v1/events', {
+        headers: { Authorization: 'Bearer ' + this.cfg.token },
+        signal: ac.signal,
+      });
+      if (res.status === 401) {
+        throw new Error('Hub 拒绝凭证（401）：human token 可能已失效');
+      }
+      if (!res.ok || !res.body) {
+        throw new Error('SSE 连接失败：HTTP ' + res.status);
+      }
+
+      this.setStatus({ online: true, reconnecting: false, error: null });
+
+      // 先补齐断线期间漏掉的事件，再读已经打开的流（流里的内容会先缓冲）。
+      await this.replayHistory();
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        let boundary = buffer.indexOf('\n\n');
+        while (boundary >= 0) {
+          const frame = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          this.handleSseFrame(frame);
+          boundary = buffer.indexOf('\n\n');
+        }
+      }
+
+      throw new Error('SSE 连接已关闭');
+    } finally {
+      this.stopController.signal.removeEventListener('abort', onStop);
+      ac.abort();
+    }
+  }
+
+  private handleSseFrame(frame: string): void {
+    const data = frame
+      .split('\n')
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => line.slice(5).trimStart())
+      .join('\n');
+    if (!data) return;
+    try {
+      const ev = JSON.parse(data) as HubEvent;
+      if (typeof ev.seq === 'number' && typeof ev.kind === 'string') this.acceptEvent(ev);
+    } catch {
+      // 非 JSON 的注释帧/心跳直接忽略
+    }
+  }
+
+  private async replayHistory(): Promise<void> {
+    for (let i = 0; i < 40; i++) {
+      const data = await this.request<{ events: HubEvent[] }>(
+        '/v1/events/history?since=' + this.status.lastEventSeq,
+      );
+      const events = data.events ?? [];
+      for (const ev of events) this.acceptEvent(ev);
+      if (events.length < REPLAY_BATCH) return;
+    }
+  }
+
+  private acceptEvent(ev: HubEvent): void {
+    if (ev.seq <= this.status.lastEventSeq) return;
+    this.recentEvents.push(ev);
+    if (this.recentEvents.length > MAX_EVENTS) {
+      this.recentEvents.splice(0, this.recentEvents.length - MAX_EVENTS);
+    }
+    this.opts.onEvent(ev);
+    this.setStatus({ lastEventSeq: ev.seq });
+  }
+
+  private refreshConfig(): ResolvedConfig {
+    const home = process.env.AGENT_HUB_HOME?.trim() || join(homedir(), '.agent-hub');
+    let port = 7676;
+    let host = '127.0.0.1';
+    let fileToken = '';
+    let fileFound = false;
+
+    try {
+      const raw = JSON.parse(readFileSync(join(home, 'hub.json'), 'utf8')) as {
+        port?: number;
+        host?: string;
+        agents?: Array<{ id?: string; token?: string }>;
+      };
+      fileFound = true;
+      if (typeof raw.port === 'number') port = raw.port;
+      if (typeof raw.host === 'string') host = raw.host;
+      fileToken = raw.agents?.find((a) => a.id === 'human')?.token ?? '';
+    } catch {
+      // 配置缺失：仍允许 AGENT_HUB_URL + AGENT_HUB_TOKEN 覆盖
+    }
+
+    const envToken = process.env.AGENT_HUB_TOKEN?.trim() ?? '';
+    const token = envToken || fileToken;
+    const baseUrl = (process.env.AGENT_HUB_URL?.trim() || 'http://' + host + ':' + port).replace(/\/+$/, '');
+
+    this.cfg = {
+      home,
+      baseUrl,
+      token,
+      tokenSource: envToken ? 'env' : fileToken ? 'hub.json' : 'none',
+    };
+
+    this.status.baseUrl = baseUrl;
+    this.status.home = home;
+    this.status.tokenPresent = Boolean(token);
+    if (!fileFound && !envToken) {
+      this.status.error = '找不到 hub.json，且未设置 AGENT_HUB_TOKEN（' + home + '）';
+    }
+    return this.cfg;
+  }
+
+  private async request<T>(
+    path: string,
+    init: { method?: string; body?: string } = {},
+    timeoutMs = 8000,
+  ): Promise<T> {
+    if (!this.cfg.token) this.refreshConfig();
+    if (!this.cfg.token) {
+      throw new HubRequestError(0, 'missing_token', '缺少 human token：' + join(this.cfg.home, 'hub.json'));
+    }
+
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), timeoutMs);
+    const onStop = (): void => ac.abort();
+    this.stopController.signal.addEventListener('abort', onStop, { once: true });
+
+    try {
+      const headers: Record<string, string> = {
+        Authorization: 'Bearer ' + this.cfg.token,
+      };
+      if (init.body !== undefined) headers['Content-Type'] = 'application/json';
+
+      const res = await fetch(this.cfg.baseUrl + path, {
+        method: init.method ?? 'GET',
+        headers,
+        body: init.body,
+        signal: ac.signal,
+      });
+      const text = await res.text();
+      let data: unknown = null;
+      if (text) {
+        try {
+          data = JSON.parse(text);
+        } catch {
+          data = text;
+        }
+      }
+      if (!res.ok) {
+        const body = (data ?? {}) as { error?: string; code?: string };
+        throw new HubRequestError(
+          res.status,
+          body.code,
+          res.status === 401
+            ? 'Hub 拒绝凭证（401）：human token 可能已失效'
+            : body.error || 'HTTP ' + res.status,
+        );
+      }
+      return data as T;
+    } finally {
+      clearTimeout(timer);
+      this.stopController.signal.removeEventListener('abort', onStop);
+    }
+  }
+
+  private setStatus(patch: Partial<HubStatus>): void {
+    let changed = false;
+    for (const [key, value] of Object.entries(patch) as Array<[keyof HubStatus, HubStatus[keyof HubStatus]]>) {
+      if (this.status[key] !== value) {
+        changed = true;
+        break;
+      }
+    }
+    if (!changed) return;
+    this.status = { ...this.status, ...patch };
+    this.opts.onStatus(this.getStatus());
+  }
+}
+
+function messageOf(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (/aborted|AbortError/i.test(raw)) return '连接中断';
+  if (/fetch failed|ECONNREFUSED/i.test(raw)) return 'Hub 未启动或端口不可达';
+  return raw;
+}
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve();
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}

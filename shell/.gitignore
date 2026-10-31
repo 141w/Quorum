@@ -1,0 +1,5 @@
+node_modules/
+dist-electron/
+selftest-*.png
+selftest-*.json
+*.log

@@ -1,0 +1,411 @@
+/**
+ * DesktopPaneHost —— macOS 浮窗覆盖：把真实桌面 App 的窗口移动到 FG 的屏幕矩形。
+ *
+ * 不是内嵌：目标 App 仍是独立 NSWindow，输入/渲染都是原生的。用 osascript
+ * （System Events / Accessibility）定位和前置；需要「辅助功能」权限。
+ */
+import { BrowserWindow, screen, systemPreferences, type Rectangle } from 'electron';
+import { execFile } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
+
+export interface DesktopAppSpec {
+  appName: string;
+  processName: string;
+  bundleId: string;
+}
+
+export interface DesktopPaneState {
+  agentId: string | null;
+  appName: string | null;
+  active: boolean;
+  visible: boolean;
+  bounds: Rectangle | null;
+  error: string | null;
+  needsAccessibility: boolean;
+}
+
+const DEFAULT_APPS: Record<string, DesktopAppSpec> = {
+  'dsh-main': {
+    appName: 'DeepSeek Harness',
+    processName: 'DeepSeek Harness',
+    bundleId: 'com.deepseek.dsh',
+  },
+};
+
+export class DesktopPaneHost {
+  private target: (DesktopAppSpec & { agentId: string }) | null = null;
+  private relative: Rectangle | null = null;
+  private bounds: Rectangle | null = null;
+  private active = false;
+  private error: string | null = null;
+  private needsAccessibility = false;
+  private originals = new Map<string, Rectangle>();
+  private positionTimer: NodeJS.Timeout | null = null;
+  private watchTimer: NodeJS.Timeout | null = null;
+  private lastContent: Rectangle | null = null;
+  private positioning = false;
+  private positionQueued = false;
+
+  constructor(
+    private readonly win: BrowserWindow,
+    private readonly send: (channel: string, payload: unknown) => void,
+  ) {
+    const schedule = (): void => this.schedulePosition();
+    win.on('move', schedule);
+    win.on('resize', schedule);
+    win.on('maximize', schedule);
+    win.on('unmaximize', schedule);
+    win.on('restore', schedule);
+    win.on('enter-full-screen', schedule);
+    win.on('leave-full-screen', schedule);
+    screen.on('display-metrics-changed', schedule);
+  }
+
+  getApps(): Record<string, DesktopAppSpec> {
+    const apps: Record<string, DesktopAppSpec> = { ...DEFAULT_APPS };
+    try {
+      const home = process.env.AGENT_HUB_HOME?.trim() || join(homedir(), '.agent-hub');
+      const raw = JSON.parse(readFileSync(join(home, 'shell-apps.json'), 'utf8')) as Record<string, unknown>;
+      for (const [agentId, value] of Object.entries(raw)) {
+        if (!/^[a-zA-Z0-9._-]+$/.test(agentId)) continue;
+        const v = value as Partial<DesktopAppSpec>;
+        if (typeof v.appName !== 'string' || typeof v.processName !== 'string' || typeof v.bundleId !== 'string') continue;
+        apps[agentId] = { appName: v.appName, processName: v.processName, bundleId: v.bundleId };
+      }
+    } catch {
+      // 没有配置文件是正常情况
+    }
+    return apps;
+  }
+
+  getState(): DesktopPaneState {
+    return {
+      agentId: this.target?.agentId ?? null,
+      appName: this.target?.appName ?? null,
+      active: this.active,
+      visible: this.active,
+      bounds: this.bounds,
+      error: this.error,
+      needsAccessibility: this.needsAccessibility,
+    };
+  }
+
+  async open(agentId: string, rect: Rectangle): Promise<DesktopPaneState & { ok: boolean }> {
+    const spec = this.getApps()[agentId];
+    if (!spec) {
+      return this.fail('没有为 ' + agentId + ' 配置桌面应用');
+    }
+
+    if (!systemPreferences.isTrustedAccessibilityClient(false)) {
+      systemPreferences.isTrustedAccessibilityClient(true);
+      this.needsAccessibility = true;
+      return this.fail('需要「辅助功能」权限：系统设置 → 隐私与安全性 → 辅助功能，勾选 Agent Hub Shell / Electron 后重试');
+    }
+
+    this.needsAccessibility = false;
+    this.target = { ...spec, agentId };
+    this.relative = sanitizeRect(rect);
+    this.active = false;
+    this.error = null;
+
+    try {
+      // 目标 App 可能被系统分配到别的 Space；让壳在所有 Space 可见，
+      // 这样激活目标 App 后，壳的侧栏/工具栏仍在它周围。
+      if (!this.win.isDestroyed()) {
+        this.win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+      }
+      await sleep(150);
+
+      await execFileAsync('/usr/bin/open', ['-b', spec.bundleId], { timeout: 8000 }).catch(async () => {
+        await execFileAsync('/usr/bin/open', ['-a', spec.appName], { timeout: 8000 });
+      });
+
+      const ready = await this.waitForWindow(spec.processName);
+      if (!ready) return this.fail('应用已启动，但没找到可定位的窗口：' + spec.appName);
+
+      if (!this.originals.has(agentId)) {
+        const original = await this.readWindowBounds(spec.processName);
+        if (original) this.originals.set(agentId, original);
+      }
+
+      this.active = false;
+      await this.position(true);
+      if (this.error) return this.fail(this.error);
+      this.active = true;
+      this.startWatch();
+      this.emitState();
+      return { ok: true, ...this.getState() };
+    } catch (err) {
+      return this.fail(messageOf(err));
+    }
+  }
+
+  setBounds(rect: Rectangle): void {
+    this.relative = sanitizeRect(rect);
+    if (this.active) this.schedulePosition();
+  }
+
+  async activate(): Promise<DesktopPaneState & { ok: boolean }> {
+    if (!this.target || !this.relative) {
+      return { ok: false, ...this.getState(), error: '没有打开的桌面应用' };
+    }
+    this.active = false;
+    try {
+      await this.position(true);
+      if (this.error) return this.fail(this.error);
+      this.active = true;
+      this.startWatch();
+      this.emitState();
+      return { ok: true, ...this.getState() };
+    } catch (err) {
+      return this.fail(messageOf(err));
+    }
+  }
+
+  /** 只把壳切回前台，不动目标 App；它仍在原位置，只是被壳盖住。 */
+  hide(): void {
+    this.active = false;
+    this.error = null;
+    this.stopWatch();
+    if (!this.win.isDestroyed()) this.win.focus();
+    this.emitState();
+  }
+
+  close(): void {
+    const key = this.target?.agentId;
+    const spec = key ? this.getApps()[key] : null;
+    const original = key ? this.originals.get(key) : null;
+    this.active = false;
+    this.stopWatch();
+    this.target = null;
+    this.relative = null;
+    this.bounds = null;
+    this.error = null;
+    if (spec && original) {
+      // 离开面板时把目标窗口放回原处，避免它被永久缩成 FG 大小。
+      void this.applyBounds(spec.processName, original, false).catch(() => {});
+    }
+    if (!this.win.isDestroyed()) {
+      this.win.setVisibleOnAllWorkspaces(false);
+      this.win.focus();
+    }
+    this.emitState();
+  }
+
+  /** 测试用：把目标 App 的窗口恢复到打开前的位置/尺寸。 */
+  async restoreOriginal(agentId?: string): Promise<boolean> {
+    const key = agentId || this.target?.agentId;
+    if (!key) return false;
+    const spec = this.getApps()[key];
+    const original = this.originals.get(key);
+    if (!spec || !original) return false;
+    try {
+      await this.applyBounds(spec.processName, original, false);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  getDebugState(): Record<string, unknown> {
+    return {
+      ...this.getState(),
+      relative: this.relative,
+      originals: Object.fromEntries(this.originals),
+    };
+  }
+
+  private startWatch(): void {
+    if (this.watchTimer) return;
+    this.lastContent = this.win.getContentBounds();
+    // 事件在 macOS 拖动中不一定连续；用 600ms 轮询兜底，同时检测目标窗口是否被用户拖走。
+    this.watchTimer = setInterval(() => { void this.watchTick(); }, 600);
+  }
+
+  private stopWatch(): void {
+    if (this.watchTimer) clearInterval(this.watchTimer);
+    this.watchTimer = null;
+    this.lastContent = null;
+  }
+
+  private async watchTick(): Promise<void> {
+    if (!this.active || !this.target || this.win.isDestroyed()) return;
+    const content = this.win.getContentBounds();
+    if (!this.lastContent || rectDiff(content, this.lastContent) > 1) {
+      this.lastContent = content;
+      this.schedulePosition();
+      return;
+    }
+    const actual = await this.readWindowBounds(this.target.processName);
+    if (actual && this.bounds && rectDiff(actual, this.bounds) > 3) {
+      this.schedulePosition();
+    }
+  }
+
+  private schedulePosition(): void {
+    if (!this.active || !this.relative) return;
+    if (this.positionTimer) clearTimeout(this.positionTimer);
+    this.positionTimer = setTimeout(() => {
+      this.positionTimer = null;
+      void this.position(false);
+    }, 80);
+  }
+
+  private async position(activate: boolean): Promise<void> {
+    if (!this.target || !this.relative) return;
+    if (this.positioning) {
+      this.positionQueued = true;
+      return;
+    }
+    this.positioning = true;
+    try {
+      const screenRect = this.screenBounds(this.relative);
+      await this.applyBounds(this.target.processName, screenRect, activate);
+      this.bounds = screenRect;
+      this.error = null;
+    } catch (err) {
+      this.error = messageOf(err);
+      this.needsAccessibility = /assistive|辅助功能|not allowed|-25211|1002/i.test(this.error);
+    } finally {
+      this.positioning = false;
+      if (this.positionQueued) {
+        this.positionQueued = false;
+        void this.position(activate);
+      }
+    }
+  }
+
+  private screenBounds(rect: Rectangle): Rectangle {
+    const content = this.win.getContentBounds();
+    return {
+      x: Math.round(content.x + rect.x),
+      y: Math.round(content.y + rect.y),
+      width: Math.max(200, Math.round(rect.width)),
+      height: Math.max(120, Math.round(rect.height)),
+    };
+  }
+
+  private async waitForWindow(processName: string): Promise<boolean> {
+    for (let i = 0; i < 24; i++) {
+      const status = await this.hasWindow(processName);
+      if (status === 'OK') return true;
+      await sleep(250);
+    }
+    return false;
+  }
+
+  private async hasWindow(processName: string): Promise<string> {
+    try {
+      const out = await this.runAppleScript([
+        'tell application "System Events"',
+        '  if not (exists process ' + q(processName) + ') then return "NO_PROCESS"',
+        '  tell process ' + q(processName),
+        '    if (count of windows) is 0 then return "NO_WINDOW"',
+        '    return "OK"',
+        '  end tell',
+        'end tell',
+      ]);
+      return out;
+    } catch {
+      return 'ERROR';
+    }
+  }
+
+  private async readWindowBounds(processName: string): Promise<Rectangle | null> {
+    try {
+      const out = await this.runAppleScript([
+        'tell application "System Events"',
+        '  tell process ' + q(processName),
+        '    set w to missing value',
+        '    try',
+        '      set w to first window whose subrole is "AXStandardWindow"',
+        '    end try',
+        '    if w is missing value then set w to window 1',
+        '    set p to position of w',
+        '    set s to size of w',
+        '    return (item 1 of p as string) & "," & (item 2 of p as string) & "," & (item 1 of s as string) & "," & (item 2 of s as string)',
+        '  end tell',
+        'end tell',
+      ]);
+      const [x, y, width, height] = out.split(',').map((n) => Number(n.trim()));
+      if (![x, y, width, height].every((n) => Number.isFinite(n))) return null;
+      return { x, y, width, height };
+    } catch {
+      return null;
+    }
+  }
+
+  private async applyBounds(processName: string, rect: Rectangle, activate: boolean): Promise<void> {
+    const lines = [
+      'tell application "System Events"',
+      '  tell process ' + q(processName),
+      ...(activate ? ['    set frontmost to true'] : []),
+      '    set w to missing value',
+      '    try',
+      '      set w to first window whose subrole is "AXStandardWindow"',
+      '    end try',
+      '    if w is missing value then set w to window 1',
+      '    set position of w to {' + Math.round(rect.x) + ', ' + Math.round(rect.y) + '}',
+      '    set size of w to {' + Math.round(rect.width) + ', ' + Math.round(rect.height) + '}',
+      '  end tell',
+      'end tell',
+    ];
+    await this.runAppleScript(lines);
+    if (activate) this.bounds = rect;
+  }
+
+  private async runAppleScript(lines: string[]): Promise<string> {
+    const args: string[] = [];
+    for (const line of lines) args.push('-e', line);
+    const { stdout } = await execFileAsync('/usr/bin/osascript', args, { timeout: 8000 });
+    return String(stdout).trim();
+  }
+
+  private fail(message: string): DesktopPaneState & { ok: boolean } {
+    this.error = message;
+    this.active = false;
+    this.emitState();
+    return { ok: false, ...this.getState() };
+  }
+
+  private emitState(): void {
+    if (this.win.isDestroyed()) return;
+    this.send('desktoppane:state', this.getDebugState());
+  }
+}
+
+function q(value: string): string {
+  return '"' + value.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
+}
+
+function sanitizeRect(rect: Rectangle): Rectangle {
+  return {
+    x: Number.isFinite(rect.x) ? rect.x : 0,
+    y: Number.isFinite(rect.y) ? rect.y : 0,
+    width: Number.isFinite(rect.width) ? Math.max(1, rect.width) : 1,
+    height: Number.isFinite(rect.height) ? Math.max(1, rect.height) : 1,
+  };
+}
+
+function rectDiff(a: Rectangle, b: Rectangle): number {
+  return Math.max(
+    Math.abs(a.x - b.x),
+    Math.abs(a.y - b.y),
+    Math.abs(a.width - b.width),
+    Math.abs(a.height - b.height),
+  );
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function messageOf(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  return String(err);
+}
