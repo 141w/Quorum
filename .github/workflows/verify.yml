@@ -1,0 +1,43 @@
+name: verify
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install Hub deps
+        run: npm ci
+      - name: Build vendored pi (dist is gitignored)
+        run: npm run build:pi
+      - name: Install shell deps (includes node-pty Electron rebuild)
+        run: npm --prefix shell ci
+      - name: Build + smoke + node-pty ABI
+        run: npm run verify
+
+  package:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build:pi
+      - run: npm --prefix shell ci
+      - run: npm --prefix shell run package:app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-hub-dmg
+          path: shell/dist-app/*.dmg
+          if-no-files-found: error
