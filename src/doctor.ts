@@ -142,11 +142,24 @@ export async function runDoctor(home: string, _opts: { json?: boolean } = {}): P
 
   // 9. 环境变量文件（launchd 不会继承 shell 的 provider key）
   const envFile = join(home, 'env');
+  let envText = '';
   if (existsSync(envFile)) {
     const mode = statSync(envFile).mode & 0o777;
     add('env-file', mode === 0o600 ? 'ok' : 'warn', 'env 文件权限 ' + mode.toString(8) + (mode === 0o600 ? '' : '（建议 0600）'));
+    try { envText = readFileSync(envFile, 'utf8'); } catch { /* 下面按缺 key 处理 */ }
   } else {
     add('env-file', 'warn', '没有 <home>/env；如使用 OPENROUTER_API_KEY 等环境变量凭据，请写到 ' + envFile + '（0600），launchd 才能读到');
+  }
+  // pi-consult 默认走 openrouter；launchd 不继承 shell 环境，必须显式放进 env 文件。
+  if (cfg) {
+    const hasEnvKey = (key: string): boolean => (typeof process.env[key] === 'string' && process.env[key] !== '') || new RegExp('^' + key + '=', 'm').test(envText);
+    for (const a of cfg.agents) {
+      const args = a.wake?.args ?? [];
+      const provider = args[args.indexOf('--provider') + 1];
+      if (provider === 'openrouter' && !hasEnvKey('OPENROUTER_API_KEY')) {
+        add('agent-' + a.id + '-key', 'warn', 'Agent ' + a.id + ' 使用 openrouter，但 env 文件没有 OPENROUTER_API_KEY；launchd 下会失败');
+      }
+    }
   }
 
   // 10. shell / 平台
