@@ -37,6 +37,7 @@ node dist/main.js doctor --home ~/.agent-hub
 
 - **CLI 入口**：用 `node dist/main.js …`，或 `npm link` 后使用 `agent-hub …`（仓库根 `package.json` 已有 bin）。
 - **模型凭据**：可在壳的设置页填写 BaseURL + API Key + 模型名；或把 provider 环境变量写入 `~/.agent-hub/env`（`chmod 600`），launchd 下也能读到。
+- **pi-consult**：默认 `--provider openrouter`，LaunchAgent **不会继承 shell 的 `OPENROUTER_API_KEY`**；必须把它写进 `~/.agent-hub/env`，否则该 Agent 在服务模式下会报 No API key。`doctor` 会检查这个缺口。
 - **MCP 垫片**：`agent-hub install --agent ID --target claude|dsh|opencode`（先 `--dry-run`）；卸载/回滚用 `uninstall` / `rollback`。
 
 ## 4. 常驻运行（macOS LaunchAgent）

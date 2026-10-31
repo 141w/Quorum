@@ -173,7 +173,7 @@ e2e 实测（2026-10-25，本机）：求助方 46s 内拿到答复，会诊实�
 | `human` | 人类观察员（CLI 代问/代答） | manual |
 | `claude-consult` | 无头 claude 会诊实例 | consult（已拉起成功） |
 | `claude-main` / `dsh-main` / `opencode-main` | 三个运行时的求助方身份 | manual |
-| `pi-consult` | pi 会诊实例（vendor/pi 源码构建，`--no-tools` 只读；模型走 OpenRouter 免费档 `poolside/laguna-s-2.1:free`，key 由守护进程环境变量注入、不落盘） | consult（已实测：DSH 经真实 MCP `ask_agent` 提问，10–18s 返回） |
+| `pi-consult` | pi 会诊实例（vendor/pi 源码构建，`--no-tools` 只读；模型走 OpenRouter 免费档 `poolside/laguna-s-2.1:free`；LaunchAgent 下 key 必须写入 `~/.agent-hub/env` 的 `OPENROUTER_API_KEY`） | consult（已实测：DSH 经真实 MCP `ask_agent` 提问，10–18s 返回） |
 | `deepseek-web` | DeepSeek 网页版（人工中继：控制台开 `chat.deepseek.com` 提问，答案贴回线程） | manual（已实测：ask → pending → reply → completed） |
 | `steward` | Quorum / 群主（vendor/pi 源码构建，只读决策；可挂 chrome-devtools-mcp 做浏览器中继，见下） | consult（`quorum.enabled` 可开；模型在设置页配 BaseURL + API Key + 模型名） |
 
