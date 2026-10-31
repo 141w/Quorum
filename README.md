@@ -183,25 +183,34 @@ e2e 实测（2026-10-25，本机）：求助方 46s 内拿到答复，会诊实�
 > 详见 `方案C-群主直连浏览器中继.md`。
 >
 > 
-> ### 跑通 DeepSeek 网页版中继验收（还差这一步，需要你登录）
+> ### DeepSeek 网页版中继验收（2026-10-31 已跑通）
 >
-> 浏览器中继已全部实现并测试过，唯一没验的是 DeepSeek 网页版本身——因为它要登录态。步骤：
+> 实测结果：群主在 48 秒内完成 `list_pages → select_page → navigate_page → take_snapshot → click → type_text → wait_for`，
+> 把「用一句话说明什么是幂等」送进 `chat.deepseek.com`，读回答案后在线程写 note 并 `close_thread(adopted)`。
+> 线程 note 与 DeepSeek 页面上的回答逐字一致，审计见 `~/.agent-hub/browse-audit.log`。
 >
-> 1. **登录**：屏幕上已有一个用专用 profile 打开的 Chrome 窗口（停在 chat.deepseek.com 登录页），
->    在里面完成登录。这个窗口就是群主巡时会用的同一个 profile，登一次长期有效。
-> 2. **关掉那个窗口**（它占着 profile 锁，群主要用同一个 profile 起自己的 Chrome）。
-> 3. **在壳里打开「群主可上网」**：设置 → 群主 Quorum → 浏览器中继（方案 C）→ 允许群主上网 → 保存配置。
-> 4. **开一条中继线程**（壳的输入框或任一会话里）：
+> 复现步骤：
+>
+> 1. **登录专用 profile**。必须用巡检同款的 `--password-store=basic` 启动，否则登录态（系统钥匙串加密）巡检读不到，页面会一直停在 `sign_in`：
+>    ```bash
+>    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' \
+>      --user-data-dir="$HOME/.agent-hub/chrome-profile" \
+>      --password-store=basic \
+>      --no-first-run --no-default-browser-check \
+>      https://chat.deepseek.com
 >    ```
->    agent-hub ask --to deepseek-web --question "用一句话说明什么是幂等" --home ~/.agent-hub
+>    登录一次长期有效。登录后请 **Cmd+Q 退出这个 Chrome 实例**（不要只关窗口，否则 profile 锁还在）。
+> 2. **打开「群主可上网」**：设置 → 群主 Quorum → 浏览器中继（方案 C）→ 允许群主上网 → 保存配置。
+> 3. **开一条中继线程**：
+>    ```bash
+>    agent-hub ask --to deepseek-web --q "用一句话说明什么是幂等" --home ~/.agent-hub
 >    ```
-> 5. **触发一次巡检**：`agent-hub quorum review --wait --home ~/.agent-hub`（或在壳里点「立即巡检」）。
-> 6. **看结果**：线程里会出现 `[网页版代答 · chat.deepseek.com · 时间]` 开头的 note，线程状态变 canceled + resolution=adopted；
->    `~/.agent-hub/browse-audit.log` 里有每一步的放行/拒绝审计行。
+> 4. **触发巡检**：`agent-hub quorum review --wait --home ~/.agent-hub`（或壳里点「立即巡检」）。
+> 5. **看结果**：线程里出现 `[网页版代答 · chat.deepseek.com · 时间]` 开头的 note，状态变 canceled + resolution=adopted；
+>    `~/.agent-hub/browse-audit.log` 有每一步的放行/拒绝审计行。
 >
-> 如果群主走不完「填字→点发送→等生成→读回」这套多步操作（约四分之一概率它不动），
-> 在设置页把「群主模型」换成强模型即可——双档模型的代码已就位（`quorum.browse.model` / `browse.provider`），
-> 只有需要上网的那次巡检会用它，平时仍是 step-3.7-flash。
+> 实测 `step-3.7-flash` 可以走完整套多步操作；如果某次它只升级不浏览，可把 `quorum.browse.model` / `browse.provider`
+> 指到强模型，只有需要上网的那次巡检会用它，平时仍是 step-3.7-flash。验收后建议把「允许群主上网」关回去，避免常驻巡检产生额外额度。
 > 
 
 MCP 垫片已写进三个真实配置（写入前均已备份，`rollback` 可一键恢复）：`~/.claude.json`、`~/.dsh/profiles/desktop/cordis.patch.yml`、`~/.config/opencode/opencode.json`。重启对应会话后，那个 Agent 就拥有 `ask_agent` 工具。

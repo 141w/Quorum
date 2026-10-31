@@ -2,7 +2,8 @@
 
 决策日期：2026-10-26 · 决策人：王玮琦 · 记录人：Qoder
 仓库：`/Users/wweiqi/Desktop/update plan/Quorum`
-本文位置：仓库根目录，与既有的《Agent Hub 方案》并列。目前是未跟踪文件，尚未提交。
+本文位置：仓库根目录，与既有的《Agent Hub 方案》并列。已提交（2026-10-27）。
+**验收状态（2026-10-31）**：真机端到端已跑通；踩到并修复两处问题——群主 `SYSTEM.md` 的“你不使用工具”与浏览器段冲突、登录专用 Chrome 必须使用 `--password-store=basic` 才能被巡检读取。详见 README「DeepSeek 网页版中继验收」。
 
 ---
 
