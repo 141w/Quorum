@@ -156,12 +156,14 @@ export async function runCli(argv: string[]): Promise<number> {
           };
         }
         const roleFlag = flagStr(flags, 'role');
+        // --role quorum|steward|human：steward 是 quorum 的旧名，这里就归一成 quorum
+        const roleArg = roleFlag === 'quorum' || roleFlag === 'steward' ? 'quorum' : roleFlag === 'human' ? 'human' : undefined;
         const agent = makeAgent({
           id, runtime,
           displayName: flagStr(flags, 'name'),
           cwd: flagStr(flags, 'cwd'),
           wakeMode, wake,
-          role: roleFlag === 'steward' || roleFlag === 'human' ? roleFlag : undefined,
+          role: roleArg,
           dispatchable: flags['no-dispatch'] === true ? false : undefined,
           skills: flagStr(flags, 'skills') ? flagStr(flags, 'skills')!.split(',').map((s) => s.trim()) : undefined,
         });
@@ -239,8 +241,52 @@ export async function runCli(argv: string[]): Promise<number> {
       return 0;
     }
 
+    case 'thread': {
+      const sub = _[1];
+      if (sub === 'rm') {
+        const { url, token } = cliIdentity(home);
+        const threadId = flagStr(flags, 'id') ?? flagStr(flags, 'thread');
+        if (!threadId) { console.error('缺少 --id'); return 2; }
+        const r = (await hub(url, token, '/v1/threads/' + encodeURIComponent(threadId), { method: 'DELETE' })) as { ok: boolean; deleted: boolean };
+        console.log(r.deleted ? '已删除线程: ' + threadId : '线程不存在: ' + threadId);
+        return r.deleted ? 0 : 1;
+      }
+      console.error('用法: agent-hub thread rm --id THR');
+      return 2;
+    }
+
+    case 'channel': {
+      const sub = _[1];
+      if (sub === 'clear') {
+        const { url, token } = cliIdentity(home);
+        const r = (await hub(url, token, '/v1/group/messages/clear', { method: 'POST' })) as { ok: boolean; cleared: number };
+        console.log('已清空群聊频道：' + r.cleared + ' 条消息');
+        return 0;
+      }
+      console.error('用法: agent-hub channel clear');
+      return 2;
+    }
+
     case 'threads': {
       const { url, token } = cliIdentity(home);
+      if (_[1] === 'clear') {
+        // 批量删除已结束的线程（completed / canceled / failed）；会诊中的线程 Hub 侧会拒绝
+        const list = (await hub(url, token, '/v1/threads?limit=500')) as { threads: Array<Record<string, unknown>> };
+        const ended = new Set(['completed', 'canceled', 'failed']);
+        const targets = list.threads.filter((t) => ended.has(String(t.status)));
+        if (targets.length === 0) { console.log('没有可删除的已结束线程'); return 0; }
+        let ok = 0;
+        for (const t of targets) {
+          try {
+            const res = (await hub(url, token, '/v1/threads/' + encodeURIComponent(String(t.id)), { method: 'DELETE' })) as { deleted?: boolean };
+            if (res.deleted) ok++;
+          } catch (err) {
+            console.error('删除失败 ' + String(t.id) + ': ' + (err as Error).message);
+          }
+        }
+        console.log('已删除 ' + ok + '/' + targets.length + ' 个已结束线程');
+        return 0;
+      }
       const r = (await hub(url, token, '/v1/threads?limit=' + (flagNum(flags, 'limit') ?? 20))) as { threads: Array<Record<string, unknown>> };
       for (const t of r.threads) {
         console.log([
@@ -304,13 +350,20 @@ export async function runCli(argv: string[]): Promise<number> {
         group_messages: Array<{ from: string; text: string; createdAt: string }>;
         messages: Array<{ from: string; threadId: string; type: string; text: string; createdAt: string }>;
       };
+      // 显示名优先：群主对外的名字是 Quorum，内部 id 仍是 steward
+      const names: Record<string, string> = {};
+      try {
+        const agents = (await hub(url, token, '/v1/agents')) as { agents: Array<{ id: string; display_name: string }> };
+        for (const a of agents.agents) names[a.id] = a.display_name || a.id;
+      } catch { /* 拿不到显示名就退回 id */ }
+      const label = (id: string): string => names[id] ?? id;
       const rows = [
         ...r.group_messages.map((m) => ({ at: m.createdAt, from: m.from, kind: '群聊', text: m.text, thread: '' })),
         ...r.messages.map((m) => ({ at: m.createdAt, from: m.from, kind: m.type, text: m.text, thread: m.threadId })),
       ].sort((a, b) => a.at.localeCompare(b.at));
       for (const row of rows) {
         const where = row.thread ? ' [' + row.thread + ']' : ' [群聊]';
-        console.log('[' + row.at.slice(11, 19) + ']' + where + ' ' + row.from + ' (' + row.kind + '):');
+        console.log('[' + row.at.slice(11, 19) + ']' + where + ' ' + label(row.from) + ' (' + row.kind + '):');
         console.log(row.text.split('\n').slice(0, 8).join('\n'));
         console.log('');
       }
@@ -322,7 +375,7 @@ export async function runCli(argv: string[]): Promise<number> {
       const text = flagStr(flags, 'text');
       if (!text) { console.error('缺少 --text'); return 2; }
       const r = (await hub(url, token, '/v1/group/messages', { method: 'POST', body: JSON.stringify({ text }) })) as { message: { id: string } };
-      console.log('已发到群聊: ' + r.message.id + '（提到 @steward 会触发群主巡检）');
+      console.log('已发到群聊: ' + r.message.id + '（提到 @Quorum 会触发群主巡检）');
       return 0;
     }
 
@@ -338,41 +391,43 @@ export async function runCli(argv: string[]): Promise<number> {
       return 0;
     }
 
+    // quorum 是正式名；steward 是旧名，作为别名继续可用
+    case 'quorum':
     case 'steward': {
       const sub = _[1] ?? 'status';
       if (sub === 'init') {
         const cfg = loadConfig(home);
-        const id = flagStr(flags, 'id') ?? cfg.steward.agentId;
+        const id = flagStr(flags, 'id') ?? cfg.quorum.agentId;
         let agent = resolveAgent(cfg, id);
         if (!agent) {
           agent = makeAgent({
-            id, runtime: 'pi', displayName: '群主', role: 'steward', wakeMode: 'consult',
+            id, runtime: 'pi', displayName: 'Quorum', role: 'quorum', wakeMode: 'consult',
             skills: ['调度', '分诊', '汇总', '风险提示'], dispatchable: false,
             wake: defaultWakeSpec('pi'),
           });
           cfg.agents.push(agent);
-          console.log('已创建群主 Agent: ' + id);
+          console.log('已创建群主 Agent: ' + id + '（对外名称 Quorum）');
         } else {
           const wasRuntime = agent.runtime;
-          agent.role = 'steward';
+          agent.role = 'quorum';
           agent.dispatchable = false;
           agent.runtime = 'pi';
           if (wasRuntime !== 'pi' || !agent.wake?.command) agent.wake = defaultWakeSpec('pi');
-          console.log('已更新群主 Agent: ' + id);
+          console.log('已更新群主 Agent: ' + id + '（对外名称 Quorum）');
         }
         const piCli = flagStr(flags, 'pi');
         if (piCli) agent.wake = { ...agent.wake, command: piCli };
-        cfg.steward.agentId = id;
+        cfg.quorum.agentId = id;
         const model = flagStr(flags, 'model');
         const provider = flagStr(flags, 'provider');
-        if (model) cfg.steward.model = model;
-        if (provider) cfg.steward.provider = provider;
-        if (!flagBool(flags, 'keep-disabled')) cfg.steward.enabled = true;
+        if (model) cfg.quorum.model = model;
+        if (provider) cfg.quorum.provider = provider;
+        if (!flagBool(flags, 'keep-disabled')) cfg.quorum.enabled = true;
         saveConfig(cfg);
         const me = cliIdentity(home);
         await pokeReload(me.url, me.token);
-        console.log('  runtime: pi（' + (flagStr(flags, 'model') ?? cfg.steward.model ?? '使用 pi 当前模型') + '）');
-        console.log('  模式:    ' + cfg.steward.mode + '，启用: ' + (cfg.steward.enabled ? '是' : '否'));
+        console.log('  runtime: pi（' + (flagStr(flags, 'model') ?? cfg.quorum.model ?? '使用 pi 当前模型') + '）');
+        console.log('  模式:    ' + cfg.quorum.mode + '，启用: ' + (cfg.quorum.enabled ? '是' : '否'));
         console.log('  配置:    ' + configPath(home));
         console.log('  pi:      ' + (flagStr(flags, 'pi') ?? 'vendor/pi 源码构建产物'));
         return 0;
@@ -380,17 +435,17 @@ export async function runCli(argv: string[]): Promise<number> {
 
       if (sub === 'enable' || sub === 'disable') {
         const cfg = loadConfig(home);
-        cfg.steward.enabled = sub === 'enable';
+        cfg.quorum.enabled = sub === 'enable';
         saveConfig(cfg);
         const me = cliIdentity(home);
         await pokeReload(me.url, me.token);
-        console.log('群主已' + (sub === 'enable' ? '启用' : '停用') + '（' + cfg.steward.agentId + ' / ' + cfg.steward.mode + '）');
+        console.log('Quorum 已' + (sub === 'enable' ? '启用' : '停用') + '（' + cfg.quorum.agentId + ' / ' + cfg.quorum.mode + '）');
         return 0;
       }
 
       if (sub === 'review') {
         const { url, token } = cliIdentity(home);
-        const r = (await hub(url, token, '/v1/steward/review', {
+        const r = (await hub(url, token, '/v1/quorum/review', {
           method: 'POST',
           body: JSON.stringify({ wait: true, reason: flagStr(flags, 'reason') ?? 'manual' }),
         })) as Record<string, unknown>;
@@ -400,12 +455,12 @@ export async function runCli(argv: string[]): Promise<number> {
 
       if (sub === 'status') {
         const { url, token } = cliIdentity(home);
-        const r = await hub(url, token, '/v1/steward/status');
+        const r = await hub(url, token, '/v1/quorum/status');
         console.log(JSON.stringify(r, null, 2));
         return 0;
       }
 
-      console.error('用法: agent-hub steward init|status|review|enable|disable');
+      console.error('用法: agent-hub quorum init|status|review|enable|disable（steward 为旧名别名）');
       return 2;
     }
 
@@ -480,13 +535,17 @@ function printHelp(): void {
   agent-hub ask --to ID --q "问题" [--context-json FILE] [--timeout-s 120]
   agent-hub reply --thread THR --text "答案"      人工回复（网页版 AI 半自动链路）
   agent-hub close --thread THR --resolution adopted
+  agent-hub thread rm --id THR              删除线程（不可恢复）
+  agent-hub threads clear                   批量删除已结束线程（不可恢复）
+  agent-hub channel clear                   清空群聊频道消息（不可恢复）
   agent-hub threads [--limit 20]
   agent-hub log [--thread THR] [--follow]         群聊式日志
   agent-hub chat [--limit 60]                     合并群聊视图（频道 + 各线程消息）
-  agent-hub say --text "…"                        在群聊频道发言（@steward 触发群主）
+  agent-hub say --text "…"                        在群聊频道发言（@Quorum 触发群主）
   agent-hub note --thread THR --text "…"          在线程里贴条
-  agent-hub steward init [--model M] [--provider P] [--id steward] [--keep-disabled]
-  agent-hub steward status|review|enable|disable  群主状态 / 手动巡检 / 开关
+  agent-hub quorum init [--model M] [--provider P] [--id quorum] [--keep-disabled]
+  agent-hub quorum status|review|enable|disable  群主 Quorum：状态 / 手动巡检 / 开关
+                   （steward 是旧名，以上命令写成 steward 同样有效）
   agent-hub install --agent ID --target dsh|claude|opencode [--profile desktop] [--dry-run]
   agent-hub uninstall --target dsh|claude|opencode [--profile desktop]
   agent-hub rollback --target dsh|claude|opencode [--profile desktop]

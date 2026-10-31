@@ -7,7 +7,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { newToken, nowIso } from './util.js';
-import type { Agent, HubConfig, Runtime, StewardConfig, WakeSpec } from './types.js';
+import type { Agent, AgentRole, HubConfig, QuorumBrowseConfig, QuorumConfig, Runtime, WakeSpec } from './types.js';
 
 export const HUB_VERSION = '0.2.0';
 
@@ -26,10 +26,10 @@ export function piCliPath(): string {
   return join(here, '..', 'vendor', 'pi', 'packages', 'coding-agent', 'dist', 'bundle', 'cli.js');
 }
 
-export function defaultStewardConfig(home = defaultHome()): StewardConfig {
+export function defaultQuorumConfig(home = defaultHome()): QuorumConfig {
   return {
     enabled: false,
-    agentId: 'steward',
+    agentId: 'quorum',
     mode: 'auto',
     intervalS: 60,
     debounceMs: 3000,
@@ -39,8 +39,43 @@ export function defaultStewardConfig(home = defaultHome()): StewardConfig {
     dispatchCooldownS: 600,
     maxOpenThreads: 20,
     maxSnapshotThreads: 30,
-    agentDir: join(home, 'pi-steward'),
-    cwd: join(home, 'steward-workspace'),
+    agentDir: join(home, 'pi'),
+    cwd: join(home, 'quorum-workspace'),
+    browse: {
+      enabled: false,
+      allowHosts: ['chat.deepseek.com'],
+      maxPerHour: 3,
+      maxToolCallsPerReview: 12,
+      chromeProfileDir: join(home, 'chrome-profile'),
+    },
+  };
+}
+
+/**
+ * 归一化 browser 中继配置：缺字段补默认值，越界值夹到合法区间，脏数据（非数组/非数字）回退默认。
+ * hub.json 是手可改的文件，这里保证下游拿到的形状一定可用。
+ */
+export function normalizeBrowse(base: QuorumBrowseConfig, raw: Partial<QuorumBrowseConfig> | undefined): QuorumBrowseConfig {
+  // 显式给了数组（哪怕是空数组）就按它来：空数组 = 一个都不许去，fail-closed。
+  // 只有没给/给错类型时才回退默认值，避免手改 hub.json 时把白名单悄悄打开。
+  const hosts = Array.isArray(raw?.allowHosts)
+    ? raw!.allowHosts.filter((h): h is string => typeof h === 'string').map((h) => h.trim().toLowerCase()).filter(Boolean)
+    : base.allowHosts;
+  const clamp = (v: unknown, lo: number, hi: number, dflt: number): number => {
+    const n = typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : dflt;
+    return Math.max(lo, Math.min(hi, n));
+  };
+  return {
+    enabled: raw?.enabled === true,
+    // 空数组保持为空（一个域名都不允许），由上层判为「白名单为空」而禁用浏览
+    allowHosts: hosts,
+    maxPerHour: clamp(raw?.maxPerHour, 0, 100, base.maxPerHour),
+    maxToolCallsPerReview: clamp(raw?.maxToolCallsPerReview, 1, 200, base.maxToolCallsPerReview),
+    chromeProfileDir: typeof raw?.chromeProfileDir === 'string' && raw.chromeProfileDir.trim()
+      ? raw.chromeProfileDir.trim()
+      : base.chromeProfileDir,
+    ...(typeof raw?.model === 'string' && raw.model.trim() ? { model: raw.model.trim() } : {}),
+    ...(typeof raw?.provider === 'string' && raw.provider.trim() ? { provider: raw.provider.trim() } : {}),
   };
 }
 
@@ -73,7 +108,7 @@ export function defaultWakeSpec(runtime: Runtime): WakeSpec {
       return { command: 'opencode', args: ['run'], stdinPrompt: true, parse: 'raw' };
     case 'pi':
       // 从 vendor/pi 源码构建的 CLI；--print 走一次性、答案走 stdout。
-      // 群主只做决策，不需要文件/命令工具，因此关闭工具、扩展与 MCP，
+      // Quorum（群主）只做决策，不需要文件/命令工具，因此关闭工具、扩展与 MCP，
       // 既降低成本，也避免群状态里夹带的文本诱导它执行命令。
       return {
         command: piCliPath(),
@@ -86,10 +121,19 @@ export function defaultWakeSpec(runtime: Runtime): WakeSpec {
   }
 }
 
+/** 角色归一：steward（旧名）→ quorum；无法识别时返回 undefined 交给推断 */
+function normalizeRole(role: string | undefined): AgentRole | undefined {
+  if (role === 'steward') return 'quorum';
+  if (role === 'quorum' || role === 'human' || role === 'member') return role;
+  return undefined;
+}
+
 export function makeAgent(partial: Partial<Agent> & { id: string; runtime: Runtime }): Agent {
   const wakeMode = partial.wakeMode ?? 'consult';
-  const role = partial.role
-    ?? (partial.runtime === 'human' || partial.id === 'human' ? 'human' : partial.id === 'steward' ? 'steward' : 'member');
+  // 旧配置里的 role: 'steward' 在这里归一成 'quorum'（读时迁移，写回即新名）
+  const role: AgentRole = normalizeRole(partial.role)
+    ?? (partial.runtime === 'human' || partial.id === 'human' ? 'human'
+      : partial.id === 'steward' || partial.id === 'quorum' ? 'quorum' : 'member');
   return {
     id: partial.id,
     runtime: partial.runtime,
@@ -110,7 +154,7 @@ export function defaultConfig(home: string): HubConfig {
     port: 7676,
     host: '127.0.0.1',
     home,
-    steward: defaultStewardConfig(home),
+    quorum: defaultQuorumConfig(home),
     limits: {
       maxHops: 4,
       budgetTokens: 200000,
@@ -135,12 +179,15 @@ export function loadConfig(home: string): HubConfig {
     writeFileSync(p, JSON.stringify(cfg, null, 2) + '\n');
     return cfg;
   }
-  const raw = JSON.parse(readFileSync(p, 'utf8')) as Partial<HubConfig>;
+  const raw = JSON.parse(readFileSync(p, 'utf8')) as Partial<HubConfig> & { steward?: Partial<QuorumConfig> };
   const cfg = defaultConfig(home);
   cfg.port = raw.port ?? cfg.port;
   cfg.host = raw.host ?? cfg.host;
   cfg.limits = { ...cfg.limits, ...(raw.limits ?? {}) };
-  cfg.steward = { ...defaultStewardConfig(home), ...(raw.steward ?? {}), enabled: raw.steward?.enabled === true };
+  // 配置键 quorum 为主；steward 是旧键，仍能读（写回时统一成 quorum）
+  const quorumRaw = raw.quorum ?? raw.steward;
+  cfg.quorum = { ...defaultQuorumConfig(home), ...(quorumRaw ?? {}), enabled: quorumRaw?.enabled === true };
+  cfg.quorum.browse = normalizeBrowse(defaultQuorumConfig(home).browse!, quorumRaw?.browse);
   cfg.agents = (raw.agents ?? []).map((a) => makeAgent(a as Agent));
   try { cfg.__mtime = statSync(p).mtimeMs; } catch { /* 忽略 */ }
   return cfg;

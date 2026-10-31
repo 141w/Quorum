@@ -86,6 +86,14 @@ export class Store {
     return rows.map(rowToThread);
   }
 
+  /** 删除线程及其消息、相关事件（不可恢复）。返回是否真的删掉了线程行。 */
+  deleteThread(id: string): boolean {
+    const info = this.db.prepare('DELETE FROM threads WHERE id = ?').run(id);
+    this.db.prepare('DELETE FROM messages WHERE thread_id = ?').run(id);
+    this.db.prepare('DELETE FROM events WHERE thread_id = ?').run(id);
+    return Number(info.changes) > 0;
+  }
+
   // ---- messages ----
   insertMessage(m: Message): void {
     this.db.prepare('INSERT INTO messages ' +
@@ -123,6 +131,13 @@ export class Store {
     })).reverse();
   }
 
+  /** 清空群聊频道全部消息及其 group.message 事件（不可恢复）。返回删除的消息条数。 */
+  clearGroupMessages(): number {
+    const info = this.db.prepare('DELETE FROM group_messages').run();
+    this.db.prepare("DELETE FROM events WHERE kind = 'group.message'").run();
+    return Number(info.changes);
+  }
+
   // ---- events（审计日志 + SSE 推送） ----
   insertEvent(kind: string, threadId: string | null, agentId: string | null, detail: Record<string, unknown>): HubEvent {
     const ts = new Date().toISOString();
@@ -136,7 +151,7 @@ export class Store {
     return rows.map(rowToEvent);
   }
 
-  /** 最近事件（倒序取，再翻正），供群主快照使用 */
+  /** 最近事件（倒序取，再翻正），供群主 Quorum 快照使用 */
   listRecentEvents(limit = 50): HubEvent[] {
     const rows = this.db.prepare('SELECT * FROM events ORDER BY seq DESC LIMIT ?').all(limit) as Record<string, unknown>[];
     return rows.map(rowToEvent).reverse();

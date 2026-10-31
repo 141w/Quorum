@@ -12,10 +12,17 @@ export type WakeMode = 'consult' | 'manual';
 /**
  * 群聊角色：
  * - member：普通成员，只能求助/作答；
- * - steward：群主，可观察全局、派发任务、贴条、关闭线程；
+ * - quorum：群主 Quorum，可观察全局、派发任务、贴条、关闭线程；
  * - human：人类观察员，manual 模式的受信例外。
+ *
+ * 'steward' 是 quorum 的旧名，读旧 hub.json 时会在 makeAgent 归一成 'quorum'。
  */
-export type AgentRole = 'member' | 'steward' | 'human';
+export type AgentRole = 'member' | 'quorum' | 'human';
+
+/** 是否群主角色（兼容旧值 'steward'） */
+export function isQuorumRole(role: AgentRole | string): boolean {
+  return role === 'quorum' || role === 'steward';
+}
 
 /** 会诊实例输出的解析方式。 */
 export type ParseMode = 'raw' | 'claude-json' | 'jsonl';
@@ -42,9 +49,9 @@ export interface Agent {
   skills: string[];
   wakeMode: WakeMode;
   wake: WakeSpec;
-  /** 群聊角色（旧配置缺省时按 runtime/id 推断） */
+  /** 群聊角色（旧配置缺省时按 runtime/id 推断；旧值 steward 归一为 quorum） */
   role: AgentRole;
-  /** 是否允许群主向它派发任务；默认 true */
+  /** 是否允许群主 Quorum 向它派发任务；默认 true */
   dispatchable: boolean;
   /** 该 Agent 接入 Hub 所用的 token（install 时写入其 MCP 配置） */
   token: string;
@@ -109,12 +116,12 @@ export interface HubEvent {
 }
 
 /**
- * 群主（steward）配置。
- * 群主只读群状态、输出结构化动作；真正执行动作的是 Hub，限额与校验也在 Hub。
+ * 群主 Quorum（原名 steward）配置。hub.json 里的键名为 quorum，旧的 steward 键仍能读取。
+ * Quorum 只读群状态、输出结构化动作；真正执行动作的是 Hub，限额与校验也在 Hub。
  */
-export interface StewardConfig {
+export interface QuorumConfig {
   enabled: boolean;
-  /** 群主 Agent 的 id，默认 steward */
+  /** 群主 Quorum 的 Agent id；默认 quorum */
   agentId: string;
   /** auto=直接执行动作；suggest=只记录建议，不派发/不代答 */
   mode: 'auto' | 'suggest';
@@ -137,10 +144,33 @@ export interface StewardConfig {
   maxOpenThreads: number;
   /** 快照最多带多少条线程 */
   maxSnapshotThreads: number;
-  /** pi 的隔离配置目录；默认 <home>/pi-steward */
+  /** Quorum 所用 pi 的隔离配置目录；默认 <home>/pi-quorum */
   agentDir?: string;
-  /** 群主的工作目录；默认 <home>/steward-workspace（空目录，避免读到项目上下文） */
+  /** Quorum 的工作目录；默认 <home>/quorum-workspace（空目录，避免读到项目上下文） */
   cwd?: string;
+  /**
+   * 浏览器中继（方案 C：群主直连 chrome-devtools-mcp）。默认关闭。
+   * 关闭是配置层的事实：Hub 会把 <agentDir>/mcp.json 里 chrome-devtools 条目的 enabled 置 false，
+   * pi 连不上任何 MCP server，与提示词怎么写无关。
+   */
+  browse?: QuorumBrowseConfig;
+}
+
+/** 群主浏览器中继配置（方案 C）。默认全关；白名单与工具上限由 Hub/wrapper 强制，不靠模型听话。 */
+export interface QuorumBrowseConfig {
+  /** 总开关。false 时 mcp.json 条目被断开，pi 拿不到任何浏览器工具 */
+  enabled: boolean;
+  /** 允许导航的域名白名单；wrapper 在 MCP 进程外拦截，模型改写法也没用 */
+  allowHosts: string[];
+  /** 每小时最多几次“带浏览器的巡检” */
+  maxPerHour: number;
+  /** 单次巡检最多多少次 MCP 工具调用（wrapper 按进程强制） */
+  maxToolCallsPerReview: number;
+  /** Chrome 专用 profile 目录；绝不使用日常 profile */
+  chromeProfileDir: string;
+  /** 双档模型：非空时，需要上网的那次巡检临时换这个模型 */
+  model?: string;
+  provider?: string;
 }
 
 export interface HubConfig {
@@ -149,7 +179,7 @@ export interface HubConfig {
   home: string;
   /** 内部字段：hub.json 的 mtime，用于热重载判断 */
   __mtime?: number;
-  steward: StewardConfig;
+  quorum: QuorumConfig;
   limits: {
     /** 线程跳数上限，默认 4（方案 5） */
     maxHops: number;

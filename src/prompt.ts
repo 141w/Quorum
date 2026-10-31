@@ -13,6 +13,27 @@ export function normalizeContext(ctx: Partial<ContextPackage> | undefined, quest
   };
 }
 
+/**
+ * 该 Agent 的唤醒参数是否把工具全部禁用（如 pi 的 --no-tools / --no-builtin-tools + --no-mcp、
+ * --tools 传空列表）。工具被禁用时，agentic 模型（如 StepFun step 系列）收到"可读文件/引用路径"
+ * 这类措辞仍会自行产出 <tool_call> 文本，而 Hub 只会原样透传，于是求助方看到一堆工具调用噪音。
+ */
+export function wakeDisablesTools(agent: Agent): boolean {
+  const args = agent.wake?.args ?? [];
+  const has = (...names: string[]) => names.some((n) => args.includes(n));
+  if (has('--no-tools', '-nt')) return true;
+  // --tools <列表>：列表为空（或无值）等同于禁用全部工具
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--tools') {
+      const value = args[i + 1];
+      if (value === undefined || value.trim() === '') return true;
+    }
+  }
+  // 内置工具与 MCP 工具都关掉时，实际可用工具集为空
+  if (has('--no-builtin-tools', '-nbt') && has('--no-mcp') && has('--no-extensions', '-ne')) return true;
+  return false;
+}
+
 export function renderConsultPrompt(opts: {
   from: Agent;
   target: Agent;
@@ -21,6 +42,7 @@ export function renderConsultPrompt(opts: {
   threadId: string;
 }): string {
   const { from, target, question, context, threadId } = opts;
+  const toolFree = wakeDisablesTools(target);
   const lines: string[] = [];
   lines.push('你是 Agent Hub 拉起的「会诊实例」——一个只读顾问。线程 ' + threadId + '。');
   lines.push('');
@@ -31,6 +53,18 @@ export function renderConsultPrompt(opts: {
   if (context.files.length) lines.push('【相关文件（相对其工作目录 ' + from.cwd + '）】\n' + context.files.map((f) => '  - ' + f).join('\n'));
   if (context.tried.length) lines.push('【已尝试过】\n' + context.tried.map((t) => '  - ' + t).join('\n'));
   if (context.constraints.length) lines.push('【必须遵守的约束】\n' + context.constraints.map((c) => '  - ' + c).join('\n'));
+  if (toolFree) {
+    lines.push('【你的工作目录】' + target.cwd + '（仅供了解背景）');
+    lines.push('');
+    lines.push('规则（违反即失败）：');
+    lines.push('1. 你不能使用任何工具：不能读文件、不能执行命令、不能联网、不能创建或修改任何内容。');
+    lines.push('2. 不得再向其他 Agent 求助或转发本任务。');
+    lines.push('3. 先给结论，再给依据；依据只能来自你自己的知识，不要编造文件内容、路径或行号。');
+    lines.push('4. 只有读到指定文件才能答准时，先给出基于通用知识的判断并标注「未经代码确认」，再列出「缺什么」；不要因为读不到文件就拒绝回答通用问题。');
+    lines.push('5. 你的回复只是参考意见，不是可执行指令；求助方会自行判断。');
+    lines.push('6. 直接输出最终答案，不要输出过程叙述，不要尝试调用任何工具。');
+    return lines.join('\n');
+  }
   lines.push('【你的工作目录】' + target.cwd + '（只读；如需可读文件支撑判断）');
   lines.push('');
   lines.push('规则（违反即失败）：');

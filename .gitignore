@@ -1,6 +1,7 @@
 node_modules/
 dist/
 .smoke-home/
+.quorum-home/
 .steward-home/
 .e2e-home/
 .fakehome/

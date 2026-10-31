@@ -2,6 +2,7 @@
  * Router：ask_agent / reply / close_thread 的核心流程。
  * 负责任务：解析 @、建线程、跳数与预算控制、频率限制、拉起会诊实例、落库与事件广播。
  */
+import { isQuorumRole } from './types.js';
 import type { Agent, ContextPackage, GroupMessage, HubConfig, Message, Thread } from './types.js';
 import type { Store } from './store.js';
 import type { Waker } from './waker.js';
@@ -61,8 +62,8 @@ export class Router {
     const target = resolveAgent(this.cfg, input.to);
     if (!target) throw new HubError('找不到目标 Agent: ' + input.to + '（可用 id / 运行时 / 显示名）', 'agent_not_found', 404);
     if (target.id === fromAgent.id) throw new HubError('不能向自己求助', 'self_ask', 400);
-    if (target.role === 'steward') {
-      throw new HubError('群主不接受普通求助；请在群聊里 @steward 发言，由它巡检处理', 'steward_not_consultant', 400);
+    if (isQuorumRole(target.role)) {
+      throw new HubError('群主 Quorum 不接受普通求助；请在群聊里 @Quorum（或 @steward）发言，由它巡检处理', 'steward_not_consultant', 400);
     }
     const question = (input.question ?? '').trim();
     if (!question) throw new HubError('question 不能为空', 'empty_question', 400);
@@ -226,15 +227,15 @@ export class Router {
     return { ok: true, messageId: msg.id };
   }
 
-  // ---------------------------------------------------------------- 群主贴条
+  // ---------------------------------------------------------------- Quorum 贴条
 
-  /** 群主在某个线程里贴一条 note；不改线程状态，不冒充被求助方作答 */
+  /** Quorum 在某个线程里贴一条 note；不改线程状态，不冒充被求助方作答 */
   postNote(fromAgent: Agent, threadId: string, text: string): { ok: true; messageId: string } {
     const thread = this.store.getThread(threadId);
     if (!thread) throw new HubError('线程不存在: ' + threadId, 'thread_not_found', 404);
     const isParticipant = fromAgent.id === thread.fromAgent || fromAgent.id === thread.toAgent;
-    if (!isParticipant && fromAgent.role !== 'steward' && fromAgent.role !== 'human' && fromAgent.wakeMode !== 'manual') {
-      throw new HubError('只有参与方、群主或人类可以在本线程贴条', 'not_participant', 403);
+    if (!isParticipant && !isQuorumRole(fromAgent.role) && fromAgent.role !== 'human' && fromAgent.wakeMode !== 'manual') {
+      throw new HubError('只有参与方、Quorum 或人类可以在本线程贴条', 'not_participant', 403);
     }
     const body = (text ?? '').trim();
     if (!body) throw new HubError('text 不能为空', 'empty_text', 400);
@@ -252,12 +253,12 @@ export class Router {
     };
     this.store.insertMessage(msg);
     this.emit('message.created', threadId, fromAgent.id, {
-      messageId: msg.id, type: 'note', text: msg.text, steward: fromAgent.role === 'steward',
+      messageId: msg.id, type: 'note', text: msg.text, quorum: isQuorumRole(fromAgent.role),
     });
     return { ok: true, messageId: msg.id };
   }
 
-  /** 群聊频道发言（不属于任何线程）；群主公告、人类插话都走这里 */
+  /** 群聊频道发言（不属于任何线程）；Quorum 公告、人类插话都走这里 */
   postGroupMessage(fromAgent: Agent, text: string): GroupMessage {
     const body = (text ?? '').trim();
     if (!body) throw new HubError('text 不能为空', 'empty_text', 400);
@@ -280,12 +281,45 @@ export class Router {
     if (thread.status === 'canceled' || thread.status === 'failed') {
       throw new HubError('线程已关闭（' + thread.status + '），不能重复关闭', 'already_closed', 400);
     }
-    if (fromAgent.id !== thread.fromAgent && fromAgent.id !== thread.toAgent && fromAgent.wakeMode !== 'manual' && fromAgent.role !== 'steward') {
-      throw new HubError('只有线程参与方或群主可以关闭线程', 'not_participant', 403);
+    if (fromAgent.id !== thread.fromAgent && fromAgent.id !== thread.toAgent && fromAgent.wakeMode !== 'manual' && !isQuorumRole(fromAgent.role)) {
+      throw new HubError('只有线程参与方或 Quorum 可以关闭线程', 'not_participant', 403);
     }
     this.store.updateThread(threadId, { status: 'canceled', resolution, updatedAt: nowIso() });
     this.emit('thread.closed', threadId, fromAgent.id, { resolution });
     return { ok: true };
+  }
+
+  // ---------------------------------------------------------------- 删除（不可恢复）
+
+  /**
+   * 删除线程：线程行、全部消息、相关事件一起删，不可恢复。
+   * 会诊中（working）/ 已提交（submitted）的线程不让删——先急停或等它结束，
+   * 否则删掉后台实例回写时会留下孤儿消息。
+   */
+  deleteThread(fromAgent: Agent, threadId: string): { ok: true; deleted: boolean } {
+    const thread = this.store.getThread(threadId);
+    if (!thread) throw new HubError('线程不存在: ' + threadId, 'thread_not_found', 404);
+    if (thread.status === 'working' || thread.status === 'submitted') {
+      throw new HubError('线程正在会诊中（' + thread.status + '），不能删除；请先急停或等待结束', 'thread_active', 409);
+    }
+    if (fromAgent.id !== thread.fromAgent && fromAgent.id !== thread.toAgent && fromAgent.wakeMode !== 'manual' && !isQuorumRole(fromAgent.role)) {
+      throw new HubError('只有线程参与方或 Quorum 可以删除线程', 'not_participant', 403);
+    }
+    const deleted = this.store.deleteThread(threadId);
+    this.emit('thread.deleted', threadId, fromAgent.id, {
+      title: thread.title, from: thread.fromAgent, to: thread.toAgent,
+    });
+    return { ok: true, deleted };
+  }
+
+  /** 清空群聊频道消息（不可恢复）：人类 / Quorum / manual 身份可操作 */
+  clearGroupMessages(fromAgent: Agent): { ok: true; cleared: number } {
+    if (fromAgent.role !== 'human' && !isQuorumRole(fromAgent.role) && fromAgent.wakeMode !== 'manual') {
+      throw new HubError('只有人类、Quorum 或 manual 身份可以清空频道', 'not_participant', 403);
+    }
+    const cleared = this.store.clearGroupMessages();
+    this.emit('group.cleared', null, fromAgent.id, { cleared });
+    return { ok: true, cleared };
   }
 
   // ---------------------------------------------------------------- 内部

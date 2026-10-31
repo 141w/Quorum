@@ -10,8 +10,9 @@ import type { HubConfig, Agent, Runtime } from './types.js';
 import type { Store } from './store.js';
 import type { Router, EventSink } from './router.js';
 import type { Waker } from './waker.js';
-import type { Steward } from './steward.js';
+import type { Quorum } from './quorum.js';
 import { HUB_VERSION, loadConfig, saveConfig, makeAgent, resolveAgent } from './config.js';
+import { applyQuorumConfig, PI_HUB_PROVIDER, readQuorumModelSetup, writeQuorumModelSetup } from './quorum.js';
 import { HubError } from './router.js';
 
 export interface HubServices {
@@ -19,7 +20,7 @@ export interface HubServices {
   store: Store;
   router: Router;
   waker: Waker;
-  steward: Steward;
+  quorum: Quorum;
 }
 
 export function createHttpServer(
@@ -88,22 +89,100 @@ async function handle(
     return;
   }
 
-  // ---- 群主（steward） ----
-  if (req.method === 'GET' && path === '/v1/steward/status') {
-    sendJson(res, 200, svc.steward.status());
+  // ---- 群主 Quorum（/v1/steward/* 是旧路径，保持兼容） ----
+  if (req.method === 'GET' && (path === '/v1/quorum/status' || path === '/v1/steward/status')) {
+    sendJson(res, 200, svc.quorum.status());
     return;
   }
 
-  if (req.method === 'POST' && path === '/v1/steward/review') {
+  if (req.method === 'POST' && (path === '/v1/quorum/review' || path === '/v1/steward/review')) {
     const body = await readJson(req);
     const reason = String(body.reason ?? 'manual');
     if (body.wait === true) {
-      const result = await svc.steward.review(reason);
+      const result = await svc.quorum.review(reason);
       sendJson(res, result.ok ? 200 : 409, result);
     } else {
-      void svc.steward.review(reason).catch(() => { /* 已写审计事件 */ });
+      void svc.quorum.review(reason).catch(() => { /* 已写审计事件 */ });
       sendJson(res, 202, { ok: true, started: true, reason });
     }
+    return;
+  }
+
+  // ---- 设置页：配置读取（脱敏，不含 token） ----
+  if (req.method === 'GET' && path === '/v1/config') {
+    const c = svc.cfg;
+    sendJson(res, 200, {
+      version: HUB_VERSION,
+      port: c.port,
+      host: c.host,
+      home: c.home,
+      quorum: c.quorum,
+      limits: c.limits,
+      agents: c.agents.map((a) => ({
+        id: a.id, runtime: a.runtime, displayName: a.displayName,
+        role: a.role, wakeMode: a.wakeMode, dispatchable: a.dispatchable,
+        skills: a.skills, cwd: a.cwd,
+      })),
+    });
+    return;
+  }
+
+  // ---- 设置页：群主模型（基本形态 BaseURL + API Key + 模型） ----
+  if (req.method === 'GET' && (path === '/v1/quorum/models' || path === '/v1/steward/models')) {
+    const setup = readQuorumModelSetup(svc.cfg);
+    sendJson(res, 200, {
+      current: {
+        model: setup.model,
+        provider: svc.cfg.quorum.provider ?? '',
+        agentDir: setup.agentDir,
+        baseUrl: setup.baseUrl,
+        apiKeyMask: setup.apiKey ? '****' + setup.apiKey.slice(-4) : '',
+        configured: setup.configured,
+      },
+    });
+    return;
+  }
+
+  if (req.method === 'POST' && path === '/v1/quorum/model') {
+    const body = await readJson(req);
+    const written = writeQuorumModelSetup(svc.cfg, {
+      baseUrl: String(body.baseUrl ?? ''),
+      apiKey: String(body.apiKey ?? ''),
+      model: String(body.model ?? ''),
+      contextWindow: typeof body.contextWindow === 'number' ? body.contextWindow : undefined,
+      maxTokens: typeof body.maxTokens === 'number' ? body.maxTokens : undefined,
+    });
+    if (written.error) {
+      sendJson(res, 400, { ok: false, error: written.error });
+      return;
+    }
+    // 模型与 provider 一起落进 hub.json，巡检时以 --model/--provider 传给 pi
+    svc.cfg.quorum.model = String(body.model ?? '').trim();
+    svc.cfg.quorum.provider = PI_HUB_PROVIDER;
+    saveConfig(svc.cfg);
+    svc.router.setConfig(svc.cfg);
+    sendJson(res, 200, {
+      ok: true,
+      model: svc.cfg.quorum.model,
+      provider: PI_HUB_PROVIDER,
+      agentDir: written.setup.agentDir,
+      status: svc.quorum.status(),
+    });
+    return;
+  }
+
+  // ---- 设置页：群主配置补丁（校验后落盘并热生效） ----
+  if (req.method === 'POST' && path === '/v1/quorum/config') {
+    const body = await readJson(req);
+    const applied = applyQuorumConfig(svc.cfg.quorum, body);
+    if (applied.error) {
+      sendJson(res, 400, { ok: false, error: applied.error });
+      return;
+    }
+    svc.cfg.quorum = applied.config;
+    saveConfig(svc.cfg);
+    svc.router.setConfig(svc.cfg);
+    sendJson(res, 200, { ok: true, quorum: applied.config, status: svc.quorum.status() });
     return;
   }
 
@@ -210,7 +289,7 @@ async function handle(
       skills: Array.isArray(body.skills) ? (body.skills as string[]) : undefined,
       wakeMode: body.wake_mode === 'manual' ? 'manual' : 'consult',
       wake: body.wake as Agent['wake'] | undefined,
-      role: body.role === 'steward' || body.role === 'human' ? body.role : 'member',
+      role: body.role === 'quorum' || body.role === 'steward' ? 'quorum' : body.role === 'human' ? 'human' : 'member',
       dispatchable: typeof body.dispatchable === 'boolean' ? body.dispatchable : undefined,
       token: body.token ? String(body.token) : undefined,
     });
@@ -229,6 +308,21 @@ async function handle(
     saveConfig(svc.cfg);
     svc.router.setConfig(svc.cfg);
     sendJson(res, 200, { ok: true });
+    return;
+  }
+
+  // 删除线程（不可恢复）：线程 + 消息 + 相关事件一起删
+  if (req.method === 'DELETE' && path.startsWith('/v1/threads/')) {
+    const id = decodeURIComponent(path.slice('/v1/threads/'.length));
+    const r = svc.router.deleteThread(agent, id);
+    sendJson(res, 200, r);
+    return;
+  }
+
+  // 清空群聊频道消息（不可恢复）
+  if (req.method === 'POST' && path === '/v1/group/messages/clear') {
+    const r = svc.router.clearGroupMessages(agent);
+    sendJson(res, 200, r);
     return;
   }
 

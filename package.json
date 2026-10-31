@@ -14,9 +14,9 @@
     "build": "tsc -p tsconfig.json",
     "watch": "tsc -p tsconfig.json --watch",
     "start": "node dist/main.js serve",
-    "smoke": "node scripts/smoke.mjs && node scripts/steward-smoke.mjs",
+    "smoke": "node scripts/smoke.mjs && node scripts/quorum-smoke.mjs",
     "e2e": "node scripts/e2e.mjs",
-    "smoke:steward": "node scripts/steward-smoke.mjs",
+    "smoke:quorum": "node scripts/quorum-smoke.mjs",
     "build:pi": "npm --prefix vendor/pi install --ignore-scripts && npm --prefix vendor/pi run build:offline"
   },
   "dependencies": {

@@ -10,7 +10,7 @@ import { loadConfig, makeAgent, saveConfig, resolveAgent, HUB_VERSION } from './
 import { Store } from './store.js';
 import { Waker } from './waker.js';
 import { Router, type EventSink } from './router.js';
-import { Steward } from './steward.js';
+import { Quorum } from './quorum.js';
 import { createHttpServer, type HubServices } from './http.js';
 import { runCli, parseArgs, homeFromFlags } from './cli.js';
 
@@ -38,20 +38,20 @@ async function main(): Promise<number> {
 
     const store = new Store(join(home, 'hub.db'));
     const waker = new Waker();
-    // 事件广播：落审计表 + 推 SSE 客户端 + 通知群主
+    // 事件广播：落审计表 + 推 SSE 客户端 + 通知 Quorum
     const sseClients = new Set<import('node:http').ServerResponse>();
-    let steward: Steward | undefined;
+    let quorum: Quorum | undefined;
     const broadcast: EventSink = (kind, threadId, agentId, detail) => {
       const ev = store.insertEvent(kind, threadId, agentId, detail);
       const payload = 'data: ' + JSON.stringify(ev) + '\n\n';
       for (const res of sseClients) {
         try { res.write(payload); } catch { sseClients.delete(res); }
       }
-      steward?.onEvent(kind, agentId, detail);
+      quorum?.onEvent(kind, agentId, detail);
     };
     const router = new Router(cfg, store, waker, broadcast);
-    const services: HubServices = { cfg, store, router, waker, steward: undefined as unknown as Steward };
-    steward = new Steward({
+    const services: HubServices = { cfg, store, router, waker, quorum: undefined as unknown as Quorum };
+    quorum = new Quorum({
       home,
       getConfig: () => services.cfg,
       store,
@@ -59,19 +59,19 @@ async function main(): Promise<number> {
       waker,
       emit: broadcast,
     });
-    services.steward = steward;
+    services.quorum = quorum;
     const { server } = createHttpServer(services, broadcast, sseClients);
 
     await new Promise<void>((resolve) => server.listen(cfg.port, cfg.host, resolve));
-    steward.start();
+    quorum.start();
     console.log('[agent-hub] v' + HUB_VERSION + ' Hub 已启动: http://' + cfg.host + ':' + cfg.port);
     console.log('[agent-hub] home=' + home + '  agents=' + cfg.agents.length);
-    console.log('[agent-hub] 群主: ' + (cfg.steward.enabled ? '已启用（' + cfg.steward.agentId + ' / ' + cfg.steward.mode + '）' : '未启用'));
+    console.log('[agent-hub] Quorum: ' + (cfg.quorum.enabled ? '已启用（' + cfg.quorum.agentId + ' / ' + cfg.quorum.mode + '）' : '未启用'));
     console.log('[agent-hub] 日志: agent-hub log --follow   群聊: agent-hub chat   急停: agent-hub stop');
 
     const shutdown = () => {
       console.log('\n[agent-hub] 正在退出…');
-      steward?.stop();
+      quorum?.stop();
       waker.stopAll();
       server.close();
       store.close();

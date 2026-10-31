@@ -65,13 +65,13 @@ const TOOLS = [
     name: 'post_message',
     description:
       '在群聊里发言：带 thread_id 时贴到该线程（note，不冒充被求助方作答），不带时发到群聊频道。' +
-      'mentions 里写 steward 会触发群主巡检；群主负责分诊与派发任务。',
+      'mentions 里写 quorum（或 steward）会触发群主 Quorum 巡检；Quorum 负责分诊与派发任务。',
     inputSchema: {
       type: 'object',
       properties: {
         text: { type: 'string', description: '发言内容' },
         thread_id: { type: 'string', description: '可选；贴到指定线程' },
-        mentions: { type: 'array', items: { type: 'string' }, description: '要 @ 的对象，如 ["steward"]' },
+        mentions: { type: 'array', items: { type: 'string' }, description: '要 @ 的对象，如 ["quorum"]' },
       },
       required: ['text'],
       additionalProperties: false,
@@ -154,8 +154,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     if (name === 'post_message') {
       const mentions = Array.isArray(args.mentions) ? args.mentions.map(String) : [];
       let text = String(args.text ?? '');
-      if (mentions.some((m) => /^(steward|群主)$/i.test(m)) && !/@(steward|群主)\b/i.test(text)) {
-        text = '@steward ' + text;
+      if (mentions.some((m) => /^(quorum|steward|群主)$/i.test(m)) && !/@(quorum|steward|群主)/i.test(text)) {
+        text = '@quorum ' + text;
       }
       const r = args.thread_id
         ? await hubFetch('/v1/threads/' + encodeURIComponent(String(args.thread_id)) + '/note', {
