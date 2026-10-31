@@ -1,0 +1,129 @@
+# Agent Hub / Quorum 交付说明
+
+状态：2026-10-31。面向 macOS 本机交付；Windows / Linux 未支持。
+
+## 1. 组成
+
+- **Hub 守护进程**：`dist/main.js serve`，REST + SSE，默认 `127.0.0.1:7676`。
+- **Web 控制台**：Hub 在 `/` 托管的 Warp 风格界面；浏览器直接打开是 mock 预览（有 MOCK 横幅），真实数据只在 Electron 壳里。
+- **Electron 壳**：真实 Agent / 线程 / 群聊 / 群主状态；网页版 `WebContentsView`、桌面 App 浮窗、CLI 面板（node-pty + xterm）。
+- **Quorum 群主**：pi 驱动的只读协调者；浏览器中继（方案 C）默认关闭。
+
+## 2. 前置条件
+
+- macOS（Apple Silicon 已在 2026-10-31 实测；Intel 未实测）。
+- Node.js **>= 22.19.0**（Hub 使用 `node:sqlite`，会打印 ExperimentalWarning）。
+- Xcode Command Line Tools（安装 `node-pty` 并做 Electron ABI 重建）。
+- 可选：macOS「辅助功能」权限（只影响桌面 App 浮窗）。
+- 外部 CLI：`claude` / `opencode` / `codex` 至少一个（对应 runtime 的 CLI 面板）；`vendor/pi` 由仓库源码构建。
+
+## 3. 一次性安装
+
+```bash
+cd '/Users/wweiqi/Desktop/update plan/Quorum'
+npm install
+npm run build
+npm run build:pi            # vendor/pi 源码构建，首次较慢
+
+cd shell
+npm install                 # postinstall 会重建 node-pty 的 Electron ABI
+cd ..
+
+node dist/main.js serve     # 或安装 LaunchAgent（见 4）
+node dist/main.js agent add --id claude-consult --runtime claude --cwd "$PWD"
+node dist/main.js quorum init --model step-3.7-flash --keep-disabled
+node dist/main.js doctor --home ~/.agent-hub
+```
+
+- **CLI 入口**：用 `node dist/main.js …`，或 `npm link` 后使用 `agent-hub …`（仓库根 `package.json` 已有 bin）。
+- **模型凭据**：可在壳的设置页填写 BaseURL + API Key + 模型名；或把 provider 环境变量写入 `~/.agent-hub/env`（`chmod 600`），launchd 下也能读到。
+- **MCP 垫片**：`agent-hub install --agent ID --target claude|dsh|opencode`（先 `--dry-run`）；卸载/回滚用 `uninstall` / `rollback`。
+
+## 4. 常驻运行（macOS LaunchAgent）
+
+```bash
+node dist/main.js service install --home ~/.agent-hub
+node dist/main.js service status  --home ~/.agent-hub
+node dist/main.js service start|stop|restart --home ~/.agent-hub
+node dist/main.js service logs    --home ~/.agent-hub
+node dist/main.js service uninstall --home ~/.agent-hub
+```
+
+- plist 写在 `~/Library/LaunchAgents/com.agenthub.hub.<hash>.plist`，不包含 token。
+- `KeepAlive=true`：Hub 被 kill 后会自动拉起（已实测）。
+- 日志：`~/.agent-hub/logs/hub.out.log` / `hub.err.log`。
+- 手工进程占用 7676 时，`service install` 会拒绝，避免 launchd 反复重启。
+
+## 5. Electron 壳
+
+```bash
+cd shell
+npm start                   # 开发运行
+npm run pty-smoke           # Electron ABI 下的 node-pty 冒烟
+npm run selftest:pty        # 打开窗口，真实拉起 claude 的 CLI 面板并截图
+npm run package:app         # 生成未公证的 .app + dmg
+```
+
+产物：`shell/dist-app/Agent Hub-darwin-arm64/Agent Hub.app` 与 `shell/dist-app/Agent-Hub-<version>-arm64.dmg`（约 160MB）。
+
+- dmg 为 **ad-hoc 签名、未公证**；本机可打开，对外分发前请用你自己的 Developer ID 重新签名并 notarize。
+- CLI 面板只接受 renderer 传来的 agentId；命令映射由 main 决定，不允许 renderer 指定 command/env/cwd。
+- 网页版需要各站点自己的登录；首次在专用 profile 登录一次。
+
+## 6. 验证矩阵
+
+| 命令 | 预期 |
+|---|---|
+| `npm run build` | tsc 通过 |
+| `npm run smoke` | Hub、Quorum、service/doctor、URL guard 全部 PASS |
+| `npm --prefix shell run build` | 壳 tsc 通过 |
+| `npm --prefix shell run pty-smoke` | `{"ok":true,...}` |
+| `npm --prefix shell run selftest:pty` | 报告 `ptyTest.state.status=ready`，`cliText` 含 Claude Code，关闭后 `closed` |
+| `npm --prefix shell run package:app` | 生成 .app 与 dmg；CODESIGN 显示 ad-hoc |
+| 打包后 app + `SHELL_SELFTEST=1 SHELL_SELFTEST_PTY=1 SHELL_SELFTEST_OUT=/tmp/...` | `ready=true`、`online=true`、pty ready |
+| `agent-hub service install/status` | 安装后在线；kill 进程 15 秒内新 pid |
+| `agent-hub doctor --json` | `ok=true`，无 FAIL |
+
+## 7. 浏览器中继（方案 C）
+
+```bash
+node dist/main.js quorum browse on|off
+```
+
+- 默认关闭；关闭时 Hub 会立即把 `<agentDir>/mcp.json` 的 chrome-devtools 条目置 `enabled=false`。
+- 专用 profile 登录必须用巡检同款 `--password-store=basic` 启动 Chrome；登录后 Cmd+Q 退出。
+- 允许工具 10 个：`list_pages / new_page / select_page / navigate_page / take_snapshot / take_screenshot / wait_for / fill / press_key / type_text`。
+- `click` 永久禁用；网页提交只允许 `fill + press_key Enter`，避免点击链接跳白名单。
+- 默认限额 3 次/小时、12 次工具调用/巡检；群主另有每小时巡检次数上限（默认 12）。
+- 残余风险：wrapper 只能校验带 `url` 参数的工具；登录 profile 使用 `--password-store=basic`（本机专用 profile，权限 0700）；Hub 无法在浏览器动作前拦截。
+
+## 8. 已知限制 / 未完成
+
+- **签名/公证**：当前 ad-hoc；对外分发需要 Apple Developer ID。
+- **平台**：macOS only。Windows/Linux 未做；桌面浮窗依赖 Accessibility。
+- **dsh 本地 Web UI**：401 鉴权未接；dsh 走桌面 App 浮窗。
+- **网页版登录**：ChatGPT / Gemini / Claude 的逐家登录流程未验；Claude 曾受区域限制。
+- **多用户/多机**：单用户本机；无 A2A、多机互联。
+- **数据库**：SQLite（Node 实验特性）；没有 schema 迁移和自动备份；升级前备份 `~/.agent-hub/hub.db`。
+- **许可**：本项目为 MIT（根目录 `LICENSE`）；`vendor/pi` 为 MIT，xterm 许可证随 `web/vendor/xterm/` 保留，第三方声明见 `THIRD_PARTY_NOTICES.md`。
+- **成本**：群主巡检有小时次数上限，但没有按 token/金额的硬预算；模型质量未做系统评测。
+
+## 9. 回滚与清理
+
+```bash
+node dist/main.js service uninstall --home ~/.agent-hub
+node dist/main.js uninstall --target claude	dsh	opencode   # 按需
+node dist/main.js quorum browse off
+# 删除专用浏览器 profile 前确认不再需要登录态：
+# rm -rf ~/.agent-hub/chrome-profile
+```
+
+- MCP 安装会写 `*.bak-agenthub-*` 备份；`rollback` 可恢复最近一次。
+- 测试数据可用 `agent-hub threads clear`、`agent-hub channel clear` 清理；删除不可恢复。
+
+## 10. 安全边界
+
+- Hub 只监听 `127.0.0.1`；`hub.json` 权限 0600，token 不入库。
+- MCP 垫片 token 写在各家配置里，属于本机信任边界。
+- 浏览器中继四层闸门：pi 参数、mcp.json `toolExposure`、`scripts/mcp-url-guard.mjs`、提示词；但 Hub 无法在浏览器动作发生前拦截。
+- 不要在日常 Chrome profile 上运行巡检；只使用 `~/.agent-hub/chrome-profile`。
