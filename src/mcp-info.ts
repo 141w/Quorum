@@ -53,7 +53,7 @@ export function isMcpInstalled(target: McpTarget, profile = 'desktop'): boolean 
   }
 }
 
-export function buildMcpSnippet(target: McpTarget, port = 7676): string {
+export function buildMcpSnippet(target: McpTarget, port: number): string {
   const shim = shimPath();
   const url = 'http://127.0.0.1:' + port;
   const token = '<由 agent-hub install 写入，不在此展示>';
@@ -98,7 +98,8 @@ export function buildMcpSnippet(target: McpTarget, port = 7676): string {
   ].join('\n');
 }
 
-export function mcpInfoForAgent(agent: { runtime: string }, port = 7676): McpInfo | null {
+/** port 必传：片段里的 AGENT_HUB_URL 必须指向真实监听端口，不能默认 7676。 */
+export function mcpInfoForAgent(agent: { runtime: string }, port: number): McpInfo | null {
   const target = mcpTargetForRuntime(agent.runtime);
   if (!target) return null;
   return {

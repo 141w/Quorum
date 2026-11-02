@@ -77,10 +77,13 @@ export async function runDoctor(home: string, _opts: { json?: boolean } = {}): P
   }
 
   // 3. 配置
+  // loadConfig 在文件缺失时会创建它，所以"之前是否存在"必须先记下来，
+  // 否则下面的 existsSync 永远为真，未初始化 home 会被报成"权限正常"。
   let cfg: ReturnType<typeof loadConfig> | null = null;
+  const hadConfigFile = existsSync(configPath(home));
   try {
     cfg = loadConfig(home);
-    if (!existsSync(configPath(home))) add('config', 'warn', 'hub.json 尚未创建（serve 首次启动会自动创建）');
+    if (!hadConfigFile) add('config', 'warn', 'hub.json 尚未创建（serve 首次启动会自动创建）');
     else {
       const mode = statSync(configPath(home)).mode & 0o777;
       add('config', mode === 0o600 ? 'ok' : 'warn', 'hub.json 权限 ' + mode.toString(8) + (mode === 0o600 ? '' : '（建议 0600）'));

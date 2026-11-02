@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from '
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { connect } from 'node:net';
-import { loadConfig } from './config.js';
+import { peekPort } from './config.js';
 
 export interface ServicePaths {
   label: string;
@@ -68,12 +68,11 @@ export function buildServiceSpec(home: string, opts: { port?: number; plistDir?:
   const mainPath = resolve(opts.mainPath ?? process.argv[1] ?? join(process.cwd(), 'dist', 'main.js'));
   const mainDir = dirname(mainPath);
   const repoRoot = basename(mainDir) === 'dist' ? dirname(mainDir) : resolve(opts.cwd ?? process.cwd());
-  const cfg = loadConfig(resolvedHome);
   return {
     spec: {
       label: paths.label,
       home: resolvedHome,
-      port: Number(opts.port ?? cfg.port),
+      port: Number(opts.port ?? peekPort(resolvedHome)),
       nodePath: resolve(opts.nodePath ?? process.execPath),
       mainPath,
       cwd: resolve(opts.cwd ?? repoRoot),
@@ -190,6 +189,21 @@ export function isPortOpen(port: number, host = '127.0.0.1', timeoutMs = 500): P
   });
 }
 
+/**
+ * 等端口真正空出来。bootout 之后旧进程还在 listen，直接 bootstrap 会得到
+ * EADDRINUSE，launchd 按 ThrottleInterval（这里 10s）才重试一次，于是"重启"
+ * 变成"看运气"。固定 sleep 也不可靠，所以按端口状态轮询到超时为止。
+ * 返回 true = 已释放。
+ */
+export async function waitForPortRelease(port: number, timeoutMs = 4000, host = '127.0.0.1'): Promise<boolean> {
+  const deadline = Date.now() + Math.max(0, timeoutMs);
+  for (;;) {
+    if (!(await isPortOpen(port, host))) return true;
+    if (Date.now() >= deadline) return false;
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+
 export async function waitForHealth(port: number, timeoutMs = 8000, host = '127.0.0.1'): Promise<ServiceStatus['health']> {
   const deadline = Date.now() + Math.max(500, timeoutMs);
   for (;;) {
@@ -213,8 +227,7 @@ export async function fetchHealth(port: number, host = '127.0.0.1'): Promise<Ser
 
 export async function serviceStatus(home: string, opts: { plistDir?: string; port?: number } = {}): Promise<ServiceStatus> {
   const paths = servicePaths(home, opts.plistDir);
-  const cfg = loadConfig(home);
-  const port = opts.port ?? cfg.port;
+  const port = opts.port ?? peekPort(home);
   const health = await fetchHealth(port);
   return {
     label: paths.label,
@@ -255,9 +268,7 @@ export async function installService(opts: InstallOptions): Promise<{ ok: boolea
   const hadService = isServiceLoaded(paths);
   if (hadService) launchctl(['bootout', domain() + '/' + paths.label]);
   // bootout 之后旧进程可能还没释放端口，给它最多 4 秒。
-  for (let i = 0; i < 16 && await isPortOpen(spec.port); i++) {
-    await new Promise((r) => setTimeout(r, 250));
-  }
+  await waitForPortRelease(spec.port);
   // 如果是手工起的 Hub 占着端口，不要盲目让 launchd 进入重启循环。
   if (await isPortOpen(spec.port)) {
     return { ok: false, error: '端口 ' + spec.port + ' 已被一个手工进程占用；先停掉它再安装服务', plistPath: paths.plistPath, label: paths.label, text };
@@ -309,6 +320,35 @@ export function stopService(home: string, plistDir?: string): { ok: boolean; err
     return r.ok ? { ok: true, label: paths.label } : { ok: false, error: (r.stderr || r.stdout).slice(-500), label: paths.label };
   }
   return { ok: true, label: paths.label };
+}
+
+export interface RestartResult {
+  ok: boolean;
+  error?: string;
+  label: string;
+  online: boolean;
+  /** 旧进程在超时内没让出端口（多半是手工起的 Hub 抢着） */
+  portHeld?: boolean;
+}
+
+/**
+ * 重启 = bootout → 等端口释放 → bootstrap → 等健康。
+ * 放在 main 侧而不是 CLI 里拼 sleep，是为了让"重启"和"安装"用同一套端口等待逻辑。
+ */
+export async function restartService(home: string, opts: { plistDir?: string; port?: number } = {}): Promise<RestartResult> {
+  const paths = servicePaths(home, opts.plistDir);
+  if (process.platform !== 'darwin') return { ok: false, error: '服务重启只支持 macOS', label: paths.label, online: false };
+  if (!existsSync(paths.plistPath)) return { ok: false, error: '服务未安装：' + paths.plistPath, label: paths.label, online: false };
+  const port = opts.port ?? peekPort(home);
+  const stopped = stopService(home, opts.plistDir);
+  if (!stopped.ok) return { ok: false, error: '停止阶段失败：' + stopped.error, label: paths.label, online: await isPortOpen(port) };
+  if (!(await waitForPortRelease(port))) {
+    return { ok: false, error: '端口 ' + port + ' 在 4 秒内没有释放，先确认是不是有手工进程在 serve', label: paths.label, online: true, portHeld: true };
+  }
+  const started = startService(home, opts.plistDir);
+  if (!started.ok) return { ok: false, error: '启动阶段失败：' + started.error, label: paths.label, online: false };
+  const health = await waitForHealth(port, 8000);
+  return { ok: health !== null, error: health ? undefined : '服务已重新加载，但 Hub 在 8 秒内没有响应 /v1/health', label: paths.label, online: health !== null };
 }
 
 export function readServicePlist(home: string, plistDir?: string): string | null {

@@ -163,7 +163,10 @@ export class Quorum {
     // 上次异常退出可能留下专用 profile 的孤儿 Chrome
     const cfg0 = this.deps.getConfig();
     if (cfg0.quorum.browse?.enabled) reapOrphanChrome(cfg0.quorum.browse.chromeProfileDir);
-    else syncBrowseOff(cfg0);
+    else {
+      const off = syncBrowseOff(cfg0);
+      if (!off.ok) console.error('[quorum] 无法把 mcp.json 中的浏览器中继标记为关闭：' + off.error);
+    }
     this.tickTimer = setInterval(() => this.tick(), 15_000);
     this.tickTimer.unref?.();
   }
@@ -1075,12 +1078,19 @@ function setBrowseServerEnabled(agentDir: string, browse: QuorumBrowseConfig, en
 /**
  * browse 关闭时立即把 mcp.json 条目断开，不必等下一次巡检。
  * 启动与设置页保存都会调用，保证 doctor 看到的开关与 mcp.json 一致。
+ * 写盘失败（只读文件、权限、目录被占）时返回错误而不是静默吞掉：这一条是
+ * 中继的关停开关，调用方必须知道"配置说关了、mcp.json 还没断开"。
  */
-export function syncBrowseOff(cfg: HubConfig): void {
-  if (cfg.quorum.browse?.enabled === true) return;
+export function syncBrowseOff(cfg: HubConfig): { ok: boolean; skipped?: boolean; error?: string } {
+  if (cfg.quorum.browse?.enabled === true) return { ok: true, skipped: true };
   const browse = normalizeBrowse(defaultQuorumConfig(cfg.home).browse!, cfg.quorum.browse);
   const agentDir = cfg.quorum.agentDir ?? join(cfg.home, 'pi-quorum');
-  setBrowseServerEnabled(agentDir, browse, false, join(cfg.home, 'browse-audit.log'));
+  try {
+    setBrowseServerEnabled(agentDir, browse, false, join(cfg.home, 'browse-audit.log'));
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
 }
 
 function withModelArgs(args: string[], model?: string, provider?: string): string[] {

@@ -184,8 +184,14 @@ async function handle(
     svc.cfg.quorum = applied.config;
     saveConfig(svc.cfg);
     svc.router.setConfig(svc.cfg);
-    syncBrowseOff(svc.cfg);
-    sendJson(res, 200, { ok: true, quorum: applied.config, status: svc.quorum.status() });
+    const off = syncBrowseOff(svc.cfg);
+    sendJson(res, 200, {
+      ok: true,
+      quorum: applied.config,
+      status: svc.quorum.status(),
+      // 配置已保存，但 mcp.json 上的中继条目没断开：调用方要能看见这个差集
+      ...(off.ok || off.skipped ? {} : { browse_sync_error: off.error }),
+    });
     return;
   }
 
@@ -299,7 +305,7 @@ async function handle(
     svc.cfg.agents.push(a);
     saveConfig(svc.cfg);
     svc.router.setConfig(svc.cfg);
-    sendJson(res, 201, { agent: publicAgent(a, true) });
+    sendJson(res, 201, { agent: publicAgent(a, true, svc.cfg.port) });
     return;
   }
 
@@ -349,8 +355,10 @@ function maybeReload(svc: HubServices): void {
 /**
  * 对外可见信息。token 只在注册那一刻返回一次（includeToken=true），
  * 列表与详情一律不回传——否则任何接入方一次请求即可收集全场凭证。
+ * port 必传：MCP 配置里的 mcp.json 指向 http://127.0.0.1:<port>/mcp，
+ * 用默认值会在非 7676 端口上生成一份接不上的配置。
  */
-function publicAgent(a: Agent, includeToken = false, port = 7676): Record<string, unknown> {
+function publicAgent(a: Agent, includeToken: boolean, port: number): Record<string, unknown> {
   return {
     id: a.id, runtime: a.runtime, display_name: a.displayName, cwd: a.cwd,
     skills: a.skills, wake_mode: a.wakeMode, role: a.role, dispatchable: a.dispatchable,

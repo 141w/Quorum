@@ -172,6 +172,24 @@ export function configPath(home: string): string {
   return join(home, 'hub.json');
 }
 
+/**
+ * 只读地取端口：文件不存在或读坏了都回默认值，绝不创建 hub.json。
+ * 服务化的 dry-run / print / status 只需要端口号；用 loadConfig 会在一个
+ * 还没初始化的 home 里顺手落下带 token 的文件，属于"检查动作产生副作用"。
+ */
+export function peekPort(home: string): number {
+  const fallback = defaultConfig(home).port;
+  try {
+    const p = configPath(home);
+    if (!existsSync(p)) return fallback;
+    const raw = JSON.parse(readFileSync(p, 'utf8')) as { port?: unknown };
+    const n = Number(raw.port);
+    return Number.isInteger(n) && n > 0 && n <= 65535 ? n : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export function loadConfig(home: string): HubConfig {
   const p = configPath(home);
   if (!existsSync(p)) {

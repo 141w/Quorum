@@ -5,11 +5,18 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { defaultHome, defaultWakeSpec, HUB_VERSION, loadConfig, makeAgent, saveConfig, resolveAgent, configPath } from './config.js';
+import { defaultHome, defaultWakeSpec, HUB_VERSION, loadConfig, makeAgent, peekPort, saveConfig, resolveAgent, configPath } from './config.js';
 import type { Runtime, WakeSpec } from './types.js';
 import { installMcp, uninstallMcp, rollback, type InstallTarget } from './installers.js';
-import { buildLaunchAgentPlist, buildServiceSpec, installService, serviceStatus, startService, stopService, uninstallService, waitForHealth } from './service.js';
-import { runDoctor } from './doctor.js';
+import { buildLaunchAgentPlist, buildServiceSpec, installService, restartService, serviceStatus, startService, stopService, uninstallService, waitForHealth } from './service.js';
+import { runDoctor, type DoctorLevel } from './doctor.js';
+
+/** doctor 输出前缀：查表而不是嵌套三元，避免新增 level 时静默落到 '[FAIL]' */
+const DOCTOR_LEVEL_TAG: Record<DoctorLevel, string> = {
+  ok: '[OK]  ',
+  warn: '[WARN]',
+  fail: '[FAIL]',
+};
 
 interface ParsedArgs {
   _: string[];
@@ -471,8 +478,18 @@ export async function runCli(argv: string[]): Promise<number> {
         const r = (await hub(url, token, '/v1/quorum/config', {
           method: 'POST',
           body: JSON.stringify({ browse: { enabled: mode === 'on' } }),
-        })) as { quorum?: { browse?: { enabled?: boolean } } };
-        console.log('浏览器中继已' + (mode === 'on' ? '开启' : '关闭') + (r.quorum?.browse?.enabled === (mode === 'on') ? '' : '（配置回执异常）'));
+        })) as { quorum?: { browse?: { enabled?: boolean } }; browse_sync_error?: string };
+        const confirmed = r.quorum?.browse?.enabled === (mode === 'on');
+        if (!confirmed) {
+          console.error('中继开关写入后回执不匹配，请 agent-hub quorum status 核对');
+          return 1;
+        }
+        if (r.browse_sync_error) {
+          console.error('配置已' + (mode === 'on' ? '开启' : '关闭') + '，但 mcp.json 未同步：' + r.browse_sync_error);
+          console.error('请检查 ' + home + ' 可写后重试 agent-hub quorum browse ' + mode);
+          return 1;
+        }
+        console.log('浏览器中继已' + (mode === 'on' ? '开启' : '关闭') + '（配置与 mcp.json 一致）');
         return 0;
       }
 
@@ -546,7 +563,7 @@ export async function runCli(argv: string[]): Promise<number> {
         }
         console.log('已安装 LaunchAgent：' + r.label);
         console.log('plist: ' + r.plistPath);
-        const health = await waitForHealth(port ?? loadConfig(home).port, 8000);
+        const health = await waitForHealth(port ?? peekPort(home), 8000);
         console.log(health ? 'Hub 已启动：v' + health.version + ' · ' + health.agents + ' 个 Agent' : '服务已加载，但 Hub 8 秒内未就绪；用 agent-hub service logs 查看日志');
         console.log('日志: ' + home + '/logs/hub.out.log / hub.err.log');
         return health ? 0 : 1;
@@ -562,16 +579,17 @@ export async function runCli(argv: string[]): Promise<number> {
         console.log('已卸载 LaunchAgent：' + r.label + '（plist 已删除）');
         return 0;
       }
-      if (sub === 'start' || sub === 'restart') {
-        if (sub === 'restart') {
-          const stopped = stopService(home, plistDir);
-          if (!stopped.ok) { console.error('重启失败（停止阶段）：' + stopped.error); return 1; }
-          await new Promise((r) => setTimeout(r, 1000));
-        }
+      if (sub === 'restart') {
+        const r = await restartService(home, { port, plistDir });
+        if (!r.ok) { console.error('重启失败：' + r.error); return 1; }
+        console.log('服务已重启：' + r.label + ' · Hub 在线');
+        return 0;
+      }
+      if (sub === 'start') {
         const r = startService(home, plistDir);
         if (!r.ok) { console.error('启动失败：' + r.error); return 1; }
-        const health = await waitForHealth(port ?? loadConfig(home).port, 8000);
-        console.log('服务已' + (sub === 'restart' ? '重启' : '启动') + '：' + r.label + (health ? ' · Hub 在线' : ' · Hub 未就绪'));
+        const health = await waitForHealth(port ?? peekPort(home), 8000);
+        console.log('服务已启动：' + r.label + (health ? ' · Hub 在线' : ' · Hub 未就绪'));
         return health ? 0 : 1;
       }
       if (sub === 'stop') {
@@ -604,8 +622,7 @@ export async function runCli(argv: string[]): Promise<number> {
         console.log(JSON.stringify(result, null, 2));
       } else {
         for (const c of result.checks) {
-          const tag = c.level === 'ok' ? '[OK]  ' : c.level === 'warn' ? '[WARN]' : '[FAIL]';
-          console.log(tag + ' ' + c.id + ': ' + c.message);
+          console.log(DOCTOR_LEVEL_TAG[c.level] + ' ' + c.id + ': ' + c.message);
         }
         console.log('');
         console.log(result.ok ? '自检通过（无 FAIL 项）' : '自检存在 FAIL 项，先处理上面标红的项');
