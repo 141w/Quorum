@@ -43,9 +43,11 @@ export class CliPane {
   constructor(private readonly send: Sender) {}
 
   open(agent: CliAgent, cols: number, rows: number): CliState {
-    this.close();
+    // 先校验 runtime：不支持时抛错而不 close()，否则一次误点就会把正在跑的
+    // Claude Code 会话杀掉，只剩一个 'closed' 状态。
     const command = RUNTIME_COMMANDS[agent.runtime];
     if (!command) throw new Error('runtime ' + agent.runtime + ' 没有命令行面板（只支持 claude / opencode / codex）');
+    this.close();
     let cwd = process.cwd();
     if (agent.cwd) {
       try {
@@ -72,7 +74,10 @@ export class CliPane {
       this.state = { status: 'ready', agentId: agent.id, runtime: agent.runtime, command, cwd, pid: term.pid };
       term.onData((data) => this.send('pty:data', { agentId: agent.id, data }));
       term.onExit(({ exitCode, signal }) => {
-        if (this.term === term) this.term = null;
+        // close()/重新 open() 之后这个回调仍会到达：此时 this.term 已换人或已置空，
+        // 再写 state 会把 'closed' 覆盖成 'exited'，UI 上出现"已退出的新会话"。
+        if (this.term !== term) return;
+        this.term = null;
         this.state = { status: 'exited', agentId: agent.id, runtime: agent.runtime, command, cwd, exitCode, signal };
         this.send('pty:state', this.state);
       });

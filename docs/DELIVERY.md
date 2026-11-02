@@ -54,6 +54,8 @@ node dist/main.js service uninstall --home ~/.agent-hub
 - `KeepAlive=true`：Hub 被 kill 后会自动拉起（已实测）。
 - 日志：`~/.agent-hub/logs/hub.out.log` / `hub.err.log`。
 - 手工进程占用 7676 时，`service install` 会拒绝，避免 launchd 反复重启。
+- `service restart` 走 bootout → 等端口释放（最多 4 秒）→ bootstrap → 等健康，不靠固定 sleep。
+- `--dry-run` / `service print` / `status` / `logs` 只读配置，不会在未初始化的 home 里创建 `hub.json`。
 
 ## 5. Electron 壳
 
@@ -67,6 +69,7 @@ npm run package:app         # 生成未公证的 .app + dmg
 
 产物：`shell/dist-app/Agent Hub-darwin-arm64/Agent Hub.app` 与 `shell/dist-app/Agent-Hub-<version>-arm64.dmg`（约 160MB）。
 
+- `package:app` 把 Electron 版本锁到 `shell/package.json` 的 `devDependencies.electron`，打包后回读产物里的框架版本做比对（`ELECTRON 44.7.0 · VERIFY ok`）；非 macOS、缺入口二进制/asar/node-pty 解包目录、codesign 或 hdiutil 失败都以非零退出。
 - dmg 为 **ad-hoc 签名、未公证**；本机可打开，对外分发前请用你自己的 Developer ID 重新签名并 notarize。
 - CLI 面板只接受 renderer 传来的 agentId；命令映射由 main 决定，不允许 renderer 指定 command/env/cwd。
 - 网页版需要各站点自己的登录；首次在专用 profile 登录一次。
@@ -80,7 +83,7 @@ npm run package:app         # 生成未公证的 .app + dmg
 | `npm --prefix shell run build` | 壳 tsc 通过 |
 | `npm --prefix shell run pty-smoke` | `{"ok":true,...}` |
 | `npm --prefix shell run selftest:pty` | 报告 `ptyTest.state.status=ready`，`cliText` 含 Claude Code，关闭后 `closed` |
-| `npm --prefix shell run package:app` | 生成 .app 与 dmg；CODESIGN 显示 ad-hoc |
+| `npm --prefix shell run package:app` | 生成 .app 与 dmg；`ELECTRON <版本> · VERIFY ok` + CODESIGN ad-hoc |
 | 打包后 app + `SHELL_SELFTEST=1 SHELL_SELFTEST_PTY=1 SHELL_SELFTEST_OUT=/tmp/...` | `ready=true`、`online=true`、pty ready |
 | `agent-hub service install/status` | 安装后在线；kill 进程 15 秒内新 pid |
 | `agent-hub doctor --json` | `ok=true`，无 FAIL |
@@ -92,6 +95,7 @@ node dist/main.js quorum browse on|off
 ```
 
 - 默认关闭；关闭时 Hub 会立即把 `<agentDir>/mcp.json` 的 chrome-devtools 条目置 `enabled=false`。
+- 写盘失败（home 只读、`agentDir` 被占成文件等）不会静默：`quorum browse off` 打印原因并以退出码 1 结束，`/v1/quorum/config` 回执带 `browse_sync_error`。
 - 专用 profile 登录必须用巡检同款 `--password-store=basic` 启动 Chrome；登录后 Cmd+Q 退出。
 - 允许工具 10 个：`list_pages / new_page / select_page / navigate_page / take_snapshot / take_screenshot / wait_for / fill / press_key / type_text`。
 - `click` 永久禁用；网页提交只允许 `fill + press_key Enter`，避免点击链接跳白名单。

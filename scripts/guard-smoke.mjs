@@ -44,6 +44,16 @@ const guard = spawn(process.execPath, [join(ROOT, 'scripts', 'mcp-url-guard.mjs'
 });
 
 const responses = new Map();
+const stderrTail = [];
+let exited = null;
+guard.stderr.on('data', (chunk) => {
+  stderrTail.push(chunk.toString('utf8'));
+  if (stderrTail.length > 40) stderrTail.shift();
+});
+guard.on('exit', (code, signal) => { exited = { code, signal }; });
+guard.on('error', (err) => { exited = { code: 'spawn-error', signal: String(err.message) }; });
+
+const dumpStderr = () => stderrTail.join('').slice(-400);
 let outBuf = '';
 guard.stdout.on('data', (chunk) => {
   outBuf += chunk.toString('utf8');
@@ -72,20 +82,41 @@ send(6, 'press_key', { key: 'Enter' });
 send(7, 'list_pages', {});
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-await sleep(1200);
+
+/**
+ * 等到 id 全部回执，而不是固定睡 1200ms：慢机器上不脆，快机器上不用等，
+ * 且子进程提前退出时立刻收手——否则会把"崩了"读成"这条没拒绝"，误报成断言失败。
+ */
+const waitForIds = async (ids, timeoutMs = 5000) => {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (exited) return;
+    if (ids.every((id) => responses.has(id))) return;
+    await sleep(25);
+  }
+};
+
+await waitForIds([1, 2, 3, 4, 5, 6, 7]);
+check('中继子进程全程存活（未因脏输入崩溃）', exited === null, JSON.stringify(exited) + ' stderr=' + dumpStderr());
 const text = (id) => String(responses.get(id)?.result?.content?.[0]?.text || '');
 const isErr = (id) => responses.get(id)?.result?.isError === true;
+/** 失败时把回执原文 + guard 的 stderr 一起打出来，否则只看到 "FAIL click 被拒绝" 无法定位 */
+const rsp = (id) => JSON.stringify(responses.get(id)) + ' stderr=' + dumpStderr();
 
-check('list_pages 放行', responses.has(1) && !isErr(1) && text(1).includes('ok:list_pages'), JSON.stringify(responses.get(1)));
-check('非白名单 URL 拒绝', responses.has(2) && isErr(2) && text(2).includes('不在 Hub 白名单'), JSON.stringify(responses.get(2)));
-check('白名单 URL 放行', responses.has(3) && !isErr(3) && text(3).includes('ok:navigate_page'), JSON.stringify(responses.get(3)));
-check('click 被拒绝', responses.has(4) && isErr(4) && text(4).includes('禁用'), JSON.stringify(responses.get(4)));
-check('press_key 非 Enter 被拒绝', responses.has(5) && isErr(5) && text(5).includes('只允许 Enter'), JSON.stringify(responses.get(5)));
-check('press_key Enter 放行', responses.has(6) && !isErr(6) && text(6).includes('ok:press_key'), JSON.stringify(responses.get(6)));
-check('超过单次调用上限拒绝', responses.has(7) && isErr(7) && text(7).includes('上限'), JSON.stringify(responses.get(7)));
+check('list_pages 放行', responses.has(1) && !isErr(1) && text(1).includes('ok:list_pages'), rsp(1));
+check('非白名单 URL 拒绝', responses.has(2) && isErr(2) && text(2).includes('不在 Hub 白名单'), rsp(2));
+check('白名单 URL 放行', responses.has(3) && !isErr(3) && text(3).includes('ok:navigate_page'), rsp(3));
+check('click 被拒绝', responses.has(4) && isErr(4) && text(4).includes('禁用'), rsp(4));
+check('press_key 非 Enter 被拒绝', responses.has(5) && isErr(5) && text(5).includes('只允许 Enter'), rsp(5));
+check('press_key Enter 放行', responses.has(6) && !isErr(6) && text(6).includes('ok:press_key'), rsp(6));
+check('超过单次调用上限拒绝', responses.has(7) && isErr(7) && text(7).includes('上限'), rsp(7));
 
 let auditText = '';
-try { auditText = readFileSync(audit, 'utf8'); } catch { /* ignore */ }
+for (let i = 0; i < 40; i++) {
+  try { auditText = readFileSync(audit, 'utf8'); } catch { /* 还没落盘 */ }
+  if (auditText.includes('key-not-allowed')) break;
+  await sleep(25);
+}
 check('审计文件记录了放行与拒绝', auditText.includes('navigate_page') && auditText.includes('deny') && auditText.includes('key-not-allowed'), auditText.slice(-300));
 
 guard.kill('SIGTERM');

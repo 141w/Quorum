@@ -85,6 +85,9 @@ app.on('before-quit', () => {
  * 用于没有手工点按条件下的回归（SHELL_SELFTEST=1 npm run selftest）。
  */
 async function runSelfTest(win: BrowserWindow): Promise<void> {
+  // 截图先于汇总写出，输出目录（SHELL_SELFTEST_OUT）可能还不存在：先建好，
+  // 否则第一张 writeFileSync 就 ENOENT，整个自检半途崩掉。
+  mkdirSync(SELFTEST_DIR, { recursive: true });
   const consoleLogs: string[] = [];
   win.webContents.on('console-message', (_event, level, message) => {
     if (level >= 2 || message.includes('[shell]')) {
