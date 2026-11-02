@@ -1,6 +1,6 @@
 # Agent Hub / Quorum 交付说明
 
-状态：2026-10-31。面向 macOS 本机交付；Windows / Linux 未支持。
+状态：2026-11-02（代码评审修复轮之后）。面向 macOS 本机交付；Windows / Linux 未支持。
 
 ## 1. 组成
 
@@ -70,6 +70,8 @@ npm run package:app         # 生成未公证的 .app + dmg
 产物：`shell/dist-app/Agent Hub-darwin-arm64/Agent Hub.app` 与 `shell/dist-app/Agent-Hub-<version>-arm64.dmg`（约 160MB）。
 
 - `package:app` 把 Electron 版本锁到 `shell/package.json` 的 `devDependencies.electron`，打包后回读产物里的框架版本做比对（`ELECTRON 44.7.0 · VERIFY ok`）；非 macOS、缺入口二进制/asar/node-pty 解包目录、codesign 或 hdiutil 失败都以非零退出。
+- 默认路径下 `@electron/get` 仍会访问 github.com 取 `SHASUMS256.txt` 校验缓存；到不了 github 的机器用离线通道：
+  `ELECTRON_ZIP_DIR=<放着 electron-v44.7.0-darwin-arm64.zip 的目录> npm run package:app`（例如 `~/Library/Caches/electron/<hash>/`，已实测）。
 - dmg 为 **ad-hoc 签名、未公证**；本机可打开，对外分发前请用你自己的 Developer ID 重新签名并 notarize。
 - CLI 面板只接受 renderer 传来的 agentId；命令映射由 main 决定，不允许 renderer 指定 command/env/cwd。
 - 网页版需要各站点自己的登录；首次在专用 profile 登录一次。
@@ -87,6 +89,12 @@ npm run package:app         # 生成未公证的 .app + dmg
 | 打包后 app + `SHELL_SELFTEST=1 SHELL_SELFTEST_PTY=1 SHELL_SELFTEST_OUT=/tmp/...` | `ready=true`、`online=true`、pty ready |
 | `agent-hub service install/status` | 安装后在线；kill 进程 15 秒内新 pid |
 | `agent-hub doctor --json` | `ok=true`，无 FAIL |
+
+### 评审记录
+
+- 2026-10-31 首轮 `ocr`（模型 step-5-preview）评审交付变更：0 critical / 1 high / 15 medium，已在 2026-11-02 全部处理（其中"`shell/package.json` 缺 `pty-smoke` 脚本"经复核为误报，脚本在 HEAD 存在且 verify 实跑通过）。
+- 2026-11-02 对修复区间 `842ed44..HEAD` 复评：0 critical / 0 high / 6 medium，逐条修掉（pty 的 `onData` 身份守卫、打包脚本的版本回读前置检查、冒烟断言锚定到具体表达式、端口释放用例的错误路径），并补了 `ELECTRON_ZIP_DIR` 离线打包通道。
+- 覆盖缺口：`web/app.js` 两轮都在第 2 轮推理前超时未评成（该文件 3000 余行），控制台的前端逻辑只有冒烟静态断言与壳内 selftest 的实测覆盖，没有经过 AI 评审。
 
 ## 7. 浏览器中继（方案 C）
 

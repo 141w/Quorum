@@ -72,7 +72,12 @@ export class CliPane {
       });
       this.term = term;
       this.state = { status: 'ready', agentId: agent.id, runtime: agent.runtime, command, cwd, pid: term.pid };
-      term.onData((data) => this.send('pty:data', { agentId: agent.id, data }));
+      term.onData((data) => {
+        // 与 onExit 同理：close() 杀掉 pty 之后，内核缓冲区里最后一段输出仍可能回调进来。
+        // 不判身份就会把上一个会话的尾巴写进新开的终端（preload 不按会话过滤 pty:data）。
+        if (this.term !== term) return;
+        this.send('pty:data', { agentId: agent.id, data });
+      });
       term.onExit(({ exitCode, signal }) => {
         // close()/重新 open() 之后这个回调仍会到达：此时 this.term 已换人或已置空，
         // 再写 state 会把 'closed' 覆盖成 'exited'，UI 上出现"已退出的新会话"。

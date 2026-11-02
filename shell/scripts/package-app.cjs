@@ -34,6 +34,18 @@ const electronVersionPin = String(electronVersion).replace(/^[\^~]/, '');
 const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
 const dmgPath = join(out, 'Agent-Hub-' + pkg.version + '-' + arch + '.dmg');
 
+/**
+ * 离线打包通道：ELECTRON_ZIP_DIR 指向一个放着 electron-v<版本>-darwin-<arch>.zip 的目录。
+ * 不设时 @electron/get 仍会去 github.com 拉 SHASUMS256.txt 校验缓存，本机网络到不了
+ * github 就会整条链路失败；设了它则直接用本地 zip，不联网、不校验。
+ */
+const zipName = 'electron-v' + electronVersionPin + '-darwin-' + arch + '.zip';
+const zipDir = process.env.ELECTRON_ZIP_DIR ? resolve(process.env.ELECTRON_ZIP_DIR) : '';
+if (zipDir && !existsSync(join(zipDir, zipName))) {
+  console.error('ELECTRON_ZIP_DIR 里没有 ' + zipName + '：' + zipDir);
+  process.exit(1);
+}
+
 const required = [
   'node-pty',
   'node-addon-api',
@@ -83,6 +95,7 @@ async function main() {
     prune: false,
     osxSign: false,
     electronVersion: electronVersionPin,
+    ...(zipDir ? { electronZipDir: zipDir } : {}),
     appVersion: pkg.version,
     buildVersion: pkg.version,
   });
@@ -102,6 +115,9 @@ async function main() {
     // 版本回读：确认塞进 .app 的 Electron 就是 devDependencies 锁的那个版本，
     // 而不是 packager 在缺少 devDependencies 的暂存 package.json 上猜出来的。
     const fwPlist = join(bundle, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Versions', 'A', 'Resources', 'Info.plist');
+    if (!existsSync(fwPlist)) {
+      throw new Error('找不到 ' + fwPlist + '（Electron Framework 布局与预期不符，无法回读版本）');
+    }
     const fwVersion = (readFileSync(fwPlist, 'utf8').match(/<key>CFBundleVersion<\/key>\s*<string>([^<]+)<\/string>/) ?? [])[1] ?? '';
     if (fwVersion !== electronVersionPin) {
       throw new Error('产物里的 Electron 是 ' + (fwVersion || '未知') + '，与锁定的 ' + electronVersionPin + ' 不一致');

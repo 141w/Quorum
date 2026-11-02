@@ -106,13 +106,16 @@ try {
 
   test('打包脚本锁 Electron 版本、非 macOS 早停、签名/出盘失败即非零', () => {
     const s = readFileSync(join(ROOT, 'shell', 'scripts', 'package-app.cjs'), 'utf8');
-    assert.ok(/electronVersion/.test(s), 'packager 必须显式传 electronVersion');
-    assert.ok(/devDependencies[\s\S]{0,40}electron/.test(s), 'electronVersion 应取自 devDependencies.electron');
-    assert.ok(s.includes("process.platform !== 'darwin'"), '缺少 macOS 平台守卫');
-    assert.ok(/codesign 失败/.test(s), 'codesign 失败必须抛错，不能只打印');
-    assert.ok(/dmg 生成失败/.test(s), 'hdiutil 失败必须抛错，不能只打印');
-    assert.ok(/app\.asar\.unpacked/.test(s), '打包后应断言 node-pty 解包目录存在');
-    assert.ok(/CFBundleVersion/.test(s), '打包后应回读产物里的 Electron 版本并与锁定的版本比对');
+    // 断言锚在具体表达式上：只匹配关键字的话，把 throw 降级成 console.error、
+    // 或者只在注释里留个词，守护照样会通过。
+    assert.ok(s.includes('pkg.devDependencies?.electron'), 'electronVersion 必须取自 devDependencies.electron');
+    assert.ok(s.includes('electronVersion: electronVersionPin,'), 'packager 必须显式收到去壳后的版本号');
+    assert.ok(s.includes("if (process.platform !== 'darwin')"), '缺少 macOS 平台守卫');
+    assert.ok(/throw new Error\('codesign 失败/.test(s), 'codesign 失败必须抛错，不能只打印');
+    assert.ok(/throw new Error\('dmg 生成失败/.test(s), 'hdiutil 失败必须抛错，不能只打印');
+    assert.ok(s.includes("'app.asar.unpacked'"), '打包后应断言 node-pty 解包目录存在');
+    assert.ok(s.includes('if (!existsSync(fwPlist))'), '回读版本前先确认 Electron Framework 的 plist 在位');
+    assert.ok(/fwVersion\s*!==\s*electronVersionPin/.test(s), '必须把产物里的 Electron 版本与锁定版本比对，不一致即抛错');
   });
 
   test('CLI service install --dry-run 输出 plist 且不写 plist', () => {
@@ -130,7 +133,6 @@ try {
     assert.ok(!existsSync(join(dryHome, 'hub.json')), 'dry-run 不应在 home 里创建 hub.json');
   });
 
-  console.log('service smoke: ' + passed + ' passed, ' + failed + ' failed');
   if (failed > 0) process.exitCode = 1;
 
   // doctor 在临时 home 上应能产出 JSON；这里用未占用端口，避免误依赖真实 Hub。
@@ -164,22 +166,32 @@ try {
   }
 
   // 端口释放等待：restart/install 靠它决定能不能立刻 bootstrap（固定 sleep 会撞上 launchd 重试）
-  const released = await new Promise((done) => {
+  try {
     const srv = createServer();
-    srv.listen(0, '127.0.0.1', () => {
-      const port = srv.address().port;
-      void waitForPortRelease(port, 400).then((held) => {
-        srv.close(() => setTimeout(() => {
-          void waitForPortRelease(port, 400).then((freed) => done({ held, freed }));
-        }, 50));
+    const port = await new Promise((resolvePort, rejectPort) => {
+      srv.once('error', rejectPort);
+      srv.listen(0, '127.0.0.1', () => {
+        const addr = srv.address();
+        if (addr === null || typeof addr === 'string') rejectPort(new Error('监听地址不可用'));
+        else resolvePort(addr.port);
       });
     });
-  });
-  if (released.held === false && released.freed === true) {
-    console.log('PASS waitForPortRelease：占用时不返回成功，释放后返回成功');
-    passed++;
-  } else {
-    console.error('FAIL waitForPortRelease 行为异常: ' + JSON.stringify(released));
+    const held = await waitForPortRelease(port, 400);
+    await new Promise((resolveClose, rejectClose) => {
+      srv.close((err) => (err ? rejectClose(err) : resolveClose()));
+    });
+    const freed = await waitForPortRelease(port, 1000);
+    if (held === false && freed === true) {
+      console.log('PASS waitForPortRelease：占用时不返回成功，释放后返回成功');
+      passed++;
+    } else {
+      console.error('FAIL waitForPortRelease 行为异常: ' + JSON.stringify({ held, freed }));
+      failed++;
+      process.exitCode = 1;
+    }
+  } catch (err) {
+    // listen 失败/close 报错都要落成 FAIL，而不是让冒烟挂到 CI 超时
+    console.error('FAIL waitForPortRelease 冒烟自身出错: ' + (err instanceof Error ? err.message : String(err)));
     failed++;
     process.exitCode = 1;
   }
