@@ -2050,8 +2050,15 @@
     requestAnimationFrame(async () => {
       try {
         const term = ensureCliTerminal();
-        if (dom.cliPaneSlot) dom.cliPaneSlot.innerHTML = '';
-        term.open(dom.cliPaneSlot);
+        if (dom.cliPaneSlot) {
+          // 留白在 host 的 inset 上（见 style.css 注释）：term.open 的宿主就是
+          // FitAddon 的测量对象，宿主带 padding 会多算出行数、裁掉最后一行。
+          dom.cliPaneSlot.innerHTML = '';
+          const host = document.createElement('div');
+          host.className = 'cli-term-host';
+          dom.cliPaneSlot.appendChild(host);
+          term.open(host);
+        }
         if (cliFit) cliFit.fit();
         const state = await SHELL.openPty(agent.id, term.cols, term.rows);
         live.cliPane.state = state || live.cliPane.state;
@@ -2060,6 +2067,7 @@
         live.cliPane.state = { status: 'error', agentId: agent.id, error: errText(err) };
         appendLocalLine('命令行启动失败：' + errText(err));
         if (dom.cliPaneSlot) {
+          dom.cliPaneSlot.innerHTML = '';
           const box = document.createElement('div');
           box.className = 'shell-sidebar-empty';
           box.textContent = '命令行启动失败：' + errText(err);
