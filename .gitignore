@@ -7,6 +7,7 @@ dist/
 .fakehome/
 .agent-hub/
 .tmp-pi-home/
+.*-smoke-home/
 vendor/pi/node_modules/
 *.log
 .DS_Store
@@ -16,3 +17,9 @@ AGENTS.md
 
 # 重构前的旧项目本地备份（旧历史已在 git 中，需要入库可 git add -f）
 archive-*.tar.gz
+
+# 重构前的旧项目归档快照（只读参照，内容见 archive-2026-11-09/ARCHIVE_NOTES.md）
+archive-2026-11-09/
+
+# 第三方参照仓库（学习/评估用，非 Quorum 代码）
+refs/

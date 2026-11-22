@@ -39,6 +39,8 @@ export interface WakeSpec {
   parse: ParseMode;
   /** 附加环境变量 */
   env?: Record<string, string>;
+  /** steer 插话：true 表示该运行时可中途读 stdin（Waker 保持 stdin 打开） */
+  steerable?: boolean;
 }
 
 export interface Agent {
@@ -117,6 +119,8 @@ export interface Delegation {
   worktreePath: string | null;
   /** 子任务反向提问上浮的负载（question/options） */
   pendingQuestionJson: string | null;
+  /** 调用方传入的 outputSchema（submit_output 校验依据） */
+  outputSchemaJson?: string | null;
   createdAt: string;
   updatedAt: string;
 }

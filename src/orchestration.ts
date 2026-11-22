@@ -1,0 +1,670 @@
+/**
+ * 编排服务（NEXT_PLAN Phase 4/5，吸收 T3 Code Orchestrator 工具面）。
+ *
+ * 与 Router.ask 的分工：ask_agent 保留「一次性只读问答」语义；
+ * 本服务提供 delegate_task（角色 / 隔离 / 幂等 / 结构化输出）、
+ * thread_send 四态续接、task_status/task_cancel、pending_request 反向提问、
+ * thread_read 分页。进程管理与存储复用 Waker / Store，不重复造轮子。
+ */
+import { join } from 'node:path';
+import type { Agent, Delegation, DelegationIsolation, DelegationRole, HubConfig, Message, SendMode, Thread } from './types.js';
+import { isQuorumRole } from './types.js';
+import type { Store } from './store.js';
+import type { Waker } from './waker.js';
+import { HubError, type EventSink, type Router } from './router.js';
+import { resolveAgent } from './config.js';
+import { wakeDisablesTools } from './prompt.js';
+import { renderDelegatePrompt } from './prompt.js';
+import { collectWorktreeDiff, createWorktree, removeWorktree } from './worktree.js';
+import { clamp, nowIso, shortId } from './util.js';
+
+export interface OrchestratorDeps {
+  home: string;
+  getConfig: () => HubConfig;
+  store: Store;
+  router: Router;
+  waker: Waker;
+  emit: EventSink;
+}
+
+export interface DelegateInput {
+  to: string;
+  task: string;
+  role?: DelegationRole;
+  isolation?: DelegationIsolation;
+  outputSchema?: Record<string, unknown>;
+  /** 幂等键：同一 (fromAgent, clientRequestId) 只建一单，重试返回原收据 */
+  clientRequestId?: string;
+  /** wait=阻塞到完成或超时（超时不杀任务）；async=立即返回 */
+  mode?: 'wait' | 'async';
+  timeoutS?: number;
+  /** 委派链上的父线程（子线程回指） */
+  parentThreadId?: string;
+}
+
+export interface DelegateResult {
+  taskId: string;
+  childThreadId: string;
+  status: string;
+  sessionId: string | null;
+  answer: string | null;
+  /** true = 幂等重放，返回的是原有任务单 */
+  receipt?: boolean;
+  hasPendingQuestion?: boolean;
+  /** wait 模式超时：任务仍在跑，等待 Hub 唤醒（禁止轮询契约） */
+  waitTimedOut?: boolean;
+  next?: string;
+  worktree?: { path: string; diffStat: string; files: string[] } | null;
+}
+
+export interface SendResult {
+  status: string;
+  steered: boolean;
+  fellBack?: string;
+  reason?: string;
+  killed?: number;
+}
+
+export interface TaskStatus {
+  taskId: string;
+  status: string;
+  childThreadId: string;
+  answer: string | null;
+  hasPendingQuestion: boolean;
+  pendingQuestion: { question: string; options?: string[]; context?: string } | null;
+  output: unknown | null;
+  outputError: string | null;
+  worktree: { path: string } | null;
+  sessionId: string | null;
+  next?: string;
+}
+
+const ROLES: DelegationRole[] = ['implementation', 'research', 'review', 'design', 'test', 'general'];
+const ISOLATIONS: DelegationIsolation[] = ['shared', 'worktree'];
+
+/** 子任务阻塞提问上浮标记（提示词契约，见 renderDelegatePrompt）。 */
+const QUESTION_RE = /[[QUESTION]]s*([sS]*?)s*[[/QUESTION]]/;
+
+interface TurnOpts {
+  taskId: string | null;
+  childThreadId: string;
+  target: Agent;
+  prompt: string;
+  timeoutS: number;
+  worktreePath: string | null;
+  outputSchema?: Record<string, unknown>;
+  /** 该轮由 pending_request 代答触发（落库时标注来源） */
+  respondedBy?: string;
+}
+
+export class Orchestrator {
+  /** 每个子线程一条待发队列（thread_send queue / steer 回落） */
+  private queues = new Map<string, string[]>();
+  /** 正在跑的子线程（线程级，比 Agent 级并发更精确） */
+  private activeThreads = new Set<string>();
+  private draining = new Set<string>();
+
+  constructor(private readonly deps: OrchestratorDeps) {}
+
+  // ---------------------------------------------------------------- delegate_task
+
+  async delegate(fromAgent: Agent, input: DelegateInput): Promise<DelegateResult> {
+    const cfg = this.deps.getConfig();
+    const task = (input.task ?? '').trim();
+    if (!task) throw new HubError('task 不能为空', 'empty_task', 400);
+    const to = (input.to ?? '').trim();
+    if (!to) throw new HubError('缺少 to（目标 Agent）', 'missing_to', 400);
+    const role: DelegationRole = input.role && ROLES.includes(input.role) ? input.role : 'general';
+    const isolation: DelegationIsolation = input.isolation && ISOLATIONS.includes(input.isolation) ? input.isolation : 'shared';
+    const clientRequestId = input.clientRequestId?.trim() || null;
+
+    // 幂等：同一发起方 + 同一 clientRequestId 直接返回原单收据，绝不重复建线程
+    if (clientRequestId) {
+      const existing = this.deps.store.getDelegationByRequestId(fromAgent.id, clientRequestId);
+      if (existing) {
+        const last = this.lastAnswer(existing.childThreadId);
+        return {
+          taskId: existing.id, childThreadId: existing.childThreadId, status: existing.status,
+          sessionId: existing.sessionId, answer: last, receipt: true,
+        };
+      }
+    }
+
+    const target = resolveAgent(cfg, to);
+    if (!target) throw new HubError('找不到目标 Agent: ' + to + '（可用 id / 运行时 / 显示名）', 'agent_not_found', 404);
+    if (target.id === fromAgent.id) throw new HubError('不能委派给自己', 'self_delegate', 400);
+    if (isQuorumRole(target.role)) throw new HubError('群主 Quorum 不接受委派；请在群聊里 @Quorum', 'quorum_not_delegatee', 400);
+    if (target.wakeMode === 'manual') throw new HubError('manual 模式的 Agent 不会自动执行，不能作为委派目标', 'manual_not_delegatee', 400);
+
+    // 权限天花板：发起方自身只读（wake 禁工具）时，写角色必须有 worktree 物理隔离
+    if (wakeDisablesTools(fromAgent) && (role === 'implementation' || role === 'test') && isolation !== 'worktree') {
+      throw new HubError(
+        '权限天花板：发起方 ' + fromAgent.id + ' 是只读运行时，角色 ' + role + ' 需要 isolation:"worktree" 隔离后才允许写操作',
+        'privilege_ceiling', 403,
+      );
+    }
+
+    const active = this.deps.waker.activeCount(target.id);
+    if (active >= cfg.limits.maxConcurrentPerAgent) {
+      throw new HubError('Agent ' + target.id + ' 正在会诊中（并发上限 ' + cfg.limits.maxConcurrentPerAgent + '）', 'agent_busy', 429);
+    }
+
+    const taskId = shortId('task');
+    const childThreadId = shortId('thr');
+    const now = nowIso();
+
+    let worktreePath: string | null = null;
+    if (isolation === 'worktree') {
+      const wt = createWorktree(target.cwd || process.cwd(), taskId);
+      if (!wt.ok) throw new HubError(wt.error, 'worktree_failed', 400);
+      worktreePath = wt.info.path;
+    }
+
+    this.deps.store.insertThread({
+      id: childThreadId, fromAgent: fromAgent.id, toAgent: target.id,
+      title: task.slice(0, 60), status: 'submitted', hop: 1, tokensUsed: 0, resolution: '',
+      createdAt: now, updatedAt: now, parentThreadId: input.parentThreadId ?? undefined,
+    });
+    this.deps.store.insertDelegation({
+      id: taskId, threadId: taskId, childThreadId, parentThreadId: input.parentThreadId ?? null,
+      fromAgent: fromAgent.id, toAgent: target.id, role, isolation, status: 'queued',
+      clientRequestId, sessionId: null, outputJson: null, outputError: null,
+      worktreePath, pendingQuestionJson: null, createdAt: now, updatedAt: now,
+      outputSchemaJson: input.outputSchema ? JSON.stringify(input.outputSchema) : null,
+    } as Delegation);
+    this.deps.emit('task.created', childThreadId, fromAgent.id, { taskId, to: target.id, role, isolation });
+
+    const msg: Message = {
+      id: shortId('msg'), threadId: childThreadId, from: fromAgent.id, to: [target.id],
+      type: 'question', text: task, context: null, hop: 1, status: 'pending', createdAt: nowIso(),
+    };
+    this.deps.store.insertMessage(msg);
+    this.deps.store.updateThread(childThreadId, { status: 'working' });
+    this.deps.store.updateDelegation(taskId, { status: 'running', updatedAt: nowIso() });
+    this.deps.emit('consult.started', childThreadId, target.id, { taskId, agent: target.id, runtime: target.runtime });
+
+    const timeoutS = Math.min(Math.max(1, input.timeoutS ?? cfg.limits.consultTimeoutS), 600);
+    const prompt = renderDelegatePrompt({
+      from: fromAgent, target, task, role, childThreadId,
+      worktreePath: worktreePath ?? undefined, outputSchema: input.outputSchema,
+    });
+    const runPromise = this.runTurn({ taskId, childThreadId, target, prompt, timeoutS, worktreePath, outputSchema: input.outputSchema });
+
+    if (input.mode === 'async') {
+      void runPromise.catch(() => { /* 收尾路径已落库与事件 */ });
+      return { taskId, childThreadId, status: 'running', sessionId: null, answer: null };
+    }
+
+    // wait 模式：超时不杀任务（响应式唤醒契约），交给 task_status / 事件通知
+    const settled = await Promise.race([
+      runPromise.then((r) => ({ done: true as const, r })),
+      new Promise<null>((resolve) => { setTimeout(() => resolve(null), timeoutS * 1000).unref?.(); }),
+    ]);
+    if (!settled) {
+      const d = this.deps.store.getDelegation(taskId);
+      return {
+        taskId, childThreadId, status: d?.status ?? 'running', sessionId: d?.sessionId ?? null,
+        answer: this.lastAnswer(childThreadId), waitTimedOut: true, next: 'wait_for_wakeup',
+      };
+    }
+    return settled.r;
+  }
+
+  // ---------------------------------------------------------------- 任务查询 / 取消
+
+  taskStatus(taskId: string): TaskStatus | null {
+    const d = this.deps.store.getDelegation(taskId);
+    if (!d) return null;
+    const thread = this.deps.store.getThread(d.childThreadId);
+    const running = this.activeThreads.has(d.childThreadId);
+    return {
+      taskId: d.id,
+      status: running ? 'running' : d.status,
+      childThreadId: d.childThreadId,
+      answer: this.lastAnswer(d.childThreadId),
+      hasPendingQuestion: !!d.pendingQuestionJson,
+      pendingQuestion: d.pendingQuestionJson ? (safeParse(d.pendingQuestionJson) as TaskStatus['pendingQuestion']) : null,
+      output: d.outputJson ? safeParse(d.outputJson) : null,
+      outputError: d.outputError,
+      worktree: d.worktreePath ? { path: d.worktreePath } : null,
+      sessionId: d.sessionId ?? thread?.sessionId ?? null,
+      ...(running ? { next: 'wait_for_wakeup' } : {}),
+    };
+  }
+
+  /** 取消任务：杀进程、清队列、回收 worktree。线程置 canceled。 */
+  taskCancel(taskId: string): { ok: boolean; killed: number; worktreeRemoved: boolean } {
+    const d = this.deps.store.getDelegation(taskId);
+    if (!d) throw new HubError('任务不存在: ' + taskId, 'task_not_found', 404);
+    const killed = this.deps.waker.stopThread(d.childThreadId);
+    this.activeThreads.delete(d.childThreadId);
+    this.queues.delete(d.childThreadId);
+    this.draining.delete(d.childThreadId);
+    this.deps.store.updateDelegation(taskId, { status: 'canceled', updatedAt: nowIso() });
+    const thread = this.deps.store.getThread(d.childThreadId);
+    if (thread && (thread.status === 'working' || thread.status === 'submitted')) {
+      this.deps.store.updateThread(d.childThreadId, { status: 'canceled', resolution: 'task_canceled', updatedAt: nowIso() });
+    }
+    let worktreeRemoved = false;
+    if (d.worktreePath) {
+      const cfg = this.deps.getConfig();
+      const baseDir = resolveAgent(cfg, d.toAgent)?.cwd ?? process.cwd();
+      worktreeRemoved = removeWorktree(baseDir, d.worktreePath).ok;
+    }
+    this.deps.emit('task.canceled', d.childThreadId, d.fromAgent, { taskId, killed });
+    return { ok: true, killed, worktreeRemoved };
+  }
+
+  // ---------------------------------------------------------------- thread_send 四态
+
+  async threadSend(threadId: string, message: string, sendMode: SendMode = 'auto', fromAgentId = 'human'): Promise<SendResult> {
+    const cfg = this.deps.getConfig();
+    const thread = this.deps.store.getThread(threadId);
+    if (!thread) throw new HubError('线程不存在: ' + threadId, 'thread_not_found', 404);
+    if (thread.status === 'canceled' || thread.status === 'failed') {
+      throw new HubError('线程已结束（' + thread.status + '），不能续接: ' + threadId, 'thread_closed', 400);
+    }
+    const target = resolveAgent(cfg, thread.toAgent);
+    if (!target) throw new HubError('线程目标 Agent 已不存在: ' + thread.toAgent, 'agent_not_found', 404);
+    const body = (message ?? '').trim();
+    if (!body) throw new HubError('message 不能为空', 'empty_message', 400);
+
+    if (sendMode === 'steer') {
+      const r = this.deps.waker.steer(threadId, body);
+      if (r.ok) {
+        this.deps.store.insertMessage({
+          id: shortId('msg'), threadId, from: fromAgentId, to: [thread.toAgent],
+          type: 'question', text: body, context: null, hop: thread.hop, status: 'delivered', createdAt: nowIso(),
+        });
+        this.deps.emit('thread.steered', threadId, fromAgentId, { to: thread.toAgent });
+        return { status: 'steered', steered: true };
+      }
+      // 运行时不支持中途插话：按契约回落 queue，并如实告知
+      this.enqueue(threadId, body, fromAgentId);
+      return { status: 'queued', steered: false, fellBack: 'queue', reason: r.reason };
+    }
+
+    if (sendMode === 'restart') {
+      const killed = this.deps.waker.stopThread(threadId);
+      this.queues.delete(threadId);
+      this.deps.store.updateThread(threadId, { status: 'working', updatedAt: nowIso() });
+      void this.startTurn(thread, target, body, fromAgentId).catch(() => { /* 已落库 */ });
+      return { status: 'restarted', steered: false, killed };
+    }
+
+    const running = this.activeThreads.has(threadId);
+    if (sendMode === 'queue' || (sendMode === 'auto' && running)) {
+      this.enqueue(threadId, body, fromAgentId);
+      return { status: 'queued', steered: false };
+    }
+    void this.startTurn(thread, target, body, fromAgentId).catch(() => { /* 已落库 */ });
+    return { status: 'sending', steered: false };
+  }
+
+  // ---------------------------------------------------------------- 结构化输出 / 反向提问
+
+  /** submit_output：按任务单的 outputSchema 校验；失败返回字段级错误，可重交。 */
+  submitOutput(taskId: string, value: unknown): { ok: boolean; errors?: string[] } {
+    const d = this.deps.store.getDelegation(taskId);
+    if (!d) throw new HubError('任务不存在: ' + taskId, 'task_not_found', 404);
+    const schema = d.outputSchemaJson ? (safeParse(d.outputSchemaJson) as Record<string, unknown> | null) : null;
+    if (!schema) {
+      this.deps.store.updateDelegation(taskId, { outputJson: JSON.stringify(value), outputError: null, updatedAt: nowIso() });
+      return { ok: true };
+    }
+    const v = validateJsonSchema(schema, value);
+    if (!v.ok) {
+      this.deps.store.updateDelegation(taskId, { outputError: v.errors.join('; '), updatedAt: nowIso() });
+      return { ok: false, errors: v.errors };
+    }
+    this.deps.store.updateDelegation(taskId, { outputJson: JSON.stringify(value), outputError: null, updatedAt: nowIso() });
+    this.deps.emit('task.output', d.childThreadId, d.fromAgent, { taskId });
+    return { ok: true };
+  }
+
+  /** pending_request：read=取子任务卡住的问题；respond=代答并唤醒子任务续跑。 */
+  async pendingRequest(taskId: string, action: 'read' | 'respond', text?: string, fromAgentId = 'human'): Promise<Record<string, unknown>> {
+    const d = this.deps.store.getDelegation(taskId);
+    if (!d) throw new HubError('任务不存在: ' + taskId, 'task_not_found', 404);
+    if (action === 'read') {
+      return { ok: true, taskId, pendingQuestion: d.pendingQuestionJson ? safeParse(d.pendingQuestionJson) : null };
+    }
+    const body = (text ?? '').trim();
+    if (!body) throw new HubError('respond 需要 text（代答内容）', 'empty_text', 400);
+    const thread = this.deps.store.getThread(d.childThreadId);
+    if (!thread) throw new HubError('子线程不存在: ' + d.childThreadId, 'thread_not_found', 404);
+    const cfg = this.deps.getConfig();
+    const target = resolveAgent(cfg, thread.toAgent);
+    if (!target) throw new HubError('线程目标 Agent 已不存在: ' + thread.toAgent, 'agent_not_found', 404);
+    this.deps.store.insertMessage({
+      id: shortId('msg'), threadId: d.childThreadId, from: fromAgentId, to: [thread.toAgent],
+      type: 'answer', text: clamp(body, cfg.limits.maxReplyChars), context: null,
+      hop: thread.hop, status: 'answered', createdAt: nowIso(),
+    });
+    this.deps.store.updateDelegation(taskId, { pendingQuestionJson: null, updatedAt: nowIso() });
+    this.deps.emit('task.question_answered', d.childThreadId, fromAgentId, { taskId });
+    await this.startTurn(thread, target, '【对上一轮提问的答复】' + body, fromAgentId, { respondedBy: fromAgentId });
+    return { ok: true, taskId, resumed: true };
+  }
+
+  // ---------------------------------------------------------------- thread_read 分页
+
+  readThread(threadId: string, cursor: string | null, limit = 50): { thread: Thread | null; messages: Message[]; nextCursor: string | null } {
+    const thread = this.deps.store.getThread(threadId);
+    if (!thread) throw new HubError('线程不存在: ' + threadId, 'thread_not_found', 404);
+    const all = this.deps.store.listMessages(threadId);
+    const start = cursor ? all.findIndex((m) => m.createdAt + '|' + m.id === cursor) : -1;
+    const slice = start >= 0 ? all.slice(start + 1) : all;
+    const page = slice.slice(0, Math.max(1, Math.min(200, limit)));
+    const last = page.length ? page[page.length - 1] : null;
+    const nextCursor = last && slice.length > page.length ? last.createdAt + '|' + last.id : null;
+    return { thread, messages: page, nextCursor };
+  }
+
+  // ---------------------------------------------------------------- 内部：回合执行
+
+  private enqueue(threadId: string, message: string, fromAgentId: string): void {
+    const q = this.queues.get(threadId) ?? [];
+    q.push(fromAgentId + '\u0000' + message);
+    this.queues.set(threadId, q);
+    this.deps.emit('thread.queued', threadId, fromAgentId, { queueLength: q.length });
+  }
+
+  /** 启动一轮续接：claude 走 --resume；其余运行时用上轮摘要做 portable 续接。 */
+  private async startTurn(thread: Thread, target: Agent, message: string, fromAgentId: string, opts?: { respondedBy?: string }): Promise<DelegateResult | null> {
+    const cfg = this.deps.getConfig();
+    if (this.activeThreads.has(thread.id)) return null;
+    const hop = thread.hop + 1;
+    if (hop > cfg.limits.maxHops) {
+      this.deps.store.updateThread(thread.id, { status: 'failed', resolution: '跳数超限', updatedAt: nowIso() });
+      throw new HubError('线程跳数超过上限 ' + cfg.limits.maxHops, 'hop_limit', 429);
+    }
+    this.deps.store.updateThread(thread.id, { hop, status: 'working', updatedAt: nowIso() });
+    this.deps.store.insertMessage({
+      id: shortId('msg'), threadId: thread.id, from: fromAgentId, to: [target.id],
+      type: 'question', text: message, context: null, hop, status: 'pending', createdAt: nowIso(),
+    });
+    const d = this.deps.store.listDelegations(200).find((x) => x.childThreadId === thread.id) ?? null;
+    const taskId = d?.id ?? null;
+    const timeoutS = cfg.limits.consultTimeoutS;
+    const prompt = this.buildFollowUpPrompt(thread, target, message, d?.worktreePath ?? null);
+    try {
+      return await this.runTurn({
+        taskId, childThreadId: thread.id, target, prompt, timeoutS,
+        worktreePath: d?.isolation === 'worktree' ? d.worktreePath : null,
+        respondedBy: opts?.respondedBy,
+      });
+    } finally {
+      // activeThreads 与队列排水由 runTurn 统一收尾
+    }
+  }
+
+  private async runTurn(opts: TurnOpts): Promise<DelegateResult> {
+    const target: Agent = opts.worktreePath
+      ? { ...opts.target, cwd: opts.worktreePath }
+      : opts.target;
+    const steerable = opts.target.wake.steerable === true;
+    this.activeThreads.add(opts.childThreadId);
+    try {
+      const res = await this.deps.waker.run(target, opts.prompt, opts.timeoutS, opts.childThreadId, steerable ? { keepStdinOpen: true } : undefined);
+      return await this.finishTurn(opts, res);
+    } finally {
+      this.activeThreads.delete(opts.childThreadId);
+      void this.drainQueue(opts.childThreadId);
+    }
+  }
+
+  private async finishTurn(opts: TurnOpts, res: { ok: boolean; text: string; timedOut: boolean; exitCode: number | null; elapsedMs: number; stderrTail: string; tokensEstimated: number; rawStdout?: string }): Promise<DelegateResult> {
+    const store = this.deps.store;
+    const cfg = this.deps.getConfig();
+    const thread = store.getThread(opts.childThreadId);
+    if (!thread) {
+      return { taskId: opts.taskId ?? '', childThreadId: opts.childThreadId, status: 'failed', sessionId: null, answer: null };
+    }
+    const sessionId = opts.target.wake.parse === 'claude-json' ? extractClaudeSessionId(res.rawStdout ?? '') : null;
+    if (sessionId) store.updateThread(opts.childThreadId, { sessionId });
+
+    // 已取消的任务单不再改写状态：取消是终态，迟到的回合输出只留痕不改判
+    if (opts.taskId && store.getDelegation(opts.taskId)?.status === 'canceled') {
+      this.deps.emit('consult.finished', opts.childThreadId, opts.target.id, { taskId: opts.taskId, ok: res.ok, canceled: true });
+      return { taskId: opts.taskId, childThreadId: opts.childThreadId, status: 'canceled', sessionId, answer: null };
+    }
+
+    if (res.timedOut) {
+      store.updateThread(opts.childThreadId, { status: 'failed', resolution: '会诊超时', updatedAt: nowIso() });
+      if (opts.taskId) store.updateDelegation(opts.taskId, { status: 'failed', updatedAt: nowIso() });
+      this.deps.emit('consult.timeout', opts.childThreadId, opts.target.id, { taskId: opts.taskId, timeoutS: opts.timeoutS });
+      return { taskId: opts.taskId ?? '', childThreadId: opts.childThreadId, status: 'expired', sessionId, answer: null };
+    }
+
+    let answer = clamp(res.text || ('[会诊实例无输出] exit=' + String(res.exitCode) + ' stderr=' + res.stderrTail.slice(0, 300)), cfg.limits.maxReplyChars);
+    const q = extractQuestion(answer);
+    const hasPendingQuestion = q !== null;
+    if (q) {
+      answer = answer.replace(QUESTION_RE, '').trim() || '（子任务提出问题，等待答复）';
+      if (opts.taskId) {
+        store.updateDelegation(opts.taskId, { pendingQuestionJson: JSON.stringify(q), status: 'running', updatedAt: nowIso() });
+      }
+      this.deps.emit('task.pending_question', opts.childThreadId, opts.target.id, { taskId: opts.taskId, question: q });
+    }
+
+    store.insertMessage({
+      id: shortId('msg'), threadId: opts.childThreadId, from: opts.target.id, to: [thread.fromAgent],
+      type: 'answer', text: answer, context: null, hop: thread.hop, status: 'answered', createdAt: nowIso(),
+    });
+
+    const finalOk = res.ok && !hasPendingQuestion;
+    store.updateThread(opts.childThreadId, {
+      status: hasPendingQuestion ? 'working' : (res.ok ? 'completed' : 'failed'),
+      tokensUsed: thread.tokensUsed + res.tokensEstimated,
+      updatedAt: nowIso(),
+    });
+    if (opts.taskId) {
+      store.updateDelegation(opts.taskId, {
+        status: hasPendingQuestion ? 'running' : (res.ok ? 'completed' : 'failed'),
+        sessionId, updatedAt: nowIso(),
+      });
+    }
+
+    let worktree: DelegateResult['worktree'] = null;
+    if (opts.worktreePath) {
+      const diff = collectWorktreeDiff(opts.worktreePath);
+      worktree = { path: opts.worktreePath, diffStat: diff.stat, files: diff.files };
+    }
+
+    // outputSchema 兜底：子任务没走 submit_output 时，从答复里的 json 代码块提取并校验
+    if (opts.outputSchema && opts.taskId) {
+      const d = store.getDelegation(opts.taskId);
+      if (d && !d.outputJson) {
+        const fenced = extractFencedJson(answer);
+        if (fenced) {
+          const v = validateJsonSchema(opts.outputSchema, fenced);
+          if (v.ok) store.updateDelegation(opts.taskId, { outputJson: JSON.stringify(fenced), outputError: null, updatedAt: nowIso() });
+          else store.updateDelegation(opts.taskId, { outputError: v.errors.join('; '), updatedAt: nowIso() });
+        }
+      }
+    }
+
+    this.deps.emit('consult.finished', opts.childThreadId, opts.target.id, {
+      taskId: opts.taskId, ok: res.ok, hasPendingQuestion, elapsedMs: res.elapsedMs,
+    });
+    return {
+      taskId: opts.taskId ?? '', childThreadId: opts.childThreadId,
+      status: finalOk ? 'completed' : (res.ok ? 'pending_question' : 'failed'),
+      sessionId, answer, hasPendingQuestion, worktree,
+    };
+  }
+
+  /** 队列排水：当前回合结束后自动执行排队的下一条（queue / steer 回落共用）。 */
+  private async drainQueue(threadId: string): Promise<void> {
+    if (this.draining.has(threadId)) return;
+    this.draining.add(threadId);
+    try {
+      for (;;) {
+        const q = this.queues.get(threadId);
+        if (!q || q.length === 0) break;
+        const item = q.shift();
+        if (item === undefined) break;
+        const sep = item.indexOf('\u0000');
+        const fromAgentId = sep > 0 ? item.slice(0, sep) : 'human';
+        const message = sep > 0 ? item.slice(sep + 1) : item;
+        const thread = this.deps.store.getThread(threadId);
+        if (!thread || thread.status === 'canceled' || thread.status === 'failed') { q.length = 0; break; }
+        const cfg = this.deps.getConfig();
+        const target = resolveAgent(cfg, thread.toAgent);
+        if (!target) { q.length = 0; break; }
+        await this.startTurn(thread, target, message, fromAgentId);
+      }
+    } finally {
+      this.draining.delete(threadId);
+    }
+  }
+
+  private lastAnswer(threadId: string): string | null {
+    const msgs = this.deps.store.listMessages(threadId);
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].type === 'answer') return msgs[i].text;
+    }
+    return null;
+  }
+
+  /**
+   * 续接提示词：原生 session 恢复（claude --resume，由 startTurn 注入参数）
+   * 或 portable 降级——把上一轮结论摘要带进新提示词，不拷贝全量历史。
+   */
+  private buildFollowUpPrompt(thread: Thread, target: Agent, message: string, worktreePath: string | null): string {
+    const lines: string[] = [];
+    lines.push('续接线程 ' + thread.id + '（第 ' + (thread.hop + 1) + ' 轮）。');
+    if (thread.sessionId && target.runtime === 'claude') {
+      lines.push('Hub 已通过 --resume ' + thread.sessionId + ' 恢复你的上一轮会话，请基于它继续。');
+    } else {
+      lines.push('本运行时不支持原生会话恢复，以下一轮结论摘要作为上下文续接（PortableContextHandoff 降级）。');
+      const prev = this.lastAnswer(thread.id);
+      if (prev) lines.push('【上一轮结论摘要】' + clamp(prev, 2000));
+    }
+    if (worktreePath) lines.push('【你的工作目录】' + worktreePath + '（独立 Git Worktree）');
+    lines.push('【本轮指令】' + message);
+    return lines.join('\n');
+  }
+}
+
+// ---------------------------------------------------------------- 纯函数
+
+function safeParse(json: string): unknown {
+  try { return JSON.parse(json); } catch { return null; }
+}
+
+/** claude -p --output-format json 的 session_id 提取（thread_send --resume 的钥匙）。 */
+export function extractClaudeSessionId(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('{')) return null;
+  try {
+    const obj = JSON.parse(trimmed) as { session_id?: unknown; sessionId?: unknown };
+    if (typeof obj.session_id === 'string' && obj.session_id) return obj.session_id;
+    if (typeof obj.sessionId === 'string' && obj.sessionId) return obj.sessionId;
+  } catch { /* 非纯 JSON：忽略 */ }
+  return null;
+}
+
+/** 从答复里提取子任务阻塞提问（提示词契约标记）。 */
+export function extractQuestion(text: string): { question: string; options?: string[]; context?: string } | null {
+  const m = QUESTION_RE.exec(text);
+  if (!m) return null;
+  const payload = safeParse(m[1].trim());
+  if (!payload || typeof payload !== 'object') return null;
+  const p = payload as { question?: unknown; options?: unknown; context?: unknown };
+  if (typeof p.question !== 'string' || !p.question.trim()) return null;
+  return {
+    question: p.question.trim(),
+    ...(Array.isArray(p.options) ? { options: p.options.map(String) } : {}),
+    ...(typeof p.context === 'string' && p.context.trim() ? { context: p.context.trim() } : {}),
+  };
+}
+
+/** 从答复里提取第一个可解析的 json 代码块（outputSchema 兜底路径）。 */
+export function extractFencedJson(text: string): unknown | null {
+  const re = /\u0060\u0060\u0060(?:json)?\s*([\s\S]*?)\u0060\u0060\u0060/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    const v = safeParse(m[1].trim());
+    if (v !== null) return v;
+  }
+  return null;
+}
+
+/**
+ * 最小 JSON Schema 校验器：type / properties / required / items / enum /
+ * additionalProperties:false。覆盖 submit_output 契约所需子集，
+ * 错误带路径（如 findings[0].summary），让子任务能当场修正。
+ */
+export function validateJsonSchema(schema: unknown, value: unknown, path = ''): { ok: true } | { ok: false; errors: string[] } {
+  const errors: string[] = [];
+  validate(schema, value, path, errors);
+  return errors.length ? { ok: false, errors } : { ok: true };
+}
+
+function validate(schema: unknown, value: unknown, path: string, errors: string[]): void {
+  if (!schema || typeof schema !== 'object') return;
+  const s = schema as { type?: unknown; enum?: unknown; properties?: unknown; required?: unknown; items?: unknown; additionalProperties?: unknown };
+  const at = path || '(root)';
+  if (Array.isArray(s.enum) && !s.enum.includes(value as never)) {
+    errors.push(at + ': 取值 ' + JSON.stringify(value) + ' 不在枚举 ' + JSON.stringify(s.enum) + ' 内');
+    return;
+  }
+  switch (s.type) {
+    case 'object': {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        errors.push(at + ': 应为 object，实际是 ' + typeName(value));
+        return;
+      }
+      const obj = value as Record<string, unknown>;
+      const props = (s.properties ?? {}) as Record<string, unknown>;
+      if (Array.isArray(s.required)) {
+        for (const key of s.required) {
+          if (obj[String(key)] === undefined) errors.push((path ? path + '.' : '') + String(key) + ': 缺失必填字段');
+        }
+      }
+      if (s.additionalProperties === false) {
+        for (const key of Object.keys(obj)) {
+          if (!(key in props)) errors.push((path ? path + '.' : '') + key + ': 不允许的额外字段');
+        }
+      }
+      for (const [key, sub] of Object.entries(props)) {
+        if (obj[key] !== undefined) validate(sub, obj[key], path ? path + '.' + key : key, errors);
+      }
+      return;
+    }
+    case 'array': {
+      if (!Array.isArray(value)) {
+        errors.push(at + ': 应为 array，实际是 ' + typeName(value));
+        return;
+      }
+      if (s.items) value.forEach((item, i) => validate(s.items, item, path + '[' + i + ']', errors));
+      return;
+    }
+    case 'string': {
+      if (typeof value !== 'string') errors.push(at + ': 应为 string，实际是 ' + typeName(value));
+      return;
+    }
+    case 'number': {
+      if (typeof value !== 'number' || !Number.isFinite(value)) errors.push(at + ': 应为 number，实际是 ' + typeName(value));
+      return;
+    }
+    case 'integer': {
+      if (typeof value !== 'number' || !Number.isInteger(value)) errors.push(at + ': 应为 integer，实际是 ' + typeName(value));
+      return;
+    }
+    case 'boolean': {
+      if (typeof value !== 'boolean') errors.push(at + ': 应为 boolean，实际是 ' + typeName(value));
+      return;
+    }
+    default:
+      return;
+  }
+}
+
+function typeName(v: unknown): string {
+  if (v === null) return 'null';
+  if (Array.isArray(v)) return 'array';
+  return typeof v;
+}

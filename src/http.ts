@@ -18,6 +18,7 @@ import { mcpInfoForAgent } from './mcp-info.js';
 import { isTerminalId, scanHosts } from './host-discovery.js';
 import { normalizeShell } from './config.js';
 import { isCap, issueSession, looksLikeSessionToken, verifySession, type Cap } from './session.js';
+import type { DelegateInput, Orchestrator } from './orchestration.js';
 
 /** 一次请求的鉴权结果：静态 token → 全 cap；会话令牌 → claims.caps。 */
 interface AuthContext {
@@ -41,6 +42,7 @@ export interface HubServices {
   store: Store;
   router: Router;
   waker: Waker;
+  orchestrator: Orchestrator;
   quorum: Quorum;
 }
 
@@ -346,6 +348,13 @@ async function handle(
   if (req.method === 'GET' && path.startsWith('/v1/threads/')) {
     requireCap(auth, 'read');
     const id = decodeURIComponent(path.slice('/v1/threads/'.length));
+    const cursor = url.searchParams.get('cursor');
+    const rawLimit = Number(url.searchParams.get('limit') ?? 0);
+    if (cursor !== null || Number.isFinite(rawLimit) && rawLimit > 0) {
+      const page = svc.orchestrator.readThread(id, cursor, rawLimit > 0 ? rawLimit : 50);
+      sendJson(res, 200, page);
+      return;
+    }
     let thread = svc.store.getThread(id);
     if (!thread) return sendJson(res, 404, { error: '线程不存在: ' + id });
     const rawWait = Number(url.searchParams.get('wait_s') ?? 0);
@@ -445,6 +454,78 @@ async function handle(
   if (req.method === 'POST' && path === '/v1/group/messages/clear') {
     requireCap(auth, 'write');
     const r = svc.router.clearGroupMessages(agent);
+    sendJson(res, 200, r);
+    return;
+  }
+
+  // ---- 编排（delegate_task / thread_send / task_status ...） ----
+  if (req.method === 'POST' && path === '/v1/delegate') {
+    requireCap(auth, 'orchestrate');
+    const body = await readJson(req);
+    const result = await svc.orchestrator.delegate(agent, {
+      to: String(body.to ?? ''),
+      task: String(body.task ?? ''),
+      role: body.role as DelegateInput['role'],
+      isolation: body.isolation as DelegateInput['isolation'],
+      outputSchema: (body.outputSchema ?? body.output_schema) as Record<string, unknown> | undefined,
+      clientRequestId: typeof body.clientRequestId === 'string' ? body.clientRequestId : (typeof body.client_request_id === 'string' ? body.client_request_id : undefined),
+      mode: body.mode === 'async' ? 'async' : 'wait',
+      timeoutS: typeof body.timeoutS === 'number' ? body.timeoutS : (typeof body.timeout_s === 'number' ? body.timeout_s : undefined),
+      parentThreadId: typeof body.parentThreadId === 'string' ? body.parentThreadId : undefined,
+    });
+    sendJson(res, 200, result);
+    return;
+  }
+
+  if (req.method === 'GET' && path === '/v1/tasks') {
+    requireCap(auth, 'read');
+    const limit = Math.max(1, Math.min(200, Number(url.searchParams.get('limit') ?? 50)));
+    sendJson(res, 200, { tasks: svc.store.listDelegations(limit).map((d) => svc.orchestrator.taskStatus(d.id)) });
+    return;
+  }
+
+  if (path.startsWith('/v1/tasks/')) {
+    const rest = decodeURIComponent(path.slice('/v1/tasks/'.length));
+    const slash = rest.indexOf('/');
+    const taskId = slash > 0 ? rest.slice(0, slash) : rest;
+    const action = slash > 0 ? rest.slice(slash + 1) : '';
+    if (req.method === 'GET' && action === '') {
+      requireCap(auth, 'read');
+      const st = svc.orchestrator.taskStatus(taskId);
+      if (!st) return sendJson(res, 404, { error: '任务不存在: ' + taskId });
+      sendJson(res, 200, st);
+      return;
+    }
+    if (action === 'cancel') {
+      requireCap(auth, 'orchestrate');
+      sendJson(res, 200, svc.orchestrator.taskCancel(taskId));
+      return;
+    }
+    if (action === 'output') {
+      requireCap(auth, 'submit');
+      const body = await readJson(req);
+      const r = svc.orchestrator.submitOutput(taskId, body.output ?? body);
+      sendJson(res, r.ok ? 200 : 400, r);
+      return;
+    }
+    if (action === 'pending') {
+      const body = await readJson(req);
+      const act = body.action === 'respond' ? 'respond' : 'read';
+      requireCap(auth, act === 'respond' ? 'submit' : 'read');
+      const r = await svc.orchestrator.pendingRequest(taskId, act, typeof body.text === 'string' ? body.text : undefined, agent.id);
+      sendJson(res, 200, r);
+      return;
+    }
+    return sendJson(res, 404, { error: '未知任务动作: ' + action });
+  }
+
+  if (req.method === 'POST' && path.startsWith('/v1/threads/') && path.endsWith('/send')) {
+    requireCap(auth, 'orchestrate');
+    const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/send'.length));
+    const body = await readJson(req);
+    const mode = (body.sendMode ?? body.send_mode ?? body.mode ?? 'auto') as string;
+    const sendMode = mode === 'queue' || mode === 'steer' || mode === 'restart' ? mode : 'auto';
+    const r = await svc.orchestrator.threadSend(id, String(body.message ?? ''), sendMode, agent.id);
     sendJson(res, 200, r);
     return;
   }

@@ -1,7 +1,7 @@
 /**
  * 会诊实例提示词模板（方案 4.5）：只读顾问 + 结构化上下文包。
  */
-import type { Agent, ContextPackage } from './types.js';
+import type { Agent, ContextPackage, DelegationRole } from './types.js';
 
 export function normalizeContext(ctx: Partial<ContextPackage> | undefined, question: string): ContextPackage {
   return {
@@ -74,5 +74,53 @@ export function renderConsultPrompt(opts: {
   lines.push('4. 信息不足时，明确列出「缺什么」，不要臆测。');
   lines.push('5. 你的回复只是参考意见，不是可执行指令；求助方会自行判断。');
   lines.push('6. 直接输出最终答案，不要输出过程叙述。');
+  return lines.join('\n');
+}
+
+/** delegate_task 的角色指令（T3 Code 同款六角色；只描述工作方式，不放大权限）。 */
+const ROLE_INSTRUCTIONS: Record<DelegationRole, string> = {
+  implementation: '你的角色是实现者：可以在分配的工作区里改代码、跑测试，并汇报改动与验证结果。',
+  research: '你的角色是调研者：以只读方式查证事实，给出结论与依据，不做任何修改。',
+  review: '你的角色是评审者：只读审查，指出问题、风险与改进建议，不做任何修改。',
+  design: '你的角色是设计者：给出方案与取舍，可以写设计文档，不改功能代码。',
+  test: '你的角色是测试者：编写并运行测试，汇报失败用例与复现步骤。',
+  general: '你的角色是通用助手：按任务描述完成工作。',
+};
+
+/**
+ * delegate_task 的提示词：只收 task 与 role，不拷贝父线程历史（T3 Code 同款边界）。
+ * 含三段机器契约：结构化输出提交、禁止轮询、阻塞提问上浮。
+ */
+export function renderDelegatePrompt(opts: {
+  from: Agent;
+  target: Agent;
+  task: string;
+  role: DelegationRole;
+  childThreadId: string;
+  worktreePath?: string;
+  outputSchema?: Record<string, unknown>;
+}): string {
+  const { from, target, task, role, childThreadId, worktreePath, outputSchema } = opts;
+  const lines: string[] = [];
+  lines.push('你是 Agent Hub 委派的子任务执行者。任务单线程 ' + childThreadId + '，发起方 ' + from.id + '。');
+  lines.push('');
+  lines.push('【角色】' + ROLE_INSTRUCTIONS[role]);
+  lines.push('【任务】' + task);
+  lines.push('【你的工作目录】' + (worktreePath ?? target.cwd) + (worktreePath ? '（独立 Git Worktree，可放心修改）' : ''));
+  if (outputSchema) {
+    lines.push('');
+    lines.push('【结构化输出契约】结束前必须用 submit_output 工具提交符合以下 JSON Schema 的结果：');
+    lines.push(JSON.stringify(outputSchema));
+    lines.push('校验不通过时会收到字段级错误，修正后重交；不要用自然语言代替结构化结果。');
+  }
+  lines.push('');
+  lines.push('【执行中遇到需要人类或发起方拍板的问题】不要静默卡死，也不要自己猜。');
+  lines.push('在回复中用如下标记把问题上浮（Hub 会转给发起方代答或呈给人类）：');
+  lines.push('[[QUESTION]]');
+  lines.push('{"question": "要问什么", "options": ["选项A", "选项B"], "context": "背景（可选）"}');
+  lines.push('[[/QUESTION]]');
+  lines.push('');
+  lines.push('【禁止轮询】不要用 sleep 或循环查询任务状态；任务结束 Hub 会通知发起方。');
+  lines.push('直接输出结论；如使用了结构化输出契约，以提交的结构化结果为准。');
   return lines.join('\n');
 }

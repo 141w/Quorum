@@ -15,6 +15,8 @@ export interface ConsultResult {
   elapsedMs: number;
   stderrTail: string;
   tokensEstimated: number;
+  /** 原始 stdout（claude-json 提取 session_id 用） */
+  rawStdout?: string;
 }
 
 interface Running {
@@ -22,11 +24,46 @@ interface Running {
   threadId: string;
   child: ChildProcess;
   startedAt: number;
+  /** steer 插话：true 表示该实例 stdin 保持打开，可中途追加输入 */
+  steerable: boolean;
 }
 
 export class Waker {
   private running = new Map<string, Running>();
   private stopped = false;
+
+  /** 杀指定线程的会诊实例（restart / task_cancel 用）。返回杀掉的个数。 */
+  stopThread(threadId: string): number {
+    let n = 0;
+    for (const [key, r] of this.running) {
+      if (r.threadId === threadId) {
+        this.killTree(r.child);
+        this.running.delete(key);
+        n++;
+      }
+    }
+    return n;
+  }
+
+  /**
+   * steer 插话：把补充指令写进正在运行的实例 stdin。
+   * 只有 keepStdinOpen 启动的实例可插话（见 run 的 opts）；其余 ok:false，
+   * 调用方按约定回落 queue——多数 CLI 以 stdin EOF 作为提示词结束，不能常开。
+   */
+  steer(threadId: string, text: string): { ok: boolean; reason?: string } {
+    for (const r of this.running.values()) {
+      if (r.threadId === threadId) {
+        if (!r.steerable) return { ok: false, reason: '该运行时不支持中途插话（stdin 已 EOF）' };
+        try {
+          r.child.stdin?.write(text + '\n');
+          return { ok: true };
+        } catch (err) {
+          return { ok: false, reason: String(err instanceof Error ? err.message : err) };
+        }
+      }
+    }
+    return { ok: false, reason: '没有正在运行的会诊实例（线程 ' + threadId + '）' };
+  }
 
   /** 急停：杀掉所有会诊实例 */
   stopAll(): number {
@@ -56,7 +93,7 @@ export class Waker {
   /**
    * 跑一个会诊实例。prompt 默认经 stdin 送入，stdout 收答案。
    */
-  async run(agent: Agent, prompt: string, timeoutS: number, threadId: string): Promise<ConsultResult> {
+  async run(agent: Agent, prompt: string, timeoutS: number, threadId: string, opts?: { keepStdinOpen?: boolean }): Promise<ConsultResult> {
     const spec: WakeSpec = agent.wake;
     if (!spec.command) {
       return { ok: false, text: 'Agent ' + agent.id + ' 未配置 wake.command', timedOut: false, exitCode: null, elapsedMs: 0, stderrTail: '', tokensEstimated: 0 };
@@ -90,7 +127,7 @@ export class Waker {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     const key = agent.id + ':' + threadId;
-    this.running.set(key, { agentId: agent.id, threadId, child, startedAt });
+    this.running.set(key, { agentId: agent.id, threadId, child, startedAt, steerable: opts?.keepStdinOpen === true });
 
     let stdout = '';
     let stderr = '';
@@ -103,7 +140,12 @@ export class Waker {
     });
     if (spec.stdinPrompt) {
       child.stdin?.on('error', () => { /* 实例提前退出时忽略 EPIPE */ });
-      child.stdin?.end(prompt);
+      if (opts?.keepStdinOpen) {
+        // steer 模式：提示词写入后不 EOF，实例可持续读后续行；退出时由 close 收尾
+        child.stdin?.write(prompt + '\n');
+      } else {
+        child.stdin?.end(prompt);
+      }
     }
 
     const timer = setTimeout(() => {
@@ -115,6 +157,9 @@ export class Waker {
       child.on('error', (err) => { stderr += '\n[spawn error] ' + String(err); resolve(null); });
       child.on('close', (code) => resolve(code));
     });
+    if (opts?.keepStdinOpen) {
+      try { child.stdin?.end(); } catch { /* 已退出 */ }
+    }
     clearTimeout(timer);
     this.running.delete(key);
 
@@ -128,6 +173,7 @@ export class Waker {
       elapsedMs,
       stderrTail: stderr.slice(-2000),
       tokensEstimated: estimateTokens(prompt) + estimateTokens(text),
+      rawStdout: stdout,
     };
   }
 }

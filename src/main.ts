@@ -12,6 +12,7 @@ import { Waker } from './waker.js';
 import { Router, type EventSink } from './router.js';
 import { Quorum } from './quorum.js';
 import { createHttpServer, type HubServices } from './http.js';
+import { Orchestrator } from './orchestration.js';
 import { runCli, parseArgs, homeFromFlags } from './cli.js';
 import { loadHomeEnv } from './env.js';
 
@@ -54,7 +55,8 @@ async function main(): Promise<number> {
       quorum?.onEvent(kind, agentId, detail);
     };
     const router = new Router(cfg, store, waker, broadcast);
-    const services: HubServices = { cfg, store, router, waker, quorum: undefined as unknown as Quorum };
+    const orchestrator = new Orchestrator({ home, getConfig: () => services.cfg, store, router, waker, emit: broadcast });
+    const services: HubServices = { cfg, store, router, waker, orchestrator, quorum: undefined as unknown as Quorum };
     quorum = new Quorum({
       home,
       getConfig: () => services.cfg,
