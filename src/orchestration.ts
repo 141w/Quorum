@@ -95,6 +95,8 @@ interface TurnOpts {
   outputSchema?: Record<string, unknown>;
   /** 该轮由 pending_request 代答触发（落库时标注来源） */
   respondedBy?: string;
+  /** 启动时的线程世代；finishTurn 发现世代已变（被 restart）则让位 */
+  generation?: number;
 }
 
 export class Orchestrator {
@@ -103,6 +105,8 @@ export class Orchestrator {
   /** 正在跑的子线程（线程级，比 Agent 级并发更精确） */
   private activeThreads = new Set<string>();
   private draining = new Set<string>();
+  /** 线程世代：restart 时 +1，旧回合的迟到收尾据此让位 */
+  private generations = new Map<string, number>();
 
   constructor(private readonly deps: OrchestratorDeps) {}
 
@@ -188,7 +192,7 @@ export class Orchestrator {
       from: fromAgent, target, task, role, childThreadId,
       worktreePath: worktreePath ?? undefined, outputSchema: input.outputSchema,
     });
-    const runPromise = this.runTurn({ taskId, childThreadId, target, prompt, timeoutS, worktreePath, outputSchema: input.outputSchema });
+    const runPromise = this.runTurn({ taskId, childThreadId, target, prompt, timeoutS, worktreePath, outputSchema: input.outputSchema, generation: this.generations.get(childThreadId) ?? 0 });
 
     if (input.mode === 'async') {
       void runPromise.catch(() => { /* 收尾路径已落库与事件 */ });
@@ -285,10 +289,11 @@ export class Orchestrator {
     }
 
     if (sendMode === 'restart') {
+      this.generations.set(threadId, (this.generations.get(threadId) ?? 0) + 1);
       const killed = this.deps.waker.stopThread(threadId);
       this.queues.delete(threadId);
       this.deps.store.updateThread(threadId, { status: 'working', updatedAt: nowIso() });
-      void this.startTurn(thread, target, body, fromAgentId).catch(() => { /* 已落库 */ });
+      void this.startTurn(thread, target, body, fromAgentId, { force: true }).catch(() => { /* 已落库 */ });
       return { status: 'restarted', steered: false, killed };
     }
 
@@ -371,9 +376,11 @@ export class Orchestrator {
   }
 
   /** 启动一轮续接：claude 走 --resume；其余运行时用上轮摘要做 portable 续接。 */
-  private async startTurn(thread: Thread, target: Agent, message: string, fromAgentId: string, opts?: { respondedBy?: string }): Promise<DelegateResult | null> {
+  private async startTurn(thread: Thread, target: Agent, message: string, fromAgentId: string, opts?: { respondedBy?: string; force?: boolean }): Promise<DelegateResult | null> {
     const cfg = this.deps.getConfig();
-    if (this.activeThreads.has(thread.id)) return null;
+    // force：restart 已同步杀旧轮，旧轮的 activeThreads 登记要等 close 事件才撤销，
+    // 这里凭 force 直接放行，旧轮收尾由世代守卫挡掉。
+    if (!opts?.force && this.activeThreads.has(thread.id)) return null;
     const hop = thread.hop + 1;
     if (hop > cfg.limits.maxHops) {
       this.deps.store.updateThread(thread.id, { status: 'failed', resolution: '跳数超限', updatedAt: nowIso() });
@@ -388,11 +395,16 @@ export class Orchestrator {
     const taskId = d?.id ?? null;
     const timeoutS = cfg.limits.consultTimeoutS;
     const prompt = this.buildFollowUpPrompt(thread, target, message, d?.worktreePath ?? null);
+    // 原生会话恢复：claude 运行时且已拿到 session_id 时注入 --resume；其余走 portable 降级
+    const resumeTarget: Agent = thread.sessionId && target.runtime === 'claude'
+      ? { ...target, wake: { ...target.wake, args: [...target.wake.args, '--resume', thread.sessionId] } }
+      : target;
     try {
       return await this.runTurn({
-        taskId, childThreadId: thread.id, target, prompt, timeoutS,
+        taskId, childThreadId: thread.id, target: resumeTarget, prompt, timeoutS,
         worktreePath: d?.isolation === 'worktree' ? d.worktreePath : null,
         respondedBy: opts?.respondedBy,
+        generation: this.generations.get(thread.id) ?? 0,
       });
     } finally {
       // activeThreads 与队列排水由 runTurn 统一收尾
@@ -423,6 +435,11 @@ export class Orchestrator {
     }
     const sessionId = opts.target.wake.parse === 'claude-json' ? extractClaudeSessionId(res.rawStdout ?? '') : null;
     if (sessionId) store.updateThread(opts.childThreadId, { sessionId });
+
+    // 世代过期（被 restart 杀掉的旧回合）：让位，不写状态不插答复
+    if ((this.generations.get(opts.childThreadId) ?? 0) !== (opts.generation ?? 0)) {
+      return { taskId: opts.taskId ?? '', childThreadId: opts.childThreadId, status: 'superseded', sessionId, answer: null };
+    }
 
     // 已取消的任务单不再改写状态：取消是终态，迟到的回合输出只留痕不改判
     if (opts.taskId && store.getDelegation(opts.taskId)?.status === 'canceled') {
