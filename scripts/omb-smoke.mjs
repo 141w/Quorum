@@ -60,13 +60,15 @@ function main() {
   check('含 reduced-motion 降级', css.includes('prefers-reduced-motion'));
 
   console.log('4) 壳内真实数据接入');
-  const data = readFileSync(join(WEB, 'omb-data.js'), 'utf8');
-  check('omb.html 先加载 omb-data.js', html.indexOf('omb-data.js') < html.indexOf('omb.js'));
+  let data = '';
+  try { data = readFileSync(join(WEB, 'omb-data.js'), 'utf8'); } catch { check('读取 omb-data.js', false); }
+  check('omb.html 先加载 omb-data.js', html.includes('omb-data.js') && html.includes('omb.js') && html.indexOf('omb-data.js') < html.indexOf('omb.js'));
   for (const kw of ['loadAgents','loadMessages','sendGroupMessage','statusSnapshot','window.shell']) check('适配器含 ' + kw, data.includes(kw));
-  check('浏览器回落 mock（无 shell 时）', data.includes('return MOCK_AGENTS'));
+  check('浏览器回落 mock（无 shell 时，浅拷贝防污染）', data.includes('return [...MOCK_AGENTS]'));
   check('omb.js 用适配器渲染 roster', js.includes('window.__ombData.loadAgents'));
   check('omb.js 发送走 shell.sendGroupMessage', js.includes('window.__ombData.send'));
-  const win = readFileSync(join(ROOT, 'shell/src/main/window.ts'), 'utf8');
+  let win = '';
+  try { win = readFileSync(join(ROOT, 'shell/src/main/window.ts'), 'utf8'); } catch { check('读取 window.ts', false); }
   check('壳支持 --view=omb 路由', win.includes('--view=omb') && win.includes('QUORUM_VIEW'));
 
   console.log(failures === 0 ? '\nomb-smoke: 全部通过' : '\nomb-smoke: ' + failures + ' 项失败');

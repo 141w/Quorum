@@ -13,17 +13,17 @@
 
   const COLOR = { claude:'#d97757', deepseek:'#4d6bfe', dsh:'#4d6bfe', pi:'#38d591', opencode:'#a78bfa', chatgpt:'#10a37f', quorum:'#1084fe', generic:'#8e8e93' };
   const MARK = { claude:'C', deepseek:'D', dsh:'D', pi:'P', opencode:'O', chatgpt:'G', quorum:'✦', generic:'•' };
-  const STATE = { busy:'working', waiting:'waiting', failed:'failed', done:'done', idle:'idle' };
+  const STATE = { busy:'working', working:'working', waiting:'waiting', failed:'failed', done:'done', idle:'idle' };
 
   function shell() { return (typeof window !== 'undefined' && window.shell) ? window.shell : null; }
 
   /** 归一化成 omb.js 期望的 AGENTS 形状（mock 形状即契约）。 */
   async function loadAgents() {
     const s = shell();
-    if (!s || typeof s.statusSnapshot !== 'function') return MOCK_AGENTS;
+    if (!s || typeof s.statusSnapshot !== 'function') return [...MOCK_AGENTS];
     try {
       const snap = await s.statusSnapshot();
-      if (!snap || !Array.isArray(snap.agents) || snap.agents.length === 0) return MOCK_AGENTS;
+      if (!snap || !Array.isArray(snap.agents) || snap.agents.length === 0) return [...MOCK_AGENTS];
       const quorum = {
         id:'quorum', display_name:'Quorum 会诊群', runtime:'quorum', role:'quorum',
         wake_mode:'consult', state: snap.hub && snap.hub.quorum_running ? 'working' : 'idle',
@@ -43,8 +43,9 @@
         waiting_on_you: !!a.waiting_on_you,
         snapshot: a,
       }));
-      return [quorum, ...agents];
-    } catch { return MOCK_AGENTS; }
+      const filtered = agents.filter((a) => a.id !== 'quorum');
+      return [quorum, ...filtered];
+    } catch (err) { console.error('[omb] loadAgents 失败:', err); return [...MOCK_AGENTS]; }
   }
 
   /** 把 Hub 线程+消息转成 omb.js 的消息流（day / speaker / bubble / bubble-user / peer / approval）。 */
@@ -60,6 +61,7 @@
       const threads = await s.threads();
       if (!Array.isArray(threads) || threads.length === 0) return null;
       const t = threads[0];
+      if (!t || !t.id) return null;
       const detail = await s.getThread(t.id);
       const msgs = (detail && detail.messages) || [];
       const out = [{ type: 'day', text: 'Today ' + new Date().toLocaleTimeString([], { hour:'numeric', minute:'2-digit' }) }];
@@ -76,19 +78,26 @@
         }
       }
       return out;
-    } catch { return null; }
+    } catch (err) { console.error('[omb] loadMessages 失败:', err); return null; }
   }
 
   async function send(text) {
     const s = shell();
     if (!s || typeof s.sendGroupMessage !== 'function') return false;
-    try { await s.sendGroupMessage(text); return true; } catch { return false; }
+    try { await s.sendGroupMessage(text); return true; } catch (err) { console.error('[omb] 发送失败:', err); return false; }
   }
 
   function subscribe(cb) {
     const s = shell();
     if (!s || typeof s.onEvent !== 'function') return () => {};
-    const off = s.onEvent(() => cb());
+    const off = s.onEvent(() => {
+      try {
+        const r = cb();
+        if (r && typeof r.catch === 'function') r.catch((e) => console.error('[omb] 事件回调失败:', e));
+      } catch (e) {
+        console.error('[omb] 事件回调失败:', e);
+      }
+    });
     return typeof off === 'function' ? off : () => {};
   }
 

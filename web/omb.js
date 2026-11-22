@@ -6,6 +6,7 @@
   let selectedId = 'quorum';
   const el = (tag, cls, txt) => { const n = document.createElement(tag); if (cls) n.className = cls; if (txt !== undefined) n.textContent = txt; return n; };
 
+  const STATE_LABEL = { working:'会诊中', waiting:'等你', done:'刚完成' };
   const AGENTS = [
     { id: 'quorum', name: 'Quorum 会诊群', sub: 'claude-consult 已回复', time: '14:20', color: '#1084fe', mark: '✦', status: 'working', threads: 3, primary: true },
     { id: 'claude', name: 'Claude Code', sub: '默认终端: Warp · 1 线程', time: '会诊中', color: '#d97757', mark: 'C', status: 'working' },
@@ -70,13 +71,18 @@
 
   async function renderRoster(filter) {
     const q = (filter || '').toLowerCase();
-    const all = (window.__ombData && window.__ombData.loadAgents) ? await window.__ombData.loadAgents() : AGENTS;
+    let all = AGENTS;
+    if (window.__ombData && window.__ombData.loadAgents) {
+      const loaded = await window.__ombData.loadAgents();
+      if (Array.isArray(loaded) && loaded.length) all = loaded;
+    }
     const list = all.filter(a => {
       const name = a.display_name || a.name || '';
       const sub = a.last_thread_title || a.sub || '';
       return !q || name.toLowerCase().includes(q) || sub.toLowerCase().includes(q);
     });
-    const quorum = list.filter(a => a.primary), others = list.filter(a => !a.primary);
+    const isPrimary = (a) => !!(a.primary || a.role === 'quorum');
+    const quorum = list.filter(isPrimary), others = list.filter(a => !isPrimary(a));
     const qc = must('#quorumRow'), ac = must('#agentRows');
     qc.innerHTML = ''; ac.innerHTML = '';
     function row(a) {
@@ -84,9 +90,9 @@
         id: a.id,
         name: a.display_name || a.name,
         sub: a.last_thread_title || a.sub,
-        time: a.state === 'working' ? '会诊中' : a.state === 'waiting' ? '等你' : a.state === 'done' ? '刚完成' : '空闲',
-        color: (window.__ombData && window.__ombData.COLOR[a.runtime || a.id]) || a.color || '#8e8e93',
-        mark: (window.__ombData && window.__ombData.MARK[a.runtime || a.id]) || a.mark || '•',
+        time: STATE_LABEL[a.state] || '空闲',
+        color: ((window.__ombData && window.__ombData.COLOR) ? window.__ombData.COLOR[a.runtime || a.id] : '') || a.color || '#8e8e93',
+        mark: ((window.__ombData && window.__ombData.MARK) ? window.__ombData.MARK[a.runtime || a.id] : '') || a.mark || '•',
         status: a.state || a.status,
         threads: a.open_threads || a.threads || 0,
         primary: a.primary || a.role === 'quorum',
@@ -176,16 +182,22 @@
     const input = must('#composerInput');
     const text = input.value.trim(); if (!text) return;
     const col = must('#chatColumn');
-    col.appendChild(el('div', 'bubble user', text));
+    const optimistic = el('div', 'bubble user', text);
+    col.appendChild(optimistic);
     input.value = ''; autoGrow(input);
     const scroller = $('#chatScroll');
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
-    if (window.__ombData && window.__ombData.send) {
-      const ok = await window.__ombData.send(text);
-      if (ok && window.__ombData.loadMessages) {
-        const live = await window.__ombData.loadMessages();
-        if (live) renderMessages(live);
+    try {
+      if (window.__ombData && window.__ombData.send) {
+        const ok = await window.__ombData.send(text);
+        if (ok && window.__ombData.loadMessages) {
+          const live = await window.__ombData.loadMessages();
+          if (live) renderMessages(live);
+        }
       }
+    } catch (err) {
+      console.error('[omb] 发送失败:', err);
+      optimistic.textContent = text + '（发送失败）';
     }
   }
   function autoGrow(t) { t.style.height = 'auto'; t.style.height = Math.min(120, t.scrollHeight) + 'px'; }
@@ -201,7 +213,11 @@
       }
       if (e.key === 'Escape' && !$('#peerDrawer').hidden) closeDrawer();
     });
-    $('#sidebarSearch').addEventListener('input', (e) => { void renderRoster(e.target.value); });
+    let rosterTimer = null;
+    $('#sidebarSearch').addEventListener('input', (e) => {
+      if (rosterTimer) clearTimeout(rosterTimer);
+      rosterTimer = setTimeout(() => { rosterTimer = null; void renderRoster(e.target.value); }, 150);
+    });
     $('#drawerClose').addEventListener('click', closeDrawer);
     $('#drawerScrim').addEventListener('click', closeDrawer);
     $('#composerInput').addEventListener('input', (e) => autoGrow(e.target));
@@ -225,6 +241,7 @@
   }
 
   async function boot() {
+    try {
     await renderRoster('');
     renderFaces();
     if (window.__ombData && window.__ombData.loadMessages) {
@@ -238,6 +255,7 @@
       window.__ombData.subscribe(() => { void renderRoster(''); });
     }
     window.__ombReady = true;
+    } catch (err) { console.error('[omb] 启动失败:', err); }
   }
   void boot();
 })();
