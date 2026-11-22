@@ -16,6 +16,7 @@ import { resolveAgent } from './config.js';
 import { wakeDisablesTools } from './prompt.js';
 import { renderDelegatePrompt } from './prompt.js';
 import { collectWorktreeDiff, createWorktree, removeWorktree } from './worktree.js';
+import { buildHandoff, type HandoffPacket } from './handoff.js';
 import { clamp, nowIso, shortId } from './util.js';
 
 export interface OrchestratorDeps {
@@ -364,6 +365,14 @@ export class Orchestrator {
     const last = page.length ? page[page.length - 1] : null;
     const nextCursor = last && slice.length > page.length ? last.createdAt + '|' + last.id : null;
     return { thread, messages: page, nextCursor };
+  }
+
+  // ---------------------------------------------------------------- 跨厂商上下文接力
+
+  /** 生成便携上下文包（确定性提取，不调模型）；被省略原文用 thread_read 取回。 */
+  createHandoff(threadId: string, budgetTokens?: number): HandoffPacket {
+    if (!this.deps.store.getThread(threadId)) throw new HubError('线程不存在: ' + threadId, 'thread_not_found', 404);
+    return buildHandoff(this.deps.store, threadId, budgetTokens);
   }
 
   // ---------------------------------------------------------------- 内部：回合执行

@@ -519,6 +519,14 @@ async function handle(
     return sendJson(res, 404, { error: '未知任务动作: ' + action });
   }
 
+  if (req.method === 'POST' && path.startsWith('/v1/threads/') && path.endsWith('/handoff')) {
+    requireCap(auth, 'read');
+    const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/handoff'.length));
+    const budget = Number(url.searchParams.get('budget') ?? 0);
+    sendJson(res, 200, svc.orchestrator.createHandoff(id, Number.isFinite(budget) && budget > 0 ? budget : undefined));
+    return;
+  }
+
   if (req.method === 'POST' && path.startsWith('/v1/threads/') && path.endsWith('/send')) {
     requireCap(auth, 'orchestrate');
     const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/send'.length));
