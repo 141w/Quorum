@@ -15,6 +15,8 @@ import { HUB_VERSION, loadConfig, saveConfig, makeAgent, resolveAgent } from './
 import { applyQuorumConfig, PI_HUB_PROVIDER, readQuorumModelSetup, syncBrowseOff, writeQuorumModelSetup } from './quorum.js';
 import { HubError } from './router.js';
 import { mcpInfoForAgent } from './mcp-info.js';
+import { isTerminalId, scanHosts } from './host-discovery.js';
+import { normalizeShell } from './config.js';
 
 export interface HubServices {
   cfg: HubConfig;
@@ -97,6 +99,7 @@ async function handle(
   }
 
   if (req.method === 'POST' && (path === '/v1/quorum/review' || path === '/v1/steward/review')) {
+    requireHuman(agent);
     const body = await readJson(req);
     const reason = String(body.reason ?? 'manual');
     if (body.wait === true) {
@@ -109,14 +112,41 @@ async function handle(
     return;
   }
 
+  // ---- 本机探测（NEXT_PLAN Phase 1）：终端 + 已安装 Agent CLI ----
+  if (req.method === 'GET' && path === '/v1/hosts') {
+    requireHuman(agent);
+    sendJson(res, 200, scanHosts(svc.cfg.shell?.defaultTerminal ?? 'warp'));
+    return;
+  }
+
+  // ---- 设置页：配置补丁（shell.defaultTerminal 等；校验后落盘并热生效） ----
+  if (req.method === 'PATCH' && path === '/v1/config') {
+    requireHuman(agent);
+    const body = await readJson(req);
+    if (body.shell !== undefined) {
+      const raw = body.shell as { defaultTerminal?: unknown };
+      if (raw.defaultTerminal !== undefined && !isTerminalId(raw.defaultTerminal)) {
+        sendJson(res, 400, { ok: false, error: '未知终端: ' + String(raw.defaultTerminal) + '（可用 warp / iterm2 / ghostty / wave / terminal）' });
+        return;
+      }
+      svc.cfg.shell = normalizeShell({ defaultTerminal: raw.defaultTerminal ?? svc.cfg.shell?.defaultTerminal });
+    }
+    saveConfig(svc.cfg);
+    svc.router.setConfig(svc.cfg);
+    sendJson(res, 200, { ok: true, shell: svc.cfg.shell, hosts: scanHosts(svc.cfg.shell.defaultTerminal) });
+    return;
+  }
+
   // ---- 设置页：配置读取（脱敏，不含 token） ----
   if (req.method === 'GET' && path === '/v1/config') {
+    requireHuman(agent);
     const c = svc.cfg;
     sendJson(res, 200, {
       version: HUB_VERSION,
       port: c.port,
       host: c.host,
       home: c.home,
+      shell: c.shell,
       quorum: c.quorum,
       limits: c.limits,
       agents: c.agents.map((a) => ({
@@ -131,6 +161,7 @@ async function handle(
 
   // ---- 设置页：群主模型（基本形态 BaseURL + API Key + 模型） ----
   if (req.method === 'GET' && (path === '/v1/quorum/models' || path === '/v1/steward/models')) {
+    requireHuman(agent);
     const setup = readQuorumModelSetup(svc.cfg);
     sendJson(res, 200, {
       current: {
@@ -146,6 +177,7 @@ async function handle(
   }
 
   if (req.method === 'POST' && path === '/v1/quorum/model') {
+    requireHuman(agent);
     const body = await readJson(req);
     const written = writeQuorumModelSetup(svc.cfg, {
       baseUrl: String(body.baseUrl ?? ''),
@@ -175,6 +207,7 @@ async function handle(
 
   // ---- 设置页：群主配置补丁（校验后落盘并热生效） ----
   if (req.method === 'POST' && path === '/v1/quorum/config') {
+    requireHuman(agent);
     const body = await readJson(req);
     const applied = applyQuorumConfig(svc.cfg.quorum, body);
     if (applied.error) {
@@ -220,6 +253,7 @@ async function handle(
       context: body.context as Record<string, never> | undefined,
       timeoutS: typeof body.timeout_s === 'number' ? body.timeout_s : undefined,
       threadId: typeof body.thread_id === 'string' ? body.thread_id : undefined,
+      wait: body.wait === false ? false : true,
     });
     sendJson(res, 200, result);
     return;
@@ -256,8 +290,21 @@ async function handle(
 
   if (req.method === 'GET' && path.startsWith('/v1/threads/')) {
     const id = decodeURIComponent(path.slice('/v1/threads/'.length));
-    const thread = svc.store.getThread(id);
+    let thread = svc.store.getThread(id);
     if (!thread) return sendJson(res, 404, { error: '线程不存在: ' + id });
+    const rawWait = Number(url.searchParams.get('wait_s') ?? 0);
+    const waitS = Number.isFinite(rawWait) ? Math.max(0, Math.min(25, rawWait)) : 0;
+    if (waitS > 0 && (thread.status === 'submitted' || thread.status === 'working')) {
+      let closed = false;
+      req.on('close', () => { closed = true; });
+      const deadline = Date.now() + waitS * 1000;
+      while (!closed && Date.now() < deadline && (thread.status === 'submitted' || thread.status === 'working')) {
+        await new Promise((r) => setTimeout(r, 200));
+        const latest = svc.store.getThread(id);
+        if (!latest) break;
+        thread = latest;
+      }
+    }
     sendJson(res, 200, { thread, messages: svc.store.listMessages(id) });
     return;
   }
@@ -270,6 +317,7 @@ async function handle(
 
   // 急停：杀掉所有会诊实例（方案 4.7）
   if (req.method === 'POST' && path === '/v1/stop') {
+    requireHuman(agent);
     const n = svc.waker.stopAll();
     sendJson(res, 200, { ok: true, killed: n });
     return;
@@ -277,6 +325,7 @@ async function handle(
 
   // 配置热重载（CLI 改了 hub.json 后调用）
   if (req.method === 'POST' && path === '/v1/reload') {
+    requireHuman(agent);
     svc.cfg = loadConfig(svc.cfg.home);
     svc.router.setConfig(svc.cfg);
     sendJson(res, 200, { ok: true, agents: svc.cfg.agents.length });
@@ -285,6 +334,7 @@ async function handle(
 
   // 注册 Agent
   if (req.method === 'POST' && path === '/v1/agents') {
+    requireHuman(agent);
     const body = await readJson(req);
     const id = String(body.id ?? '').trim();
     if (!/^[a-zA-Z0-9._-]+$/.test(id)) return sendJson(res, 400, { error: 'id 只能包含字母数字 . _ -' });
@@ -310,6 +360,7 @@ async function handle(
   }
 
   if (req.method === 'DELETE' && path.startsWith('/v1/agents/')) {
+    requireHuman(agent);
     const id = decodeURIComponent(path.slice('/v1/agents/'.length));
     const idx = svc.cfg.agents.findIndex((a) => a.id === id);
     if (idx < 0) return sendJson(res, 404, { error: 'Agent 不存在: ' + id });
@@ -365,6 +416,12 @@ function publicAgent(a: Agent, includeToken: boolean, port: number): Record<stri
     mcp: mcpInfoForAgent(a, port),
     ...(includeToken ? { token: a.token } : {}),
   };
+}
+
+function requireHuman(agent: Agent): void {
+  if (agent.role !== 'human') {
+    throw new HubError('只有人类观察员（human 角色）可以执行此管理操作', 'forbidden', 403);
+  }
 }
 
 function authAgent(svc: HubServices, req: IncomingMessage): Agent | undefined {

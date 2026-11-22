@@ -10,6 +10,7 @@ import type { Runtime, WakeSpec } from './types.js';
 import { installMcp, uninstallMcp, rollback, type InstallTarget } from './installers.js';
 import { buildLaunchAgentPlist, buildServiceSpec, installService, restartService, serviceStatus, startService, stopService, uninstallService, waitForHealth } from './service.js';
 import { runDoctor, type DoctorLevel } from './doctor.js';
+import { scanHosts } from './host-discovery.js';
 
 /** doctor 输出前缀：查表而不是嵌套三元，避免新增 level 时静默落到 '[FAIL]' */
 const DOCTOR_LEVEL_TAG: Record<DoctorLevel, string> = {
@@ -146,6 +147,26 @@ export async function runCli(argv: string[]): Promise<number> {
           String(a.role ?? 'member').padEnd(8),
           String(a.display_name ?? ''),
         ].join(' '));
+      }
+      return 0;
+    }
+
+    case 'hosts': {
+      // 本机探测：纯本地扫描，不连 Hub（--json 供壳层消费）
+      const cfg = loadConfig(home);
+      const scan = scanHosts(cfg.shell?.defaultTerminal ?? 'warp');
+      if (flagBool(flags, 'json')) {
+        console.log(JSON.stringify(scan, null, 2));
+        return 0;
+      }
+      console.log('本机探测（' + scan.platform + '）· 默认终端: ' + scan.defaultTerminal);
+      console.log('终端:');
+      for (const t of scan.terminals) {
+        console.log('  ' + (t.installed ? '[x] ' : '[ ] ') + t.id.padEnd(10) + t.name + (t.installed ? '  ' + t.appPath : ''));
+      }
+      console.log('Agent CLI:');
+      for (const a of scan.agents) {
+        console.log('  ' + (a.installed ? '[x] ' : '[ ] ') + a.id.padEnd(10) + a.command + (a.version ? '  ' + a.version : ''));
       }
       return 0;
     }

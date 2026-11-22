@@ -2,6 +2,7 @@
  * Agent Hub — P0 最小 MVP 共享类型
  * 消息结构对齐方案 4.4；线程状态对齐 A2A Task 状态。
  */
+import type { TerminalId } from './host-discovery.js';
 
 /** Agent 运行时类型。第一版验证过：dsh（headless profile）、claude（-p 无头）、pi（源码构建）。 */
 export type Runtime = 'dsh' | 'claude' | 'codex' | 'opencode' | 'pi' | 'generic' | 'human';
@@ -175,10 +176,17 @@ export interface QuorumBrowseConfig {
   provider?: string;
 }
 
+/** 壳与本机探测配置（NEXT_PLAN Phase 1）。 */
+export interface ShellConfig {
+  /** CLI 类 Agent 唤起时贴合的目标终端；默认 warp */
+  defaultTerminal: TerminalId;
+}
+
 export interface HubConfig {
   port: number;
   host: string;
   home: string;
+  shell: ShellConfig;
   /** 内部字段：hub.json 的 mtime，用于热重载判断 */
   __mtime?: number;
   quorum: QuorumConfig;

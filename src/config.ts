@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { newToken, nowIso } from './util.js';
 import type { Agent, AgentRole, HubConfig, QuorumBrowseConfig, QuorumConfig, Runtime, WakeSpec } from './types.js';
+import { isTerminalId, type TerminalId } from './host-discovery.js';
 
 export const HUB_VERSION = '0.2.0';
 
@@ -78,6 +79,11 @@ export function normalizeBrowse(base: QuorumBrowseConfig, raw: Partial<QuorumBro
     ...(typeof raw?.model === 'string' && raw.model.trim() ? { model: raw.model.trim() } : {}),
     ...(typeof raw?.provider === 'string' && raw.provider.trim() ? { provider: raw.provider.trim() } : {}),
   };
+}
+
+/** hub.json 的 shell 段归一：只认已知终端 id，脏数据回退默认 warp（fail-closed 到最常用终端）。 */
+export function normalizeShell(raw: Partial<{ defaultTerminal: unknown }> | undefined): { defaultTerminal: TerminalId } {
+  return { defaultTerminal: isTerminalId(raw?.defaultTerminal) ? raw!.defaultTerminal : 'warp' };
 }
 
 export function defaultWakeSpec(runtime: Runtime): WakeSpec {
@@ -155,6 +161,7 @@ export function defaultConfig(home: string): HubConfig {
     port: 7676,
     host: '127.0.0.1',
     home,
+    shell: { defaultTerminal: 'warp' },
     quorum: defaultQuorumConfig(home),
     limits: {
       maxHops: 4,
@@ -202,6 +209,7 @@ export function loadConfig(home: string): HubConfig {
   const cfg = defaultConfig(home);
   cfg.port = raw.port ?? cfg.port;
   cfg.host = raw.host ?? cfg.host;
+  cfg.shell = normalizeShell(raw.shell);
   cfg.limits = { ...cfg.limits, ...(raw.limits ?? {}) };
   // 配置键 quorum 为主；steward 是旧键，仍能读（写回时统一成 quorum）
   const quorumRaw = raw.quorum ?? raw.steward;
