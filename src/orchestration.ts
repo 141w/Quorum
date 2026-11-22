@@ -408,16 +408,12 @@ export class Orchestrator {
     const resumeTarget: Agent = thread.sessionId && target.runtime === 'claude'
       ? { ...target, wake: { ...target.wake, args: [...target.wake.args, '--resume', thread.sessionId] } }
       : target;
-    try {
-      return await this.runTurn({
-        taskId, childThreadId: thread.id, target: resumeTarget, prompt, timeoutS,
-        worktreePath: d?.isolation === 'worktree' ? d.worktreePath : null,
-        respondedBy: opts?.respondedBy,
-        generation: this.generations.get(thread.id) ?? 0,
-      });
-    } catch (err) {
-      throw err;
-    }
+    return await this.runTurn({
+      taskId, childThreadId: thread.id, target: resumeTarget, prompt, timeoutS,
+      worktreePath: d?.isolation === 'worktree' ? d.worktreePath : null,
+      respondedBy: opts?.respondedBy,
+      generation: this.generations.get(thread.id) ?? 0,
+    });
   }
 
   private async runTurn(opts: TurnOpts): Promise<DelegateResult> {
