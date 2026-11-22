@@ -1,0 +1,114 @@
+/**
+ * OMB 会诊页壳内真机验收：与 shell/src/main/index.ts 同一套 HubClient + registerIpc
+ * （IPC 面完全一致），加载 web/omb.html，验证真实 Hub 数据渲染与交互，输出截图与结论。
+ * 运行：SHELL_ACCEPT_OUT=/tmp/omb-accept electron shell/scripts/omb-accept.cjs
+ */
+const { app, BrowserWindow } = require('electron');
+const { mkdirSync, writeFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { HubClient } = require(join(__dirname, '..', 'dist-electron', 'main', 'hub-client.js'));
+const { registerIpc } = require(join(__dirname, '..', 'dist-electron', 'main', 'ipc.js'));
+
+const OUT = process.env.SHELL_ACCEPT_OUT || '/tmp/omb-accept';
+let failures = 0;
+function check(name, cond, extra) {
+  const ok = !!cond;
+  console.log((ok ? '  PASS ' : '  FAIL ') + name);
+  if (!ok) { failures++; if (extra !== undefined) console.log('        -> ' + JSON.stringify(extra).slice(0, 400)); }
+}
+
+app.whenReady().then(async () => {
+  mkdirSync(OUT, { recursive: true });
+
+  // 与壳一致：HubClient + 完整 registerIpc（面板类 getter 返回 null，omb 页不使用）
+  const hub = new HubClient({ onEvent: () => {}, onStatus: () => {} });
+  hub.start();
+  await new Promise((r) => setTimeout(r, 1500));
+  registerIpc(hub, () => null, () => null, () => null, () => null);
+
+  const preload = join(__dirname, '..', 'dist-electron', 'preload', 'index.js');
+  const win = new BrowserWindow({
+    width: 1440, height: 900, show: false,
+    webPreferences: { preload, contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  const consoleErrors = [];
+  const allConsole = [];
+  win.webContents.on('console-message', (_e, level, message) => { allConsole.push('[' + level + '] ' + message); if (level >= 2) consoleErrors.push(message); });
+  win.webContents.on('did-fail-load', (_e, code, desc, url) => consoleErrors.push('did-fail-load ' + code + ' ' + desc + ' ' + url));
+  process.on('exit', () => { try { writeFileSync(join(OUT, 'console.log'), allConsole.join(String.fromCharCode(10))); } catch { /* ignore */ } });
+
+  await win.loadFile(join(__dirname, '..', '..', 'web', 'omb.html'));
+  await win.webContents.executeJavaScript("window.__pageErrors = []; window.addEventListener('error', (e) => { window.__pageErrors.push(String(e.message)); }); window.addEventListener('unhandledrejection', (e) => { window.__pageErrors.push('unhandledrejection: ' + String((e.reason && e.reason.message) || e.reason)); });", true);
+  const deadline0 = Date.now() + 25000;
+  while (Date.now() < deadline0) {
+    const ready = await win.webContents.executeJavaScript('!!window.__ombReady', true).catch(() => false);
+    if (ready) break;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+
+  // 1) preload 桥
+  const bridge = await win.webContents.executeJavaScript("(() => ({ hasShell: typeof window.shell, methods: window.shell ? Object.keys(window.shell).length : 0 }))()", true);
+  console.log('1) preload 桥（与壳同一套 registerIpc）');
+  check('window.shell 已注入', bridge.hasShell === 'object', bridge);
+  check('桥方法 >= 40', bridge.methods >= 40, bridge.methods);
+
+  // 2) 真实数据
+  const roster = await win.webContents.executeJavaScript("(() => [...document.querySelectorAll('.roster-row')].map(r => ({ id: r.dataset.id, title: r.querySelector('.row-title')?.textContent, time: r.querySelector('.row-time')?.textContent })))()", true);
+  console.log('2) 真实 Hub 数据（127.0.0.1:7676）');
+  check('roster 含 Quorum 群（合成项）', (roster || []).some(r => r.id === 'quorum'), roster);
+  const quorumRows = (roster || []).filter(r => /quorum|steward/i.test(r.id));
+  check('群主不重复（合成项 + Hub 群主只出现一次）', quorumRows.length === 1, quorumRows);
+  check('roster 含本机真实 Agent', (roster || []).filter(r => r.id !== 'quorum').length >= 1, roster);
+  const chat = await win.webContents.executeJavaScript("(() => ({ bubbles: document.querySelectorAll('.bubble').length, hud: document.querySelectorAll('.hud canvas').length }))()", true);
+  check('HUD 环与行数一致', chat.hud === (roster || []).length, chat);
+  console.log('   roster: ' + JSON.stringify(roster));
+
+  // 3) 交互
+  const rail = await win.webContents.executeJavaScript("(() => { document.querySelector('#btnToggleSidebar').click(); return new Promise(r => setTimeout(() => r({ state: document.querySelector('#sidebar').dataset.state, w: Math.round(document.querySelector('#sidebar').getBoundingClientRect().width) }), 500)); })()", true);
+  check('折叠到 88px rail', rail.state === 'rail' && rail.w === 88, rail);
+  await win.webContents.executeJavaScript("(() => { document.querySelector('#btnToggleSidebar').click(); })()", true);
+  await new Promise((r) => setTimeout(r, 500));
+  const drawer = await win.webContents.executeJavaScript("(() => { const row = document.querySelector('.peer-row'); if (row) row.click(); return new Promise(r => setTimeout(() => r({ hidden: document.querySelector('#peerDrawer').hidden, lines: document.querySelectorAll('#drawerList li').length }), 300)); })()", true);
+  check('PeerExchange 抽屉可打开', drawer.hidden === false, drawer);
+  console.log('   [step] drawerClose 前');
+  await win.webContents.executeJavaScript("(() => { document.querySelector('#drawerClose')?.click(); })()", true);
+  console.log('   [step] drawerClose 后');
+
+  // 4) 真实发送（经 registerIpc → HubClient → Hub /v1/group/messages）
+  console.log('   [step] beforeCount 前');
+  const beforeCount = await win.webContents.executeJavaScript("document.querySelectorAll('.bubble.user').length", true);
+  console.log('   [step] beforeCount 后 = ' + beforeCount);
+  try {
+    await win.webContents.executeJavaScript("(() => { const i = document.querySelector('#composerInput'); i.value = 'OMB 壳内验收消息'; document.querySelector('#btnSend').click(); return 'clicked'; })()", true);
+    console.log('   [diag] 发送点击已派发');
+  } catch (e) { console.log('   [diag] 发送点击异常: ' + e.message); }
+  await new Promise((r) => setTimeout(r, 3500));
+  const afterSend = await win.webContents.executeJavaScript("(() => ({ userBubbles: document.querySelectorAll('.bubble.user').length, inputCleared: document.querySelector('#composerInput').value === '' }))()", true);
+  check('发送后输入框清空', afterSend.inputCleared === true, afterSend);
+  check('用户气泡已上屏', afterSend.userBubbles > beforeCount, { beforeCount, afterSend });
+  let groupCheck = null;
+  try {
+    groupCheck = await win.webContents.executeJavaScript("(async () => { const r = await window.shell.snapshot(); const msgs = (r && r.groupMessages) || []; return { total: msgs.length, last: msgs.length ? msgs[msgs.length - 1].text.slice(0, 40) : null }; })()", true);
+  } catch (e) { console.log('   [diag] snapshot 查询异常: ' + e.message); }
+  console.log('4) 真实发送');
+  check('Hub 群聊频道收到该消息', !!(groupCheck.last && groupCheck.last.includes('OMB 壳内验收消息')), groupCheck);
+
+  // 5) 截图（展开态 + rail 态）
+  await win.webContents.executeJavaScript("(() => { const sb = document.querySelector('#sidebar'); if (sb.dataset.state !== 'expanded') document.querySelector('#btnToggleSidebar').click(); })()", true);
+  await new Promise((r) => setTimeout(r, 600));
+  writeFileSync(join(OUT, 'omb-shell-accept.png'), (await win.webContents.capturePage()).toPNG());
+  await win.webContents.executeJavaScript("(() => { document.querySelector('#btnToggleSidebar').click(); })()", true);
+  await new Promise((r) => setTimeout(r, 600));
+  writeFileSync(join(OUT, 'omb-shell-accept-rail.png'), (await win.webContents.capturePage()).toPNG());
+
+  const pageErrors = await win.webContents.executeJavaScript('window.__pageErrors || []', true).catch(() => []);
+  if (pageErrors.length) console.log('   [diag] 页面错误: ' + JSON.stringify(pageErrors.slice(0, 4)));
+  console.log('5) 控制台');
+  const realErrors = consoleErrors.filter((m) => !/deprecated|Insecure Content-Security-Policy/.test(m));
+  check('无 page error / console error', realErrors.length === 0, realErrors.slice(0, 5));
+
+  hub.stop();
+  console.log(failures === 0 ? '\nomb-accept: 全部通过' : '\nomb-accept: ' + failures + ' 项失败');
+  console.log('SCREENSHOTS: ' + OUT + '/omb-shell-accept.png | ' + OUT + '/omb-shell-accept-rail.png');
+  app.exit(failures === 0 ? 0 : 1);
+}).catch((err) => { console.error('FATAL', err); app.exit(1); });

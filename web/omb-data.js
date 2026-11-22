@@ -43,7 +43,7 @@
         waiting_on_you: !!a.waiting_on_you,
         snapshot: a,
       }));
-      const filtered = agents.filter((a) => a.id !== 'quorum');
+      const filtered = agents.filter((a) => a.id !== 'quorum' && a.role !== 'quorum');
       return [quorum, ...filtered];
     } catch (err) { console.error('[omb] loadAgents 失败:', err); return [...MOCK_AGENTS]; }
   }
