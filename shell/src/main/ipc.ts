@@ -3,6 +3,7 @@ import type { HubClient } from './hub-client';
 import type { WebPaneHost } from './web-pane';
 import type { DesktopPaneHost } from './desktop-pane';
 import type { CliPane } from './cli-pane';
+import type { StatusClient } from './status-client';
 
 /**
  * IPC 白名单。CLI 面板只接受 agentId；命令/环境/cwd 由 main 的 CliPane 决定，
@@ -13,6 +14,7 @@ export function registerIpc(
   getWebPane: () => WebPaneHost | null,
   getDesktopPane: () => DesktopPaneHost | null,
   getCliPane: () => CliPane | null,
+  getStatus: () => StatusClient | null,
 ): void {
   const webPane = (): WebPaneHost => {
     const host = getWebPane();
@@ -59,12 +61,22 @@ export function registerIpc(
   ipcMain.handle('shell:setQuorumConfig', (_evt, patch: unknown) =>
     hub.setQuorumConfig((patch ?? {}) as Record<string, unknown>));
 
+  ipcMain.handle('shell:getHosts', () => hub.getHosts());
+
+  ipcMain.handle('shell:patchConfig', (_evt, patch: unknown) =>
+    hub.patchConfig((patch ?? {}) as Record<string, unknown>));
+
   ipcMain.handle('shell:quorumModels', () => hub.quorumModels());
 
   ipcMain.handle('shell:saveQuorumModel', (_evt, input: unknown) =>
     hub.saveQuorumModel((input ?? {}) as Record<string, unknown>));
 
   ipcMain.handle('shell:refreshConnection', () => hub.restart());
+
+  // 状态服务：二进制缺失时 snapshot 返回 null、state.available=false，
+  // renderer 据此回落到既有 busy 派生（不报错）。
+  ipcMain.handle('status:snapshot', () => getStatus()?.snapshot() ?? null);
+  ipcMain.handle('status:state', () => getStatus()?.getState() ?? null);
 
   ipcMain.handle('webpane:open', (_evt, payload: unknown) => {
     const p = (payload ?? {}) as { agentId?: unknown; url?: unknown };

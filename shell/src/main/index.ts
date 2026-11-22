@@ -8,12 +8,17 @@ import { registerIpc } from './ipc';
 import { WebPaneHost } from './web-pane';
 import { DesktopPaneHost } from './desktop-pane';
 import { CliPane } from './cli-pane';
+import { StatusClient } from './status-client';
 
 let mainWindow: BrowserWindow | null = null;
 let hub: HubClient | null = null;
 let webPane: WebPaneHost | null = null;
 let desktopPane: DesktopPaneHost | null = null;
 let cliPane: CliPane | null = null;
+/** app 级单例：多窗口时只能有一个 Go 进程（设计稿 §5.1）。 */
+let status: StatusClient | null = null;
+/** before-quit 会重入：收尾完成后放行，避免无限 preventDefault。 */
+let statusStopped = false;
 let ipcReady = false;
 /** 自检产物的可写目录。打包后的 app.asar 只读，必须用 SHELL_SELFTEST_OUT 指到 /tmp 或 userData。 */
 const SELFTEST_DIR = process.env.SHELL_SELFTEST_OUT || join(__dirname, '../..');
@@ -31,6 +36,17 @@ function ensureHub(): HubClient {
     onStatus: (status) => send('hub:status', status),
   });
   return hub;
+}
+
+/** 与 ensureHub 同级：状态服务挂 app 级，不挂窗口级。 */
+function ensureStatus(hubClient: HubClient): StatusClient {
+  if (status) return status;
+  status = new StatusClient({
+    onEvent: (ev) => send('status:event', ev),
+    onState: (state) => send('status:state', state),
+    getToken: () => hubClient.getToken(),
+  });
+  return status;
 }
 
 function openWindow(): BrowserWindow {
@@ -58,11 +74,13 @@ function openWindow(): BrowserWindow {
 
 app.whenReady().then(() => {
   const client = ensureHub();
+  const statusClient = ensureStatus(client);
   if (!ipcReady) {
-    registerIpc(client, () => webPane, () => desktopPane, () => cliPane);
+    registerIpc(client, () => webPane, () => desktopPane, () => cliPane, () => status);
     ipcReady = true;
   }
   client.start();
+  statusClient.start();
   openWindow();
 
   app.on('activate', () => {
@@ -72,12 +90,23 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
   hub?.stop();
+  void status?.stop();
   app.quit();
 });
 
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
   cliPane?.close();
   hub?.stop();
+  // Go 子进程要 SIGTERM + 等 3s 再 SIGKILL：异步收尾期间先拦住退出，
+  // 否则 app 立刻 quit 会留下孤儿进程。
+  const client = status;
+  if (client && !statusStopped) {
+    event.preventDefault();
+    void client.stop().finally(() => {
+      statusStopped = true;
+      app.quit();
+    });
+  }
 });
 
 /**
@@ -248,13 +277,46 @@ async function runSelfTest(win: BrowserWindow): Promise<void> {
       } catch (err) {
         consoleLogs.push('[cli-capture] ' + String(err));
       }
+      // 连点回归：同一帧内两次点「命令行」会排两个 rAF，上一帧必须被取消。
+      // 观测两件事：面板最终是否只挂一个宿主且终端在位；以及整个过程起了几个 pty
+      // （没取消的话同一帧会 open 两遍，第一个 pty 刚起来就被顶掉）。
+      await win.webContents.executeJavaScript(
+        `(() => {
+          window.__pidSeen = [];
+          window.__pidTimer = setInterval(() => {
+            const pid = window.__shellState?.cliPane?.pid ?? null;
+            if (pid && !window.__pidSeen.includes(pid)) window.__pidSeen.push(pid);
+          }, 40);
+          const b = document.getElementById('btnSegCli');
+          b.click(); b.click();
+        })()`,
+        true,
+      );
+      await delay(3_000);
+      const doubleOpen = await win.webContents.executeJavaScript(
+        `(() => {
+          clearInterval(window.__pidTimer);
+          const slot = document.getElementById('cliPaneSlot');
+          const hosts = slot ? slot.querySelectorAll('.cli-term-host').length : -1;
+          const rows = slot ? slot.querySelector('.xterm-rows') : null;
+          return {
+            hosts,
+            attached: Boolean(rows && slot.contains(rows)),
+            pids: (window.__pidSeen || []).length,
+            text: rows ? rows.innerText.replace(/\\s+/g, ' ').trim().slice(0, 120) : '',
+            mode: window.__shellState?.cliPane?.mode ?? null,
+            status: window.__shellState?.cliPane?.status ?? null,
+          };
+        })()`,
+        true,
+      ) as { hosts: number; attached: boolean; pids: number; text: string; mode: boolean | null; status: string | null };
       await win.webContents.executeJavaScript(
         "document.getElementById('btnSegOfficialUI')?.click()",
         true,
       );
       await delay(500);
       const afterClose = cliPane?.getState() ?? null;
-      ptyTest = { picked, btnVisible, state, uiState, cliText, captured, afterClose };
+      ptyTest = { picked, btnVisible, state, uiState, cliText, captured, doubleOpen, afterClose };
     } catch (err) {
       consoleLogs.push('[pty] ' + String(err));
     }
@@ -638,11 +700,23 @@ async function runSelfTest(win: BrowserWindow): Promise<void> {
     }
   }
 
+  // 状态条（步骤 5 验收）：读 renderer 的 status 投影 + main 侧服务状态。
+  // 二进制缺失时 available=false、source='fallback'，属正常降级而非失败。
+  let statusTest: unknown = null;
+  try {
+    const projection = await win.webContents.executeJavaScript(
+      'window.__shellState ? window.__shellState.status : null', true);
+    statusTest = { service: status?.getState() ?? null, projection };
+  } catch (err) {
+    statusTest = { error: String(err) };
+  }
+
   const report = {
     checkedAt: new Date().toISOString(),
     electron: process.versions.electron,
     chrome: process.versions.chrome,
     node: process.versions.node,
+    statusTest,
     channelState,
     layout,
     threadState,

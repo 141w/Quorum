@@ -176,6 +176,15 @@ export class HubClient {
     return { ...this.status };
   }
 
+  /**
+   * 已解析的 human token。只给 main 进程内的 StatusClient 用（同一个 token，
+   * 同一套解析规则），不新增凭证面、绝不进 renderer。
+   */
+  getToken(): string {
+    if (!this.cfg.token) this.refreshConfig();
+    return this.cfg.token;
+  }
+
   async snapshot(): Promise<Snapshot> {
     try {
       this.refreshConfig();
@@ -257,6 +266,19 @@ export class HubClient {
   async setQuorumConfig(patch: Record<string, unknown>): Promise<Record<string, unknown>> {
     return this.request('/v1/quorum/config', {
       method: 'POST',
+      body: JSON.stringify(patch),
+    });
+  }
+
+  /** 设置页：本机探测（终端 + 已安装 Agent CLI + 默认终端） */
+  async getHosts(): Promise<Record<string, unknown>> {
+    return this.request('/v1/hosts');
+  }
+
+  /** 设置页：配置补丁（shell.defaultTerminal 等） */
+  async patchConfig(patch: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.request('/v1/config', {
+      method: 'PATCH',
       body: JSON.stringify(patch),
     });
   }

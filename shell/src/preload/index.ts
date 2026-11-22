@@ -24,6 +24,9 @@ contextBridge.exposeInMainWorld('shell', {
   setQuorumConfig: (patch: Record<string, unknown>) =>
     ipcRenderer.invoke('shell:setQuorumConfig', patch),
   quorumModels: () => ipcRenderer.invoke('shell:quorumModels'),
+  getHosts: () => ipcRenderer.invoke('shell:getHosts'),
+  patchConfig: (patch: Record<string, unknown>) =>
+    ipcRenderer.invoke('shell:patchConfig', patch),
   saveQuorumModel: (input: Record<string, unknown>) =>
     ipcRenderer.invoke('shell:saveQuorumModel', input),
   refreshConnection: () => ipcRenderer.invoke('shell:refreshConnection'),
@@ -52,6 +55,10 @@ contextBridge.exposeInMainWorld('shell', {
   resizePty: (cols: number, rows: number) => ipcRenderer.invoke('ptypane:resize', cols, rows),
   closePty: () => ipcRenderer.invoke('ptypane:close'),
   ptyState: () => ipcRenderer.invoke('ptypane:state'),
+  statusSnapshot: () => ipcRenderer.invoke('status:snapshot'),
+  statusState: () => ipcRenderer.invoke('status:state'),
+  onStatusEvent: (cb: EventCallback) => subscribe('status:event', cb),
+  onStatusState: (cb: EventCallback) => subscribe('status:state', cb),
   onEvent: (cb: EventCallback) => subscribe('hub:event', cb),
   onStatus: (cb: EventCallback) => subscribe('hub:status', cb),
   onWebPaneState: (cb: EventCallback) => subscribe('webpane:state', cb),

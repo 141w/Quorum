@@ -13,6 +13,9 @@ export function createMainWindow(preloadPath: string): BrowserWindow {
     title: 'Agent Hub Shell',
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 14, y: 18 },
+    // macOS 原生毛玻璃（NEXT_PLAN Phase 1）：侧边栏与主舞台共享桌面背景；
+    // 其它平台没有 vibrancy 概念，保持纯色背景。
+    ...(process.platform === 'darwin' ? { vibrancy: 'under-window' as const, visualEffectState: 'active' as const } : {}),
     webPreferences: {
       preload: preloadPath,
       contextIsolation: true,
