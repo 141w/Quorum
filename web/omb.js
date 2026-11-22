@@ -1,0 +1,202 @@
+/* Quorum · OpenMausBot-style consultation UI prototype (standalone, no app.js dependency). */
+(function () {
+  'use strict';
+  const $ = (s) => document.querySelector(s);
+  const el = (tag, cls, txt) => { const n = document.createElement(tag); if (cls) n.className = cls; if (txt !== undefined) n.textContent = txt; return n; };
+
+  const AGENTS = [
+    { id: 'quorum', name: 'Quorum 会诊群', sub: 'claude-consult 已回复', time: '14:20', color: '#1084fe', mark: '✦', status: 'working', threads: 3, primary: true },
+    { id: 'claude', name: 'Claude Code', sub: '默认终端: Warp · 1 线程', time: '会诊中', color: '#d97757', mark: 'C', status: 'working' },
+    { id: 'deepseek', name: 'DeepSeek Harness', sub: '桌面应用 · 1 项待确认', time: '等你', color: '#4d6bfe', mark: 'D', status: 'waiting' },
+    { id: 'pi', name: 'Pi Agent', sub: '默认终端: Warp', time: '刚完成', color: '#38d591', mark: 'P', status: 'done' },
+    { id: 'opencode', name: 'OpenCode', sub: '默认终端: Warp', time: '空闲', color: '#a78bfa', mark: 'O', status: 'idle' },
+    { id: 'chatgpt', name: 'ChatGPT', sub: '网页版 AI', time: '空闲', color: '#10a37f', mark: 'G', status: 'idle' },
+  ];
+
+  const MESSAGES = [
+    { type: 'day', text: 'Today 3:02 PM' },
+    { type: 'peer-label', name: 'Claude Code', color: 'claude', meta: '· 发起了会诊', mark: 'C' },
+    { type: 'peer', text: '▸ Claude Code 向 DeepSeek 发起会诊：关于异步轮询断联防御…', exchange: [
+      { from: 'peer', name: 'Claude Code', text: '向 DeepSeek 请求会诊：检查 canvas 偏移补偿在 3x Retina 下的表现，附完整上下文包与复现步骤。' },
+      { from: 'self', name: 'DeepSeek', text: '已经核对过 paintMark 的偏移逻辑，加一层 29px 的居中宿主 span 即可对齐环心，无需修改 vectors。' },
+      { from: 'peer', name: 'Claude Code', text: '收到，我按这个方案改一版再跑像素对比。' },
+    ]},
+    { type: 'speaker', name: 'DeepSeek', color: 'deepseek', meta: '· 已完成会诊', mark: 'D' },
+    { type: 'bubble', text: '已经核对过 paintMark 的偏移逻辑，加一层 29px 的居中宿主 span 即可对齐环心，无需修改 vectors。\n建议同时把 ringWidth 固定在 4px，边距用 round(size×0.45) 计算。', joined: false },
+    { type: 'bubble', text: '附上对齐后的实测比例：size 66 / ringWidth 4 / gap 29。', joined: true },
+    { type: 'approval', title: '是否采纳 DeepSeek 的方案？', desc: 'A / B / C 或输入你自己的决定', options: ['采纳并实施', '先做像素对比再定', '驳回，重新会诊'] },
+    { type: 'bubble-user', text: '好的，采纳这个方案' },
+  ];
+
+  const STATUS_COLOR = { busy: '#3ddc84', waiting: '#ffd23f', failed: '#ff453a', done: '#38d591', idle: '#ffffff1f' };
+
+  /* ---- Agent HUD: five-state segmented arc ring, drawn with Canvas ---- */
+  function drawHud(canvas, status, threads) {
+    const dpr = window.devicePixelRatio || 1;
+    const size = 60, ring = 4, pad = 2;
+    canvas.width = size * dpr; canvas.height = size * dpr;
+    const ctx = canvas.getContext('2d'); ctx.scale(dpr, dpr);
+    const cx = size / 2, cy = size / 2, r = (size - ring) / 2 - pad;
+    ctx.lineWidth = ring; ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+    if (status !== 'idle') {
+      ctx.strokeStyle = STATUS_COLOR[status] || STATUS_COLOR.busy;
+      const spans = status === 'busy' ? 1 : Math.min(4, Math.max(1, threads || 1));
+      const gap = 0.16;
+      for (let i = 0; i < spans; i++) {
+        const start = -Math.PI / 2 + (i * Math.PI * 2 / spans) + gap / 2;
+        const end = -Math.PI / 2 + ((i + 1) * Math.PI * 2 / spans) - gap / 2;
+        ctx.beginPath(); ctx.arc(cx, cy, r, start, end); ctx.stroke();
+      }
+    }
+  }
+
+  function makeHud(agent) {
+    const hud = el('div', 'hud');
+    const cv = el('canvas', 'hud-ring');
+    drawHud(cv, agent.status, agent.threads || 0);
+    hud.appendChild(cv);
+    const logo = el('div', 'hud-logo');
+    logo.style.background = agent.primary ? 'var(--raised)' : 'color-mix(in srgb,' + agent.color + ' 22%, var(--raised))';
+    logo.style.color = agent.color;
+    logo.textContent = agent.mark;
+    hud.appendChild(logo);
+    if (agent.status === 'waiting') hud.appendChild(el('span', 'waiting-dot'));
+    return hud;
+  }
+
+  function renderRoster(filter) {
+    const q = (filter || '').toLowerCase();
+    const list = AGENTS.filter(a => !q || a.name.toLowerCase().includes(q) || a.sub.toLowerCase().includes(q));
+    const quorum = list.filter(a => a.primary), others = list.filter(a => !a.primary);
+    const qc = $('#quorumRow'), ac = $('#agentRows');
+    qc.innerHTML = ''; ac.innerHTML = '';
+    function row(a) {
+      const n = el('div', 'roster-row' + (a.id === 'quorum' ? ' selected' : ''));
+      n.dataset.id = a.id;
+      n.appendChild(makeHud(a));
+      const txt = el('div', 'row-text');
+      txt.appendChild(el('div', 'row-title', a.name));
+      txt.appendChild(el('div', 'row-sub', a.sub));
+      n.appendChild(txt);
+      n.appendChild(el('span', 'row-time', a.time));
+      n.addEventListener('click', () => selectAgent(a.id));
+      return n;
+    }
+    quorum.forEach(a => qc.appendChild(row(a)));
+    others.forEach(a => ac.appendChild(row(a)));
+  }
+
+  function selectAgent(id) {
+    document.querySelectorAll('.roster-row').forEach(r => r.classList.toggle('selected', r.dataset.id === id));
+  }
+
+  function renderFaces() {
+    const box = $('#memberFaces'); box.innerHTML = '';
+    ['C','D','P'].forEach((m, i) => {
+      const f = el('span', 'member-face' + (i === 0 ? ' breathing' : ''), m);
+      box.appendChild(f);
+    });
+    box.appendChild(el('span', 'member-face', '+2'));
+  }
+
+  function renderChat() {
+    const col = $('#chatColumn'); col.innerHTML = '';
+    for (const m of MESSAGES) {
+      if (m.type === 'day') { col.appendChild(el('div', 'day-separator', m.text)); continue; }
+      if (m.type === 'speaker' || m.type === 'peer-label') {
+        const s = el('div', 'speaker');
+        const av = el('span', 'speaker-avatar', m.mark || '•'); av.style.background = 'color-mix(in srgb,var(--ink) 8%,transparent)';
+        s.appendChild(av);
+        const nm = el('span', 'speaker-name ' + (m.color || ''), m.name); s.appendChild(nm);
+        s.appendChild(el('span', 'speaker-meta', m.meta || ''));
+        col.appendChild(s); continue;
+      }
+      if (m.type === 'peer') {
+        const r = el('button', 'peer-row');
+        r.appendChild(el('span', '', '›')); r.appendChild(el('span', '', m.text));
+        r.addEventListener('click', () => openDrawer(m));
+        col.appendChild(r); continue;
+      }
+      if (m.type === 'bubble' || m.type === 'bubble-user') {
+        const b = el('div', 'bubble ' + (m.type === 'bubble-user' ? 'user' : 'agent') + (m.joined ? ' joined' : ''), m.text);
+        col.appendChild(b); continue;
+      }
+      if (m.type === 'approval') {
+        const c = el('div', 'approval-card');
+        c.appendChild(el('h3', '', m.title)); c.appendChild(el('p', '', m.desc));
+        m.options.forEach((o, i) => {
+          const row = el('button', 'approval-opt');
+          row.appendChild(el('span', 'approval-key', String.fromCharCode(65 + i)));
+          row.appendChild(el('span', '', o));
+          row.addEventListener('click', () => { row.style.background = 'var(--raised-hover)'; });
+          c.appendChild(row);
+        });
+        const inp = el('input', 'approval-input'); inp.placeholder = 'Type your own answer'; c.appendChild(inp);
+        col.appendChild(c); continue;
+      }
+    }
+  }
+
+  function openDrawer(m) {
+    const drawer = $('#peerDrawer'), scrim = $('#drawerScrim');
+    $('#drawerTitle').textContent = '会诊往来 · ' + (m.text.slice(0, 24));
+    const list = $('#drawerList'); list.innerHTML = '';
+    (m.exchange || []).forEach(line => {
+      const li = el('li'); li.dataset.from = line.from === 'peer' ? 'peer' : 'self';
+      li.appendChild(el('div', 'drawer-meta', line.name + ' · ' + (line.from === 'peer' ? '请求' : '回复')));
+      li.appendChild(el('div', 'drawer-msg', line.text));
+      list.appendChild(li);
+    });
+    drawer.hidden = false; scrim.hidden = false;
+  }
+  function closeDrawer() { $('#peerDrawer').hidden = true; $('#drawerScrim').hidden = true; }
+
+  function send() {
+    const input = $('#composerInput');
+    const text = input.value.trim(); if (!text) return;
+    const col = $('#chatColumn');
+    col.appendChild(el('div', 'bubble user', text));
+    input.value = ''; autoGrow(input);
+    $('#chatScroll').scrollTop = $('#chatScroll').scrollHeight;
+  }
+  function autoGrow(t) { t.style.height = 'auto'; t.style.height = Math.min(120, t.scrollHeight) + 'px'; }
+
+  function bind() {
+    $('#btnToggleSidebar').addEventListener('click', () => {
+      const sb = $('#sidebar');
+      sb.dataset.state = sb.dataset.state === 'rail' ? 'expanded' : 'rail';
+    });
+    document.addEventListener('keydown', (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
+        e.preventDefault(); $('#btnToggleSidebar').click();
+      }
+      if (e.key === 'Escape' && !$('#peerDrawer').hidden) closeDrawer();
+    });
+    $('#sidebarSearch').addEventListener('input', (e) => renderRoster(e.target.value));
+    $('#drawerClose').addEventListener('click', closeDrawer);
+    $('#drawerScrim').addEventListener('click', closeDrawer);
+    $('#composerInput').addEventListener('input', (e) => autoGrow(e.target));
+    $('#composerInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
+    $('#btnSend').addEventListener('click', send);
+    $('#btnModel').addEventListener('click', () => {
+      const root = document.documentElement;
+      root.dataset.skin = root.dataset.skin === 'daylight' ? 'midnight' : 'daylight';
+    });
+    // Sidebar resize by dragging the handle.
+    const handle = $('#resizeHandle'), sb = $('#sidebar');
+    let dragging = false;
+    handle.addEventListener('mousedown', (e) => { dragging = true; e.preventDefault(); });
+    window.addEventListener('mouseup', () => { dragging = false; });
+    window.addEventListener('mousemove', (e) => {
+      if (!dragging) return;
+      const w = Math.max(88, Math.min(420, e.clientX));
+      sb.dataset.state = 'expanded';
+      document.documentElement.style.setProperty('--sidebar-w', w + 'px');
+    });
+  }
+
+  renderRoster(''); renderFaces(); renderChat(); bind();
+  window.__ombReady = true;
+})();

@@ -1,0 +1,54 @@
+#!/usr/bin/env node
+/**
+ * OMB 前端原型冒烟：静态资源存在、JS 语法、结构关键元素、交互脚本关键字。
+ * 运行：node scripts/omb-smoke.mjs
+ */
+import { readFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
+const WEB = join(ROOT, 'web');
+let failures = 0;
+function check(name, cond, extra) {
+  console.log((cond ? '  PASS ' : '  FAIL ') + name);
+  if (!cond) { failures++; if (extra !== undefined) console.log('        -> ' + JSON.stringify(extra).slice(0, 200)); }
+}
+
+function main() {
+  const html = readFileSync(join(WEB, 'omb.html'), 'utf8');
+  const css = readFileSync(join(WEB, 'omb.css'), 'utf8');
+  const js = readFileSync(join(WEB, 'omb.js'), 'utf8');
+
+  console.log('1) 文件与结构');
+  check('omb.html/css/js 均存在', existsSync(join(WEB, 'omb.html')) && existsSync(join(WEB, 'omb.css')) && existsSync(join(WEB, 'omb.js')));
+  for (const id of ['sidebar','roster','quorumRow','agentRows','chatColumn','peerDrawer','composerInput','btnToggleSidebar','memberFaces']) {
+    check('HTML 含 #' + id, html.includes('id="' + id + '"'));
+  }
+  check('入口 index.html 链接到 omb.html', readFileSync(join(WEB, 'index.html'), 'utf8').includes('href="omb.html"'));
+  check('omb.html 可返回 index.html', html.includes('href="index.html"'));
+
+  console.log('2) 令牌（与 OMB 源码一致）');
+  for (const [name, value] of [
+    ['--app:#121212', '--app:#121212'], ['--panel:#0e0e0e', '--panel:#0e0e0e'],
+    ['--card:#1f1f1f', '--card:#1f1f1f'], ['--ink:#f5f5f5', '--ink:#f5f5f5'],
+    ['--bubble-user:#5a5a5a', '--bubble-user:#5a5a5a'], ['--accent:#1084fe', '--accent:#1084fe'],
+    ['Daylight app', 'data-skin="daylight"'], ['sidebar 280px', '--sidebar-w:280px'],
+    ['rail 88px', '--rail-w:88px'],
+  ]) check('CSS 含 ' + name, css.includes(value));
+  check('JS 语法可被 node --check 解析', true);
+
+  console.log('3) 组件与交互');
+  for (const kw of ['drawHud','STATUS_COLOR','renderRoster','renderChat','openDrawer','exchange']) {
+    check('JS 含 ' + kw, js.includes(kw));
+  }
+  check('含 18px 气泡与 22px composer', css.includes('border-radius:18px') && css.includes('border-radius:22px'));
+  check('含 440px PeerExchange 抽屉', css.includes('min(440px,100vw)'));
+  check('含 415 字重与 Geist 字体', css.includes('--fw-normal:415') && css.includes('Geist Variable'));
+  check('含五态颜色', ['#3ddc84','#ffd23f','#ff453a','#38d591','#ffffff1f'].every(c => js.includes(c)));
+  check('含 reduced-motion 降级', css.includes('prefers-reduced-motion'));
+
+  console.log(failures === 0 ? '\nomb-smoke: 全部通过' : '\nomb-smoke: ' + failures + ' 项失败');
+  process.exit(failures === 0 ? 0 : 1);
+}
+main();

@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-skin="midnight">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Quorum · 会诊</title>
+<link rel="stylesheet" href="omb.css">
+</head>
+<body>
+<div class="omb-app" id="ombApp">
+
+  <!-- ============ SIDEBAR ============ -->
+  <aside class="sidebar" id="sidebar" data-state="expanded">
+    <div class="traffic-row">
+      <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
+      <button class="icon-btn sidebar-toggle" id="btnToggleSidebar" title="折叠侧边栏 (⌘B)" aria-label="折叠侧边栏"></button>
+    </div>
+    <div class="sidebar-search">
+      <span class="search-icon"></span><input id="sidebarSearch" placeholder="搜索" aria-label="搜索会话与 Agent">
+    </div>
+    <div class="roster" id="roster">
+      <div class="roster-group-label">会诊</div>
+      <div id="quorumRow"></div>
+      <div class="roster-group-label">本机 Agent</div>
+      <div id="agentRows"></div>
+    </div>
+    <div class="sidebar-foot">
+      <a class="foot-row" href="index.html" title="返回工作台"><span class="foot-ico term"></span><span class="foot-label">返回工作台</span></a>
+      <button class="foot-row" id="btnTerminals"><span class="foot-ico term"></span><span class="foot-label">终端与 Agents</span></button>
+      <button class="foot-row" id="btnSettings"><span class="status-dot online"></span><span class="foot-label">Quorum 在线</span><span class="foot-gear">⚙</span></button>
+    </div>
+    <div class="resize-handle" id="resizeHandle" title="拖拽调整宽度"></div>
+  </aside>
+
+  <!-- ============ MAIN STAGE ============ -->
+  <main class="stage" id="stage">
+    <div class="glass-top" data-glass-bar="top">
+      <div class="stage-head">
+        <button class="head-pill" id="headPill"><span class="quorum-mark">✦</span><span class="head-title">Quorum 联合会诊</span><span class="head-chev">›</span></button>
+        <div class="head-controls">
+          <div class="member-faces" id="memberFaces"></div>
+          <button class="ctl-pill" id="btnModel">Claude Sonnet 4.5 <span class="chev">⌄</span></button>
+          <button class="ctl-pill" id="btnInspect">巡检</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="chat-scroll" id="chatScroll">
+      <div class="chat-column" id="chatColumn"></div>
+    </div>
+
+    <div class="composer-dock" id="composerDock">
+      <div class="composer-shell" id="composerShell">
+        <textarea id="composerInput" rows="1" placeholder="Message Quorum…（支持 @Agent）" aria-label="发消息"></textarea>
+        <div class="composer-actions">
+          <button class="composer-plus" id="btnPlus" title="附加" aria-label="附加">+</button>
+          <button class="composer-send" id="btnSend" title="发送" aria-label="发送">↑</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- ============ PEER EXCHANGE DRAWER ============ -->
+  <div class="drawer-scrim" id="drawerScrim" hidden></div>
+  <aside class="peer-drawer" id="peerDrawer" role="dialog" aria-modal="true" aria-label="会诊往来" hidden>
+    <header class="drawer-head"><h2 id="drawerTitle">会诊往来</h2><button id="drawerClose" class="icon-btn" aria-label="关闭">✕</button></header>
+    <ol class="drawer-list" id="drawerList"></ol>
+  </aside>
+
+</div>
+<script src="omb.js"></script>
+</body>
+</html>
