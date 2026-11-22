@@ -13,7 +13,7 @@
   <aside class="sidebar" id="sidebar" data-state="expanded">
     <div class="traffic-row">
       <span class="dot red"></span><span class="dot yellow"></span><span class="dot green"></span>
-      <button class="icon-btn sidebar-toggle" id="btnToggleSidebar" title="折叠侧边栏 (⌘B)" aria-label="折叠侧边栏"></button>
+      <button type="button" class="icon-btn sidebar-toggle" id="btnToggleSidebar" title="折叠侧边栏 (⌘B)" aria-label="折叠侧边栏" aria-expanded="true" aria-controls="sidebar"></button>
     </div>
     <div class="sidebar-search">
       <span class="search-icon"></span><input id="sidebarSearch" placeholder="搜索" aria-label="搜索会话与 Agent">
@@ -61,8 +61,8 @@
   </main>
 
   <!-- ============ PEER EXCHANGE DRAWER ============ -->
-  <div class="drawer-scrim" id="drawerScrim" hidden></div>
-  <aside class="peer-drawer" id="peerDrawer" role="dialog" aria-modal="true" aria-label="会诊往来" hidden>
+  <div class="drawer-scrim" id="drawerScrim" hidden aria-hidden="true" role="presentation"></div>
+  <aside class="peer-drawer" id="peerDrawer" role="dialog" aria-modal="true" aria-label="会诊往来" hidden tabindex="-1">
     <header class="drawer-head"><h2 id="drawerTitle">会诊往来</h2><button id="drawerClose" class="icon-btn" aria-label="关闭">✕</button></header>
     <ol class="drawer-list" id="drawerList"></ol>
   </aside>

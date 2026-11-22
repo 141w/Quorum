@@ -2,6 +2,8 @@
 (function () {
   'use strict';
   const $ = (s) => document.querySelector(s);
+  const must = (s) => { const n = $(s); if (!n) throw new Error('缺少必要的 DOM 节点: ' + s); return n; };
+  let selectedId = 'quorum';
   const el = (tag, cls, txt) => { const n = document.createElement(tag); if (cls) n.className = cls; if (txt !== undefined) n.textContent = txt; return n; };
 
   const AGENTS = [
@@ -70,10 +72,10 @@
     const q = (filter || '').toLowerCase();
     const list = AGENTS.filter(a => !q || a.name.toLowerCase().includes(q) || a.sub.toLowerCase().includes(q));
     const quorum = list.filter(a => a.primary), others = list.filter(a => !a.primary);
-    const qc = $('#quorumRow'), ac = $('#agentRows');
+    const qc = must('#quorumRow'), ac = must('#agentRows');
     qc.innerHTML = ''; ac.innerHTML = '';
     function row(a) {
-      const n = el('div', 'roster-row' + (a.id === 'quorum' ? ' selected' : ''));
+      const n = el('div', 'roster-row' + (a.id === selectedId ? ' selected' : ''));
       n.dataset.id = a.id;
       n.appendChild(makeHud(a));
       const txt = el('div', 'row-text');
@@ -89,6 +91,7 @@
   }
 
   function selectAgent(id) {
+    selectedId = id;
     document.querySelectorAll('.roster-row').forEach(r => r.classList.toggle('selected', r.dataset.id === id));
   }
 
@@ -141,7 +144,7 @@
 
   function openDrawer(m) {
     const drawer = $('#peerDrawer'), scrim = $('#drawerScrim');
-    $('#drawerTitle').textContent = '会诊往来 · ' + (m.text.slice(0, 24));
+    $('#drawerTitle').textContent = '会诊往来 · ' + ((m.text || '').slice(0, 24));
     const list = $('#drawerList'); list.innerHTML = '';
     (m.exchange || []).forEach(line => {
       const li = el('li'); li.dataset.from = line.from === 'peer' ? 'peer' : 'self';
@@ -154,7 +157,7 @@
   function closeDrawer() { $('#peerDrawer').hidden = true; $('#drawerScrim').hidden = true; }
 
   function send() {
-    const input = $('#composerInput');
+    const input = must('#composerInput');
     const text = input.value.trim(); if (!text) return;
     const col = $('#chatColumn');
     col.appendChild(el('div', 'bubble user', text));

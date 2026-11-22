@@ -12,6 +12,7 @@
 > - 测试：`npm run smoke` 扩到 13 套件（新增 hosts / session / store / delegate / thread-send / output / handoff / mcp-http / mcp-shim）；`npm run verify` 全绿。
 > - 详细设计：`docs/superpowers/plans/2026-11-22-quorum-orchestration-v2.md`；方案分析：`docs/next-plan-analysis.md`。
 > - 前端 1:1 复刻 OpenMausBot（Phase 2/3）未在本轮交付，拆分理由见分析文档第 3 节。
+> - **Phase 2/3 前端（2026-11-22 续）**：新增独立原型 `web/omb.html` + `web/omb.css` + `web/omb.js`（OpenMausBot 风格会诊页：Midnight/Daylight 精确令牌、280/88px 双态侧栏、Agent HUD 五态 Canvas 环、18px 聚合气泡、440px PeerExchange 抽屉、内联审批卡、22px 胶囊输入框），经 `web/omb-bridge.js` 与工作台 toolbar ✦ 入口导航；`npm run smoke` 扩到 14 套件，`npm run verify` 全绿。该原型为独立页面，未改 `app.js` 主体，避免与既有三个装饰器互相覆盖。
 > - **代码评审（OCR）**：~/Documents/Qoder/ocr-reviews/Quorum-20261122-175234-c2afc5fd/review.md（会话 c2afc5fd，范围 1c5fbd5..8db03d4）→ 0 critical / 0 high / 1 medium；该 medium（startTurn 中冗余 catch 重抛）已在 15b614d 修复并重新通过全量测试。另一次全范围（95ee07c..HEAD）评审因运行环境工具并发限制（429）与 LLM 调用挂起而主动终止，未产出报告；以已完成评审 + 自审 + 全量冒烟作为本轮 review 证据。
 
 ## 1. 组成

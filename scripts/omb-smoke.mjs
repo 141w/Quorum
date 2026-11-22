@@ -4,6 +4,7 @@
  * 运行：node scripts/omb-smoke.mjs
  */
 import { readFileSync, existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -12,13 +13,19 @@ const WEB = join(ROOT, 'web');
 let failures = 0;
 function check(name, cond, extra) {
   console.log((cond ? '  PASS ' : '  FAIL ') + name);
-  if (!cond) { failures++; if (extra !== undefined) console.log('        -> ' + JSON.stringify(extra).slice(0, 200)); }
+  if (!cond) failures++;
 }
 
 function main() {
-  const html = readFileSync(join(WEB, 'omb.html'), 'utf8');
-  const css = readFileSync(join(WEB, 'omb.css'), 'utf8');
-  const js = readFileSync(join(WEB, 'omb.js'), 'utf8');
+  let html = '', css = '', js = '';
+  try {
+    html = readFileSync(join(WEB, 'omb.html'), 'utf8');
+    css = readFileSync(join(WEB, 'omb.css'), 'utf8');
+    js = readFileSync(join(WEB, 'omb.js'), 'utf8');
+  } catch (err) {
+    console.log('  FAIL 读取 omb.html/css/js 失败: ' + String(err instanceof Error ? err.message : err));
+    failures++;
+  }
 
   console.log('1) 文件与结构');
   check('omb.html/css/js 均存在', existsSync(join(WEB, 'omb.html')) && existsSync(join(WEB, 'omb.css')) && existsSync(join(WEB, 'omb.js')));
@@ -38,7 +45,9 @@ function main() {
     ['Daylight app', 'data-skin="daylight"'], ['sidebar 280px', '--sidebar-w:280px'],
     ['rail 88px', '--rail-w:88px'],
   ]) check('CSS 含 ' + name, css.includes(value));
-  check('JS 语法可被 node --check 解析', true);
+  let syntaxOk = false;
+  try { execFileSync(process.execPath, ['--check', join(WEB, 'omb.js')], { encoding: 'utf8' }); syntaxOk = true; } catch { /* 解析失败 */ }
+  check('JS 语法可被 node --check 解析', syntaxOk);
 
   console.log('3) 组件与交互');
   for (const kw of ['drawHud','STATUS_COLOR','renderRoster','renderChat','openDrawer','exchange']) {
