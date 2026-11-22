@@ -14,6 +14,8 @@
     "selftest:pty": "npm run build && env -u ELECTRON_RUN_AS_NODE SHELL_SELFTEST=1 SHELL_SELFTEST_PTY=1 electron .",
     "pty-smoke": "ELECTRON_RUN_AS_NODE=1 electron scripts/pty-smoke.cjs",
     "hub-smoke": "npm run build && node scripts/hub-smoke.cjs",
+    "status-smoke": "npm run build && node scripts/status-smoke.cjs",
+    "status-ipc-smoke": "npm run build && node scripts/status-ipc-smoke.cjs",
     "package:app": "npm run build && node scripts/package-app.cjs"
   },
   "devDependencies": {

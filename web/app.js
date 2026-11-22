@@ -12,109 +12,9 @@
   // Electron 壳注入的桥。为空 = 浏览器里直接打开，保持原有 mock 行为。
   const SHELL = window.shell || null;
 
-  // 各厂商标准 Agent 元数据
-  const VENDOR_AGENTS = [
-    {
-      id: 'claude-consult',
-      runtime: 'claude',
-      displayName: 'Claude 会诊实例',
-      vendor: 'Anthropic',
-      wakeMode: 'consult',
-      iconSvg: 'assets/claude.svg',
-      desc: '无头会诊进程 · 只读运行 · 答完即退',
-      webUrl: 'https://claude.ai',
-      configFile: '~/.claude.json'
-    },
-    {
-      id: 'dsh-main',
-      runtime: 'dsh',
-      displayName: 'DeepSeek Harness 主会话',
-      vendor: 'DeepSeek',
-      wakeMode: 'manual',
-      iconChar: 'D',
-      desc: '当前主交互会话 · 深度思考 R1',
-      webUrl: 'https://chat.deepseek.com',
-      configFile: '~/.dsh/profiles/desktop/cordis.patch.yml'
-    },
-    {
-      id: 'claude-main',
-      runtime: 'claude',
-      displayName: 'Claude 桌面端主会话',
-      vendor: 'Anthropic',
-      wakeMode: 'manual',
-      iconSvg: 'assets/claude.svg',
-      desc: 'Claude Desktop 宿主会话',
-      webUrl: 'https://claude.ai',
-      configFile: '~/.claude.json'
-    },
-    {
-      id: 'opencode-main',
-      runtime: 'opencode',
-      displayName: 'OpenCode CLI Agent',
-      vendor: 'OpenCode / Warp',
-      wakeMode: 'manual',
-      iconSvg: 'assets/terminal.svg',
-      desc: '终端轻量 CLI Agent',
-      webUrl: 'https://opencode.ai',
-      configFile: '~/.config/opencode/opencode.json'
-    },
-    {
-      id: 'chatgpt-web',
-      runtime: 'generic',
-      displayName: 'ChatGPT (网页版 AI)',
-      vendor: 'OpenAI',
-      wakeMode: 'manual',
-      iconSvg: 'assets/agentmode.svg',
-      desc: '网页版 AI · 人工中继接入',
-      webUrl: 'https://chatgpt.com',
-      configFile: '无 (人工中继)'
-    },
-    {
-      id: 'human',
-      runtime: 'human',
-      displayName: '人类观察员',
-      vendor: 'Human',
-      wakeMode: 'manual',
-      iconChar: 'H',
-      desc: '人类指挥官与审批',
-      webUrl: '',
-      configFile: '内置受信'
-    },
-    {
-      id: 'pi-consult',
-      runtime: 'pi',
-      displayName: 'pi 会诊实例',
-      vendor: 'pi (vendor/pi 源码构建)',
-      wakeMode: 'consult',
-      iconSvg: 'assets/terminal.svg',
-      desc: '只读会诊 · --no-tools · 经 OpenRouter 免费模型',
-      webUrl: '',
-      configFile: 'vendor/pi（随仓库构建）'
-    },
-    {
-      id: 'deepseek-web',
-      runtime: 'generic',
-      displayName: 'DeepSeek 网页版',
-      vendor: 'DeepSeek',
-      wakeMode: 'manual',
-      iconSvg: 'assets/agentmode.svg',
-      desc: '网页版 AI · 人工中继：控制台开网页版提问，答案贴回线程',
-      webUrl: 'https://chat.deepseek.com',
-      configFile: '无（人工中继）'
-    }
-  ];
-
-  // 默认置顶群聊
-  // 默认群聊: 单个空群 (示例内容已清空, 用户自建内容存 localStorage)
-  const DEFAULT_GROUPS = [
-    {
-      id: 'group_general_consult',
-      name: '跨厂商联合会诊群',
-      pinned: true,
-      members: ['dsh-main', 'claude-consult', 'opencode-main', 'human'],
-      messages: []
-    }
-  ];
+  const DEFAULTS = window.__quorumDefaults || { VENDOR_AGENTS: [], DEFAULT_GROUPS: [] };
+  const VENDOR_AGENTS = DEFAULTS.VENDOR_AGENTS;
+  const DEFAULT_GROUPS = DEFAULTS.DEFAULT_GROUPS;
 
   // 全局响应式状态
   const state = {
@@ -173,6 +73,8 @@
   };
   let cliTerm = null;
   let cliFit = null;
+  /** 待执行的“打开 CLI 面板”帧：连点时必须取消上一帧，否则两帧都往同一个 term 实例上 open() */
+  let cliOpenRaf = 0;
 
   function loadGroups() {
     try {
@@ -584,7 +486,8 @@
         if (span) {
           const orig = span.textContent;
           span.textContent = '已复制';
-          span.style.color = 'var(--warp-ansi-bgreen)';
+          // C24：bgreen #1ca05a 仅 4.28:1；换成同调色板 ansi-green #57c78a（6.83:1）
+          span.style.color = 'var(--warp-ansi-green)';
           setTimeout(() => {
             span.textContent = orig;
             span.style.color = '';
@@ -2010,6 +1913,10 @@
 
   function disposeCliPane(closeIpc) {
     const existed = Boolean(live.cliPane.agentId);
+    if (cliOpenRaf) {
+      cancelAnimationFrame(cliOpenRaf);
+      cliOpenRaf = 0;
+    }
     live.cliPane.mode = false;
     live.cliPane.agentId = null;
     live.cliPane.state = null;
@@ -2047,7 +1954,11 @@
     live.cliPane.state = { status: 'starting', agentId: agent.id };
     renderShellAgent();
 
-    requestAnimationFrame(async () => {
+    if (cliOpenRaf) cancelAnimationFrame(cliOpenRaf);
+    cliOpenRaf = requestAnimationFrame(async () => {
+      cliOpenRaf = 0;
+      // 丢弃过期请求：连点或中途切走时，这一帧可能已经不属于当前面板
+      if (!live.cliPane.mode || live.cliPane.agentId !== agent.id) return;
       try {
         const term = ensureCliTerminal();
         if (dom.cliPaneSlot) {
@@ -2575,440 +2486,89 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 设置页：壳内真实配置（GET /v1/config · POST /v1/quorum/config）
-  // 浏览器模式下只有外观可用（本地持久化），其余分区需要工作台壳读取 Hub。
+  // 设置页代理（实现已拆分至 settings-view.js）
   // ---------------------------------------------------------------------------
+  let settingsCtrl = null;
+  function getSettingsCtrl() {
+    if (!settingsCtrl && typeof window.createQuorumSettings === 'function') {
+      settingsCtrl = window.createQuorumSettings({
+        state, live, dom, SHELL, renderSidebar, renderMainStage, renderShellMain,
+      });
+    }
+    return settingsCtrl;
+  }
+  function applyAppearancePrefs() { getSettingsCtrl()?.applyAppearancePrefs(); }
+  function openSettings(page) { getSettingsCtrl()?.openSettings(page); }
+  function renderSettings() { getSettingsCtrl()?.renderSettings(); }
 
-  const SETTINGS_THEME_KEY = 'agent_hub_settings_theme_v1';
-  const SETTINGS_FONT_KEY = 'agent_hub_settings_font_v1';
-  const SETTINGS_PAGES = [
-    { id: 'quorum', label: '群主 Quorum', icon: 'assets/clock-rewind.svg', tag: 'quorum' },
-    { id: 'model', label: '群主模型', icon: 'assets/agentmode.svg', tag: 'pi' },
-    { id: 'appearance', label: '外观', icon: 'assets/settings.svg', tag: 'Adeberry' },
-    { id: 'limits', label: '限额', icon: 'assets/context-remaining-70.svg', tag: 'limits' },
-    { id: 'agents', label: 'Agents 注册表', icon: 'assets/terminal.svg', tag: 'agents' },
-    { id: 'about', label: '关于', icon: 'assets/agentmode.svg', tag: 'v0.2.0' },
-  ];
-  let settingsData = null;   // /v1/config 快照（脱敏）
-  let settingsDraft = null;  // 群主配置草稿
-  let settingsBusy = false;
-
-  function applyAppearancePrefs() {
-    const theme = localStorage.getItem(SETTINGS_THEME_KEY) || 'adeberry';
-    document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark';
-    const font = localStorage.getItem(SETTINGS_FONT_KEY) || '13';
-    document.documentElement.style.setProperty('--warp-font-command', font + 'px');
+  function closeOpenModals() {
+    let closed = false;
+    for (const m of [dom.newGroupModal, dom.contextPackageModal, dom.mcpConfigModal]) {
+      if (m && m.style.display !== 'none' && m.style.display !== '') {
+        m.style.display = 'none';
+        closed = true;
+      }
+    }
+    if (closed && SHELL) {
+      setWebPaneModal(false);
+      setDesktopPaneModal(false);
+    }
+    return closed;
   }
 
-  function openSettings(page) {
-    state.activeType = 'settings';
-    if (page) state.settingsPage = page;
+  function exitSettingsView() {
+    if (state.activeType !== 'settings') return false;
     if (SHELL) {
+      state.activeType = live.selected.type === 'agent' ? 'agent' : 'group';
       renderShellMain();
-      if (!settingsData && !settingsBusy) void loadSettingsData();
     } else {
+      state.activeType = 'group';
       renderSidebar();
       renderMainStage();
     }
+    return true;
   }
 
-  let settingsModels = null;   // /v1/quorum/models 快照
-  let modelDraft = null;        // { model, provider }
-
-  async function loadSettingsData() {
-    settingsBusy = true;
-    try {
-      settingsData = await SHELL.getConfig();
-      settingsDraft = { ...(settingsData.quorum || {}) };
-      modelDraft = { model: settingsData.quorum?.model || '', provider: settingsData.quorum?.provider || '' };
-      if (!settingsModels) {
-        try { settingsModels = await SHELL.quorumModels(); } catch (err) { settingsModels = null; }
-      }
-    } catch (err) {
-      settingsData = null;
-    }
-    settingsBusy = false;
-    if (state.activeType === 'settings') renderSettings();
-  }
-
-  function renderSettings() {
-    if (!dom.settingsNav) return;
-    dom.settingsNav.innerHTML = '';
-    const cap = document.createElement('div');
-    cap.className = 'nav-cap';
-    cap.textContent = '设置';
-    dom.settingsNav.appendChild(cap);
-    for (const p of SETTINGS_PAGES) {
-      const b = document.createElement('button');
-      b.className = 'nav-it' + (state.settingsPage === p.id ? ' active' : '');
-      b.innerHTML = '<img src="' + p.icon + '" alt=""><span>' + p.label + '</span><span class="tag">' + p.tag + '</span>';
-      b.addEventListener('click', () => {
-        state.settingsPage = p.id;
-        renderSettings();
-      });
-      dom.settingsNav.appendChild(b);
-    }
-    const c = dom.settingsContent;
-    c.innerHTML = '';
-    if (state.settingsPage === 'appearance') renderSettingsAppearance(c);
-    else if (!SHELL) renderSettingsNeedShell(c);
-    else if (state.settingsPage === 'model') renderSettingsModel(c);
-    else if (state.settingsPage === 'quorum') renderSettingsQuorum(c);
-    else if (state.settingsPage === 'limits') renderSettingsLimits(c);
-    else if (state.settingsPage === 'agents') renderSettingsAgents(c);
-    else renderSettingsAbout(c);
-  }
-
-  function setHead(c, title, sub, rightHtml) {
-    const h = document.createElement('div');
-    h.className = 'set-head';
-    h.innerHTML = '<h2>' + title + '</h2><span class="sub">' + sub + '</span><span class="grow"></span>' + (rightHtml || '');
-    c.appendChild(h);
-    return h;
-  }
-
-  function setSection(c, cap) {
-    const s = document.createElement('div');
-    s.className = 'set-section';
-    s.innerHTML = '<div class="cap">' + cap + '</div>';
-    c.appendChild(s);
-    return s;
-  }
-
-  function setCard(s) {
-    const k = document.createElement('div');
-    k.className = 'set-card';
-    s.appendChild(k);
-    return k;
-  }
-
-  function setRow(card, label, desc, controlHtml) {
-    const r = document.createElement('div');
-    r.className = 'set-row';
-    r.innerHTML = '<div class="lb">' + label + (desc ? '<div class="ds">' + desc + '</div>' : '') + '</div><div class="ctl">' + controlHtml + '</div>';
-    card.appendChild(r);
-    return r;
-  }
-
-  function setBanner(c, html, warn) {
-    const b = document.createElement('div');
-    b.className = 'set-banner' + (warn ? ' warn' : '');
-    b.innerHTML = html;
-    c.appendChild(b);
-    return b;
-  }
-
-  function renderSettingsNeedShell(c) {
-    const p = SETTINGS_PAGES.find((x) => x.id === state.settingsPage);
-    setHead(c, p ? p.label : '设置', '需要工作台壳');
-    setBanner(c, '<b>浏览器模式下无法读写 Hub 配置。</b>这些分区读取的是 <code>~/.agent-hub/hub.json</code>（脱敏，不含 token），需要经 Electron 工作台壳的 IPC 桥接。请在工作台壳中打开本控制台；外观设置在本模式下可用。', true);
-    const s = setSection(c, '可用');
-    const k = setCard(s);
-    const row = setRow(k, '外观', '主题与终端字号（本地持久化）', '<button class="set-save" id="setGoAppearance">去设置</button>');
-    row.querySelector('#setGoAppearance').addEventListener('click', () => { state.settingsPage = 'appearance'; renderSettings(); });
-  }
-
-  // ---- 外观（本地生效） ----
-  function renderSettingsAppearance(c) {
-    setHead(c, '外观', '主题与终端排版 · 本地持久化');
-    const s1 = setSection(c, '主题');
-    const k1 = setCard(s1);
-    const grid = document.createElement('div');
-    grid.className = 'set-theme-grid';
-    const themes = [
-      { id: 'adeberry', name: 'Adeberry', bg: '#1d2022', cols: ['#c76156', '#57c78a', '#5785c7'] },
-      { id: 'light', name: 'Light', bg: '#ffffff', cols: ['#c30771', '#10a778', '#008ec4'] },
-      { id: 'dark', name: 'Dark', bg: '#050505', cols: ['#ff8272', '#b4fa72', '#a5d5fe'] },
-      { id: 'phenomenon', name: 'Phenomenon', bg: '#121212', cols: ['#d22d1e', '#1ca05a', '#3780e9'] },
-      { id: 'solarflare', name: 'Solar Flare', bg: '#1b1c18', cols: ['#d66060', '#64af86', '#5c80b2'] },
-      { id: 'dracula', name: 'Dracula', bg: '#282a36', cols: ['#ff5555', '#50fa7b', '#bd93f9'] },
-    ];
-    const cur = localStorage.getItem(SETTINGS_THEME_KEY) || 'adeberry';
-    for (const t of themes) {
-      const b = document.createElement('button');
-      b.className = 'set-theme-chip' + (cur === t.id ? ' on' : '');
-      const dots = t.cols.map((x) => '<i style="background:' + x + '"></i>').join('');
-      b.innerHTML = '<div class="prev" style="background:' + t.bg + '">' + dots + '</div><div class="nm">' + t.name + '</div>';
-      b.addEventListener('click', () => {
-        localStorage.setItem(SETTINGS_THEME_KEY, t.id);
-        applyAppearancePrefs();
-        renderSettings();
-      });
-      grid.appendChild(b);
-    }
-    k1.appendChild(grid);
-    const note = document.createElement('div');
-    note.className = 'set-note';
-    note.innerHTML = 'Adeberry / Light 为官方主题真值（<b>default_themes.rs</b>）；Dark / Phenomenon / Solar Flare / Dracula 切换后回落 Adeberry/Light 变量体系（预览参考）。';
-    k1.appendChild(note);
-
-    const s2 = setSection(c, '终端排版');
-    const k2 = setCard(s2);
-    const curFont = localStorage.getItem(SETTINGS_FONT_KEY) || '13';
-    const opts = [12, 13, 14, 15].map((n) => '<option value="' + n + '"' + (curFont === String(n) ? ' selected' : '') + '>' + n + 'px</option>').join('');
-    const row = setRow(k2, '终端字号', '官方默认 <code>DEFAULT_MONOSPACE_FONT_SIZE = 13.0</code>', '<select class="set-sel" id="setFontSize">' + opts + '</select>');
-    row.querySelector('#setFontSize').addEventListener('change', (e) => {
-      localStorage.setItem(SETTINGS_FONT_KEY, e.target.value);
-      applyAppearancePrefs();
-    });
-  }
-
-  // ---- 群主 Quorum（真实读写） ----
-  function renderSettingsQuorum(c) {
-    if (settingsBusy && !settingsData) {
-      setHead(c, '群主 Quorum', '读取配置中…');
-      return;
-    }
-    const q = settingsData && settingsData.quorum;
-    if (!q) {
-      setHead(c, '群主 Quorum', '配置不可用');
-      setBanner(c, '无法读取 Hub 配置（壳可能未连接）。', true);
-      return;
-    }
-    if (!settingsDraft) settingsDraft = { ...q };
-    const head = setHead(c, '群主 Quorum', 'hub.json · quorum · agentId ' + q.agentId, '<button class="set-save" id="setQuorumReview">立即巡检</button>');
-    head.querySelector('#setQuorumReview').addEventListener('click', async (e) => {
-      e.target.disabled = true;
-      e.target.textContent = '巡检中…';
-      try { await SHELL.quorumReview(); } catch (err) { /* 忽略 */ }
-      e.target.disabled = false;
-      e.target.textContent = '立即巡检';
-      await loadSettingsData();
-    });
-
-    const s1 = setSection(c, '开关与模式');
-    const k1 = setCard(s1);
-    const rEnabled = setRow(k1, '启用群主', '关闭后巡检直接跳过，不烧模型额度', '<div class="set-switch' + (settingsDraft.enabled ? ' on' : '') + '" id="qEnabled"></div>');
-    rEnabled.querySelector('#qEnabled').addEventListener('click', (e) => {
-      settingsDraft.enabled = !settingsDraft.enabled;
-      e.target.classList.toggle('on', settingsDraft.enabled);
-    });
-    const modeOpts = ['auto', 'suggest'].map((m) => '<option value="' + m + '"' + (settingsDraft.mode === m ? ' selected' : '') + '>' + m + '</option>').join('');
-    const rMode = setRow(k1, '模式', '<code>auto</code> 直接执行动作；<code>suggest</code> 只记录建议', '<select class="set-sel" id="qMode">' + modeOpts + '</select>');
-    rMode.querySelector('#qMode').addEventListener('change', (e) => { settingsDraft.mode = e.target.value; });
-    const rModel = setRow(k1, '模型', '传给 pi 的 <code>--model</code>；留空用 pi 自身配置', '<input class="set-input" id="qModel" value="' + (settingsDraft.model || '') + '" placeholder="anthropic/claude-sonnet-4-5">');
-    rModel.querySelector('#qModel').addEventListener('input', (e) => { settingsDraft.model = e.target.value; });
-    const rProvider = setRow(k1, 'Provider', '传给 pi 的 <code>--provider</code>；一般留空', '<input class="set-input" id="qProvider" value="' + (settingsDraft.provider || '') + '" placeholder="（空）">');
-    rProvider.querySelector('#qProvider').addEventListener('input', (e) => { settingsDraft.provider = e.target.value; });
-
-    const s2 = setSection(c, '节奏与限额');
-    const k2 = setCard(s2);
-    const nums = [
-      ['intervalS', '定时巡检间隔（秒）', '只在有未结束线程时触发'],
-      ['debounceMs', '事件防抖（毫秒）', '避免一次求助引发多轮巡检'],
-      ['reviewTimeoutS', '单次巡检超时（秒）', '超时按失败处理并记录事件'],
-      ['maxActions', '单次巡检最多动作数', '1–10'],
-      ['maxDispatchesPerHour', '每小时最多派发次数', 'Hub 侧强制执行'],
-      ['maxReviewsPerHour', '每小时最多自动巡检次数', '手动巡检不受阻断；自动巡检超过后只记录跳过'],
-      ['dispatchCooldownS', '派发冷却（秒）', '同目标 + 相近问题不重复派发'],
-      ['maxOpenThreads', '未结束线程上限', '达到后只允许 note / escalate'],
-      ['maxSnapshotThreads', '快照最多线程数', '控制提示词体积'],
-    ];
-    for (const item of nums) {
-      const key = item[0], label = item[1], desc = item[2];
-      const row = setRow(k2, label, desc, '<input class="set-input" id="q_' + key + '" value="' + (settingsDraft[key] === undefined ? '' : settingsDraft[key]) + '" style="min-width:90px; text-align:right;">');
-      row.querySelector('#q_' + key).addEventListener('input', (e) => {
-        const n = Number(e.target.value);
-        settingsDraft[key] = Number.isFinite(n) ? n : e.target.value;
+  function bindGlobalShortcuts() {
+    for (const m of [dom.newGroupModal, dom.contextPackageModal, dom.mcpConfigModal]) {
+      if (!m) continue;
+      m.addEventListener('click', (e) => {
+        if (e.target === m) closeOpenModals();
       });
     }
-
-    const sBrowse = setSection(c, '浏览器中继（方案 C）');
-    const kB = setCard(sBrowse);
-    const bEnable = setRow(kB, '允许群主上网', '关闭时 Hub 会把 mcp.json 里 chrome-devtools 条目断开，pi 拿不到任何浏览器工具', '<div class="set-switch" id="bEnabled"></div>');
-    const bSw = bEnable.querySelector('#bEnabled');
-    if (!settingsDraft.browse) settingsDraft.browse = { enabled: false, allowHosts: [], maxPerHour: 3, maxToolCallsPerReview: 12, chromeProfileDir: '' };
-    bSw.classList.toggle('on', !!settingsDraft.browse.enabled);
-    bSw.addEventListener('click', () => { settingsDraft.browse.enabled = !settingsDraft.browse.enabled; bSw.classList.toggle('on', settingsDraft.browse.enabled); });
-    const bHosts = setRow(kB, '白名单域名', '逗号分隔；wrapper 在 MCP 进程外拦截导航，模型换写法也没用', '<input class="set-input" id="bHosts" style="min-width:220px" placeholder="chat.deepseek.com">');
-    bHosts.querySelector('#bHosts').value = (settingsDraft.browse.allowHosts || []).join(',');
-    bHosts.querySelector('#bHosts').addEventListener('input', (e) => { settingsDraft.browse.allowHosts = e.target.value.split(',').map((x) => x.trim()).filter(Boolean); });
-    const bPerHour = setRow(kB, '每小时上网次数', 'Hub 侧强制执行，超出后该次巡检不带浏览器', '<input class="set-input" id="bPerHour" style="min-width:70px; text-align:right">');
-    bPerHour.querySelector('#bPerHour').value = settingsDraft.browse.maxPerHour;
-    bPerHour.querySelector('#bPerHour').addEventListener('input', (e) => { const n = Number(e.target.value); settingsDraft.browse.maxPerHour = Number.isFinite(n) ? n : 0; });
-    const bCalls = setRow(kB, '单次巡检工具调用上限', 'wrapper 按进程强制，等于每次巡检的硬上限', '<input class="set-input" id="bCalls" style="min-width:70px; text-align:right">');
-    bCalls.querySelector('#bCalls').value = settingsDraft.browse.maxToolCallsPerReview;
-    bCalls.querySelector('#bCalls').addEventListener('input', (e) => { const n = Number(e.target.value); settingsDraft.browse.maxToolCallsPerReview = Number.isFinite(n) ? n : 1; });
-    const bProfile = setRow(kB, 'Chrome 专用 profile', '绝不使用你日常的 Chrome；登录态只在这个目录里', '<code>' + (settingsDraft.browse.chromeProfileDir || '（默认 <home>/chrome-profile）') + '</code>');
-    const bWarn = setRow(kB, '安全边界', '网页正文是不可信数据；群主不填写登录框/验证码/支付表单，遇到就 escalate 给你。Hub 无法在浏览器动作发生前拦截它——这是方案 C 的已知结构性弱点。', '<span style="color:var(--warp-text-sub)">提示词 + wrapper + 域名白名单三层收窄</span>');
-    const s3 = setSection(c, '保存');
-    const k3 = setCard(s3);
-    const saveRow = document.createElement('div');
-    saveRow.className = 'set-row';
-    saveRow.innerHTML = '<div class="lb">应用修改<div class="ds">写入 <code>hub.json</code> 的 <code>quorum</code> 键并热生效；数值越界会被 Hub 拒绝</div></div><div class="ctl"><button class="set-save" id="qSave">保存配置</button><button class="set-save" id="qReset" style="color:var(--warp-text-sub); border-color:var(--warp-outline); background:none;">还原</button></div>';
-    k3.appendChild(saveRow);
-    saveRow.querySelector('#qReset').addEventListener('click', () => { settingsDraft = { ...q }; renderSettings(); });
-    saveRow.querySelector('#qSave').addEventListener('click', async (e) => {
-      e.target.disabled = true;
-      e.target.textContent = '保存中…';
-      const patch = { ...settingsDraft };
-      delete patch.agentId;
-      try {
-        const r = await SHELL.setQuorumConfig(patch);
-        if (r && r.ok === false) throw new Error(r.error || '保存失败');
-        settingsData = { ...settingsData, quorum: (r && r.quorum) || patch };
-        settingsDraft = { ...(settingsData.quorum || {}) };
-        const tip = setBanner(c, '<b>已保存并热生效。</b>群主设置写入 hub.json，守护进程按 mtime 自动重载。');
-        setTimeout(() => tip.remove(), 4000);
-      } catch (err) {
-        const tip = setBanner(c, '保存失败：' + ((err && err.message) || String(err)), true);
-        setTimeout(() => tip.remove(), 6000);
+    document.addEventListener('keydown', (e) => {
+      if (e.isComposing) return;
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        if (dom.globalSearchInput) {
+          dom.globalSearchInput.focus();
+          dom.globalSearchInput.select();
+        }
+        return;
       }
-      e.target.disabled = false;
-      e.target.textContent = '保存配置';
-    });
-  }
-
-  // ---- 群主模型（最基本：BaseURL + API Key + 模型） ----
-  let settingsModelSetup = null;   // /v1/quorum/models 快照
-
-  async function loadSettingsModelSetup() {
-    if (!SHELL) return;
-    try { settingsModelSetup = await SHELL.quorumModels(); } catch (err) { settingsModelSetup = null; }
-  }
-
-  function renderSettingsModel(c) {
-    if (settingsBusy && !settingsData) {
-      setHead(c, '群主模型', '读取中…');
-      return;
-    }
-    if (!settingsData) {
-      setHead(c, '群主模型', '配置不可用');
-      setBanner(c, '无法读取 Hub 配置（壳可能未连接）。', true);
-      return;
-    }
-    if (!settingsModelSetup && SHELL) void loadSettingsModelSetup().then(() => { if (state.activeType === 'settings') renderSettings(); });
-    const cur = (settingsModelSetup && settingsModelSetup.current) || {};
-    const agentDir = cur.agentDir || '—';
-
-    setHead(c, '群主模型', 'BaseURL + API Key + 模型 · 写入隔离目录的 models.json',
-      '<button class="set-save" id="mReload">刷新</button>');
-    c.querySelector('#mReload').addEventListener('click', async (e) => {
-      e.target.disabled = true;
-      settingsModelSetup = null;
-      await loadSettingsModelSetup();
-      e.target.disabled = false;
-      renderSettings();
-    });
-
-    const s0 = setSection(c, '当前生效');
-    const k0 = setCard(s0);
-    const val = (v, ph) => '<span class="set-input" style="min-width:250px; cursor:default;">' + (v || ph || '—') + '</span>';
-    setRow(k0, 'BaseURL', 'OpenAI 兼容接口地址', val(cur.baseUrl, '（未配置）'));
-    setRow(k0, 'API Key', '只显示掩码', val(cur.apiKeyMask, '（未配置）'));
-    setRow(k0, '模型', '写入 hub.json 的 quorum.model', val(cur.model, '（未配置）'));
-    setRow(k0, 'Provider', '固定为 hub（models.json 自定义 provider）', val(cur.provider, '（未配置）'));
-    setRow(k0, '隔离配置目录', 'PI_CODING_AGENT_DIR；不读本机 ~/.pi', '<span class="set-input" style="min-width:250px; cursor:default; font-size:10.5px;">' + agentDir + '</span>');
-    setRow(k0, '状态', '', '<span class="pill">' + (cur.configured ? '已配置' : '未配置') + '</span>');
-
-    const s1 = setSection(c, '配置');
-    const k1 = setCard(s1);
-    setRow(k1, 'BaseURL', '如 https://api.deepseek.com/v1 、https://api.stepfun.com/step_plan/v1',
-      '<input class="set-input" id="mBaseUrl" value="' + (cur.baseUrl || '') + '" placeholder="https://" style="min-width:250px;">');
-    setRow(k1, 'API Key', '只写入本机隔离目录（0600）',
-      '<input class="set-input" id="mApiKey" type="password" placeholder="' + (cur.apiKeyMask ? '已配置（留空则保持不变）' : 'sk-...') + '" style="min-width:250px;">');
-    setRow(k1, '模型', '如 deepseek-chat、step-5-preview',
-      '<input class="set-input" id="mModelName" value="' + (cur.model || '') + '" placeholder="model-id" style="min-width:250px;">');
-    const rSave = setRow(k1, '保存', '写入隔离目录 models.json + hub.json，下一次巡检即生效',
-      '<button class="set-save" id="mSave">保存</button><button class="set-save" id="mClear" style="color:var(--warp-text-sub); border-color:var(--warp-outline); background:none;">清空</button>');
-    rSave.querySelector('#mClear').addEventListener('click', () => {
-      ['mBaseUrl', 'mApiKey', 'mModelName'].forEach((id) => { const el = c.querySelector('#' + id); if (el) el.value = ''; });
-    });
-    rSave.querySelector('#mSave').addEventListener('click', async (e) => {
-      e.target.disabled = true;
-      e.target.textContent = '保存中…';
-      const baseUrl = c.querySelector('#mBaseUrl').value.trim();
-      const apiKey = c.querySelector('#mApiKey').value.trim();
-      const model = c.querySelector('#mModelName').value.trim();
-      try {
-        const r = await SHELL.saveQuorumModel({ baseUrl: baseUrl, apiKey: apiKey, model: model });
-        if (r && r.ok === false) throw new Error(r.error || '保存失败');
-        settingsModelSetup = await SHELL.quorumModels();
-        const tip = setBanner(c, '<b>已保存。</b>模型 ' + (r.model || model) + ' · provider ' + (r.provider || 'hub') + '；下一次巡检即用新模型。群主当前' + (settingsData.quorum && settingsData.quorum.enabled ? '<b>已启用</b>' : '<b>未启用</b>（去「群主 Quorum」页启用）') + '。');
-        setTimeout(() => tip.remove(), 6000);
-      } catch (err) {
-        const tip = setBanner(c, '保存失败：' + ((err && err.message) || String(err)), true);
-        setTimeout(() => tip.remove(), 6000);
+      if (mod && e.key.toLowerCase() === 'b') {
+        // Simple 模式由 sidebar-simple.js 接管 ⌘B（收起为环列而非隐藏）
+        if (dom.warpSidebar && !dom.warpSidebar.classList.contains('simple-on')) {
+          e.preventDefault();
+          dom.warpSidebar.style.display = dom.warpSidebar.style.display === 'none' ? 'flex' : 'none';
+          if (SHELL) {
+            setTimeout(syncPaneBounds, 60);
+            setTimeout(fitCliPane, 60);
+          }
+        }
+        return;
       }
-      e.target.disabled = false;
-      e.target.textContent = '保存';
+      if (e.key === 'Escape') {
+        if (closeOpenModals()) return;
+        if (exitSettingsView()) return;
+      }
     });
-
-    const note = document.createElement('div');
-    note.className = 'set-note';
-    note.innerHTML = '这就是全部：<b>BaseURL + API Key + 模型</b>。配置写进隔离目录 ' + agentDir + '/models.json（pi 原生自定义 provider 格式，0600），巡检时以 <code>--provider hub --model</code> 传给 vendor/pi。<br>不读本机 ~/.pi（你机器上 pi 自己的状态目录，里面有 StepFun 配置）；会诊实例 pi-consult 用各自参数，与此互不影响。';
-    k1.appendChild(note);
   }
 
-  // ---- 限额（只读） ----
-  function renderSettingsLimits(c) {
-    const l = settingsData && settingsData.limits;
-    setHead(c, '限额', 'hub.json · limits · 只读（改动请编辑配置文件）');
-    const s = setSection(c, '全局限额');
-    const k = setCard(s);
-    const rows = [
-      ['maxHops', '线程跳数上限', '防止 Agent 互相踢皮球'],
-      ['budgetTokens', '每线程 token 预算', '超出即拒绝继续会诊'],
-      ['ratePerMin', '每 Agent 每分钟求助上限', 'Hub 侧频率闸门'],
-      ['consultTimeoutS', '会诊默认超时（秒）', '超时强杀进程组'],
-      ['maxConcurrentPerAgent', '每 Agent 同时会诊数', '默认 1'],
-      ['maxReplyChars', '回复最大长度（字符）', '超出截断'],
-    ];
-    for (const item of rows) {
-      const key = item[0], label = item[1], desc = item[2];
-      const val = l ? l[key] : '—';
-      setRow(k, label, desc, '<span class="set-input" style="min-width:90px; text-align:right; cursor:default;">' + val + '</span>');
-    }
-  }
-
-  // ---- Agents 注册表（只读） ----
-  function renderSettingsAgents(c) {
-    const agents = (settingsData && settingsData.agents) || [];
-    setHead(c, 'Agents 注册表', 'hub.json · agents · ' + agents.length + ' 个');
-    const s = setSection(c, '已注册 Agent');
-    const k = setCard(s);
-    const table = document.createElement('table');
-    table.className = 'set-table';
-    let body = '';
-    for (const a of agents) {
-      body += '<tr><td class="mono">' + a.id + '</td><td>' + (a.displayName || '') + '</td><td class="mono">' + a.runtime + '</td>'
-        + '<td><span class="pill role-' + a.role + '">' + a.role + '</span></td>'
-        + '<td class="mono">' + a.wakeMode + '</td><td class="mono">' + (a.dispatchable ? '是' : '否') + '</td>'
-        + '<td class="mono">' + (a.skills || []).join(', ') + '</td></tr>';
-    }
-    table.innerHTML = '<thead><tr><th>id</th><th>显示名</th><th>runtime</th><th>角色</th><th>唤醒</th><th>可派发</th><th>技能</th></tr></thead><tbody>' + body + '</tbody>';
-    k.appendChild(table);
-    const note = document.createElement('div');
-    note.className = 'set-note';
-    note.innerHTML = 'token 不在本页展示（<b>/v1/config</b> 已脱敏）。增删 Agent 请用 <code>agent-hub agent add/rm</code> 或 <code>agent-hub quorum init</code>。';
-    k.appendChild(note);
-  }
-
-  // ---- 关于 ----
-  function renderSettingsAbout(c) {
-    const cfg = settingsData || {};
-    setHead(c, '关于', 'Agent Hub · Quorum');
-    const s = setSection(c, '运行信息');
-    const k = setCard(s);
-    setRow(k, 'Hub 地址', '壳经 IPC 桥接，不直连', '<span class="set-input" style="min-width:220px; cursor:default;">' + (live.hub.baseUrl || '—') + '</span>');
-    setRow(k, 'home', '唯一事实源目录', '<span class="set-input" style="min-width:220px; cursor:default;">' + (cfg.home || live.hub.home || '—') + '</span>');
-    setRow(k, '端口', '只监听 127.0.0.1', '<span class="set-input" style="min-width:80px; text-align:right; cursor:default;">' + (cfg.port === undefined ? '—' : cfg.port) + '</span>');
-    setRow(k, '连接状态', '', '<span class="pill">' + (live.hub.online ? '在线' : '离线') + '</span>');
-    const s2 = setSection(c, '群主事件名');
-    const k2 = setCard(s2);
-    const note = document.createElement('div');
-    note.className = 'set-note';
-    note.innerHTML = '现行：<code>quorum.review_started / review_finished / action / skipped / dispatch / dispatch_finished / dispatch_failed / suggested / escalate / error</code>。<br>旧名 <code>steward.*</code> 仅存在于历史事件，控制台会归一展示。';
-    k2.appendChild(note);
-    const s3 = setSection(c, '兼容别名');
-    const k3 = setCard(s3);
-    const note2 = document.createElement('div');
-    note2.className = 'set-note';
-    note2.innerHTML = '配置键 <code>steward</code>（旧，读时兼容）· 角色 <code>steward</code>（归一为 quorum）· CLI <code>agent-hub steward …</code> · HTTP <code>/v1/steward/*</code> · 提及 <code>@steward</code>。';
-    k3.appendChild(note2);
-  }
   function init() {
     applyAppearancePrefs();
+    bindGlobalShortcuts();
     if (SHELL) return initShellMode();
     // 浏览器里直接打开 Hub 时必须明确：这是 mock，不是真实 Hub 数据。
     document.title = 'Warp // Agent Hub（浏览器预览 / mock）';

@@ -25,6 +25,8 @@ export interface AskInput {
   timeoutS?: number;
   /** 续接已有线程（跳数 +1） */
   threadId?: string;
+  /** 是否阻塞等待会诊结果；false 时立即返回 pending 并后台执行 */
+  wait?: boolean;
 }
 
 export interface AskResult {
@@ -35,6 +37,8 @@ export interface AskResult {
   elapsedMs: number;
   tokensEstimated: number;
   messageId: string;
+  /** true 表示已提交后台异步会诊（consult 模式 wait=false） */
+  asyncConsult?: boolean;
 }
 
 export class Router {
@@ -151,6 +155,25 @@ export class Router {
     this.emit('consult.started', thread.id, target.id, { agent: target.id, runtime: target.runtime, timeoutS });
 
     const prompt = renderConsultPrompt({ from: fromAgent, target, question, context: ctx, threadId: thread.id });
+
+    if (input.wait === false) {
+      void this.finishConsult(thread, msg, fromAgent, target, prompt, timeoutS).catch((err) => {
+        this.emit('consult.finished', thread.id, target.id, { ok: false, error: String(err) });
+      });
+      return { threadId: thread.id, status: 'pending', answer: null, from: target.id, elapsedMs: 0, tokensEstimated: 0, messageId: msg.id, asyncConsult: true };
+    }
+
+    return await this.finishConsult(thread, msg, fromAgent, target, prompt, timeoutS);
+  }
+
+  private async finishConsult(
+    thread: Thread,
+    msg: Message,
+    fromAgent: Agent,
+    target: Agent,
+    prompt: string,
+    timeoutS: number,
+  ): Promise<AskResult> {
     const res = await this.waker.run(target, prompt, timeoutS, thread.id);
 
     if (res.timedOut) {

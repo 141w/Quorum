@@ -87,6 +87,12 @@ async function main() {
   check('非被求助方 reply 返回 403', fakeReply.status === 403);
   const fakeClose = await fetch(URL_BASE + '/v1/threads/' + ask.threadId + '/close', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + otherToken }, body: JSON.stringify({ resolution: 'adopted' }) });
   check('非参与方 close 返回 403', fakeClose.status === 403);
+  const memberAdd = await fetch(URL_BASE + '/v1/agents', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + otherToken }, body: JSON.stringify({ id: 'rogue', runtime: 'generic' }) });
+  check('非 human 角色注册 Agent 返回 403', memberAdd.status === 403);
+  const memberCfg = await fetch(URL_BASE + '/v1/quorum/config', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + otherToken }, body: JSON.stringify({ enabled: false }) });
+  check('非 human 角色修改群主配置返回 403', memberCfg.status === 403);
+  const memberStop = await fetch(URL_BASE + '/v1/stop', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + otherToken }, body: '{}' });
+  check('非 human 角色急停返回 403', memberStop.status === 403);
 
   console.log('5) 起飞前检查（不真跑模型）');
   const badCwd = await fetch(URL_BASE + '/v1/agents', {
@@ -114,6 +120,24 @@ async function main() {
   check('重复 close 返回 400', closeAgain.status === 400);
   const stop = await (await fetch(URL_BASE + '/v1/stop', { method: 'POST', headers: H, body: '{}' })).json();
   check('stop 返回 killed', typeof stop.killed === 'number');
+
+  console.log('7) 异步 ask (wait=false) + 长轮询');
+  const slowWorker = join(HOME, 'slow-worker.mjs');
+  writeFileSync(slowWorker, 'setTimeout(() => { console.log("async-ok"); }, 350);\n');
+  await fetch(URL_BASE + '/v1/agents', {
+    method: 'POST', headers: H,
+    body: JSON.stringify({
+      id: 'slow-consult', runtime: 'generic', wake_mode: 'consult', cwd: HOME,
+      wake: { command: process.execPath, args: [slowWorker], stdinPrompt: false, parse: 'raw' },
+    }),
+  });
+  const asyncAsk = await (await fetch(URL_BASE + '/v1/ask', {
+    method: 'POST', headers: H,
+    body: JSON.stringify({ to: 'slow-consult', question: '异步测试', wait: false }),
+  })).json();
+  check('异步 ask 立即返回 pending + asyncConsult', asyncAsk.status === 'pending' && asyncAsk.asyncConsult === true && asyncAsk.threadId);
+  const polled = await (await fetch(URL_BASE + '/v1/threads/' + asyncAsk.threadId + '?wait_s=5', { headers: H })).json();
+  check('长轮询拿到 completed + answer', polled.thread.status === 'completed' && polled.messages.some((m) => m.type === 'answer' && m.text.includes('async-ok')));
 
   serve.kill('SIGTERM');
   await new Promise((r) => setTimeout(r, 400));

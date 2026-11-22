@@ -64,7 +64,11 @@ guard.stdout.on('data', (chunk) => {
     if (!line) continue;
     try {
       const msg = JSON.parse(line);
-      if (msg.id !== undefined) responses.set(msg.id, msg);
+      if (Array.isArray(msg)) {
+        for (const item of msg) if (item && item.id !== undefined) responses.set(item.id, item);
+      } else if (msg && msg.id !== undefined) {
+        responses.set(msg.id, msg);
+      }
     } catch { /* ignore */ }
   }
 });
@@ -111,13 +115,23 @@ check('press_key 非 Enter 被拒绝', responses.has(5) && isErr(5) && text(5).i
 check('press_key Enter 放行', responses.has(6) && !isErr(6) && text(6).includes('ok:press_key'), rsp(6));
 check('超过单次调用上限拒绝', responses.has(7) && isErr(7) && text(7).includes('上限'), rsp(7));
 
+guard.stdin.write(JSON.stringify([
+  { jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'list_pages', arguments: {} } },
+]) + '\n');
+await waitForIds([8]);
+check('JSON-RPC 批处理请求被拒绝', responses.has(8) && isErr(8) && text(8).includes('批处理'), rsp(8));
+
 let auditText = '';
 for (let i = 0; i < 40; i++) {
   try { auditText = readFileSync(audit, 'utf8'); } catch { /* 还没落盘 */ }
-  if (auditText.includes('key-not-allowed')) break;
+  if (auditText.includes('batch-denied')) break;
   await sleep(25);
 }
-check('审计文件记录了放行与拒绝', auditText.includes('navigate_page') && auditText.includes('deny') && auditText.includes('key-not-allowed'), auditText.slice(-300));
+check('审计文件记录了放行与拒绝（含超限与批处理）',
+  auditText.includes('navigate_page') && auditText.includes('deny') &&
+  auditText.includes('key-not-allowed') && auditText.includes('list_pages - deny max-calls') &&
+  auditText.includes('batch-denied'),
+  auditText.slice(-300));
 
 guard.kill('SIGTERM');
 rmSync(tmp, { recursive: true, force: true });

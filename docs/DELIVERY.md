@@ -94,7 +94,7 @@ npm run package:app         # 生成未公证的 .app + dmg
 
 - 2026-10-31 首轮 `ocr`（模型 step-5-preview）评审交付变更：0 critical / 1 high / 15 medium，已在 2026-11-02 全部处理（其中"`shell/package.json` 缺 `pty-smoke` 脚本"经复核为误报，脚本在 HEAD 存在且 verify 实跑通过）。
 - 2026-11-02 对修复区间 `842ed44..HEAD` 复评：0 critical / 0 high / 6 medium，逐条修掉（pty 的 `onData` 身份守卫、打包脚本的版本回读前置检查、冒烟断言锚定到具体表达式、端口释放用例的错误路径），并补了 `ELECTRON_ZIP_DIR` 离线打包通道。
-- 覆盖缺口：`web/app.js` 两轮都在第 2 轮推理前超时未评成（该文件 3000 余行），控制台的前端逻辑只有冒烟静态断言与壳内 selftest 的实测覆盖，没有经过 AI 评审。
+- `web/app.js` 第三次单独复评（commit `731298c`，2/2 文件完成）：0 critical / 0 high / 1 medium —— 认为同帧连点「命令行」会让第二个 `open()` 落在已脱离文档的宿主上导致面板空白。加了 rAF 取消与过期帧守卫；但实测（壳 selftest 的连点探针）两种情况都是 1 个宿主、终端在位、内容正常，白屏未复现，守卫按"少做一遍 open、少起一个 pty"的正确性保留。探针留在 `SHELL_SELFTEST_PTY` 里持续观测这条用户可见性质。
 
 ## 7. 浏览器中继（方案 C）
 

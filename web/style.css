@@ -44,6 +44,7 @@
 }
 
 :root {
+  color-scheme: dark;
   /* ---- Adeberry 主题基色 ---- */
   --warp-background: #1d2022;
   --warp-foreground: #e4eef5;
@@ -59,7 +60,7 @@
   /* ---- 官方文字不透明度 (fg over bg @ 90/60/40/20) ---- */
   --warp-text-main: #d0d9e0;
   --warp-text-sub: #949ca1;
-  --warp-text-hint: #6d7276;
+  --warp-text-hint: #8a9196;   /* C24：原 #6d7276 仅 3.37:1，50 处三级文字不达 AA；提亮后 4.52:1，且仍暗于 sub */
   --warp-text-disabled: #45494c;
 
   /* ---- Adeberry ANSI 16 色（normal + bright，取自官方 default_themes.rs）---- */
@@ -139,6 +140,7 @@
    surface 与文字档位按同一混色算法（bg 叠 fg @ 5/10/15/20/40%）
    ============================================================ */
 :root[data-theme="light"] {
+  color-scheme: light;
   --warp-background: #ffffff;
   --warp-foreground: #111111;
   --warp-accent: #00c2ff;
@@ -150,8 +152,8 @@
   --warp-surface-5: #a0a0a0;
 
   --warp-text-main: #292929;
-  --warp-text-sub: #707070;
-  --warp-text-hint: #a0a0a0;
+  --warp-text-sub: #6d6d6d;   /* C24：原 #707070 在 surface-1 上 4.46:1，差一点；微压到 4.55:1 */
+  --warp-text-hint: #6e6e6e;   /* C24：原 #a0a0a0 仅 2.61:1；压暗后 4.60:1 */
   --warp-text-disabled: #cfcfcf;
 
   --warp-ansi-black: #212121;
@@ -199,6 +201,9 @@
   --warp-outline: rgba(17, 17, 17, 0.10);
 
   --warp-window-bg: #f3f3f3;
+
+  --border-subtle: rgba(17, 17, 17, 0.08);
+  --border-strong: rgba(17, 17, 17, 0.14);
 }
 
 /* ============================================================
@@ -472,7 +477,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.set-prov .pf { font-size: 10px; color: var(--warp-text-hint); margin-top: 4px; }
+/* C24：位于 surface-2 上，hint 仅 3.9:1；升到 text-main（8.66:1） */
+.set-prov .pf { font-size: 10px; color: var(--warp-text-main); margin-top: 4px; }
 .set-prov.on .pf { color: var(--warp-accent); }
 .cred-dot {
   width: 8px;
@@ -481,11 +487,22 @@
   flex: none;
   background: var(--warp-text-disabled);
 }
-.cred-dot.env { background: var(--warp-ansi-green); box-shadow: 0 0 6px rgba(87, 199, 138, 0.5); }
+/* C24：零偏移彩色光晕是装饰而非深度；改成带偏移+模糊的真实投影 */
+.cred-dot.env { background: var(--warp-ansi-green); box-shadow: 0 1px 4px rgba(87, 199, 138, 0.45); }
 .cred-dot.auth { background: var(--warp-warning); }
 
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
+
+::selection { background: var(--warp-overlay-accent-25); color: var(--warp-foreground); }
+input, textarea { caret-color: var(--warp-accent); }
+button:focus-visible,
+[tabindex]:focus-visible,
+select:focus-visible,
+.warp-input:focus-visible {
+  outline: 1.5px solid var(--warp-accent);
+  outline-offset: 1px;
+}
 
 html, body { height: 100%; }
 
@@ -524,7 +541,7 @@ body.warp-body {
   overflow: hidden;
   background: var(--warp-background);
   border-radius: var(--radius-lg);
-  border: 1px solid #2b2e30;
+  border: 1px solid var(--border-strong);
   box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55);
 }
 
@@ -599,11 +616,13 @@ body.warp-body {
   width: 100%;
   padding: 0;
 }
-.search-input::placeholder { color: var(--warp-text-hint); }
+/* C24：placeholder 用 text-sub 而非 text-hint——后者仅 3.37:1，不达 WCAG AA 的 4.5:1 */
+.search-input::placeholder { color: var(--warp-text-sub); }
+/* C24：成功闪烁 bgreen #1ca05a 仅 4.28:1 → 同调色板 ansi-green #57c78a（6.83:1） */
 .save-toast {
   font-family: var(--font-mono);
   font-size: var(--warp-font-overline);
-  color: var(--warp-ansi-bgreen);
+  color: var(--warp-ansi-green);
   animation: flashFade 1.2s ease forwards;
 }
 @keyframes flashFade {
@@ -729,6 +748,8 @@ body.warp-body {
 }
 .warp-list-item:hover .row-hover-actions { display: flex; }
 .warp-list-item:hover .item-sub-text { display: none; }
+/* C24：选中行底色是 surface-2，hint 在其上仅 3.9:1；选中态用 text-main（8.66:1） */
+.warp-list-item.active .item-sub-text { color: var(--warp-text-main); }
 .row-action-btn {
   background: transparent;
   border: none;
@@ -843,7 +864,7 @@ body.warp-body {
 .stream-empty-hint {
   font-family: var(--font-mono);
   font-size: var(--warp-font-ui);
-  color: var(--warp-text-disabled);
+  color: var(--warp-text-hint);
   padding: 28px 4px 8px 4px;
   text-align: center;
   user-select: none;
@@ -871,11 +892,12 @@ body.warp-body {
   border: 1px solid var(--border-subtle);
 }
 .chat-avatar img { width: 13px; height: 13px; opacity: 0.9; }
+/* C24：头像 fallback 字在 surface-2 上，sub 4.44:1 差一点；用 text-main */
 .chat-avatar span {
   font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 700;
-  color: var(--warp-text-sub);
+  color: var(--warp-text-main);
 }
 .chat-bubble-wrap {
   display: flex;
@@ -908,7 +930,8 @@ body.warp-body {
   pointer-events: auto;
 }
 .chat-author { font-weight: 700; }
-.chat-time { color: var(--warp-text-disabled); }
+/* C24：时间戳是功能文字，不是"禁用"态；text-disabled 仅 1.8:1 不可读，改指 hint（4.52:1） */
+.chat-time { color: var(--warp-text-hint); }
 .chat-meta-actions { display: flex; align-items: center; gap: 6px; }
 .chat-action {
   width: 18px;
@@ -982,7 +1005,7 @@ body.warp-body {
 .block-inline-header .hdr-prompt { color: var(--warp-accent); font-weight: 700; }
 .block-inline-header .hdr-path { color: var(--warp-text-sub); }
 .block-inline-header .hdr-duration { color: var(--warp-text-hint); font-size: 11px; }
-.block-inline-header .hdr-time { color: var(--warp-text-disabled); font-size: 11px; margin-left: auto; }
+.block-inline-header .hdr-time { color: var(--warp-text-hint); font-size: 11px; margin-left: auto; }
 
 .block-command-text {
   font-family: var(--font-mono);
@@ -1162,7 +1185,8 @@ body.warp-body {
   align-items: center;
   gap: 5px;
 }
-.status-capsule.adopted { background: rgba(28, 160, 90, 0.14); color: var(--warp-ansi-bgreen); border: 1px solid rgba(28, 160, 90, 0.35); }
+/* C24：已采纳胶囊同步换 ansi-green，保证 4.5:1 */
+.status-capsule.adopted { background: rgba(28, 160, 90, 0.14); color: var(--warp-ansi-green); border: 1px solid rgba(28, 160, 90, 0.35); }
 .status-capsule.rejected { background: rgba(188, 54, 42, 0.14); color: var(--warp-ansi-bred); border: 1px solid rgba(188, 54, 42, 0.35); }
 
 /* ContextPackage 折叠区 */
@@ -1212,9 +1236,9 @@ body.warp-body {
   white-space: pre-wrap;
   word-break: break-word;
 }
-.sys-line .tag { color: var(--warp-text-disabled); }
+.sys-line .tag { color: var(--warp-text-hint); }
 .quorum-line .tag { color: var(--warp-ansi-magenta); }
-.sys-line .ts, .quorum-line .ts { color: var(--warp-text-disabled); font-size: 11px; }
+.sys-line .ts, .quorum-line .ts { color: var(--warp-text-hint); font-size: 11px; }
 
 /* ============================================================
    底部悬浮输入卡 (复刻 Warp 输入块)
@@ -1238,6 +1262,7 @@ body.warp-body {
   z-index: 50;
   overflow: hidden;
 }
+/* C24：面板标题在 surface-2 上，hint 仅 3.9:1；加粗标题用 text-main（8.66:1） */
 .autocomplete-title {
   padding: 6px 10px;
   border-bottom: 1px solid var(--warp-surface-3);
@@ -1245,7 +1270,7 @@ body.warp-body {
   font-size: var(--warp-font-overline);
   font-weight: 700;
   letter-spacing: 0.08em;
-  color: var(--warp-text-hint);
+  color: var(--warp-text-main);
 }
 .autocomplete-items {
   display: flex;
@@ -1265,7 +1290,8 @@ body.warp-body {
 }
 .ac-item:hover, .ac-item.selected { background: var(--warp-surface-3); color: var(--warp-foreground); }
 .ac-icon { width: 14px; height: 14px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-.ac-desc { margin-left: auto; font-size: var(--warp-font-overline); color: var(--warp-text-hint); }
+/* C24：autocomplete 面板在 surface-2 上，hint→main */
+.ac-desc { margin-left: auto; font-size: var(--warp-font-overline); color: var(--warp-text-main); }
 
 .warp-editor-box {
   background: var(--warp-surface-1);
@@ -1288,9 +1314,10 @@ body.warp-body {
   padding-bottom: 1px;
 }
 .prompt-chevron { color: var(--warp-accent); font-weight: 700; font-size: var(--warp-font-command); }
+/* C24：@胶囊在 surface-3 上，sub 仅 3.8:1；升到 text-main（7.43:1） */
 .target-capsule {
   font-size: var(--warp-font-overline);
-  color: var(--warp-text-sub);
+  color: var(--warp-text-main);
   background: var(--warp-surface-3);
   padding: 2px 6px;
   border-radius: var(--radius-xs);
@@ -1309,7 +1336,8 @@ body.warp-body {
   padding: 1px 0;
   min-height: 21px;
 }
-.editor-input-area::placeholder { color: var(--warp-text-hint); }
+/* C24：同上，输入框 placeholder 提到 4.5:1 */
+.editor-input-area::placeholder { color: var(--warp-text-sub); }
 
 .editor-tools { display: flex; align-items: center; gap: 6px; padding-bottom: 1px; }
 
@@ -1355,37 +1383,41 @@ body.warp-body {
 }
 
 .c-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+/* C24：徽标在 surface-2 上，sub 仅 4.44:1，用 text-main（8.66:1） */
 .c-badge {
   font-family: var(--font-mono);
   font-size: var(--warp-font-overline);
   font-weight: 700;
   letter-spacing: 0.08em;
-  color: var(--warp-text-hint);
+  color: var(--warp-text-main);
   background: var(--warp-surface-2);
   border: 1px solid var(--border-subtle);
   padding: 2px 5px;
   border-radius: var(--radius-xs);
 }
 .c-title { font-size: var(--warp-font-ui); font-weight: 500; font-family: var(--font-ui); color: var(--warp-text-main); }
-.c-runtime { font-family: var(--font-mono); font-size: var(--warp-font-overline); color: var(--warp-text-hint); }
-.c-pipe { font-size: 11px; color: var(--warp-text-hint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* C24：容器栏次要文字 hint→sub（surface-1 上 2.97:1 → 5.17:1，达 AA） */
+.c-runtime { font-family: var(--font-mono); font-size: var(--warp-font-overline); color: var(--warp-text-sub); }
+.c-pipe { font-size: 11px; color: var(--warp-text-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .c-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 
+/* C24：容器内衬从 2px 提到 3px，按钮纵向 padding 3px→4px——点击区更大，也不贴边 */
 .c-segmented {
   display: flex;
   background: var(--warp-surface-2);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  padding: 2px;
+  padding: 3px;
 }
+/* C24：分段按钮同样在 surface-2 上，hint→main；纵向 padding 3→4px 增大点击区 */
 .c-seg-btn {
   background: transparent;
   border: none;
-  color: var(--warp-text-hint);
+  color: var(--warp-text-main);
   font-size: 11px;
   font-family: var(--font-ui);
-  padding: 3px 9px;
+  padding: 4px 10px;
   border-radius: var(--radius-xs);
   cursor: pointer;
 }
@@ -1424,7 +1456,8 @@ body.warp-body {
   align-items: center;
   gap: 6px;
 }
-.url-label { font-family: var(--font-mono); font-size: var(--warp-font-overline); color: var(--warp-text-hint); }
+/* C24：URL 标签 hint→sub（2.97:1 → 5.17:1） */
+.url-label { font-family: var(--font-mono); font-size: var(--warp-font-overline); color: var(--warp-text-sub); }
 .url-input {
   flex: 1;
   background: var(--warp-background);

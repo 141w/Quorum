@@ -265,11 +265,6 @@ export class Quorum {
 
     this.reviewTimes.push(Date.now());
     this.running = true;
-    this.deps.emit('quorum.review_started', null, quorum.id, {
-      reason,
-      open_threads: snapshot.open_threads.length,
-      group_messages: snapshot.group_messages.length,
-    });
 
     try {
       const agentDir = cfg.quorum.agentDir ?? join(cfg.home, 'pi-quorum');

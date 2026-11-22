@@ -100,6 +100,8 @@ function judge(msg) {
     }
   }
   const url = pickUrl(params);
+  let auditHost = '-';
+  let auditReason = 'call';
   if (url) {
     const v = hostOf(url);
     if (v.bad) {
@@ -110,13 +112,14 @@ function judge(msg) {
       audit(name, v.host, false, 'host-not-allowed');
       return errorResult('URL 不在 Hub 白名单（' + allowedHosts.join(', ') + '）：' + v.host);
     }
-    audit(name, v.host, true, 'navigate');
-  } else {
-    audit(name, '-', true, 'call');
+    auditHost = v.host;
+    auditReason = 'navigate';
   }
   if (maxCalls > 0 && calls >= maxCalls) {
+    audit(name, auditHost, false, 'max-calls');
     return errorResult('本次巡检工具调用已达上限 ' + maxCalls + ' 次，停止浏览并 escalate');
   }
+  audit(name, auditHost, true, auditReason);
   calls += 1;
   return null;
 }
@@ -137,7 +140,18 @@ process.stdin.on('data', (chunk) => {
       child.stdin.write(line + NL);
       continue;
     }
-    if (msg.method === 'tools/call' && msg.id !== undefined) {
+    // 禁止 JSON-RPC batch，防止数组包裹 tools/call 绕过拦截
+    if (Array.isArray(msg)) {
+      audit('batch', '-', false, 'batch-denied');
+      const replies = msg
+        .filter((item) => item && typeof item === 'object' && item.id !== undefined)
+        .map((item) => ({ ...errorResult('Hub 浏览器中继不支持 JSON-RPC 批处理请求'), id: item.id }));
+      if (replies.length > 0) {
+        process.stdout.write(JSON.stringify(replies) + NL);
+      }
+      continue;
+    }
+    if (msg && typeof msg === 'object' && msg.method === 'tools/call' && msg.id !== undefined) {
       const verdict = judge(msg);
       if (verdict) {
         verdict.id = msg.id;
