@@ -26,6 +26,8 @@ function main() {
     check('HTML 含 #' + id, html.includes('id="' + id + '"'));
   }
   check('入口 index.html 链接到 omb.html', readFileSync(join(WEB, 'index.html'), 'utf8').includes('href="omb.html"'));
+  check('入口加载 omb-bridge.js', readFileSync(join(WEB, 'index.html'), 'utf8').includes('omb-bridge.js'));
+  check('bridge 无语法错误', existsSync(join(WEB, 'omb-bridge.js')) && readFileSync(join(WEB, 'omb-bridge.js'), 'utf8').includes('__ombOpen'));
   check('omb.html 可返回 index.html', html.includes('href="index.html"'));
 
   console.log('2) 令牌（与 OMB 源码一致）');
