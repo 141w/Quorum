@@ -14,7 +14,7 @@
     "build": "tsc -p tsconfig.json",
     "watch": "tsc -p tsconfig.json --watch",
     "start": "node dist/main.js serve",
-    "smoke": "node scripts/smoke.mjs && node scripts/quorum-smoke.mjs && node scripts/service-smoke.mjs && node scripts/guard-smoke.mjs && node scripts/status-smoke.mjs && node scripts/hosts-smoke.mjs && node scripts/session-smoke.mjs && node scripts/store-smoke.mjs && node scripts/delegate-smoke.mjs && node scripts/thread-send-smoke.mjs",
+    "smoke": "node scripts/smoke.mjs && node scripts/quorum-smoke.mjs && node scripts/service-smoke.mjs && node scripts/guard-smoke.mjs && node scripts/status-smoke.mjs && node scripts/hosts-smoke.mjs && node scripts/session-smoke.mjs && node scripts/store-smoke.mjs && node scripts/delegate-smoke.mjs && node scripts/thread-send-smoke.mjs && node scripts/output-smoke.mjs",
     "e2e": "node scripts/e2e.mjs",
     "smoke:quorum": "node scripts/quorum-smoke.mjs",
     "smoke:service": "node scripts/service-smoke.mjs",

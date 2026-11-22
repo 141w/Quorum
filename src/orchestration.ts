@@ -83,7 +83,7 @@ const ROLES: DelegationRole[] = ['implementation', 'research', 'review', 'design
 const ISOLATIONS: DelegationIsolation[] = ['shared', 'worktree'];
 
 /** 子任务阻塞提问上浮标记（提示词契约，见 renderDelegatePrompt）。 */
-const QUESTION_RE = /[[QUESTION]]s*([sS]*?)s*[[/QUESTION]]/;
+const QUESTION_RE = /\[\[QUESTION\]\]\s*([\s\S]*?)\s*\[\[\/QUESTION\]\]/;
 
 interface TurnOpts {
   taskId: string | null;
