@@ -83,7 +83,46 @@ export interface Thread {
   resolution: string;
   createdAt: string;
   updatedAt: string;
+  /** 提供方会话 id（如 claude -p 的 session_id）；thread_send 靠它 --resume 续接 */
+  sessionId?: string;
+  /** 委派链上的父线程（delegate_task 子线程指向发起线程） */
+  parentThreadId?: string;
 }
+
+/** delegate_task 的角色（T3 Code 同款六种）。 */
+export type DelegationRole = 'implementation' | 'research' | 'review' | 'design' | 'test' | 'general';
+
+/** 隔离级别：shared=共用父进程工作区；worktree=切独立 Git Worktree。 */
+export type DelegationIsolation = 'shared' | 'worktree';
+
+export type DelegationStatus = 'queued' | 'running' | 'completed' | 'failed' | 'canceled';
+
+/** delegate_task 任务单（幂等键 = fromAgent + clientRequestId）。 */
+export interface Delegation {
+  id: string;
+  threadId: string;
+  childThreadId: string;
+  parentThreadId: string | null;
+  fromAgent: string;
+  toAgent: string;
+  role: DelegationRole;
+  isolation: DelegationIsolation;
+  status: DelegationStatus;
+  clientRequestId: string | null;
+  sessionId: string | null;
+  /** submit_output 提交并通过校验的 JSON 原文 */
+  outputJson: string | null;
+  /** 最近一次校验失败的字段级错误 */
+  outputError: string | null;
+  worktreePath: string | null;
+  /** 子任务反向提问上浮的负载（question/options） */
+  pendingQuestionJson: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** thread_send 的四态发送模式（T3 Code SendMode）。 */
+export type SendMode = 'auto' | 'queue' | 'steer' | 'restart';
 
 export interface Message {
   id: string;

@@ -3,7 +3,7 @@
  * 库文件：<home>/hub.db
  */
 import { DatabaseSync } from 'node:sqlite';
-import type { GroupMessage, HubEvent, Message, Thread } from './types.js';
+import type { Delegation, GroupMessage, HubEvent, Message, Thread } from './types.js';
 
 export class Store {
   readonly db: DatabaseSync;
@@ -37,6 +37,26 @@ export class Store {
         created_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages(thread_id, created_at);
+      CREATE TABLE IF NOT EXISTS delegations (
+        id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL,
+        child_thread_id TEXT NOT NULL,
+        parent_thread_id TEXT,
+        from_agent TEXT NOT NULL,
+        to_agent TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'general',
+        isolation TEXT NOT NULL DEFAULT 'shared',
+        status TEXT NOT NULL DEFAULT 'queued',
+        client_request_id TEXT,
+        session_id TEXT,
+        output_json TEXT,
+        output_error TEXT,
+        worktree_path TEXT,
+        pending_question_json TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_delegations_idem ON delegations(from_agent, client_request_id);
       CREATE TABLE IF NOT EXISTS events (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
         ts TEXT NOT NULL,
@@ -57,16 +77,29 @@ export class Store {
   }
 
   // ---- threads ----
-  insertThread(t: Thread): void {
-    this.db.prepare('INSERT INTO threads ' +
-      '(id, from_agent, to_agent, title, status, hop, tokens_used, resolution, created_at, updated_at) ' +
-      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
-      t.id, t.fromAgent, t.toAgent, t.title, t.status, t.hop, t.tokensUsed, t.resolution, t.createdAt, t.updatedAt);
+  /** 老 home 升级：缺列就补（SQLite ADD COLUMN 幂等由 pragma 保证）。 */
+  private ensureColumn(table: string, column: string, ddl: string): void {
+    const cols = (this.db.prepare('PRAGMA table_info(' + table + ')').all() as Array<{ name: string }>).map((r) => r.name);
+    if (!cols.includes(column)) {
+      this.db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + column + ' ' + ddl);
+    }
   }
 
-  updateThread(id: string, patch: Partial<Pick<Thread, 'status' | 'hop' | 'tokensUsed' | 'resolution' | 'updatedAt'>>): void {
+  insertThread(t: Thread): void {
+    this.ensureColumn('threads', 'session_id', 'TEXT');
+    this.ensureColumn('threads', 'parent_thread_id', 'TEXT');
+    this.db.prepare('INSERT INTO threads ' +
+      '(id, from_agent, to_agent, title, status, hop, tokens_used, resolution, created_at, updated_at, session_id, parent_thread_id) ' +
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+      t.id, t.fromAgent, t.toAgent, t.title, t.status, t.hop, t.tokensUsed, t.resolution, t.createdAt, t.updatedAt,
+      t.sessionId ?? null, t.parentThreadId ?? null);
+  }
+
+  updateThread(id: string, patch: Partial<Pick<Thread, 'status' | 'hop' | 'tokensUsed' | 'resolution' | 'updatedAt' | 'sessionId' | 'parentThreadId'>>): void {
     const sets: string[] = [];
     const vals: unknown[] = [];
+    if (patch.sessionId !== undefined) { sets.push('session_id = ?'); vals.push(patch.sessionId); }
+    if (patch.parentThreadId !== undefined) { sets.push('parent_thread_id = ?'); vals.push(patch.parentThreadId); }
     if (patch.status !== undefined) { sets.push('status = ?'); vals.push(patch.status); }
     if (patch.hop !== undefined) { sets.push('hop = ?'); vals.push(patch.hop); }
     if (patch.tokensUsed !== undefined) { sets.push('tokens_used = ?'); vals.push(patch.tokensUsed); }
@@ -138,6 +171,45 @@ export class Store {
     return Number(info.changes);
   }
 
+  // ---- delegations（delegate_task 任务单） ----
+  insertDelegation(d: Delegation): void {
+    this.db.prepare('INSERT INTO delegations ' +
+      '(id, thread_id, child_thread_id, parent_thread_id, from_agent, to_agent, role, isolation, status, client_request_id, session_id, output_json, output_error, worktree_path, pending_question_json, created_at, updated_at) ' +
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+      d.id, d.threadId, d.childThreadId, d.parentThreadId, d.fromAgent, d.toAgent, d.role, d.isolation, d.status,
+      d.clientRequestId, d.sessionId, d.outputJson, d.outputError, d.worktreePath, d.pendingQuestionJson, d.createdAt, d.updatedAt);
+  }
+
+  updateDelegation(id: string, patch: Partial<Pick<Delegation, 'status' | 'sessionId' | 'outputJson' | 'outputError' | 'worktreePath' | 'pendingQuestionJson' | 'updatedAt'>>): void {
+    const sets: string[] = [];
+    const vals: unknown[] = [];
+    if (patch.status !== undefined) { sets.push('status = ?'); vals.push(patch.status); }
+    if (patch.sessionId !== undefined) { sets.push('session_id = ?'); vals.push(patch.sessionId); }
+    if (patch.outputJson !== undefined) { sets.push('output_json = ?'); vals.push(patch.outputJson); }
+    if (patch.outputError !== undefined) { sets.push('output_error = ?'); vals.push(patch.outputError); }
+    if (patch.worktreePath !== undefined) { sets.push('worktree_path = ?'); vals.push(patch.worktreePath); }
+    if (patch.pendingQuestionJson !== undefined) { sets.push('pending_question_json = ?'); vals.push(patch.pendingQuestionJson); }
+    sets.push('updated_at = ?'); vals.push(patch.updatedAt ?? new Date().toISOString());
+    vals.push(id);
+    this.db.prepare('UPDATE delegations SET ' + sets.join(', ') + ' WHERE id = ?').run(...(vals as never[]));
+  }
+
+  getDelegation(id: string): Delegation | null {
+    const r = this.db.prepare('SELECT * FROM delegations WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    return r ? rowToDelegation(r) : null;
+  }
+
+  /** 幂等查询：同一发起方 + 同一 clientRequestId 只认第一单。 */
+  getDelegationByRequestId(fromAgent: string, clientRequestId: string): Delegation | null {
+    const r = this.db.prepare('SELECT * FROM delegations WHERE from_agent = ? AND client_request_id = ?').get(fromAgent, clientRequestId) as Record<string, unknown> | undefined;
+    return r ? rowToDelegation(r) : null;
+  }
+
+  listDelegations(limit = 50): Delegation[] {
+    const rows = this.db.prepare('SELECT * FROM delegations ORDER BY created_at DESC LIMIT ?').all(limit) as Record<string, unknown>[];
+    return rows.map(rowToDelegation);
+  }
+
   // ---- events（审计日志 + SSE 推送） ----
   insertEvent(kind: string, threadId: string | null, agentId: string | null, detail: Record<string, unknown>): HubEvent {
     const ts = new Date().toISOString();
@@ -166,6 +238,8 @@ function rowToThread(r: Record<string, unknown>): Thread {
     title: String(r.title), status: String(r.status) as Thread['status'],
     hop: Number(r.hop), tokensUsed: Number(r.tokens_used), resolution: String(r.resolution ?? ''),
     createdAt: String(r.created_at), updatedAt: String(r.updated_at),
+    sessionId: r.session_id == null ? undefined : String(r.session_id),
+    parentThreadId: r.parent_thread_id == null ? undefined : String(r.parent_thread_id),
   };
 }
 
@@ -177,6 +251,23 @@ function rowToMessage(r: Record<string, unknown>): Message {
     context: r.context_json ? JSON.parse(String(r.context_json)) as Message['context'] : null,
     hop: Number(r.hop), status: String(r.status) as Message['status'],
     createdAt: String(r.created_at),
+  };
+}
+
+function rowToDelegation(r: Record<string, unknown>): Delegation {
+  return {
+    id: String(r.id), threadId: String(r.thread_id), childThreadId: String(r.child_thread_id),
+    parentThreadId: r.parent_thread_id == null ? null : String(r.parent_thread_id),
+    fromAgent: String(r.from_agent), toAgent: String(r.to_agent),
+    role: String(r.role) as Delegation['role'], isolation: String(r.isolation) as Delegation['isolation'],
+    status: String(r.status) as Delegation['status'],
+    clientRequestId: r.client_request_id == null ? null : String(r.client_request_id),
+    sessionId: r.session_id == null ? null : String(r.session_id),
+    outputJson: r.output_json == null ? null : String(r.output_json),
+    outputError: r.output_error == null ? null : String(r.output_error),
+    worktreePath: r.worktree_path == null ? null : String(r.worktree_path),
+    pendingQuestionJson: r.pending_question_json == null ? null : String(r.pending_question_json),
+    createdAt: String(r.created_at), updatedAt: String(r.updated_at),
   };
 }
 
