@@ -17,6 +17,24 @@ import { HubError } from './router.js';
 import { mcpInfoForAgent } from './mcp-info.js';
 import { isTerminalId, scanHosts } from './host-discovery.js';
 import { normalizeShell } from './config.js';
+import { isCap, issueSession, looksLikeSessionToken, verifySession, type Cap } from './session.js';
+
+/** 一次请求的鉴权结果：静态 token → 全 cap；会话令牌 → claims.caps。 */
+interface AuthContext {
+  agent: Agent;
+  caps: Set<Cap> | 'all';
+  sessionClaims?: { sub: string; thread: string | null };
+}
+
+function hasCap(auth: AuthContext, cap: Cap): boolean {
+  return auth.caps === 'all' || auth.caps.has(cap);
+}
+
+function requireCap(auth: AuthContext, cap: Cap): void {
+  if (!hasCap(auth, cap)) {
+    throw new HubError('当前凭证缺少 ' + cap + ' 能力（会话令牌签发时声明 capabilities）', 'cap_missing', 403);
+  }
+}
 
 export interface HubServices {
   cfg: HubConfig;
@@ -71,8 +89,11 @@ async function handle(
 
   // SSE 事件流（群聊直播）
   if (req.method === 'GET' && path === '/v1/events') {
-    const agent = authAgent(svc, req);
-    if (!agent) return sendJson(res, 401, { error: '未授权：需要有效的 Agent token' });
+    const auth = authenticate(svc, req);
+    if (!auth) return sendJson(res, 401, { error: '未授权：需要有效的 Agent token' });
+    try { requireCap(auth, 'read'); } catch (err) {
+      return sendJson(res, (err as HubError).status, { error: (err as HubError).message, code: (err as HubError).code });
+    }
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache',
@@ -84,21 +105,42 @@ async function handle(
     return;
   }
 
-  const agent = authAgent(svc, req);
-  if (!agent) return sendJson(res, 401, { error: '未授权：需要有效的 Agent token（Authorization: Bearer <token>）' });
+  const auth = authenticate(svc, req);
+  if (!auth) return sendJson(res, 401, { error: '未授权：需要有效的 Agent token（Authorization: Bearer <token>）' });
+  const agent = auth.agent;
+
+  // 会话令牌签发：只认静态 Agent token。会话令牌不许再签发（杜绝逐级提权链）。
+  if (req.method === 'POST' && path === '/v1/sessions') {
+    if (auth.caps !== 'all') {
+      return sendJson(res, 403, { error: '会话令牌不能再次签发会话令牌（请使用该 Agent 的静态 token）', code: 'forbidden' });
+    }
+    const body = await readJson(req);
+    const requested: Cap[] = Array.isArray(body.capabilities) ? body.capabilities.filter((c): c is Cap => isCap(c)) : ['read'];
+    const issued = issueSession(svc.cfg.home, {
+      sub: agent.id,
+      thread: typeof body.parentThreadId === 'string' && body.parentThreadId.trim() ? body.parentThreadId.trim() : null,
+      capabilities: requested.length ? requested : ['read'],
+      ttlS: typeof body.ttlS === 'number' ? body.ttlS : undefined,
+    });
+    sendJson(res, 201, issued);
+    return;
+  }
 
   if (req.method === 'GET' && path === '/v1/agents') {
+    requireCap(auth, 'read');
     sendJson(res, 200, { agents: svc.cfg.agents.map((a) => publicAgent(a, false, svc.cfg.port)) });
     return;
   }
 
   // ---- 群主 Quorum（/v1/steward/* 是旧路径，保持兼容） ----
   if (req.method === 'GET' && (path === '/v1/quorum/status' || path === '/v1/steward/status')) {
+    requireCap(auth, 'read');
     sendJson(res, 200, svc.quorum.status());
     return;
   }
 
   if (req.method === 'POST' && (path === '/v1/quorum/review' || path === '/v1/steward/review')) {
+    requireCap(auth, 'orchestrate');
     requireHuman(agent);
     const body = await readJson(req);
     const reason = String(body.reason ?? 'manual');
@@ -114,6 +156,7 @@ async function handle(
 
   // ---- 本机探测（NEXT_PLAN Phase 1）：终端 + 已安装 Agent CLI ----
   if (req.method === 'GET' && path === '/v1/hosts') {
+    requireCap(auth, 'read');
     requireHuman(agent);
     sendJson(res, 200, scanHosts(svc.cfg.shell?.defaultTerminal ?? 'warp'));
     return;
@@ -121,6 +164,7 @@ async function handle(
 
   // ---- 设置页：配置补丁（shell.defaultTerminal 等；校验后落盘并热生效） ----
   if (req.method === 'PATCH' && path === '/v1/config') {
+    requireCap(auth, 'orchestrate');
     requireHuman(agent);
     const body = await readJson(req);
     if (body.shell !== undefined) {
@@ -139,6 +183,7 @@ async function handle(
 
   // ---- 设置页：配置读取（脱敏，不含 token） ----
   if (req.method === 'GET' && path === '/v1/config') {
+    requireCap(auth, 'read');
     requireHuman(agent);
     const c = svc.cfg;
     sendJson(res, 200, {
@@ -161,6 +206,7 @@ async function handle(
 
   // ---- 设置页：群主模型（基本形态 BaseURL + API Key + 模型） ----
   if (req.method === 'GET' && (path === '/v1/quorum/models' || path === '/v1/steward/models')) {
+    requireCap(auth, 'read');
     requireHuman(agent);
     const setup = readQuorumModelSetup(svc.cfg);
     sendJson(res, 200, {
@@ -177,6 +223,7 @@ async function handle(
   }
 
   if (req.method === 'POST' && path === '/v1/quorum/model') {
+    requireCap(auth, 'orchestrate');
     requireHuman(agent);
     const body = await readJson(req);
     const written = writeQuorumModelSetup(svc.cfg, {
@@ -207,6 +254,7 @@ async function handle(
 
   // ---- 设置页：群主配置补丁（校验后落盘并热生效） ----
   if (req.method === 'POST' && path === '/v1/quorum/config') {
+    requireCap(auth, 'orchestrate');
     requireHuman(agent);
     const body = await readJson(req);
     const applied = applyQuorumConfig(svc.cfg.quorum, body);
@@ -230,6 +278,7 @@ async function handle(
 
   // ---- 群聊频道 ----
   if (req.method === 'GET' && path === '/v1/group/messages') {
+    requireCap(auth, 'read');
     const limit = Math.max(1, Math.min(500, Number(url.searchParams.get('limit') ?? 100)));
     sendJson(res, 200, {
       group_messages: svc.store.listGroupMessages(limit),
@@ -239,6 +288,7 @@ async function handle(
   }
 
   if (req.method === 'POST' && path === '/v1/group/messages') {
+    requireCap(auth, 'write');
     const body = await readJson(req);
     const msg = svc.router.postGroupMessage(agent, String(body.text ?? ''));
     sendJson(res, 201, { message: msg });
@@ -246,6 +296,7 @@ async function handle(
   }
 
   if (req.method === 'POST' && path === '/v1/ask') {
+    requireCap(auth, 'orchestrate');
     const body = await readJson(req);
     const result = await svc.router.ask(agent, {
       to: String(body.to ?? ''),
@@ -260,6 +311,7 @@ async function handle(
   }
 
   if (req.method === 'POST' && path === '/v1/reply') {
+    requireCap(auth, 'submit');
     const body = await readJson(req);
     const r = svc.router.reply(agent, String(body.thread_id ?? ''), String(body.text ?? ''));
     sendJson(res, 200, { ...r, message_id: r.messageId });
@@ -267,6 +319,7 @@ async function handle(
   }
 
   if (req.method === 'POST' && path.startsWith('/v1/threads/') && path.endsWith('/close')) {
+    requireCap(auth, 'write');
     const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/close'.length));
     const body = await readJson(req);
     const r = svc.router.closeThread(agent, id, String(body.resolution ?? 'closed'));
@@ -275,12 +328,14 @@ async function handle(
   }
 
   if (req.method === 'GET' && path === '/v1/threads') {
+    requireCap(auth, 'read');
     const limit = Number(url.searchParams.get('limit') ?? 50);
     sendJson(res, 200, { threads: svc.store.listThreads(limit) });
     return;
   }
 
   if (req.method === 'POST' && path.startsWith('/v1/threads/') && path.endsWith('/note')) {
+    requireCap(auth, 'write');
     const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/note'.length));
     const body = await readJson(req);
     const r = svc.router.postNote(agent, id, String(body.text ?? ''));
@@ -289,6 +344,7 @@ async function handle(
   }
 
   if (req.method === 'GET' && path.startsWith('/v1/threads/')) {
+    requireCap(auth, 'read');
     const id = decodeURIComponent(path.slice('/v1/threads/'.length));
     let thread = svc.store.getThread(id);
     if (!thread) return sendJson(res, 404, { error: '线程不存在: ' + id });
@@ -310,6 +366,7 @@ async function handle(
   }
 
   if (req.method === 'GET' && path === '/v1/events/history') {
+    requireCap(auth, 'read');
     const since = Number(url.searchParams.get('since') ?? 0);
     sendJson(res, 200, { events: svc.store.listEvents(since, 500) });
     return;
@@ -317,6 +374,7 @@ async function handle(
 
   // 急停：杀掉所有会诊实例（方案 4.7）
   if (req.method === 'POST' && path === '/v1/stop') {
+    requireCap(auth, 'orchestrate');
     requireHuman(agent);
     const n = svc.waker.stopAll();
     sendJson(res, 200, { ok: true, killed: n });
@@ -325,6 +383,7 @@ async function handle(
 
   // 配置热重载（CLI 改了 hub.json 后调用）
   if (req.method === 'POST' && path === '/v1/reload') {
+    requireCap(auth, 'orchestrate');
     requireHuman(agent);
     svc.cfg = loadConfig(svc.cfg.home);
     svc.router.setConfig(svc.cfg);
@@ -334,6 +393,7 @@ async function handle(
 
   // 注册 Agent
   if (req.method === 'POST' && path === '/v1/agents') {
+    requireCap(auth, 'orchestrate');
     requireHuman(agent);
     const body = await readJson(req);
     const id = String(body.id ?? '').trim();
@@ -360,6 +420,7 @@ async function handle(
   }
 
   if (req.method === 'DELETE' && path.startsWith('/v1/agents/')) {
+    requireCap(auth, 'orchestrate');
     requireHuman(agent);
     const id = decodeURIComponent(path.slice('/v1/agents/'.length));
     const idx = svc.cfg.agents.findIndex((a) => a.id === id);
@@ -373,6 +434,7 @@ async function handle(
 
   // 删除线程（不可恢复）：线程 + 消息 + 相关事件一起删
   if (req.method === 'DELETE' && path.startsWith('/v1/threads/')) {
+    requireCap(auth, 'write');
     const id = decodeURIComponent(path.slice('/v1/threads/'.length));
     const r = svc.router.deleteThread(agent, id);
     sendJson(res, 200, r);
@@ -381,6 +443,7 @@ async function handle(
 
   // 清空群聊频道消息（不可恢复）
   if (req.method === 'POST' && path === '/v1/group/messages/clear') {
+    requireCap(auth, 'write');
     const r = svc.router.clearGroupMessages(agent);
     sendJson(res, 200, r);
     return;
@@ -425,12 +488,28 @@ function requireHuman(agent: Agent): void {
 }
 
 function authAgent(svc: HubServices, req: IncomingMessage): Agent | undefined {
+  return authenticate(svc, req)?.agent;
+}
+
+/**
+ * 鉴权：先匹配静态 Agent token（全 cap），再验会话令牌（按 claims.caps）。
+ * 会话令牌的 sub 必须仍是一个已注册 Agent——吊销 Agent 即吊销其会话。
+ */
+function authenticate(svc: HubServices, req: IncomingMessage): AuthContext | undefined {
   // 只认 Authorization 头：query 传 token 会落进访问日志与 SSE 历史，已禁用
   const h = req.headers.authorization ?? '';
   if (!h.startsWith('Bearer ')) return undefined;
   const token = h.slice(7).trim();
   if (!token) return undefined;
-  return svc.cfg.agents.find((a) => a.token === token);
+  if (looksLikeSessionToken(token)) {
+    const claims = verifySession(svc.cfg.home, token);
+    if (!claims) return undefined;
+    const agent = svc.cfg.agents.find((a) => a.id === claims.sub);
+    if (!agent) return undefined;
+    return { agent, caps: new Set(claims.caps), sessionClaims: { sub: claims.sub, thread: claims.thread } };
+  }
+  const agent = svc.cfg.agents.find((a) => a.token === token);
+  return agent ? { agent, caps: 'all' } : undefined;
 }
 
 async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
