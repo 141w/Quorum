@@ -50,7 +50,7 @@ function main() {
   check('JS 语法可被 node --check 解析', syntaxOk);
 
   console.log('3) 组件与交互');
-  for (const kw of ['drawHud','STATUS_COLOR','renderRoster','renderChat','openDrawer','exchange']) {
+  for (const kw of ['drawHud','STATUS_COLOR','renderRoster','renderMessages','openDrawer','exchange','boot']) {
     check('JS 含 ' + kw, js.includes(kw));
   }
   check('含 18px 气泡与 22px composer', css.includes('border-radius:18px') && css.includes('border-radius:22px'));
@@ -58,6 +58,16 @@ function main() {
   check('含 415 字重与 Geist 字体', css.includes('--fw-normal:415') && css.includes('Geist Variable'));
   check('含五态颜色', ['#3ddc84','#ffd23f','#ff453a','#38d591','#ffffff1f'].every(c => js.includes(c)));
   check('含 reduced-motion 降级', css.includes('prefers-reduced-motion'));
+
+  console.log('4) 壳内真实数据接入');
+  const data = readFileSync(join(WEB, 'omb-data.js'), 'utf8');
+  check('omb.html 先加载 omb-data.js', html.indexOf('omb-data.js') < html.indexOf('omb.js'));
+  for (const kw of ['loadAgents','loadMessages','sendGroupMessage','statusSnapshot','window.shell']) check('适配器含 ' + kw, data.includes(kw));
+  check('浏览器回落 mock（无 shell 时）', data.includes('return MOCK_AGENTS'));
+  check('omb.js 用适配器渲染 roster', js.includes('window.__ombData.loadAgents'));
+  check('omb.js 发送走 shell.sendGroupMessage', js.includes('window.__ombData.send'));
+  const win = readFileSync(join(ROOT, 'shell/src/main/window.ts'), 'utf8');
+  check('壳支持 --view=omb 路由', win.includes('--view=omb') && win.includes('QUORUM_VIEW'));
 
   console.log(failures === 0 ? '\nomb-smoke: 全部通过' : '\nomb-smoke: ' + failures + ' 项失败');
   process.exit(failures === 0 ? 0 : 1);

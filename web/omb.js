@@ -15,7 +15,7 @@
     { id: 'chatgpt', name: 'ChatGPT', sub: '网页版 AI', time: '空闲', color: '#10a37f', mark: 'G', status: 'idle' },
   ];
 
-  const MESSAGES = [
+  const MOCK_MESSAGES = [
     { type: 'day', text: 'Today 3:02 PM' },
     { type: 'peer-label', name: 'Claude Code', color: 'claude', meta: '· 发起了会诊', mark: 'C' },
     { type: 'peer', text: '▸ Claude Code 向 DeepSeek 发起会诊：关于异步轮询断联防御…', exchange: [
@@ -68,22 +68,38 @@
     return hud;
   }
 
-  function renderRoster(filter) {
+  async function renderRoster(filter) {
     const q = (filter || '').toLowerCase();
-    const list = AGENTS.filter(a => !q || a.name.toLowerCase().includes(q) || a.sub.toLowerCase().includes(q));
+    const all = (window.__ombData && window.__ombData.loadAgents) ? await window.__ombData.loadAgents() : AGENTS;
+    const list = all.filter(a => {
+      const name = a.display_name || a.name || '';
+      const sub = a.last_thread_title || a.sub || '';
+      return !q || name.toLowerCase().includes(q) || sub.toLowerCase().includes(q);
+    });
     const quorum = list.filter(a => a.primary), others = list.filter(a => !a.primary);
     const qc = must('#quorumRow'), ac = must('#agentRows');
     qc.innerHTML = ''; ac.innerHTML = '';
     function row(a) {
-      const n = el('div', 'roster-row' + (a.id === selectedId ? ' selected' : ''));
+      const item = {
+        id: a.id,
+        name: a.display_name || a.name,
+        sub: a.last_thread_title || a.sub,
+        time: a.state === 'working' ? '会诊中' : a.state === 'waiting' ? '等你' : a.state === 'done' ? '刚完成' : '空闲',
+        color: (window.__ombData && window.__ombData.COLOR[a.runtime || a.id]) || a.color || '#8e8e93',
+        mark: (window.__ombData && window.__ombData.MARK[a.runtime || a.id]) || a.mark || '•',
+        status: a.state || a.status,
+        threads: a.open_threads || a.threads || 0,
+        primary: a.primary || a.role === 'quorum',
+      };
+      const n = el('div', 'roster-row' + (item.id === selectedId ? ' selected' : ''));
       n.dataset.id = a.id;
-      n.appendChild(makeHud(a));
+      n.appendChild(makeHud(item));
       const txt = el('div', 'row-text');
-      txt.appendChild(el('div', 'row-title', a.name));
-      txt.appendChild(el('div', 'row-sub', a.sub));
+      txt.appendChild(el('div', 'row-title', item.name));
+      txt.appendChild(el('div', 'row-sub', item.sub));
       n.appendChild(txt);
-      n.appendChild(el('span', 'row-time', a.time));
-      n.addEventListener('click', () => selectAgent(a.id));
+      n.appendChild(el('span', 'row-time', item.time));
+      n.addEventListener('click', () => selectAgent(item.id));
       return n;
     }
     quorum.forEach(a => qc.appendChild(row(a)));
@@ -104,9 +120,9 @@
     box.appendChild(el('span', 'member-face', '+2'));
   }
 
-  function renderChat() {
-    const col = $('#chatColumn'); col.innerHTML = '';
-    for (const m of MESSAGES) {
+  function renderMessages(list) {
+    const col = must('#chatColumn'); col.innerHTML = '';
+    for (const m of list) {
       if (m.type === 'day') { col.appendChild(el('div', 'day-separator', m.text)); continue; }
       if (m.type === 'speaker' || m.type === 'peer-label') {
         const s = el('div', 'speaker');
@@ -156,13 +172,21 @@
   }
   function closeDrawer() { $('#peerDrawer').hidden = true; $('#drawerScrim').hidden = true; }
 
-  function send() {
+  async function send() {
     const input = must('#composerInput');
     const text = input.value.trim(); if (!text) return;
-    const col = $('#chatColumn');
+    const col = must('#chatColumn');
     col.appendChild(el('div', 'bubble user', text));
     input.value = ''; autoGrow(input);
-    $('#chatScroll').scrollTop = $('#chatScroll').scrollHeight;
+    const scroller = $('#chatScroll');
+    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    if (window.__ombData && window.__ombData.send) {
+      const ok = await window.__ombData.send(text);
+      if (ok && window.__ombData.loadMessages) {
+        const live = await window.__ombData.loadMessages();
+        if (live) renderMessages(live);
+      }
+    }
   }
   function autoGrow(t) { t.style.height = 'auto'; t.style.height = Math.min(120, t.scrollHeight) + 'px'; }
 
@@ -177,7 +201,7 @@
       }
       if (e.key === 'Escape' && !$('#peerDrawer').hidden) closeDrawer();
     });
-    $('#sidebarSearch').addEventListener('input', (e) => renderRoster(e.target.value));
+    $('#sidebarSearch').addEventListener('input', (e) => { void renderRoster(e.target.value); });
     $('#drawerClose').addEventListener('click', closeDrawer);
     $('#drawerScrim').addEventListener('click', closeDrawer);
     $('#composerInput').addEventListener('input', (e) => autoGrow(e.target));
@@ -200,6 +224,20 @@
     });
   }
 
-  renderRoster(''); renderFaces(); renderChat(); bind();
-  window.__ombReady = true;
+  async function boot() {
+    await renderRoster('');
+    renderFaces();
+    if (window.__ombData && window.__ombData.loadMessages) {
+      const live = await window.__ombData.loadMessages();
+      if (live) { renderMessages(live); } else { renderMessages(MOCK_MESSAGES); }
+    } else {
+      renderMessages(MOCK_MESSAGES);
+    }
+    bind();
+    if (window.__ombData && window.__ombData.subscribe) {
+      window.__ombData.subscribe(() => { void renderRoster(''); });
+    }
+    window.__ombReady = true;
+  }
+  void boot();
 })();

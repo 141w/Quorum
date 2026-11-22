@@ -27,8 +27,12 @@ export function createMainWindow(preloadPath: string): BrowserWindow {
 
   // __dirname = shell/dist-electron/main。
   // 开发时 web/ 在仓库根；打包时 package-app 把 web/ 放进 app 根，路径要同时兼容。
-  const packaged = join(__dirname, '../../web/index.html');
-  const dev = join(__dirname, '../../../web/index.html');
-  void win.loadFile(existsSync(packaged) ? packaged : dev);
+  // 壳级路由：--view=omb（或 QUORUM_VIEW=omb）加载 OpenMausBot 风格会诊页，
+  // 默认仍是工作台 index.html。同一 preload 桥，壳内数据面不变。
+  const viewFlag = process.argv.includes('--view=omb') || process.env.QUORUM_VIEW === 'omb' ? 'omb' : 'index';
+  const packaged = join(__dirname, '../../web/' + viewFlag + '.html');
+  const dev = join(__dirname, '../../../web/' + viewFlag + '.html');
+  const target = existsSync(packaged) ? packaged : dev;
+  void win.loadFile(target);
   return win;
 }
