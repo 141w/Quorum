@@ -19,6 +19,7 @@ import { isTerminalId, scanHosts } from './host-discovery.js';
 import { normalizeShell } from './config.js';
 import { isCap, issueSession, looksLikeSessionToken, verifySession, type Cap } from './session.js';
 import type { DelegateInput, Orchestrator } from './orchestration.js';
+import { MCP_TOOLS, callMcpTool, toolByName } from './mcp-tools.js';
 
 /** 一次请求的鉴权结果：静态 token → 全 cap；会话令牌 → claims.caps。 */
 interface AuthContext {
@@ -81,6 +82,59 @@ async function handle(
 
   if (req.method === 'GET' && path === '/v1/health') {
     sendJson(res, 200, { ok: true, version: HUB_VERSION, agents: svc.cfg.agents.length });
+    return;
+  }
+
+  // ---- MCP over HTTP（JSON-RPC）：POST /mcp ----
+  if (req.method === 'POST' && path === '/mcp') {
+    const auth = authenticate(svc, req);
+    if (!auth) {
+      sendJson(res, 401, { jsonrpc: '2.0', id: null, error: { code: -32000, message: '未授权：需要有效的 Agent 令牌（Authorization: Bearer <token>）' } });
+      return;
+    }
+    let body: { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
+    try {
+      body = await readJson(req) as typeof body;
+    } catch {
+      sendJson(res, 200, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error：请求体不是合法 JSON' } });
+      return;
+    }
+    const id = body.id ?? null;
+    const method = String(body.method ?? '');
+    const reply = (result: unknown) => sendJson(res, 200, { jsonrpc: '2.0', id, result });
+    const rpcError = (code: number, message: string) => sendJson(res, 200, { jsonrpc: '2.0', id, error: { code, message } });
+    // 通知（无 id）：MCP 约定 202 空体
+    if (id === null && method.startsWith('notifications/')) {
+      res.writeHead(202);
+      res.end();
+      return;
+    }
+    if (method === 'initialize') {
+      reply({ protocolVersion: '2024-11-05', serverInfo: { name: 'agent-hub', version: HUB_VERSION }, capabilities: { tools: {} } });
+      return;
+    }
+    if (method === 'ping') { reply({}); return; }
+    if (method === 'tools/list') { reply({ tools: MCP_TOOLS }); return; }
+    if (method === 'tools/call') {
+      const params = (body.params ?? {}) as { name?: string; arguments?: Record<string, unknown> };
+      const name = String(params.name ?? '');
+      const tool = toolByName(name);
+      if (!tool) { rpcError(-32602, '未知工具: ' + name); return; }
+      try {
+        requireCap(auth, tool.cap);
+      } catch (err) {
+        rpcError(-32000, (err as HubError).message);
+        return;
+      }
+      const out = await callMcpTool(
+        { cfg: svc.cfg, store: svc.store, router: svc.router, orchestrator: svc.orchestrator, agent: auth.agent },
+        name,
+        params.arguments ?? {},
+      );
+      reply({ content: [{ type: 'text', text: out.text }], ...(out.isError ? { isError: true } : {}) });
+      return;
+    }
+    rpcError(-32601, '未知方法: ' + method);
     return;
   }
 
