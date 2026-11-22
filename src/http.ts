@@ -516,6 +516,12 @@ async function handle(
   if (req.method === 'POST' && path === '/v1/delegate') {
     requireCap(auth, 'orchestrate');
     const body = await readJson(req);
+    // 会话令牌绑定了父线程时，委派必须挂在同一父线程下（T3 的 scoped credential 语义）
+    const boundThread = auth.sessionClaims?.thread ?? null;
+    const wantParent = typeof body.parentThreadId === 'string' && body.parentThreadId.trim() ? body.parentThreadId.trim() : null;
+    if (boundThread && wantParent && wantParent !== boundThread) {
+      return sendJson(res, 403, { error: '会话令牌绑定在父线程 ' + boundThread + '，不能委派到 ' + wantParent, code: 'thread_bound' });
+    }
     const result = await svc.orchestrator.delegate(agent, {
       to: String(body.to ?? ''),
       task: String(body.task ?? ''),
@@ -584,6 +590,10 @@ async function handle(
   if (req.method === 'POST' && path.startsWith('/v1/threads/') && path.endsWith('/send')) {
     requireCap(auth, 'orchestrate');
     const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/send'.length));
+    const boundThread = auth.sessionClaims?.thread ?? null;
+    if (boundThread && id !== boundThread) {
+      return sendJson(res, 403, { error: '会话令牌绑定在线程 ' + boundThread + '，不能操作 ' + id, code: 'thread_bound' });
+    }
     const body = await readJson(req);
     const mode = (body.sendMode ?? body.send_mode ?? body.mode ?? 'auto') as string;
     const sendMode = mode === 'queue' || mode === 'steer' || mode === 'restart' ? mode : 'auto';

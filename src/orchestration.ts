@@ -415,8 +415,8 @@ export class Orchestrator {
         respondedBy: opts?.respondedBy,
         generation: this.generations.get(thread.id) ?? 0,
       });
-    } finally {
-      // activeThreads 与队列排水由 runTurn 统一收尾
+    } catch (err) {
+      throw err;
     }
   }
 
