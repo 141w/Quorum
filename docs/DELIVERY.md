@@ -1,6 +1,17 @@
 # Agent Hub / Quorum 交付说明
 
-状态：2026-11-02（代码评审修复轮之后）。面向 macOS 本机交付；Windows / Linux 未支持。
+状态：2026-11-22（编排内核 v2 交付轮）。面向 macOS 本机交付；Windows / Linux 未支持。
+
+> **2026-11-22 更新（NEXT_PLAN Phase 1 数据面 + Phase 4/5 编排内核）**：
+> - 新增 `POST /mcp` HTTP MCP 端点（JSON-RPC）与 16 工具目录；stdio 垫片改为薄桥，两条传输一份实现。
+> - 新增 `POST /v1/sessions` 会话级动态 Bearer 令牌（HMAC + 四级能力 + 禁止逐级提权）。
+> - 新增 `delegate_task`（幂等 / 权限天花板 / worktree 隔离 / outputSchema / wait-async 两模）、
+>   `task_status` / `task_cancel`、`thread_send` 四态、`thread_read` 分页、`submit_output`、`pending_request`、`handoff_create`。
+> - 新增 `GET /v1/hosts` 与 `agent-hub hosts` 本机探测；`hub.json` 增 `shell.defaultTerminal`（`PATCH /v1/config`）。
+> - 壳：macOS vibrancy 毛玻璃；设置页新增「本机探测」分区（终端 / Agent CLI 清单 + 默认终端选择）。
+> - 测试：`npm run smoke` 扩到 13 套件（新增 hosts / session / store / delegate / thread-send / output / handoff / mcp-http / mcp-shim）；`npm run verify` 全绿。
+> - 详细设计：`docs/superpowers/plans/2026-11-22-quorum-orchestration-v2.md`；方案分析：`docs/next-plan-analysis.md`。
+> - 前端 1:1 复刻 OpenMausBot（Phase 2/3）未在本轮交付，拆分理由见分析文档第 3 节。
 
 ## 1. 组成
 

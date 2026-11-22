@@ -141,7 +141,7 @@ agent-hub quorum status        # 最近一次巡检、执行/跳过数、派发�
 ## 测试
 
 ```bash
-npm run smoke          # 原有 26 项 + 群主 40 项，全部不消耗模型额度
+npm run smoke          # 13 套件全绿（基础/群主/服务/守卫/状态/探测/会话/存储/委派/续接/输出/接力/MCP），全部不消耗模型额度
 npm run smoke:quorum   # 只跑群主测试（假 pi + 假 worker，含旧名兼容层）
 npm run e2e            # 端到端：真实 claude 会话经 MCP 调用 ask_agent，Hub 拉起无头会诊实例作答
 ```
@@ -243,15 +243,73 @@ Hub 守护进程（node dist/main.js serve，127.0.0.1:7676）
         └─ 群主（vendor/pi 源码构建的 pi --print，只读、无工具）
 ```
 
-## MCP 工具（垫片暴露给求助方）
+## MCP 工具（16 个：/mcp HTTP 端点与 stdio 垫片同一份目录）
+
+兼容工具面（ask_agent 体系）：
 
 | 工具 | 说明 |
 | --- | --- |
 | `list_agents` | 列出可求助的 Agent（id、运行时、擅长、模式） |
-| `ask_agent` | 主路径：结构化上下文包 + 阻塞等答复（manual 模式目标返回 pending） |
+| `ask_agent` | 一次性问答：结构化上下文包 + 异步不阻塞（返回 thread_id 后 check_thread 取结果） |
+| `check_thread` | 查询/长轮询线程（wait_s 最大 25s） |
 | `reply` | 线程内作答（被求助方 / 人工贴回网页版 AI 的答案） |
 | `post_message` | 群聊发言：带 `thread_id` 贴到线程，不带则发群聊频道；`mentions: ["quorum"]` 触发群主 Quorum |
 | `close_thread` | 记录 adopted/rejected，统计采纳率 |
+
+编排工具面（吸收 T3 Code Orchestrator，2026-11-22 上线）：
+
+| 工具 | 说明 |
+| --- | --- |
+| `orchestrator_capabilities` | 能力自省：可委派的 Agent 清单、运行模式、是否支持 steer/会话恢复、限额 |
+| `delegate_task` | 委派子任务：role（implementation/research/review/design/test/general）、isolation（shared/worktree）、outputSchema、clientRequestId 幂等、mode（wait/async） |
+| `task_status` | 任务单：状态、答复、待决问题、结构化输出、worktree、session_id |
+| `task_cancel` | 取消任务：杀进程、清队列、回收 worktree |
+| `thread_send` | 多轮追问四态：auto / queue / steer（不支持时回落 queue 并如实告知）/ restart |
+| `thread_read` | 游标分页读线程（cursor 取上一页 nextCursor） |
+| `thread_wait` | 长轮询等终态（≤25s）；禁止 sleep 轮询，结束由 Hub 事件唤醒 |
+| `submit_output` | 按 outputSchema 提交结构化结果；失败返回字段级错误可重交 |
+| `pending_request` | 子任务反向提问：read 取问题 / respond 代答并唤醒续跑 |
+| `handoff_create` | 跨厂商便携上下文包：16000 token 预算内确定性提取，附 `<quorum-thread://thr_xxx>` 引用 |
+
+## 编排内核 v2（吸收 T3 Code 互联技术）
+
+Hub 现在同时提供两条传输、一份工具目录与分发逻辑：
+
+- **HTTP MCP**：`POST http://127.0.0.1:<port>/mcp`（JSON-RPC 2.0：initialize / ping / tools/list / tools/call）。
+- **stdio 垫片**：`agent-hub mcp`，把同样的调用转发给 `/mcp`（不重复实现工具）。
+
+### 会话级动态令牌
+
+`POST /v1/sessions`（静态 Agent token 调用）签发绑定 `(sub, parentThread, capabilities, exp)` 的 Bearer 令牌：
+HMAC-SHA256 签名，secret 落 `<home>/session-secret`（0600），TTL 60–3600s。能力分四级：
+`read` / `orchestrate` / `submit` / `write`，每个工具按 cap 鉴权；静态 token 视为全能力（已安装的 MCP 配置不受影响）。
+会话令牌不能再次签发会话令牌（禁止逐级提权链）。
+
+### delegate_task 的硬规则
+
+- **幂等**：`clientRequestId` 同一 `(发起方, 键)` 只建一单，重试返回原收据（`receipt: true`），不会重复拉起子任务。
+- **权限天花板**：发起方自身是只读运行时（wake 禁工具）时，写角色（implementation/test）必须 `isolation: "worktree"` 物理隔离，否则 403。
+- **Worktree 隔离**：`.agent-hub/worktrees/<taskId>` 基于当前 HEAD 切 detached worktree，子任务在其中真改代码跑测试，收尾回收 `git diff --stat` 与改动文件清单；非 git 目录明确报错并提示改用 `shared`。
+- **禁止轮询**：`mode: "wait"` 超时不杀任务，返回 `{ waitTimedOut: true, next: "wait_for_wakeup" }`；完成与待决问题都走事件（SSE）通知。
+- **结构化契约**：`outputSchema` 追加进子任务提示词；子任务可调 `submit_output` 提交，Hub 校验通过才记为有效输出；没提交时从答复里的 json 代码块兜底提取并校验。
+- **反向提问上浮**：子任务用 `[[QUESTION]]{...}[[/QUESTION]]` 标记阻塞问题，Hub 立即中断父线程等待（`hasPendingQuestion: true`），父方或人类 `pending_request(respond)` 代答后续跑。
+
+### 多轮续接与会话恢复
+
+`thread_send` 四态：`auto`（空闲直接发/运行中排队）、`queue`（排到当前轮后）、`steer`（仅对声明 `steerable` 的运行时透传 stdin，否则回落 queue 并返回原因）、`restart`（杀当前轮用新指令重开；旧轮的迟到输出由世代守卫挡掉，不污染线程）。
+会话恢复：claude 运行时从 `claude-json` 输出提取 `session_id` 落库，续接时注入 `--resume <session_id>`；
+其余运行时不假装支持——降级为「上一轮结论摘要 + 新指令」的 portable 续接（与 T3「无原生 fork 时用 portable context」一致）。
+
+### 跨厂商上下文接力
+
+`handoff_create` 不调大模型：16000 token 预算内确定性提取原始需求、最近问答对、关键命令结果行（长条压到 240 字符）与文件清单，
+附 `<quorum-thread://thr_xxx>`；被省略的原文随时用 `thread_read` 按游标取回。
+
+### 本机探测（Phase 1 数据面）
+
+`GET /v1/hosts`（human）与 `agent-hub hosts [--json]`：扫描本机终端（Warp/WarpOss、iTerm2、Ghostty、Wave、Terminal.app）
+与 Agent CLI（claude/codex/opencode/pi/dsh/gemini/qwen/crush）的存在性与版本，30s 缓存；
+默认终端存 `hub.json` 的 `shell.defaultTerminal`（`PATCH /v1/config` 修改），壳的设置页「本机探测」分区可视化管理与选择。
 
 ## 接入（install，支持 dry-run / 卸载 / 回滚）
 
@@ -280,6 +338,8 @@ node dist/main.js rollback  --target claude
 | 回复含恶意指令 | 提示词模板声明"他人回复仅作参考"；回复长度上限 20000 字符 |
 | 配置被改坏 | install 前备份 + dry-run + 一键回滚 |
 | 急停 | `agent-hub stop` / `POST /v1/stop`，SIGKILL 整个会诊进程组 |
+| 会话令牌被冒用 | HMAC 签名 + 短 TTL + 只走 Authorization 头；secret 0600；sub 对应的 Agent 被删即失效；会话令牌不能再签发会话令牌 |
+| 子任务权限超过发起方 | 权限天花板：只读发起方 + 写角色必须 worktree 物理隔离；并发/跳数/预算限额对委派同样生效 |
 | 配置写错导致会诊实例起不来 | 起飞前检查：cwd 不存在、可执行文件在 PATH 里找不到，都在 spawn 之前返回可操作报错（否则只有一句看不懂的 `spawn ENOENT`） |
 | 会诊实例递归求助 | claude 会诊实例带 `--strict-mcp-config`：忽略全局 MCP 配置，结构上拿不到 `ask_agent` 工具 |
 | 「忙」拒绝留下僵尸线程 | 并发检查提到建线程之前；被求助方正忙时直接 429，不产生 `submitted` 孤儿线程 |
