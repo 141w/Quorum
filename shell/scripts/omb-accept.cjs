@@ -155,7 +155,7 @@ app.whenReady().then(async () => {
   }
 
   if (status) { try { await status.stop(); } catch { /* ignore */ } }
-  if (desktopPane) { try { await desktopPane.close(); } catch { /* ignore */ } }
+  if (desktopPane) { try { desktopPane.dispose(); } catch { /* ignore */ } }
   hub.stop();
   console.log(failures === 0 ? '\nomb-accept: 全部通过' : '\nomb-accept: ' + failures + ' 项失败');
   console.log('SCREENSHOTS: ' + OUT + '/omb-shell-accept.png | ' + OUT + '/omb-shell-accept-rail.png');

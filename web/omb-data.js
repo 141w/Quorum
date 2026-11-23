@@ -184,8 +184,10 @@
     if (typeof s.desktopApps === 'function') {
       try {
         const apps = await s.desktopApps();
-        const hit = apps && (Object.prototype.hasOwnProperty.call(apps, agent.id)
-          || (Array.isArray(apps) && apps.some((a) => (a && (a.id === agent.id || a.agentId === agent.id)))));
+        const hit = apps && (
+          (!Array.isArray(apps) && Object.prototype.hasOwnProperty.call(apps, agent.id))
+          || (Array.isArray(apps) && apps.some((a) => (a && (a.id === agent.id || a.agentId === agent.id))))
+        );
         if (hit) return { mode: 'desktop' };
       } catch { /* 桌面清单不可用：落到网页版 */ }
     }

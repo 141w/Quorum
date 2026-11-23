@@ -29,6 +29,11 @@ export interface DesktopPaneState {
   needsAccessibility: boolean;
 }
 
+/** 壳窗口事件：目标 App 的贴合矩形要跟着壳走。字面量联合，供 on/off 类型检查。 */
+const WIN_EVENTS = ['move', 'resize', 'maximize', 'unmaximize', 'restore', 'enter-full-screen', 'leave-full-screen'] as const;
+
+type WinEvent = typeof WIN_EVENTS[number];
+
 const DEFAULT_APPS: Record<string, DesktopAppSpec> = {
   'dsh-main': {
     appName: 'DeepSeek Harness',
@@ -47,6 +52,9 @@ export class DesktopPaneHost {
   private originals = new Map<string, Rectangle>();
   private positionTimer: NodeJS.Timeout | null = null;
   private watchTimer: NodeJS.Timeout | null = null;
+  /** 构造函数里挂的 win 监听，dispose 时逐个退订 */
+  private listeners: Array<[WinEvent, () => void]> = [];
+  private displayListener: (() => void) | null = null;
   private lastContent: Rectangle | null = null;
   private positioning = false;
   private positionQueued = false;
@@ -56,14 +64,31 @@ export class DesktopPaneHost {
     private readonly send: (channel: string, payload: unknown) => void,
   ) {
     const schedule = (): void => this.schedulePosition();
-    win.on('move', schedule);
-    win.on('resize', schedule);
-    win.on('maximize', schedule);
-    win.on('unmaximize', schedule);
-    win.on('restore', schedule);
-    win.on('enter-full-screen', schedule);
-    win.on('leave-full-screen', schedule);
+    // Electron 的 on/off 重载不吃联合类型：借宽签名注册，dispose 用同一个退订
+    const onWin = win.on as unknown as (event: string, fn: () => void) => void;
+    for (const event of WIN_EVENTS) {
+      onWin.call(win, event, schedule);
+      this.listeners.push([event, schedule]);
+    }
+    this.displayListener = schedule;
     screen.on('display-metrics-changed', schedule);
+  }
+
+  /** 窗口销毁时调用：停表、退监听、放回目标窗口。幂等。 */
+  dispose(): void {
+    this.stopWatch();
+    if (this.positionTimer) { clearTimeout(this.positionTimer); this.positionTimer = null; }
+    // Electron 的 off 重载不吃联合类型：借一个宽签名逐个退订
+    const off = this.win.off as unknown as (event: string, fn: () => void) => void;
+    for (const [event, fn] of this.listeners) {
+      try { off.call(this.win, event, fn); } catch { /* 窗口已销毁 */ }
+    }
+    this.listeners = [];
+    if (this.displayListener) {
+      try { screen.off('display-metrics-changed', this.displayListener); } catch { /* ignore */ }
+      this.displayListener = null;
+    }
+    this.close();
   }
 
   getApps(): Record<string, DesktopAppSpec> {

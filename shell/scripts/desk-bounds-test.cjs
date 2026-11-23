@@ -23,6 +23,7 @@ app.whenReady().then(async () => {
   const after = dshBounds();
   console.log('AFTER_OPEN ' + JSON.stringify(after));
   console.log('STATE ' + JSON.stringify({ agentId: st.agentId, appName: st.appName, active: st.active, error: st.error, needsAcc: st.needsAccessibility }));
+  // close() 是同步的（内部 void 一个异步 applyBounds）：给它时间把窗口放回去
   host.close();
   await new Promise(r => setTimeout(r, 1500));
   await host.restoreOriginal('dsh-main');
@@ -33,7 +34,8 @@ app.whenReady().then(async () => {
   // 只验证合理性（落在主屏范围内）。还原允许 App 自身 chrome 调整（±16px）。
   const okSize = after && Math.abs(after.w - 900) <= 2 && Math.abs(after.h - 600) <= 2;
   const okPos = after && after.x >= 0 && after.y >= 0;
-  const okRestore = before && restored && Math.abs(restored.w - before.w) <= 16 && Math.abs(restored.h - before.h) <= 16;
+  const okRestore = before && restored && Math.abs(restored.w - before.w) <= 16 && Math.abs(restored.h - before.h) <= 16
+    && Math.abs(restored.x - before.x) <= 16 && Math.abs(restored.y - before.y) <= 16;
   console.log('RESULT size=' + !!okSize + ' pos=' + !!okPos + ' restored=' + !!okRestore);
   app.exit(okSize && okPos && okRestore ? 0 : 1);
 }).catch((e) => { console.log('FATAL ' + e.message); app.exit(1); });
