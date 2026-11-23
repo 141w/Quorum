@@ -122,12 +122,13 @@
     try {
       const list = await s.threads();
       if (!Array.isArray(list)) return [];
+      const THREAD_STATE = { completed: 'done', failed: 'failed', canceled: 'failed' };
       return list.slice(0, 12).map((t) => ({
         id: t.id,
         kind: 'thread',
         display_name: t.title || t.id,
         last_thread_title: (t.fromAgent || '?') + ' → ' + (t.toAgent || '?'),
-        state: t.status === 'completed' ? 'done' : t.status === 'failed' ? 'failed' : 'working',
+        state: THREAD_STATE[t.status] || 'working',
         time: t.status,
         open_threads: 1,
       }));
@@ -143,7 +144,9 @@
       const msgs = (detail && detail.messages) || [];
       if (!msgs.length) return null;
       const agents = await d.loadAgents();
-      const nameOf = (id) => { const a = agents.find((x) => x.id === id); return (a && (a.display_name || a.name)) || id; };
+      const agentMap = new Map(agents.map((a) => [a.id, a]));
+      const nameOf = (id) => { const a = agentMap.get(id); return (a && (a.display_name || a.name)) || id; };
+      const runtimeOf = (id) => (agentMap.get(id) || {}).runtime || id;
       const out = [{ type: 'day', text: new Date().toLocaleDateString() }];
       for (const m of msgs) {
         const isUser = m.from === 'human';
@@ -151,7 +154,7 @@
           out.push({ type: 'speaker', name: '你', color: '', meta: '', mark: '\u25cf' });
           out.push({ type: 'bubble-user', text: String(m.text || '') });
         } else {
-          const runtime = (agents.find((x) => x.id === m.from) || {}).runtime || m.from;
+          const runtime = runtimeOf(m.from);
           const color = d.COLOR[runtime] ? runtime : 'generic';
           out.push({ type: 'speaker', name: nameOf(m.from), color, meta: '\u00b7 ' + (m.type === 'question' ? '发起会诊' : '回复'), mark: d.MARK[runtime] || '\u2022' });
           out.push({ type: 'bubble', text: String(m.text || '') });
