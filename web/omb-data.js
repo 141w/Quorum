@@ -179,16 +179,20 @@
     if (agent.runtime === 'claude' || agent.runtime === 'opencode' || agent.runtime === 'codex') {
       return { mode: 'cli' };
     }
+    // 桌面应用优先于网页版：同一个 Agent 两者都配了时，桌面贴合更「原生」
+    // （shell 的 desktoppane:apps 返回的是 Record<agentId, spec>，不是数组）
+    if (typeof s.desktopApps === 'function') {
+      try {
+        const apps = await s.desktopApps();
+        const hit = apps && (Object.prototype.hasOwnProperty.call(apps, agent.id)
+          || (Array.isArray(apps) && apps.some((a) => (a && (a.id === agent.id || a.agentId === agent.id)))));
+        if (hit) return { mode: 'desktop' };
+      } catch { /* 桌面清单不可用：落到网页版 */ }
+    }
     if (webUrl) {
       try { const st = await s.openWebPane(agent.id, webUrl); return { mode: 'web', url: webUrl, state: st || null }; }
       catch (err) { return { mode: 'detail', reason: String((err && err.message) || err) }; }
     }
-    try {
-      const apps = await s.desktopApps();
-      if (Array.isArray(apps) && apps.some((a) => a.id === agent.id || a.agentId === agent.id)) {
-        return { mode: 'desktop' };
-      }
-    } catch { /* 桌面清单不可用：落到详情卡 */ }
     return { mode: 'detail', reason: 'no-native-ui' };
   }
 

@@ -313,7 +313,11 @@
     const native = $('#agentNativeView');
     const scroll = $('#chatScroll'), dock = $('#composerDock');
     if (!native) return;
-    if (window.__ombData && window.__ombData.closeNative) void window.__ombData.closeNative();
+    // 必须 await：否则上一个视图的关闭 IPC 会和新视图的打开 IPC 竞争，
+    // 把刚打开的 pane 状态擦掉（实测出现过 agentId=null / active=true 的竞态）
+    if (window.__ombData && window.__ombData.closeNative) {
+      try { await window.__ombData.closeNative(); } catch (err) { console.error('[omb] 关闭旧原生视图失败:', err); }
+    }
     disposePty();
     if (window.shell && window.shell.setWebPaneVisible) window.shell.setWebPaneVisible(false).catch(() => {});
     native.hidden = false;

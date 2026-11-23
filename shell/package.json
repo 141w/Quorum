@@ -15,6 +15,7 @@
     "pty-smoke": "ELECTRON_RUN_AS_NODE=1 electron scripts/pty-smoke.cjs",
     "hub-smoke": "npm run build && node scripts/hub-smoke.cjs",
     "omb-accept": "node scripts/omb-accept.cjs",
+    "desk-pane-test": "node scripts/desk-bounds-test.cjs",
     "status-smoke": "npm run build && node scripts/status-smoke.cjs",
     "status-ipc-smoke": "npm run build && node scripts/status-ipc-smoke.cjs",
     "package:app": "npm run build && node scripts/package-app.cjs"

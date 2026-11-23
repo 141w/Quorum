@@ -76,6 +76,8 @@ function main() {
   check('adapter has thread loading', data.includes('loadThreads') && data.includes('loadThreadMessages'));
   check('adapter has native routing', data.includes('openAgentNative'));
   check('routing covers cli/web/desktop/detail', data.includes("'cli'") && data.includes("'web'") && data.includes("'desktop'") && data.includes("'detail'"));
+  check('desktop check handles Record shape (desktoppane:apps returns object)', data.includes('hasOwnProperty.call(apps, agent.id)'));
+  check('desktop checked before web', data.indexOf("'desktop'") < data.indexOf("openWebPane"));
   check('pty wiring present', js.includes('onPtyData') && js.includes('writePty') && js.includes('resizePty'));
   check('xterm loaded', html.includes('vendor/xterm/xterm.js'));
   check('native view containers', ['agentNativeView','webPaneSlot','desktopPaneSlot','cliPaneSlot','nativeDetail'].every((id) => html.includes('id="' + id + '"')));

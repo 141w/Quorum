@@ -8,6 +8,8 @@ const { mkdirSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { HubClient } = require(join(__dirname, '..', 'dist-electron', 'main', 'hub-client.js'));
 const { registerIpc } = require(join(__dirname, '..', 'dist-electron', 'main', 'ipc.js'));
+const { DesktopPaneHost } = require(join(__dirname, '..', 'dist-electron', 'main', 'desktop-pane.js'));
+const { StatusClient } = require(join(__dirname, '..', 'dist-electron', 'main', 'status-client.js'));
 
 const OUT = process.env.SHELL_ACCEPT_OUT || '/tmp/omb-accept';
 let failures = 0;
@@ -24,13 +26,27 @@ app.whenReady().then(async () => {
   const hub = new HubClient({ onEvent: () => {}, onStatus: () => {} });
   hub.start();
   await new Promise((r) => setTimeout(r, 1500));
-  registerIpc(hub, () => null, () => null, () => null, () => null);
+  // 桌面 pane 的注册推迟到窗口创建后（DesktopPaneHost 需要 win）
 
   const preload = join(__dirname, '..', 'dist-electron', 'preload', 'index.js');
   const win = new BrowserWindow({
     width: 1440, height: 900, show: false,
     webPreferences: { preload, contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
+  // 状态服务与桌面 pane 都用真实实现（与 index.ts 同一套）
+  let status = null;
+  try {
+    status = new StatusClient({
+      onEvent: (ev) => { try { if (!win.isDestroyed()) win.webContents.send('status:event', ev); } catch { /* ignore */ } },
+      onState: (st) => { try { if (!win.isDestroyed()) win.webContents.send('status:state', st); } catch { /* ignore */ } },
+      getToken: () => hub.getToken(),
+    });
+    status.start();
+  } catch (err) { console.log('   [diag] 状态服务不可用: ' + String((err && err.message) || err)); }
+  const desktopPane = new DesktopPaneHost(win, (channel, payload) => {
+    try { if (!win.isDestroyed()) win.webContents.send(channel, payload); } catch { /* ignore */ }
+  });
+  registerIpc(hub, () => null, () => desktopPane, () => null, () => status);
   const consoleErrors = [];
   const allConsole = [];
   win.webContents.on('console-message', (_e, level, message) => { allConsole.push('[' + level + '] ' + message); if (level >= 2) consoleErrors.push(message); });
@@ -119,6 +135,27 @@ app.whenReady().then(async () => {
   const realErrors = consoleErrors.filter((m) => !/deprecated|Insecure Content-Security-Policy/.test(m));
   check('无 page error / console error', realErrors.length === 0, realErrors.slice(0, 5));
 
+  // 6) 桌面 pane 路径（dsh-main 有桌面 spec → 走 openDesktopPane 而非网页版）
+  const deskCheck = await win.webContents.executeJavaScript("(async () => {\n    const row = document.querySelector('[data-id=dsh-main]');\n    if (!row) return { skipped: 'no-dsh-row' };\n    row.click();\n    await new Promise(r => setTimeout(r, 2500));\n    const st = await window.shell.desktopPaneState();\n    return {\n      badge: (document.querySelector('#nativeBadge') || {}).textContent,\n      deskHidden: document.querySelector('#desktopPaneSlot').hidden,\n      webHidden: document.querySelector('#webPaneSlot').hidden,\n      state: st ? { agentId: st.agentId, appName: st.appName, active: st.active, needsAccessibility: st.needsAccessibility, error: st.error ? String(st.error).slice(0, 60) : null } : null,\n    };\n  })()", true).catch((e) => ({ error: e.message }));
+  console.log('6) 桌面 pane 路径');
+  if (deskCheck.skipped) {
+    console.log('  SKIP 桌面路径（roster 无 dsh-main，状态服务可能不可用）');
+  } else if (deskCheck.error) {
+    check('桌面路径查询无异常', false, deskCheck.error);
+  } else {
+    check('dsh-main 走桌面 pane（badge=桌面）', deskCheck.badge === '桌面', deskCheck);
+    check('桌面槽位可见、网页槽位隐藏', deskCheck.deskHidden === false && deskCheck.webHidden === true, deskCheck);
+    if (deskCheck.state && deskCheck.state.needsAccessibility) {
+      console.log('  NOTE 需要辅助功能权限：' + String(deskCheck.state.error || ''));
+    } else if (deskCheck.state && deskCheck.state.error) {
+      console.log('  NOTE 桌面 pane 报错（可能是 App 未运行）: ' + deskCheck.state.error);
+    } else {
+      check('桌面 pane 已激活并贴合', deskCheck.state && deskCheck.state.active === true && deskCheck.state.agentId === 'dsh-main', deskCheck.state);
+    }
+  }
+
+  if (status) { try { await status.stop(); } catch { /* ignore */ } }
+  if (desktopPane) { try { await desktopPane.close(); } catch { /* ignore */ } }
   hub.stop();
   console.log(failures === 0 ? '\nomb-accept: 全部通过' : '\nomb-accept: ' + failures + ' 项失败');
   console.log('SCREENSHOTS: ' + OUT + '/omb-shell-accept.png | ' + OUT + '/omb-shell-accept-rail.png');
