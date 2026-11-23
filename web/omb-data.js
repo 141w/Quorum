@@ -103,3 +103,104 @@
 
   window.__ombData = { loadAgents, loadMessages, send, subscribe, COLOR, MARK };
 })();
+
+/* ---- 侧栏联动：线程列表 + 原生视图路由（NEXT_PLAN Phase 3） ---- */
+(function () {
+  const d = window.__ombData;
+  if (!d) return;
+
+  /** 厂商元数据（webUrl 等）：vendor-data.js 在壳与浏览器都加载。 */
+  function vendorMeta(id) {
+    const defs = (window.__quorumDefaults && window.__quorumDefaults.VENDOR_AGENTS) || [];
+    return defs.find((a) => a.id === id) || null;
+  }
+
+  /** 最近会诊线程 → 侧栏行形状。 */
+  async function loadThreads() {
+    const s = window.shell;
+    if (!s || typeof s.threads !== 'function') return [];
+    try {
+      const list = await s.threads();
+      if (!Array.isArray(list)) return [];
+      return list.slice(0, 12).map((t) => ({
+        id: t.id,
+        kind: 'thread',
+        display_name: t.title || t.id,
+        last_thread_title: (t.fromAgent || '?') + ' → ' + (t.toAgent || '?'),
+        state: t.status === 'completed' ? 'done' : t.status === 'failed' ? 'failed' : 'working',
+        time: t.status,
+        open_threads: 1,
+      }));
+    } catch (err) { console.error('[omb] loadThreads 失败:', err); return []; }
+  }
+
+  /** 读取指定线程的消息流（omb.js 的 renderMessages 形状）。 */
+  async function loadThreadMessages(threadId) {
+    const s = window.shell;
+    if (!s || typeof s.getThread !== 'function') return null;
+    try {
+      const detail = await s.getThread(threadId);
+      const msgs = (detail && detail.messages) || [];
+      if (!msgs.length) return null;
+      const agents = await d.loadAgents();
+      const nameOf = (id) => { const a = agents.find((x) => x.id === id); return (a && (a.display_name || a.name)) || id; };
+      const out = [{ type: 'day', text: new Date().toLocaleDateString() }];
+      for (const m of msgs) {
+        const isUser = m.from === 'human';
+        if (isUser) {
+          out.push({ type: 'speaker', name: '你', color: '', meta: '', mark: '\u25cf' });
+          out.push({ type: 'bubble-user', text: String(m.text || '') });
+        } else {
+          const runtime = (agents.find((x) => x.id === m.from) || {}).runtime || m.from;
+          const color = d.COLOR[runtime] ? runtime : 'generic';
+          out.push({ type: 'speaker', name: nameOf(m.from), color, meta: '\u00b7 ' + (m.type === 'question' ? '发起会诊' : '回复'), mark: d.MARK[runtime] || '\u2022' });
+          out.push({ type: 'bubble', text: String(m.text || '') });
+        }
+      }
+      return out;
+    } catch (err) { console.error('[omb] loadThreadMessages 失败:', err); return null; }
+  }
+
+  /**
+   * 原生视图路由（对齐 app.js 的 runtimeSupportsCli / webUrl / desktopApps 规则）：
+   * - claude / opencode / codex → CLI 面板（embedded pty + xterm）
+   * - 有 webUrl → 网页面板（WebContentsView）
+   * - 桌面应用（desktopApps 有登记）→ 桌面贴合面板
+   * - 其余（pi 无头会诊 / human）→ 页内详情卡（无原生 UI，如实降级）
+   */
+  async function openAgentNative(agent) {
+    const s = window.shell;
+    const meta = vendorMeta(agent.id) || {};
+    const webUrl = meta.webUrl || agent.webUrl || '';
+    if (!s) return { mode: 'detail', reason: 'browser' };
+    if (agent.runtime === 'claude' || agent.runtime === 'opencode' || agent.runtime === 'codex') {
+      return { mode: 'cli' };
+    }
+    if (webUrl) {
+      try { const st = await s.openWebPane(agent.id, webUrl); return { mode: 'web', url: webUrl, state: st || null }; }
+      catch (err) { return { mode: 'detail', reason: String((err && err.message) || err) }; }
+    }
+    try {
+      const apps = await s.desktopApps();
+      if (Array.isArray(apps) && apps.some((a) => a.id === agent.id || a.agentId === agent.id)) {
+        return { mode: 'desktop' };
+      }
+    } catch { /* 桌面清单不可用：落到详情卡 */ }
+    return { mode: 'detail', reason: 'no-native-ui' };
+  }
+
+  /** 关闭当前原生视图（切回会诊页时调用）。 */
+  async function closeNative() {
+    const s = window.shell;
+    if (!s) return;
+    try { if (typeof s.closePty === 'function') await s.closePty(); } catch { /* ignore */ }
+    try { if (typeof s.closeWebPane === 'function') await s.closeWebPane(); } catch { /* ignore */ }
+    try { if (typeof s.closeDesktopPane === 'function') await s.closeDesktopPane(); } catch { /* ignore */ }
+  }
+
+  d.loadThreads = loadThreads;
+  d.loadThreadMessages = loadThreadMessages;
+  d.openAgentNative = openAgentNative;
+  d.closeNative = closeNative;
+  d.vendorMeta = vendorMeta;
+})();

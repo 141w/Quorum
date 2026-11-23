@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Quorum · 会诊</title>
+<link rel="stylesheet" href="vendor/xterm/xterm.css">
 <link rel="stylesheet" href="omb.css">
 </head>
 <body>
@@ -46,6 +47,24 @@
       </div>
     </div>
 
+    <!-- Agent 原生视图：CLI 面板 / 网页面板 / 桌面贴合 / 页内详情 -->
+    <div class="agent-native" id="agentNativeView" hidden>
+      <header class="native-bar">
+        <button class="native-back" id="nativeBack" title="返回会诊" aria-label="返回会诊">‹</button>
+        <span class="native-badge" id="nativeBadge">CLI</span>
+        <span class="native-title" id="nativeTitle">Agent</span>
+        <span class="native-meta" id="nativeMeta"></span>
+        <span class="native-grow"></span>
+        <button class="native-close" id="nativeClose" title="关闭原生视图" aria-label="关闭原生视图">✕</button>
+      </header>
+      <div class="native-body">
+        <div class="native-slot" id="webPaneSlot" hidden></div>
+        <div class="native-slot" id="desktopPaneSlot" hidden></div>
+        <div class="native-slot cli-slot" id="cliPaneSlot" hidden><div class="cli-term-host" id="cliTermHost"></div></div>
+        <div class="native-detail" id="nativeDetail" hidden></div>
+      </div>
+    </div>
+
     <div class="chat-scroll" id="chatScroll">
       <div class="chat-column" id="chatColumn"></div>
     </div>
@@ -69,6 +88,8 @@
   </aside>
 
 </div>
+<script src="vendor/xterm/xterm.js"></script>
+<script src="vendor/xterm/addon-fit.js"></script>
 <script src="omb-data.js"></script>
 <script src="omb.js"></script>
 </body>

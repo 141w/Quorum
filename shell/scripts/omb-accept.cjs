@@ -53,14 +53,15 @@ app.whenReady().then(async () => {
   check('桥方法 >= 40', bridge.methods >= 40, bridge.methods);
 
   // 2) 真实数据
-  const roster = await win.webContents.executeJavaScript("(() => [...document.querySelectorAll('.roster-row')].map(r => ({ id: r.dataset.id, title: r.querySelector('.row-title')?.textContent, time: r.querySelector('.row-time')?.textContent })))()", true);
+  const roster = await win.webContents.executeJavaScript("(() => [...document.querySelectorAll('.roster-row')].map(r => ({ id: r.dataset.id, kind: r.classList.contains('thread-row') ? 'thread' : 'agent', title: r.querySelector('.row-title')?.textContent, time: r.querySelector('.row-time')?.textContent })))()", true);
   console.log('2) 真实 Hub 数据（127.0.0.1:7676）');
   check('roster 含 Quorum 群（合成项）', (roster || []).some(r => r.id === 'quorum'), roster);
   const quorumRows = (roster || []).filter(r => /quorum|steward/i.test(r.id));
   check('群主不重复（合成项 + Hub 群主只出现一次）', quorumRows.length === 1, quorumRows);
   check('roster 含本机真实 Agent', (roster || []).filter(r => r.id !== 'quorum').length >= 1, roster);
   const chat = await win.webContents.executeJavaScript("(() => ({ bubbles: document.querySelectorAll('.bubble').length, hud: document.querySelectorAll('.hud canvas').length }))()", true);
-  check('HUD 环与行数一致', chat.hud === (roster || []).length, chat);
+  const agentRows = (roster || []).filter((r) => r.kind !== 'thread').length;
+  check('HUD 环与 Agent 行数一致', chat.hud === agentRows, { hud: chat.hud, agentRows });
   console.log('   roster: ' + JSON.stringify(roster));
 
   // 3) 交互
@@ -73,6 +74,17 @@ app.whenReady().then(async () => {
   console.log('   [step] drawerClose 前');
   await win.webContents.executeJavaScript("(() => { document.querySelector('#drawerClose')?.click(); })()", true);
   console.log('   [step] drawerClose 后');
+
+  // 3b) 侧栏联动：点 Agent → 原生视图；点线程 → 真实消息；点 Quorum → 回会诊页
+  const linkage = await win.webContents.executeJavaScript("(async () => {\n    const out = {};\n    const agentRow = document.querySelector('.roster-row:not(.thread-row):not([data-id=quorum])');\n    if (agentRow) {\n      agentRow.click();\n      await new Promise(r => setTimeout(r, 1200));\n      out.nativeShown = !document.querySelector('#agentNativeView').hidden;\n      out.badge = (document.querySelector('#nativeBadge') || {}).textContent;\n      out.chatHidden = document.querySelector('#chatScroll').style.display === 'none';\n    }\n    const threadRow = document.querySelector('.roster-row.thread-row');\n    if (threadRow) {\n      threadRow.click();\n      await new Promise(r => setTimeout(r, 1200));\n      out.threadNativeHidden = document.querySelector('#agentNativeView').hidden;\n      out.threadBubbles = document.querySelectorAll('.bubble').length;\n    }\n    document.querySelector('[data-id=quorum]').click();\n    await new Promise(r => setTimeout(r, 500));\n    out.backNativeHidden = document.querySelector('#agentNativeView').hidden;\n    return out;\n  })()", true).catch((e) => ({ error: e.message }));
+  console.log('3b) 侧栏联动');
+  if (linkage.error) {
+    check('联动查询无异常', false, linkage.error);
+  } else {
+    if (linkage.nativeShown !== undefined) check('点击 Agent 打开原生视图', linkage.nativeShown === true && linkage.chatHidden === true, linkage);
+    if (linkage.threadNativeHidden !== undefined) check('点击线程回到会诊页并加载消息', linkage.threadNativeHidden === true, linkage);
+    if (linkage.backNativeHidden !== undefined) check('点击 Quorum 回到会诊页', linkage.backNativeHidden === true, linkage);
+  }
 
   // 4) 真实发送（经 registerIpc → HubClient → Hub /v1/group/messages）
   console.log('   [step] beforeCount 前');

@@ -96,8 +96,9 @@
         status: a.state || a.status,
         threads: a.open_threads || a.threads || 0,
         primary: a.primary || a.role === 'quorum',
+        kind: a.kind,
       };
-      const n = el('div', 'roster-row' + (item.id === selectedId ? ' selected' : ''));
+      const n = el('div', 'roster-row' + (item.kind === 'thread' ? ' thread-row' : '') + (item.id === selectedId ? ' selected' : ''));
       n.dataset.id = a.id;
       n.appendChild(makeHud(item));
       const txt = el('div', 'row-text');
@@ -105,16 +106,46 @@
       txt.appendChild(el('div', 'row-sub', item.sub));
       n.appendChild(txt);
       n.appendChild(el('span', 'row-time', item.time));
-      n.addEventListener('click', () => selectAgent(item.id));
+      n.addEventListener('click', () => selectAgent(item.id, item.kind || (item.primary ? 'quorum' : 'agent')));
       return n;
     }
+    rosterCache = list;
     quorum.forEach(a => qc.appendChild(row(a)));
     others.forEach(a => ac.appendChild(row(a)));
+    if (window.__ombData && window.__ombData.loadThreads && !q) {
+      void window.__ombData.loadThreads().then((threads) => {
+        if (!threads.length) return;
+        const wrap = document.createElement('div');
+        wrap.className = 'roster-group-label';
+        wrap.textContent = '会诊线程';
+        ac.appendChild(wrap);
+        threads.forEach((t) => {
+          t.kind = 'thread';
+          t.primary = false;
+          ac.appendChild(row(t));
+        });
+      });
+    }
   }
 
-  function selectAgent(id) {
+  let selectedKind = 'quorum';
+  let rosterCache = [];
+
+  async function selectAgent(id, kind) {
     selectedId = id;
+    selectedKind = kind || (id === 'quorum' ? 'quorum' : 'agent');
     document.querySelectorAll('.roster-row').forEach(r => r.classList.toggle('selected', r.dataset.id === id));
+    if (selectedKind === 'quorum') { await showConsultation(); return; }
+    if (selectedKind === 'thread') {
+      await showConsultation();
+      if (window.__ombData && window.__ombData.loadThreadMessages) {
+        const live = await window.__ombData.loadThreadMessages(id);
+        if (live) renderMessages(live);
+      }
+      return;
+    }
+    const agent = rosterCache.find(a => a.id === id) || { id, display_name: id };
+    await showAgentNative(agent);
   }
 
   function renderFaces() {
@@ -178,6 +209,150 @@
   }
   function closeDrawer() { $('#peerDrawer').hidden = true; $('#drawerScrim').hidden = true; }
 
+  /* ---- 视图切换：会诊页 <-> Agent 原生视图 ---- */
+  function showConsultation() {
+    const native = $('#agentNativeView');
+    if (native && !native.hidden) {
+      native.hidden = true;
+      if (window.__ombData && window.__ombData.closeNative) void window.__ombData.closeNative();
+      disposePty();
+    }
+    const scroll = $('#chatScroll');
+    if (scroll) scroll.style.display = '';
+    const dock = $('#composerDock');
+    if (dock) dock.style.display = '';
+  }
+
+  let ptyTerm = null;
+  let ptyFit = null;
+  let ptyBound = false;
+
+  function ensurePty() {
+    if (ptyTerm) return ptyTerm;
+    if (typeof Terminal === 'undefined') return null;
+    ptyTerm = new Terminal({ cursorBlink: true, fontSize: 13, fontFamily: 'var(--font-mono)', convertEol: true });
+    const FitImpl = (typeof FitAddon !== 'undefined' && FitAddon.FitAddon) ? FitAddon.FitAddon : (typeof FitAddon !== 'undefined' && typeof FitAddon === 'function' ? FitAddon : null);
+    if (FitImpl) {
+      try {
+        ptyFit = new FitImpl();
+        ptyTerm.loadAddon(ptyFit);
+      } catch { ptyFit = null; }
+    }
+    const host = $('#cliTermHost');
+    if (host) {
+      host.innerHTML = '';
+      ptyTerm.open(host);
+      if (ptyFit) ptyFit.fit();
+    }
+    ptyTerm.onData((data) => {
+      if (window.shell && window.shell.writePty) window.shell.writePty(data).catch(() => {});
+    });
+    return ptyTerm;
+  }
+
+  function disposePty() {
+    if (ptyTerm) { try { ptyTerm.dispose(); } catch { /* ignore */ } }
+    ptyTerm = null; ptyFit = null; ptyBound = false;
+  }
+
+  function bindPtyStreams() {
+    if (ptyBound || !window.shell || !window.shell.onPtyData) return;
+    ptyBound = true;
+    window.shell.onPtyData((payload) => {
+      const term = ensurePty();
+      const text = payload && typeof payload === 'object' ? (payload.data || payload.text || '') : String(payload || '');
+      if (term && text) term.write(text);
+    });
+    if (window.shell.onPtyState) {
+      window.shell.onPtyState((st) => {
+        const meta = $('#nativeMeta');
+        if (meta && st && st.status) meta.textContent = 'pty ' + st.status;
+        if (st && (st.status === 'exited' || st.status === 'closed')) disposePty();
+      });
+    }
+  }
+
+  function renderDetail(agent, reason) {
+    const box = $('#nativeDetail');
+    if (!box) return;
+    const meta = (window.__ombData && window.__ombData.vendorMeta) ? window.__ombData.vendorMeta(agent.id) : null;
+    const rows = [
+      ['id', agent.id],
+      ['runtime', agent.runtime || '—'],
+      ['角色', agent.role || 'member'],
+      ['唤醒模式', agent.wake_mode || agent.wakeMode || '—'],
+      ['状态', STATE_LABEL[agent.state || agent.status] || '空闲'],
+      ['工作目录', agent.cwd || '—'],
+      ['网址', (meta && meta.webUrl) || '—'],
+    ];
+    box.innerHTML = '';
+    const card = el('div', 'detail-card');
+    card.appendChild(el('h3', '', agent.display_name || agent.id));
+    for (const [k, v] of rows) {
+      const r = el('div', 'detail-row');
+      r.appendChild(el('span', 'k', k));
+      r.appendChild(el('span', 'v', String(v)));
+      card.appendChild(r);
+    }
+    const note = el('div', 'detail-note');
+    note.textContent = reason === 'no-native-ui'
+      ? '该 Agent 无原生 UI（无头会诊进程 / 人类观察员），这里展示其注册信息。'
+      : '浏览器模式下无法唤起原生视图，请在 Electron 壳内使用。';
+    card.appendChild(note);
+    box.appendChild(card);
+  }
+
+  async function showAgentNative(agent) {
+    const native = $('#agentNativeView');
+    const scroll = $('#chatScroll'), dock = $('#composerDock');
+    if (!native) return;
+    native.hidden = false;
+    if (scroll) scroll.style.display = 'none';
+    if (dock) dock.style.display = 'none';
+    $('#nativeTitle').textContent = agent.display_name || agent.id;
+    const meta = $('#nativeMeta');
+    if (meta) meta.textContent = agent.runtime || '';
+    for (const id of ['webPaneSlot', 'desktopPaneSlot', 'cliPaneSlot', 'nativeDetail']) {
+      const n = $('#' + id);
+      if (n) n.hidden = true;
+    }
+    if (!(window.__ombData && window.__ombData.openAgentNative)) { renderDetail(agent, 'browser'); return; }
+    const route = await window.__ombData.openAgentNative(agent);
+    $('#nativeBadge').textContent = route.mode === 'cli' ? 'CLI' : route.mode === 'web' ? '网页' : route.mode === 'desktop' ? '桌面' : '详情';
+    if (route.mode === 'cli') {
+      $('#cliPaneSlot').hidden = false;
+      bindPtyStreams();
+      const term = ensurePty();
+      try {
+        const cols = term && term.cols ? term.cols : 80;
+        const rows = term && term.rows ? term.rows : 24;
+        await window.shell.openPty(agent.id, cols, rows);
+      } catch (err) {
+        if (meta) meta.textContent = 'pty 启动失败: ' + String((err && err.message) || err);
+      }
+      return;
+    }
+    if (route.mode === 'web') {
+      $('#webPaneSlot').hidden = false;
+      if (window.shell && window.shell.setWebPaneBounds) {
+        const r = $('#webPaneSlot').getBoundingClientRect();
+        window.shell.setWebPaneBounds({ x: r.x, y: r.y, width: r.width, height: r.height }).catch(() => {});
+      }
+      if (window.shell && window.shell.setWebPaneVisible) window.shell.setWebPaneVisible(true).catch(() => {});
+      return;
+    }
+    if (route.mode === 'desktop') {
+      $('#desktopPaneSlot').hidden = false;
+      if (window.shell && window.shell.openDesktopPane) {
+        const r = $('#desktopPaneSlot').getBoundingClientRect();
+        window.shell.openDesktopPane(agent.id, { x: r.x, y: r.y, width: r.width, height: r.height }).catch(() => {});
+      }
+      return;
+    }
+    $('#nativeDetail').hidden = false;
+    renderDetail(agent, route.reason);
+  }
+
   async function send() {
     const input = must('#composerInput');
     const text = input.value.trim(); if (!text) return;
@@ -220,6 +395,20 @@
     });
     $('#drawerClose').addEventListener('click', closeDrawer);
     $('#drawerScrim').addEventListener('click', closeDrawer);
+    const back = $('#nativeBack'), close = $('#nativeClose');
+    if (back) back.addEventListener('click', () => { void selectAgent('quorum', 'quorum'); });
+    if (close) close.addEventListener('click', () => { void selectAgent('quorum', 'quorum'); });
+    window.addEventListener('resize', () => {
+      if ($('#agentNativeView') && $('#agentNativeView').hidden) return;
+      if (ptyTerm && ptyFit) { try { ptyFit.fit(); if (window.shell && window.shell.resizePty) window.shell.resizePty(ptyTerm.cols, ptyTerm.rows).catch(() => {}); } catch { /* ignore */ } }
+      if (window.shell && window.shell.setWebPaneBounds) {
+        const slot = $('#webPaneSlot');
+        if (slot && !slot.hidden) {
+          const r = slot.getBoundingClientRect();
+          window.shell.setWebPaneBounds({ x: r.x, y: r.y, width: r.width, height: r.height }).catch(() => {});
+        }
+      }
+    });
     $('#composerInput').addEventListener('input', (e) => autoGrow(e.target));
     $('#composerInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
     $('#btnSend').addEventListener('click', send);

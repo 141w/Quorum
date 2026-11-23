@@ -71,6 +71,16 @@ function main() {
   try { win = readFileSync(join(ROOT, 'shell/src/main/window.ts'), 'utf8'); } catch { check('读取 window.ts', false); }
   check('壳支持 --view=omb 路由', win.includes('--view=omb') && win.includes('QUORUM_VIEW'));
 
+  console.log('5) sidebar linkage (phase 3)');
+  check('omb.js routes selection', js.includes('selectedKind') && js.includes('showAgentNative'));
+  check('adapter has thread loading', data.includes('loadThreads') && data.includes('loadThreadMessages'));
+  check('adapter has native routing', data.includes('openAgentNative'));
+  check('routing covers cli/web/desktop/detail', data.includes("'cli'") && data.includes("'web'") && data.includes("'desktop'") && data.includes("'detail'"));
+  check('pty wiring present', js.includes('onPtyData') && js.includes('writePty') && js.includes('resizePty'));
+  check('xterm loaded', html.includes('vendor/xterm/xterm.js'));
+  check('native view containers', ['agentNativeView','webPaneSlot','desktopPaneSlot','cliPaneSlot','nativeDetail'].every((id) => html.includes('id="' + id + '"')));
+  check('css has native view styles', css.includes('.agent-native') && css.includes('.native-bar'));
+
   console.log(failures === 0 ? '\nomb-smoke: 全部通过' : '\nomb-smoke: ' + failures + ' 项失败');
   process.exit(failures === 0 ? 0 : 1);
 }
