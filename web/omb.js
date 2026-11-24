@@ -11,8 +11,10 @@
   let currentThreadId = null;
   /** 线程消息加载令牌：连续切换时只认最后一次，避免过期响应覆盖 */
   let threadLoadToken = null;
-  /** 群聊频道兜底快照（切回群聊时复用） */
+  /** 群聊频道兜底快照（切回群聊时复用；事件到达时失效） */
   let groupFallback = null;
+  /** 群聊加载令牌：快速来回切换时防止过期响应覆盖 */
+  let groupLoadToken = null;
   const el = (tag, cls, txt) => { const n = document.createElement(tag); if (cls) n.className = cls; if (txt !== undefined) n.textContent = txt; return n; };
 
   const STATE_LABEL = { working:'会诊中', waiting:'等你', done:'刚完成' };
@@ -138,14 +140,14 @@
   async function showThread(threadId) {
     if (!threadId) { await showGroup(); return; }
     if (!(window.__ombData && window.__ombData.loadThreadMessages)) { await showGroup(); return; }
+    await showConsultation();
     const token = Symbol();
     threadLoadToken = token;
     currentThreadId = threadId;
     updateThreadChip();
-    await showConsultation();
     try {
       const live = await window.__ombData.loadThreadMessages(threadId);
-      if (threadLoadToken !== token) return;
+      if (threadLoadToken !== token || currentThreadId !== threadId) return;
       if (live) { renderMessages(live); } else { renderMessages(MOCK_MESSAGES); }
     } catch (err) {
       console.error('[omb] 线程消息加载失败:', err);
@@ -153,15 +155,18 @@
   }
 
   async function showGroup() {
-    currentThreadId = null;
-    threadLoadToken = null;
-    updateThreadChip();
     await showConsultation();
+    const token = Symbol();
+    groupLoadToken = token;
+    threadLoadToken = null;
+    currentThreadId = null;
+    updateThreadChip();
     if (groupFallback) { renderMessages(groupFallback); return; }
     if (window.__ombData && window.__ombData.loadMessages) {
       try {
         const live = await window.__ombData.loadMessages();
-        if (currentThreadId === null && live) { groupFallback = live; renderMessages(live); }
+        if (groupLoadToken !== token || currentThreadId !== null) return;
+        if (live) { groupFallback = live; renderMessages(live); }
       } catch (err) { console.error('[omb] 群聊消息加载失败:', err); }
     }
   }
@@ -173,10 +178,12 @@
     try {
       if (selectedKind === 'thread') { await showThread(id); return; }
       if (selectedKind === 'agent') {
-        currentThreadId = null;
-        updateThreadChip();
         const agent = rosterCache.find(a => a.id === id) || { id, display_name: id };
         await showAgentNative(agent);
+        threadLoadToken = null;
+        groupLoadToken = null;
+        currentThreadId = null;
+        updateThreadChip();
         return;
       }
       await showGroup();
@@ -519,6 +526,7 @@
     if (window.__ombData && window.__ombData.subscribe) {
       window.__ombData.subscribe(() => {
         void renderRoster('');
+        if (currentThreadId === null) groupFallback = null;
         // 主视图正在跟随某个线程：事件到达时刷新该线程消息（新回复/新提问）
         const followed = currentThreadId;
         if (followed && window.__ombData.loadThreadMessages) {
