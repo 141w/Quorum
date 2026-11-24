@@ -82,6 +82,13 @@ function main() {
   check('xterm loaded', html.includes('vendor/xterm/xterm.js'));
   check('native view containers', ['agentNativeView','webPaneSlot','desktopPaneSlot','cliPaneSlot','nativeDetail'].every((id) => html.includes('id="' + id + '"')));
   check('css has native view styles', css.includes('.agent-native') && css.includes('.native-bar'));
+  console.log('6) thread selection follow');
+  check('follow state declared', js.includes('currentThreadId') && js.includes('threadLoadToken'));
+  check('thread follow functions', js.includes('function showThread') && js.includes('function showGroup'));
+  check('thread row selected class', js.includes('thread-row') && js.includes('classList.toggle'));
+  check('event-driven refresh on followed thread', js.includes('__ombData.loadThreadMessages(followed)') || js.includes('loadThreadMessages(followed)'));
+  check('thread chip in markup and css', html.includes('id="threadChip"') && css.includes('.thread-chip'));
+  check('chip closes back to group', js.includes('#threadChipClose'));
 
   console.log(failures === 0 ? '\nomb-smoke: 全部通过' : '\nomb-smoke: ' + failures + ' 项失败');
   process.exit(failures === 0 ? 0 : 1);

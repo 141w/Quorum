@@ -7,6 +7,12 @@
   let selectedKind = 'quorum';
   let rosterCache = [];
   let rosterRenderToken = null;
+  /** 当前主视图跟随的线程 id；null = 群聊频道 */
+  let currentThreadId = null;
+  /** 线程消息加载令牌：连续切换时只认最后一次，避免过期响应覆盖 */
+  let threadLoadToken = null;
+  /** 群聊频道兜底快照（切回群聊时复用） */
+  let groupFallback = null;
   const el = (tag, cls, txt) => { const n = document.createElement(tag); if (cls) n.className = cls; if (txt !== undefined) n.textContent = txt; return n; };
 
   const STATE_LABEL = { working:'会诊中', waiting:'等你', done:'刚完成' };
@@ -129,25 +135,65 @@
     }
   }
 
+  async function showThread(threadId) {
+    if (!threadId) { await showGroup(); return; }
+    if (!(window.__ombData && window.__ombData.loadThreadMessages)) { await showGroup(); return; }
+    const token = Symbol();
+    threadLoadToken = token;
+    currentThreadId = threadId;
+    updateThreadChip();
+    await showConsultation();
+    try {
+      const live = await window.__ombData.loadThreadMessages(threadId);
+      if (threadLoadToken !== token) return;
+      if (live) { renderMessages(live); } else { renderMessages(MOCK_MESSAGES); }
+    } catch (err) {
+      console.error('[omb] 线程消息加载失败:', err);
+    }
+  }
+
+  async function showGroup() {
+    currentThreadId = null;
+    threadLoadToken = null;
+    updateThreadChip();
+    await showConsultation();
+    if (groupFallback) { renderMessages(groupFallback); return; }
+    if (window.__ombData && window.__ombData.loadMessages) {
+      try {
+        const live = await window.__ombData.loadMessages();
+        if (currentThreadId === null && live) { groupFallback = live; renderMessages(live); }
+      } catch (err) { console.error('[omb] 群聊消息加载失败:', err); }
+    }
+  }
+
   async function selectAgent(id, kind) {
     selectedId = id;
     selectedKind = kind || (id === 'quorum' ? 'quorum' : 'agent');
     document.querySelectorAll('.roster-row').forEach(r => r.classList.toggle('selected', r.dataset.id === id));
     try {
-      if (selectedKind === 'quorum') { await showConsultation(); return; }
-      if (selectedKind === 'thread') {
-        await showConsultation();
-        if (window.__ombData && window.__ombData.loadThreadMessages) {
-          const live = await window.__ombData.loadThreadMessages(id);
-          if (live) renderMessages(live);
-        }
+      if (selectedKind === 'thread') { await showThread(id); return; }
+      if (selectedKind === 'agent') {
+        currentThreadId = null;
+        updateThreadChip();
+        const agent = rosterCache.find(a => a.id === id) || { id, display_name: id };
+        await showAgentNative(agent);
         return;
       }
-      const agent = rosterCache.find(a => a.id === id) || { id, display_name: id };
-      await showAgentNative(agent);
+      await showGroup();
     } catch (err) {
       console.error('[omb] 切换视图失败:', err);
     }
+  }
+
+  function updateThreadChip() {
+    const chip = $('#threadChip');
+    if (!chip) return;
+    if (!currentThreadId) { chip.hidden = true; return; }
+    const row = rosterCache.find((a) => a.id === currentThreadId && a.kind === 'thread');
+    const text = (row && (row.display_name || row.name)) || currentThreadId;
+    const label = $('#threadChipText');
+    if (label) label.textContent = '会诊线程 · ' + text;
+    chip.hidden = false;
   }
 
   function renderFaces() {
@@ -420,6 +466,8 @@
     });
     $('#drawerClose').addEventListener('click', closeDrawer);
     $('#drawerScrim').addEventListener('click', closeDrawer);
+    const chipClose = $('#threadChipClose');
+    if (chipClose) chipClose.addEventListener('click', () => { void selectAgent('quorum', 'quorum'); });
     const back = $('#nativeBack'), close = $('#nativeClose');
     if (back) back.addEventListener('click', () => { void selectAgent('quorum', 'quorum'); });
     if (close) close.addEventListener('click', () => { void selectAgent('quorum', 'quorum'); });
@@ -469,7 +517,18 @@
     }
     bind();
     if (window.__ombData && window.__ombData.subscribe) {
-      window.__ombData.subscribe(() => { void renderRoster(''); });
+      window.__ombData.subscribe(() => {
+        void renderRoster('');
+        // 主视图正在跟随某个线程：事件到达时刷新该线程消息（新回复/新提问）
+        const followed = currentThreadId;
+        if (followed && window.__ombData.loadThreadMessages) {
+          const token = Symbol();
+          threadLoadToken = token;
+          window.__ombData.loadThreadMessages(followed)
+            .then((live) => { if (threadLoadToken === token && live) renderMessages(live); })
+            .catch((err) => console.error('[omb] 跟随线程刷新失败:', err));
+        }
+      });
     }
     window.__ombReady = true;
     } catch (err) { console.error('[omb] 启动失败:', err); }

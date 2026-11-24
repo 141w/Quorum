@@ -126,6 +126,17 @@ button,input,textarea{font:inherit;color:inherit} button{cursor:pointer;backgrou
 .sidebar-search input:focus-visible,.composer-shell textarea:focus-visible,.approval-input:focus-visible{outline:none;box-shadow:0 0 0 2px var(--accent)}
 .hidden{display:none!important}
 
+/* 跟随线程指示胶囊：主视图正在看某条会诊线程时显示在顶部 */
+.thread-chip{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 6px 0 10px;border-radius:9999px;background:var(--raised);font-size:12px;font-weight:500;color:var(--ink-secondary);max-width:280px}
+.thread-chip[hidden]{display:none}
+.thread-chip-dot{width:6px;height:6px;border-radius:50%;background:var(--accent);flex:none}
+.thread-chip #threadChipText{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.thread-chip button{width:18px;height:18px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:var(--ink-tertiary);font-size:13px;flex:none}
+.thread-chip button:hover{background:var(--raised-hover);color:var(--ink)}
+.roster-row.thread-row.selected .row-title{color:var(--ink)}
+.roster-row.thread-row.selected::after{content:"";position:absolute;inset-inline-start:0;top:50%;transform:translateY(-50%);width:2px;height:20px;border-radius:1px;background:var(--accent)}
+.roster-row.thread-row{position:relative}
+
 /* ===== Agent 原生视图（Phase 3 联动） ===== */
 .agent-native{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--app);z-index:20}
 .agent-native[hidden]{display:none}
