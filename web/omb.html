@@ -44,6 +44,7 @@
         <div class="member-faces" id="memberFaces"></div>
           <button class="ctl-pill" id="btnModel">Claude Sonnet 4.5 <span class="chev">⌄</span></button>
           <button class="ctl-pill" id="btnInspect">巡检</button>
+          <button class="ctl-pill ctl-danger" id="btnStop" hidden>■ 急停</button>
         </div>
       </div>
     </div>
@@ -63,6 +64,48 @@
         <div class="native-slot" id="desktopPaneSlot" hidden></div>
         <div class="native-slot terminal-slot" id="terminalPaneSlot" hidden></div>
         <div class="native-detail" id="nativeDetail" hidden></div>
+      </div>
+    </div>
+
+    <div class="settings-view" id="settingsView" hidden>
+      <div class="settings-scroll">
+        <header class="settings-head">
+          <h1>设置</h1>
+          <button class="ctl-pill" id="settingsClose" type="button">完成</button>
+        </header>
+        <section class="settings-section">
+          <h2>终端与 Agents</h2>
+          <p class="settings-note">CLI 类 Agent 会唤起下面选中的默认终端，并把它贴合到右侧舞台。</p>
+          <fieldset class="terminal-list" id="terminalList">
+            <legend class="visually-hidden">默认终端</legend>
+          </fieldset>
+          <div class="settings-row">
+            <button class="ctl-pill" id="rescanHosts" type="button">重新扫描</button>
+            <span class="settings-status" id="hostScanStatus" role="status"></span>
+          </div>
+          <h3>本机已探测的 Agent CLI</h3>
+          <ul class="probe-list" id="probeList"></ul>
+        </section>
+        <section class="settings-section">
+          <h2>群主 Quorum 与模型</h2>
+          <div class="settings-row">
+            <label class="switch-row" for="quorumEnabled"><input type="checkbox" id="quorumEnabled"><span>启用 Quorum 群主</span></label>
+          </div>
+          <div class="settings-row">
+            <label for="quorumModel">模型</label>
+            <select id="quorumModel"></select>
+          </div>
+        </section>
+        <section class="settings-section">
+          <h2>外观</h2>
+          <div class="settings-row">
+            <label for="skinChoice">皮肤</label>
+            <select id="skinChoice">
+              <option value="midnight">Midnight（深色）</option>
+              <option value="daylight">Daylight（浅色）</option>
+            </select>
+          </div>
+        </section>
       </div>
     </div>
 

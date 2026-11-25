@@ -187,6 +187,7 @@
       return n;
     }
     rosterCache = list;
+    updateStopButton();
     quorum.forEach(a => qc.appendChild(row(a)));
     others.forEach(a => ac.appendChild(row(a)));
     if (window.__ombData && window.__ombData.loadThreads && !q) {
@@ -315,14 +316,47 @@
       if (m.type === 'approval') {
         const c = el('div', 'approval-card');
         c.appendChild(el('h3', '', m.title)); c.appendChild(el('p', '', m.desc));
+        // 真实闭环：选项/自定义答案都经 replyThread 回写 Hub；无 threadId 时回落群聊发送
+        const submit = (answer) => {
+          const s = window.shell;
+          const threadId = m.threadId || currentThreadId;
+          c.querySelectorAll('.approval-opt').forEach((b) => { b.disabled = true; });
+          if (inp) inp.disabled = true;
+          const done = (ok) => {
+            const note = el('div', 'approval-done', ok ? '已提交：' + answer : '提交失败，请重试');
+            c.appendChild(note);
+          };
+          if (s && threadId && typeof s.replyThread === 'function') {
+            void Promise.resolve(s.replyThread(threadId, answer))
+              .then(() => done(true))
+              .catch((err) => { console.error('[omb] 审批提交失败:', err); done(false); });
+          } else if (s && typeof s.sendGroupMessage === 'function') {
+            void Promise.resolve(s.sendGroupMessage(answer))
+              .then(() => done(true))
+              .catch((err) => { console.error('[omb] 审批提交失败:', err); done(false); });
+          } else {
+            done(false);
+          }
+        };
         m.options.forEach((o, i) => {
           const row = el('button', 'approval-opt');
+          row.type = 'button';
           row.appendChild(el('span', 'approval-key', String.fromCharCode(65 + i)));
           row.appendChild(el('span', '', o));
-          row.addEventListener('click', () => { row.style.background = 'var(--raised-hover)'; });
+          row.addEventListener('click', () => submit(o));
           c.appendChild(row);
         });
-        const inp = el('input', 'approval-input'); inp.placeholder = 'Type your own answer'; c.appendChild(inp);
+        const inp = el('input', 'approval-input');
+        inp.placeholder = '输入你自己的决定';
+        inp.addEventListener('keydown', (e) => {
+          // IME 组合期内不提交（中文输入法选字会误触回车）
+          if (e.key === 'Enter' && !e.isComposing && !e.shiftKey) {
+            e.preventDefault();
+            const v = inp.value.trim();
+            if (v) submit(v);
+          }
+        });
+        c.appendChild(inp);
         col.appendChild(c); continue;
       }
     }
@@ -413,6 +447,128 @@
     renderDetail(agent, route.reason);
   }
 
+  /* ---- T5b：顶栏真实联动（模型名 / 巡检 / 急停） ---- */
+  function updateStopButton() {
+    const btn = $('#btnStop');
+    if (!btn) return;
+    const busy = rosterCache.some((a) => a.state === 'working' || a.state === 'waiting');
+    btn.hidden = !busy;
+  }
+
+  async function refreshModelLabel() {
+    const s = window.shell;
+    const btn = $('#btnModel');
+    if (!btn || !s || typeof s.getConfig !== 'function') return;
+    try {
+      const cfg = await s.getConfig();
+      const model = cfg && cfg.quorum && cfg.quorum.model;
+      if (model) btn.textContent = String(model);
+    } catch { /* 保留占位文案 */ }
+  }
+
+  /* ---- T5a：OMB 设置视图（默认终端 / 群主模型 / 外观） ---- */
+  function showSettings() {
+    const view = $('#settingsView');
+    if (!view) return;
+    const native = $('#agentNativeView');
+    if (native) native.hidden = true;
+    const scroll = $('#chatScroll'), dock = $('#composerDock');
+    if (scroll) scroll.style.display = 'none';
+    if (dock) dock.style.display = 'none';
+    view.hidden = false;
+    void refreshSettings();
+  }
+
+  function hideSettings() {
+    const view = $('#settingsView');
+    if (view) view.hidden = true;
+    const scroll = $('#chatScroll'), dock = $('#composerDock');
+    if (scroll) scroll.style.display = '';
+    if (dock) dock.style.display = '';
+  }
+
+  async function refreshSettings() {
+    const s = window.shell;
+    if (!s) return;
+    // 终端清单（含 installed 探测）
+    const list = $('#terminalList');
+    if (list && typeof s.listTerminals === 'function') {
+      try {
+        const terminals = await s.listTerminals();
+        let current = 'warp';
+        if (typeof s.getHosts === 'function') {
+          try { const h = await s.getHosts(); if (h && h.defaultTerminal) current = h.defaultTerminal; } catch { /* ignore */ }
+        }
+        list.replaceChildren();
+        (terminals || []).forEach((t) => {
+          const label = el('label', 'terminal-opt' + (t.installed ? '' : ' is-off'));
+          const radio = el('input');
+          radio.type = 'radio';
+          radio.name = 'defaultTerminal';
+          radio.value = t.id;
+          radio.checked = t.id === current;
+          radio.disabled = !t.installed;
+          radio.addEventListener('change', () => { void setDefaultTerminal(t.id); });
+          label.appendChild(radio);
+          label.appendChild(el('span', 't-name', t.name));
+          label.appendChild(el('span', 't-state', t.installed ? '' : '未安装'));
+          list.appendChild(label);
+        });
+      } catch (err) { console.error('[omb] 终端清单加载失败:', err); }
+    }
+    // 本机 Agent CLI 探测
+    const probes = $('#probeList');
+    if (probes && typeof s.getHosts === 'function') {
+      try {
+        const hosts = await s.getHosts();
+        probes.replaceChildren();
+        (hosts.agents || []).forEach((a) => {
+          const li = el('li');
+          li.appendChild(el('span', 'p-name', a.id));
+          li.appendChild(el('span', 'p-version', a.version || (a.installed ? '已安装' : '未安装')));
+          li.appendChild(el('span', 'p-badge', a.installed ? '可用' : '缺失'));
+          probes.appendChild(li);
+        });
+      } catch (err) { console.error('[omb] 探测清单加载失败:', err); }
+    }
+    // 群主开关与模型
+    if (typeof s.getConfig === 'function') {
+      try {
+        const cfg = await s.getConfig();
+        const box = $('#quorumEnabled');
+        if (box) box.checked = !!(cfg && cfg.quorum && cfg.quorum.enabled);
+        const sel = $('#quorumModel');
+        if (sel && typeof s.quorumModels === 'function') {
+          const models = await s.quorumModels();
+          sel.replaceChildren();
+          (models || []).forEach((m) => {
+            const opt = el('option', '', m.label || m.id || m);
+            opt.value = m.id || m;
+            if (cfg && cfg.quorum && cfg.quorum.model === opt.value) opt.selected = true;
+            sel.appendChild(opt);
+          });
+        }
+      } catch (err) { console.error('[omb] 配置读取失败:', err); }
+    }
+    const skin = $('#skinChoice');
+    if (skin) skin.value = document.documentElement.dataset.skin || 'midnight';
+  }
+
+  async function setDefaultTerminal(terminalId) {
+    const s = window.shell;
+    const status = $('#hostScanStatus');
+    if (!s || typeof s.patchConfig !== 'function') {
+      if (status) status.textContent = '当前环境不支持持久化';
+      return;
+    }
+    try {
+      await s.patchConfig({ shell: { defaultTerminal: terminalId } });
+      if (status) status.textContent = '已切换默认终端：' + terminalId;
+    } catch (err) {
+      if (status) status.textContent = '切换失败：' + String((err && err.message) || err);
+    }
+  }
+
   async function send() {
     const input = must('#composerInput');
     const text = input.value.trim(); if (!text) return;
@@ -460,6 +616,55 @@
     });
     $('#drawerClose').addEventListener('click', closeDrawer);
     $('#drawerScrim').addEventListener('click', closeDrawer);
+    const settingsBtn = $('#btnSettings'), terminalsBtn = $('#btnTerminals');
+    if (settingsBtn) settingsBtn.addEventListener('click', () => showSettings());
+    if (terminalsBtn) terminalsBtn.addEventListener('click', () => showSettings());
+    const settingsClose = $('#settingsClose');
+    if (settingsClose) settingsClose.addEventListener('click', hideSettings);
+    const rescan = $('#rescanHosts');
+    if (rescan) rescan.addEventListener('click', () => {
+      const st = $('#hostScanStatus');
+      if (st) st.textContent = '正在扫描…';
+      void refreshSettings().then(() => { if (st) st.textContent = '扫描完成'; });
+    });
+    const skinSel = $('#skinChoice');
+    if (skinSel) skinSel.addEventListener('change', () => {
+      document.documentElement.dataset.skin = skinSel.value;
+      void renderRoster(($('#sidebarSearch') || {}).value || '');
+      renderFaces();
+    });
+    const qEnabled = $('#quorumEnabled');
+    if (qEnabled) qEnabled.addEventListener('change', () => {
+      const s2 = window.shell;
+      if (s2 && typeof s2.patchConfig === 'function') void s2.patchConfig({ quorum: { enabled: qEnabled.checked } });
+    });
+    const qModel = $('#quorumModel');
+    if (qModel) qModel.addEventListener('change', () => {
+      const s3 = window.shell;
+      if (s3 && typeof s3.saveQuorumModel === 'function') void s3.saveQuorumModel({ model: qModel.value });
+    });
+    const stopBtn = $('#btnStop');
+    if (stopBtn) stopBtn.addEventListener('click', () => {
+      const s = window.shell;
+      if (s && typeof s.emergencyStop === 'function') {
+        stopBtn.textContent = '停止中…';
+        void Promise.resolve(s.emergencyStop()).then(() => {
+          stopBtn.textContent = '■ 急停';
+          updateStopButton();
+          void renderRoster(($('#sidebarSearch') || {}).value || '');
+        }).catch((err) => { stopBtn.textContent = '■ 急停'; console.error('[omb] 急停失败:', err); });
+      }
+    });
+    const inspectBtn = $('#btnInspect');
+    if (inspectBtn) inspectBtn.addEventListener('click', () => {
+      const s = window.shell;
+      if (s && typeof s.quorumReview === 'function') {
+        inspectBtn.textContent = '巡检中…';
+        void Promise.resolve(s.quorumReview()).then(() => { inspectBtn.textContent = '巡检'; })
+          .catch((err) => { inspectBtn.textContent = '巡检'; console.error('[omb] 巡检失败:', err); });
+      }
+    });
+    void refreshModelLabel();
     const chipClose = $('#threadChipClose');
     if (chipClose) chipClose.addEventListener('click', () => { void selectAgent('quorum', 'quorum'); });
     const back = $('#nativeBack'), close = $('#nativeClose');

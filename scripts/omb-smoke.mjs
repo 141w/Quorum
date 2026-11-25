@@ -101,6 +101,14 @@ function main() {
   check('Bot 动态 import 且带 dispose', brand.includes("import('./vendor/bots/index.js')") && js.includes('disposeHudBots') && js.includes('disposeAllHudBots') && brand.includes('disposeAllBots'));
   check('原厂 logo 与消息头像接入', js.includes('renderBrand') && js.includes('speaker-avatar'));
 
+  console.log('8) T5 设置视图与顶栏真操作');
+  check('设置视图容器', html.includes('id="settingsView"') && html.includes('id="terminalList"'));
+  check('终端单选与探测清单', html.includes('id="probeList"') && html.includes('id="rescanHosts"'));
+  check('默认终端持久化走 patchConfig', js.includes('patchConfig({ shell: { defaultTerminal'));
+  check('急停按钮与巡检接线', html.includes('id="btnStop"') && js.includes('emergencyStop') && js.includes('quorumReview'));
+  check('模型名来自 getConfig', js.includes('refreshModelLabel') && js.includes('cfg.quorum.model'));
+  check('审批卡真实提交 replyThread', js.includes('replyThread') && js.includes('isComposing'));
+
   console.log(failures === 0 ? '\nomb-smoke: 全部通过' : '\nomb-smoke: ' + failures + ' 项失败');
   process.exit(failures === 0 ? 0 : 1);
 }

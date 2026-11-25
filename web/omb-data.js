@@ -220,6 +220,20 @@
     } catch (err) { console.error('[omb] loadThreads 失败:', err); return []; }
   }
 
+  /** Hub 的 pendingQuestionJson → { question, options }；无/非法返回 null。 */
+  function parsePendingQuestion(thread) {
+    if (!thread) return null;
+    const raw = thread.pendingQuestionJson || thread.pending_question_json;
+    if (!raw || typeof raw !== 'string') return null;
+    try {
+      const parsed = JSON.parse(raw);
+      const question = typeof parsed.question === 'string' ? parsed.question : '';
+      const options = Array.isArray(parsed.options) ? parsed.options.filter((o) => typeof o === 'string' && o) : [];
+      if (!question || options.length === 0) return null;
+      return { question: question, options: options };
+    } catch { return null; }
+  }
+
   /** 读取指定线程的消息流（omb.js 的 renderMessages 形状）。 */
   async function loadThreadMessages(threadId) {
     const s = window.shell;
@@ -233,6 +247,9 @@
       const nameOf = (id) => { const a = agentMap.get(id); return (a && (a.display_name || a.name)) || id; };
       const runtimeOf = (id) => (agentMap.get(id) || {}).runtime || id;
       const out = [{ type: 'day', text: new Date().toLocaleDateString() }];
+      // 线程上有未回答的反向提问时，渲染成可提交的审批卡（Hub 的 pendingQuestionJson）
+      const thread = detail && detail.thread;
+      const pending = parsePendingQuestion(thread);
       for (const m of msgs) {
         const isUser = m.from === 'human';
         if (isUser) {
@@ -244,6 +261,9 @@
           out.push({ type: 'speaker', name: nameOf(m.from), color, meta: '\u00b7 ' + (m.type === 'question' ? '发起会诊' : '回复'), mark: d.MARK[runtime] || '\u2022' });
           out.push({ type: 'bubble', text: String(m.text || '') });
         }
+      }
+      if (pending) {
+        out.push({ type: 'approval', threadId: threadId, title: pending.question, desc: '子任务反向提问 · 选一项或输入你自己的决定', options: pending.options });
       }
       return out;
     } catch (err) { console.error('[omb] loadThreadMessages 失败:', err); return null; }
