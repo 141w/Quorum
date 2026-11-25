@@ -221,7 +221,8 @@ html[data-shell="1"] .traffic-row{padding-inline-start:72px}
 .terminal-opt input{accent-color:var(--accent);flex:none}
 .terminal-opt .t-name{font-weight:500}
 .terminal-opt .t-state{margin-inline-start:auto;font-size:12px;color:var(--ink-tertiary)}
-.terminal-opt.is-off{opacity:.55}
+.terminal-opt.is-off{cursor:not-allowed;background:var(--inset)}
+.terminal-opt .t-reason{margin-inline-start:auto;font-size:11px;color:var(--ink-secondary);background:var(--raised);padding:2px 8px;border-radius:9999px}
 .probe-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
 .probe-list li{display:flex;align-items:center;gap:10px;font-size:13px;padding:8px 12px;border-radius:10px;background:var(--card)}
 .probe-list .p-name{font-weight:500}

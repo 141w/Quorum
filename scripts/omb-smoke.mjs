@@ -100,6 +100,8 @@ function main() {
   check('模型有说明文字', html.includes('id="quorumModelHint"') && html.includes('aria-describedby="quorumModelHint"'));
   check('皮肤有说明文字', html.includes('id="skinHint"') && html.includes('aria-describedby="skinHint"'));
   check('设置样式有 settings-hint', css.includes('.settings-hint'));
+  check('未安装终端有可见原因', js.includes("'t-reason'") && js.includes('未安装'));
+  check('未安装终端用 aria-disabled 标注', js.includes('aria-disabled'));
   check('roster 行使用 row-meta 槽位', js.includes("'row-meta'"));
   check('roster 行渲染等待徽标', js.includes("'row-badge'") && js.includes('waiting_on_you'));
   // 等待的文字徽标与「待你回复」语义重叠，已合并：由 badge 单独承担，避免同一行说两遍。
