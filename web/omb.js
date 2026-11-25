@@ -238,7 +238,16 @@
       n.appendChild(meta);
       // 箭头不能放进 .row-meta：showRailHover() 用 .row-meta 的 textContent 拼折叠态
       // tooltip，放进去会让气泡尾部多出一个「›」。改作独立兄弟节点，由 rail 规则隐藏。
-      if (expandable) n.appendChild(el('span', 'row-chevron', '›'));
+      // 箭头是「展开成员」的唯一入口，必须自己可点（role=button + 键盘可达），
+      // 且吞掉事件，否则会冒泡成父行的「进会话」。
+      let chevron = null;
+      if (expandable) {
+        chevron = el('span', 'row-chevron', '›');
+        chevron.setAttribute('role', 'button');
+        chevron.setAttribute('aria-label', '展开成员');
+        chevron.tabIndex = 0;
+        n.appendChild(chevron);
+      }
       // 成员清单：懒建（收起时不产生 DOM），且按当前 expanded 状态挂在行后。
       const mountSubmembers = () => {
         const stale = n.nextElementSibling;
@@ -271,13 +280,11 @@
         });
         n.after(box);
       };
-      // 可展开行：第一次点开成员清单，第二次点收起；展开/收起都不跳会话，
-      // 避免「只想看状态→被弹到终端」。单实例行（expandable 为 false）路径完全不变。
-      const activate = () => {
-        if (!expandable) {
-          selectAgent(item.id, item.kind || (item.primary ? 'quorum' : 'agent'));
-          return;
-        }
+      // 行的主身份是 Agent 本身，点击行 = 进会话（高频、与任何单实例行一致）；
+      // 展开成员是低频的「看看有哪些实例」，交给专门的箭头。早先让整行点击变成展开，
+      // 结果是 dsh-main 的桌面 pane 从一次点击退化成两次，属于可用性回退。
+      const enterSession = () => selectAgent(item.id, item.kind || (item.primary ? 'quorum' : 'agent'));
+      const toggleExpanded = () => {
         const open = n.classList.toggle('expanded');
         n.setAttribute('aria-expanded', String(open));
         if (open) expandedIds.add(item.id); else expandedIds.delete(item.id);
@@ -286,12 +293,15 @@
           if (stale && stale.classList.contains('roster-submember')) stale.remove();
         }
       };
-      if (expandable) {
-        n.addEventListener('click', activate);
-        // 重建时恢复展开态。必须用 rAF 等到行已插入容器，否则 n.after() 静默无效。
+      n.addEventListener('click', enterSession);
+      if (expandable && chevron) {
+        const onToggle = (ev) => { ev.stopPropagation(); toggleExpanded(); };
+        chevron.addEventListener('click', onToggle);
+        chevron.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); onToggle(ev); }
+        });
+        // 行上按 Enter/Space 仍是「进会话」，与点击一致；展开只走箭头。
         if (expanded) requestAnimationFrame(() => { if (n.isConnected) mountSubmembers(); });
-      } else {
-        n.addEventListener('click', () => selectAgent(item.id, item.kind || (item.primary ? 'quorum' : 'agent')));
       }
       n.addEventListener('mouseenter', () => {
         if (document.querySelector('#sidebar')?.dataset.state !== 'rail') return;
