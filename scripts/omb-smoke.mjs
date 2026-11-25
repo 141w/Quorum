@@ -78,6 +78,10 @@ function main() {
   check('主体舞台保持实色', /\.stage\{[^}]*background:var\(--app\)[;}]/.test(css) && !/\.stage\{[^}]*backdrop-filter/.test(css));
   check('设置页与原生视图保持实色', /\.settings-view\{[^}]*background:var\(--app\)[;}]/.test(css) && /\.agent-native\{[^}]*background:var\(--app\)[;}]/.test(css));
   check('消息气泡与输入框保持实色', /\.bubble\{[^}]*background:var\(--card\)[;}]/.test(css) && /\.composer-shell\{[^}]*background:var\(--composer\)[;}]/.test(css));
+  // 输入框必须是正常流里的 flex 子项，而不是绝对定位浮层：
+  // 浮层方案下长对话会滑到输入框底下，主体内容下边界压不住。
+  check('输入框在正常流内（不再绝对浮层）', /\.composer-dock\{[^}]*position:relative/.test(css) && /\.composer-dock\{[^}]*flex:0 0 auto/.test(css));
+  check('聊天区不再为浮层留 120px 底部 padding', /\.chat-scroll\{[^}]*padding:76px 24px 8px/.test(css));
 
   console.log('5) sidebar linkage (phase 3)');
   check('omb.js routes selection', js.includes('selectedKind') && js.includes('showAgentNative'));

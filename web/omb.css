@@ -95,7 +95,7 @@ html[data-shell="1"] .traffic-row{padding-inline-start:72px}
 @keyframes breathe{0%,100%{box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 35%,transparent)}50%{box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 55%,transparent)}}
 @media (prefers-reduced-motion:reduce){.member-face.breathing{animation:none}}
 
-.chat-scroll{flex:1;overflow-y:auto;padding:76px 24px 120px;scroll-behavior:smooth}
+.chat-scroll{flex:1;min-height:0;overflow-y:auto;padding:76px 24px 8px;scroll-behavior:smooth}
 .chat-column{max-width:var(--chat-column-max);margin:0 auto;display:flex;flex-direction:column;gap:16px}
 .day-separator{display:flex;justify-content:center;font-size:12px;font-weight:500;color:var(--ink-tertiary);padding:8px 0}
 .speaker{display:flex;align-items:center;gap:8px;margin-bottom:6px}
@@ -120,7 +120,9 @@ html[data-shell="1"] .traffic-row{padding-inline-start:72px}
 .approval-opt:disabled{opacity:.5;cursor:default}
 .approval-done{margin-top:10px;font-size:12px;color:var(--ink-tertiary)}
 
-.composer-dock{position:absolute;bottom:18px;left:0;right:0;display:flex;justify-content:center;padding:0 24px;pointer-events:none}
+/* 输入框进正常流：主体内容（聊天区）的下边界就停在输入框上方，
+   不再靠 padding-bottom 给浮层让位——那样长对话仍会滑到输入框底下。 */
+.composer-dock{position:relative;flex:0 0 auto;display:flex;justify-content:center;padding:8px 24px 18px;pointer-events:none}
 .composer-shell{pointer-events:auto;width:min(100%,960px);min-height:44px;border-radius:22px;background:var(--composer);box-shadow:var(--shadow-composer);display:flex;align-items:flex-end;gap:8px;padding:8px 8px 8px 16px;transition:border-radius .18s cubic-bezier(.22,1,.36,1)}
 .composer-shell:focus-within{border-radius:18px;box-shadow:0 0 0 .5px var(--composer-ring),var(--shadow-composer)}
 .composer-shell textarea{flex:1;min-height:28px;max-height:120px;resize:none;border:0;outline:none;background:transparent;font-size:15px;line-height:22px;padding:4px 0}
