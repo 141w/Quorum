@@ -146,6 +146,47 @@
       return (a && (a.display_name || a.name)) || id;
     };
     const s = shell();
+    // 壳内：真实群聊频道在 snapshot().group_messages（Go 状态服务直出），
+    // 不再用 threads()[0] —— 线程为空时会渲染假数据，真实发送的消息刷新即丢。
+    // 注意：用 shell.snapshot()（HubClient，camelCase groupMessages），
+    // 不是 statusSnapshot()（Go 状态服务，snake_case group_messages）——两者不同源。
+    if (s && typeof s.snapshot === 'function') {
+      try {
+        const snap = await s.snapshot();
+        const gm = (snap && snap.groupMessages) || [];
+        const out = [{ type: 'day', text: 'Today ' + new Date().toLocaleTimeString([], { hour:'numeric', minute:'2-digit' }) }];
+        for (const m of gm) {
+          const isUser = m.from === 'human' || m.from === 'claude-main' || m.from === 'dsh-main';
+          if (isUser) {
+            out.push({ type: 'speaker', name: '你', color: '', meta: '', mark: '●' });
+            out.push({ type: 'bubble-user', text: String(m.text || '') });
+          } else {
+            const runtime = (agents.find((x) => x.id === m.from) || {}).runtime || m.from;
+            const color = COLOR[runtime] ? runtime : 'generic';
+            out.push({ type: 'speaker', name: nameOf(m.from), color, meta: '', mark: MARK[runtime] || '•' });
+            out.push({ type: 'bubble', text: String(m.text || '') });
+          }
+        }
+        // 活跃会诊折叠条：有线程时补一行 PeerCompactRow
+        if (typeof s.threads === 'function') {
+          const threads = await s.threads().catch(() => []);
+          const live = (threads || []).filter((t) => t && t.id).slice(0, 3);
+          // 用已有的 peer 类型（omb.js 会渲染成 .peer-row 并点击开抽屉）
+          for (const t of live) {
+            out.push({
+              type: 'peer',
+              threadId: t.id,
+              text: (t.title || (t.fromAgent || '') + ' → ' + (t.toAgent || '')) + (t.status ? ' · ' + t.status : ''),
+            });
+          }
+        }
+        return out;
+      } catch (err) {
+        console.error('[omb] loadMessages(statusSnapshot) 失败:', err);
+        return null;
+      }
+    }
+    // 纯浏览器预览（无 window.shell）：允许回落 MOCK
     if (!s || typeof s.threads !== 'function' || typeof s.getThread !== 'function') return null;
     try {
       const threads = await s.threads();

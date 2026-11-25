@@ -106,13 +106,20 @@
     return botModulePromise;
   }
 
-  function releaseBot(host) {
+  /**
+   * 回收一个宿主的 Canvas。unobserve 默认 true：脱离文档的旧节点若不退订，
+   * 会一直滞留在 IntersectionObserver 里造成泄漏。
+   */
+  function releaseBot(host, unobserve) {
     if (!host) return;
     host.__ombBotToken = null;
     const mark = botMarks.get(host);
     if (mark) {
       try { mark.dispose(); } catch { /* 已回收 */ }
       botMarks.delete(host);
+    }
+    if (unobserve !== false && botObserver) {
+      try { botObserver.unobserve(host); } catch { /* 未观察过 */ }
     }
   }
 
@@ -169,11 +176,14 @@
     if (!botObserver) {
       botObserver = new IntersectionObserver((entries) => {
         for (const entry of entries) {
+          const n = entry.target;
           if (entry.isIntersecting) {
-            const n = entry.target;
+            // observe() 会立刻回调一次 isIntersecting=true；已挂载的宿主必须跳过，
+            // 否则刚创建的 Canvas 会被销毁重建（死循环重挂）。
+            if (botMarks.has(n)) continue;
             void mountBot(n, n.dataset.botSource, n.dataset.botState, Number(n.dataset.brandSize) || 22, n.dataset.brandLabel || '');
           } else {
-            releaseBot(entry.target);
+            releaseBot(n);
           }
         }
       }, { rootMargin: '80px' });

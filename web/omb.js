@@ -272,7 +272,9 @@
 
   function renderFaces() {
     const box = $('#memberFaces');
-    disposeAllHudBots();
+    // 不要在此 disposeAllHudBots()：boot()/折叠/切肤都会在 renderRoster() 之后
+    // 紧跟调用 renderFaces()，会把左侧栏刚挂好的活体 Bot 瞬间销毁。
+    // Bot 生命周期统一由 renderRoster() 与 pagehide 管理。
     box.innerHTML = '';
     const members = rosterCache.filter((a) => !a.primary && a.role !== 'quorum').slice(0, 4);
     members.forEach((a, i) => {
@@ -383,6 +385,8 @@
 
   /* ---- 视图切换：会诊页 <-> Agent 原生视图 ---- */
   function showConsultation() {
+    // 打开设置后点左侧 Quorum/Agent 必须真正切走，否则设置页仍盖在舞台上
+    hideSettings();
     const native = $('#agentNativeView');
     if (native && !native.hidden) {
       native.hidden = true;
@@ -424,6 +428,8 @@
   }
 
   async function showAgentNative(agent) {
+    // 同上：从设置页点 Agent 时先切走设置页
+    hideSettings();
     const native = $('#agentNativeView');
     const scroll = $('#chatScroll'), dock = $('#composerDock');
     if (!native) return;
@@ -577,14 +583,23 @@
         if (box) box.checked = !!(cfg && cfg.quorum && cfg.quorum.enabled);
         const sel = $('#quorumModel');
         if (sel && typeof s.quorumModels === 'function') {
-          const models = await s.quorumModels();
+          // 后端 GET /v1/quorum/models 返回 { current: { model, provider, baseUrl, ... } }，
+          // 不是数组；当数组处理会抛 TypeError。当前模型用可编辑输入项渲染。
+          const res = await s.quorumModels();
+          const current = (res && res.current) || {};
+          const cur = (cfg && cfg.quorum && cfg.quorum.model) || current.model || '';
           sel.replaceChildren();
-          (models || []).forEach((m) => {
-            const opt = el('option', '', m.label || m.id || m);
-            opt.value = m.id || m;
-            if (cfg && cfg.quorum && cfg.quorum.model === opt.value) opt.selected = true;
+          if (cur) {
+            const opt = el('option', '', cur);
+            opt.value = cur;
+            opt.selected = true;
             sel.appendChild(opt);
-          });
+          } else {
+            const opt = el('option', '', '未配置模型');
+            opt.value = '';
+            sel.appendChild(opt);
+          }
+          if (cur) sel.dataset.current = cur;
         }
       } catch (err) { console.error('[omb] 配置读取失败:', err); }
     }
@@ -675,19 +690,25 @@
     });
     const qEnabled = $('#quorumEnabled');
     if (qEnabled) qEnabled.addEventListener('change', () => {
+      // 后端 PATCH /v1/config 只处理 body.shell，body.quorum 会被忽略；
+      // 群主开关必须走 POST /v1/quorum/config（壳桥 setQuorumConfig）。
       const s2 = window.shell;
-      if (s2 && typeof s2.patchConfig === 'function') {
-        void Promise.resolve(s2.patchConfig({ quorum: { enabled: qEnabled.checked } }))
+      if (s2 && typeof s2.setQuorumConfig === 'function') {
+        void Promise.resolve(s2.setQuorumConfig({ enabled: qEnabled.checked }))
+          .then(() => refreshSettings())
           .catch((err) => console.error('[omb] 群主开关持久化失败:', err));
       }
     });
     const qModel = $('#quorumModel');
     if (qModel) qModel.addEventListener('change', () => {
       const s3 = window.shell;
-      if (s3 && typeof s3.saveQuorumModel === 'function') {
-        void Promise.resolve(s3.saveQuorumModel({ model: qModel.value }))
-          .catch((err) => console.error('[omb] 模型持久化失败:', err));
-      }
+      const model = String(qModel.value || '').trim();
+      if (!model || !s3 || typeof s3.setQuorumConfig !== 'function') return;
+      // 只改模型名走 setQuorumConfig（保存完整凭据是另一条路径）；
+      // 成功后同步顶栏文案，避免显示旧模型。
+      void Promise.resolve(s3.setQuorumConfig({ model: model }))
+        .then(() => { void refreshModelLabel(); })
+        .catch((err) => console.error('[omb] 模型持久化失败:', err));
     });
     const stopBtn = $('#btnStop');
     if (stopBtn) stopBtn.addEventListener('click', () => {
@@ -742,13 +763,16 @@
     $('#composerInput').addEventListener('input', (e) => autoGrow(e.target));
     $('#composerInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
     $('#btnSend').addEventListener('click', send);
+    // 顶栏模型名是「当前群主模型」，点击应打开设置页定位到群主模型；
+    // 切皮肤统一在设置页外观区，不再由这里切换。
     $('#btnModel').addEventListener('click', () => {
-      const root = document.documentElement;
-      root.dataset.skin = root.dataset.skin === 'daylight' ? 'midnight' : 'daylight';
-      void renderRoster(($('#sidebarSearch') || {}).value || '');
-      renderFaces();
-      if (groupFallback) renderMessages(groupFallback);
-      if (currentThreadId) void showThread(currentThreadId);
+      showSettings();
+      const target = $('#quorumModel');
+      if (target) {
+        const sec = target.closest('.settings-section') || target;
+        if (sec && typeof sec.scrollIntoView === 'function') sec.scrollIntoView({ block: 'center' });
+        try { target.focus({ preventScroll: true }); } catch { /* 非可聚焦元素 */ }
+      }
     });
     // Sidebar resize by dragging the handle.
     const handle = $('#resizeHandle'), sb = $('#sidebar');
@@ -765,6 +789,8 @@
 
   async function boot() {
     try {
+    // 壳内标记：用于隐藏手画交通灯、启用窗口拖拽区
+    if (window.shell) document.documentElement.dataset.shell = '1';
     await renderRoster('');
     renderFaces();
     if (window.__ombData && window.__ombData.loadMessages) {

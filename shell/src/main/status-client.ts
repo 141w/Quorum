@@ -60,6 +60,12 @@ export interface StatusSnapshot {
   agents: StatusAgent[];
   attention: StatusAttentionItem[];
   stats: { open: number; completed: number; failed: number; pending_manual: number };
+  /**
+   * 群聊频道消息（Go 状态服务 upstream 直出，snake_case）。
+   * TS 侧此前未声明，导致 web 层拿不到真实群聊、只能回落 MOCK。
+   */
+  group_messages?: { id: string; from: string; text: string; createdAt: string }[];
+  threads?: { id: string; from_agent?: string; to_agent?: string; status?: string; hop?: number; title?: string }[];
 }
 
 export interface StatusEvent {

@@ -111,6 +111,39 @@ function main() {
   check('模型名来自 getConfig', js.includes('refreshModelLabel') && js.includes('cfg.quorum.model'));
   check('审批卡真实提交 replyThread', js.includes('replyThread') && js.includes('isComposing'));
 
+  console.log('9) T7 检阅修复回归');
+  // P0-1：三处头像容器必须裁切 + 约束 img
+  for (const sel of ['.speaker-avatar', '.member-face', '.quorum-mark']) {
+    const esc = sel.replace('.', '\\.');
+    const hasClip = new RegExp(esc + '\\{[^}]*overflow\\s*:\\s*hidden').test(css);
+    const hasImg = new RegExp(esc + ' img\\{[^}]*width\\s*:\\s*100%').test(css);
+    check(sel + ' 有 overflow:hidden', hasClip);
+    check(sel + ' img 受容器约束', hasImg);
+  }
+  // P0-2：renderFaces 不得销毁 HUD Bot
+  const facesAt = js.indexOf('function renderFaces');
+  const facesBlock = facesAt >= 0 ? js.slice(facesAt, facesAt + 400) : '';
+  const callsDispose = facesBlock.split('\n').some((line) => !line.trim().startsWith('//') && line.includes('disposeAllHudBots()'));
+  check('renderFaces 不再 disposeAllHudBots', facesBlock.length > 0 && !callsDispose);
+  // P0-3：observer 判重 + release 退订
+  check('observer 回调判重 botMarks.has', brand.includes('botMarks.has(n)'));
+  check('releaseBot 支持 unobserve', brand.includes('botObserver.unobserve') && brand.includes('unobserve) {'));
+  // P0-4：接口契约
+  check('群主开关走 setQuorumConfig', js.includes('setQuorumConfig({ enabled: qEnabled.checked })'));
+  check('模型按 current 结构读取', js.includes('res.current') && !js.includes('(models || []).forEach'));
+  // P1-5：视图切换
+  check('showConsultation 先 hideSettings', /function showConsultation\(\)[\s\S]{0,200}hideSettings\(\)/.test(js));
+  check('showAgentNative 先 hideSettings', /async function showAgentNative[\s\S]{0,200}hideSettings\(\)/.test(js));
+  check('btnModel 打开设置页', /btnModel'\)\.addEventListener[\s\S]{0,300}showSettings\(\)/.test(js));
+  // P1-6：真实群聊
+  check('loadMessages 读 groupMessages', data.includes('snap.groupMessages'));
+  // P1-7：壳内视觉与探测
+  check('壳内隐藏手画交通灯 + 拖拽区', css.includes('data-shell') && css.includes('-webkit-app-region:drag'));
+  let hostDisc = '', paneTs = '';
+  try { hostDisc = readFileSync(join(ROOT, 'src', 'host-discovery.ts'), 'utf8'); } catch { /* ignore */ }
+  try { paneTs = readFileSync(join(ROOT, 'shell', 'src', 'main', 'desktop-pane.ts'), 'utf8'); } catch { /* ignore */ }
+  check('appDirs 含系统 Utilities', hostDisc.includes('/System/Applications/Utilities'));
+  check('resolveTerminal 含系统 Utilities', paneTs.includes('/System/Applications/Utilities'));
   console.log(failures === 0 ? '\nomb-smoke: 全部通过' : '\nomb-smoke: ' + failures + ' 项失败');
   process.exit(failures === 0 ? 0 : 1);
 }

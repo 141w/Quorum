@@ -105,7 +105,8 @@ export class DesktopPaneHost {
   resolveTerminal(terminalId: string): (DesktopAppSpec & { terminalId: string }) | null {
     const entry = TERMINAL_CATALOG.find((t) => t.id === terminalId);
     if (!entry) return null;
-    const dirs = ['/Applications', join(homedir(), 'Applications')];
+    // Utilities 是 macOS 自带 Terminal.app 的所在，漏了会误判未安装
+    const dirs = ['/Applications', '/System/Applications', '/System/Applications/Utilities', join(homedir(), 'Applications')];
     const found = entry.apps
       .flatMap((app) => dirs.map((d) => join(d, app)))
       .find((p) => existsSync(p));

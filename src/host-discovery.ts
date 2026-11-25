@@ -63,7 +63,8 @@ const AGENT_CATALOG: Array<{ id: string; command: string }> = [
 ];
 
 function appDirs(): string[] {
-  const dirs = ['/Applications', '/System/Applications', join(homedir(), 'Applications')];
+  // /System/Applications/Utilities 是 macOS 自带 Terminal.app 的所在；漏扫会让它显示未安装
+  const dirs = ['/Applications', '/System/Applications', '/System/Applications/Utilities', join(homedir(), 'Applications')];
   return dirs.filter((d) => existsSync(d));
 }
 

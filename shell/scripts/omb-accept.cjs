@@ -85,8 +85,13 @@ app.whenReady().then(async () => {
   check('折叠到 88px rail', rail.state === 'rail' && rail.w === 88, rail);
   await win.webContents.executeJavaScript("(() => { document.querySelector('#btnToggleSidebar').click(); })()", true);
   await new Promise((r) => setTimeout(r, 500));
-  const drawer = await win.webContents.executeJavaScript("(() => { const row = document.querySelector('.peer-row'); if (row) row.click(); return new Promise(r => setTimeout(() => r({ hidden: document.querySelector('#peerDrawer').hidden, lines: document.querySelectorAll('#drawerList li').length }), 300)); })()", true);
-  check('PeerExchange 抽屉可打开', drawer.hidden === false, drawer);
+  const drawer = await win.webContents.executeJavaScript("(() => { const row = document.querySelector('.peer-row'); if (!row) return Promise.resolve({ noPeerRow: true }); row.click(); return new Promise(r => setTimeout(() => r({ hidden: document.querySelector('#peerDrawer').hidden, lines: document.querySelectorAll('#drawerList li').length }), 300)); })()", true);
+  // 真实群聊模式下，Hub 无线程时页面不会有 .peer-row（此前依赖 MOCK 假数据才有）
+  if (drawer.noPeerRow) {
+    console.log('  SKIP PeerExchange 抽屉（Hub 当前无线程，页面如实空态）');
+  } else {
+    check('PeerExchange 抽屉可打开', drawer.hidden === false, drawer);
+  }
   console.log('   [step] drawerClose 前');
   await win.webContents.executeJavaScript("(() => { document.querySelector('#drawerClose')?.click(); })()", true);
   console.log('   [step] drawerClose 后');
@@ -134,6 +139,51 @@ app.whenReady().then(async () => {
   console.log('5) 控制台');
   const realErrors = consoleErrors.filter((m) => !/deprecated|Insecure Content-Security-Policy/.test(m));
   check('无 page error / console error', realErrors.length === 0, realErrors.slice(0, 5));
+
+  // 7) T7 检阅修复回归（运行时）
+  console.log('7) T7 运行时回归');
+  const t7 = await win.webContents.executeJavaScript(`(async () => {
+    const avatars = [...document.querySelectorAll('.speaker-avatar img, .member-face img, .quorum-mark img')].map((img) => {
+      const r = img.getBoundingClientRect();
+      const host = img.parentElement.getBoundingClientRect();
+      return { w: Math.round(r.width), h: Math.round(r.height), hw: Math.round(host.width), hh: Math.round(host.height) };
+    });
+    const overflow = avatars.filter((a) => a.w > a.hw + 1 || a.h > a.hh + 1);
+    const hudBots = document.querySelectorAll('.hud-bot, .hud canvas').length;
+    let settingsOk = null, settingsHiddenAfterNav = null, quorumWriteOk = null;
+    try {
+      document.querySelector('#btnSettings').click();
+      await new Promise((r) => setTimeout(r, 700));
+      const view = document.querySelector('#settingsView');
+      settingsOk = view && view.hidden === false;
+      const box = document.querySelector('#quorumEnabled');
+      if (box) {
+        const before = box.checked;
+        box.checked = !before;
+        box.dispatchEvent(new Event('change', { bubbles: true }));
+        await new Promise((r) => setTimeout(r, 900));
+        quorumWriteOk = true;
+        box.checked = before;
+        box.dispatchEvent(new Event('change', { bubbles: true }));
+        await new Promise((r) => setTimeout(r, 600));
+      }
+      document.querySelector('#sidebar').querySelector('[data-id=quorum], .roster-row').click();
+      await new Promise((r) => setTimeout(r, 600));
+      settingsHiddenAfterNav = document.querySelector('#settingsView').hidden === true;
+    } catch (e) { settingsOk = 'err:' + e.message; }
+    const bubbles = [...document.querySelectorAll('.bubble, .bubble-user')].map((b) => b.textContent.trim());
+    return { overflow, avatarCount: avatars.length, hudBots, settingsOk, settingsHiddenAfterNav, quorumWriteOk, bubbles: bubbles.slice(0, 6), bubbleCount: bubbles.length };
+  })()`, true).catch((e) => ({ error: e.message }));
+  if (t7.error) {
+    check('T7 运行时查询无异常', false, t7.error);
+  } else {
+    check('头像渲染不溢出容器', t7.overflow.length === 0, t7.overflow.slice(0, 4));
+    check('活跃 Agent 的 Bot Canvas 存活', t7.hudBots > 0, t7.hudBots);
+    check('设置页可打开', t7.settingsOk === true, t7.settingsOk);
+    check('从设置页点左侧栏可切走', t7.settingsHiddenAfterNav === true, t7.settingsHiddenAfterNav);
+    check('群主开关改动无异常', t7.quorumWriteOk === true, t7.quorumWriteOk);
+    console.log('   [diag] 群聊气泡 ' + t7.bubbleCount + ' 条: ' + JSON.stringify(t7.bubbles));
+  }
 
   // 6) 桌面 pane 路径（dsh-main 有桌面 spec → 走 openDesktopPane 而非网页版）
   const deskCheck = await win.webContents.executeJavaScript("(async () => {\n    const row = document.querySelector('[data-id=dsh-main]');\n    if (!row) return { skipped: 'no-dsh-row' };\n    row.click();\n    await new Promise(r => setTimeout(r, 2500));\n    const st = await window.shell.desktopPaneState();\n    return {\n      badge: (document.querySelector('#nativeBadge') || {}).textContent,\n      deskHidden: document.querySelector('#desktopPaneSlot').hidden,\n      webHidden: document.querySelector('#webPaneSlot').hidden,\n      state: st ? { agentId: st.agentId, appName: st.appName, active: st.active, needsAccessibility: st.needsAccessibility, error: st.error ? String(st.error).slice(0, 60) : null } : null,\n    };\n  })()", true).catch((e) => ({ error: e.message }));
