@@ -56,7 +56,6 @@ html[data-shell="1"] .traffic-row{padding-inline-start:72px}
 .row-meta{display:flex;align-items:center;gap:6px;flex:none;font-variant-numeric:tabular-nums}
 .row-state{font-size:11px;font-weight:600;padding:1px 6px;border-radius:6px;background:color-mix(in srgb,var(--ink) 7%,transparent);color:var(--ink-secondary)}
 .row-state.st-busy{color:var(--success);background:color-mix(in srgb,var(--success) 12%,transparent)}
-.row-state.st-waiting{color:var(--warning);background:color-mix(in srgb,var(--warning) 14%,transparent)}
 .row-state.st-failed{color:var(--danger);background:color-mix(in srgb,var(--danger) 12%,transparent)}
 .row-state.st-done{color:var(--success);background:color-mix(in srgb,var(--success) 8%,transparent)}
 .row-state.st-idle{color:var(--ink-tertiary)}

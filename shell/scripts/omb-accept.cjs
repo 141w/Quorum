@@ -69,7 +69,7 @@ app.whenReady().then(async () => {
   check('桥方法 >= 40', bridge.methods >= 40, bridge.methods);
 
   // 2) 真实数据
-  const roster = await win.webContents.executeJavaScript("(() => [...document.querySelectorAll('.roster-row')].map(r => ({ id: r.dataset.id, kind: r.classList.contains('thread-row') ? 'thread' : 'agent', title: r.querySelector('.row-title')?.textContent, state: r.querySelector('.row-state')?.textContent, age: r.querySelector('.row-age')?.textContent })))()", true);
+  const roster = await win.webContents.executeJavaScript("(() => [...document.querySelectorAll('.roster-row')].map(r => ({ id: r.dataset.id, kind: r.classList.contains('thread-row') ? 'thread' : 'agent', title: r.querySelector('.row-title')?.textContent, state: r.querySelector('.row-state')?.textContent, badge: r.querySelector('.row-badge')?.textContent, age: r.querySelector('.row-age')?.textContent })))()", true);
   console.log('2) 真实 Hub 数据（127.0.0.1:7676）');
   check('roster 含 Quorum 群（合成项）', (roster || []).some(r => r.id === 'quorum'), roster);
   const quorumRows = (roster || []).filter(r => /quorum|steward/i.test(r.id));
@@ -79,8 +79,12 @@ app.whenReady().then(async () => {
   const agentRows = (roster || []).filter((r) => r.kind !== 'thread').length;
   check('HUD 环与 Agent 行数一致', chat.hud === agentRows, { hud: chat.hud, agentRows });
   // 每行都必须有状态徽标；无时间戳的行省略年龄，而不是显示「刚刚」谎报新鲜度。
-  check('每个 Agent 行都有状态徽标', agentRows > 0 && (roster || []).filter((r) => r.kind !== 'thread').every((r) => typeof r.state === 'string' && r.state.length > 0), roster);
-  check('状态徽标取值在五档内', (roster || []).filter((r) => r.kind !== 'thread').every((r) => ['进行中','等你','失败','完成','空闲'].includes(r.state)), (roster || []).map((r) => r.state));
+  // 等待行的状态由「待你回复」badge 承担（两者语义重叠已合并），此时 .row-state 缺席。
+  const hasIndicator = (r) => (typeof r.state === 'string' && r.state.length > 0) || (typeof r.badge === 'string' && r.badge.length > 0);
+  check('每个 Agent 行都有状态指示', agentRows > 0 && (roster || []).filter((r) => r.kind !== 'thread').every(hasIndicator), roster);
+  check('状态徽标取值在五档内', (roster || []).filter((r) => r.kind !== 'thread' && r.state).every((r) => ['进行中','等你','失败','完成','空闲'].includes(r.state)), (roster || []).map((r) => r.state));
+  // 合并后不该再有「等你」文字与「待你回复」同时出现。
+  check('等你与待你回复不重复渲染', (roster || []).every((r) => !(r.state === '等你' && r.badge === '待你回复')), (roster || []).map((r) => ({ id: r.id, state: r.state, badge: r.badge })));
   console.log('   roster: ' + JSON.stringify(roster));
 
   // 3) 交互

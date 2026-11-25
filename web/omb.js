@@ -214,8 +214,8 @@
       n.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          // 键盘与鼠标走同一条路径，否则聚合行会出现「点开、敲回车却跳会话」的分裂。
-          activate();
+          // 键盘与鼠标走同一条路径（点行 = 进会话）。展开只由箭头负责，
+          selectAgent(item.id, item.kind || (item.primary ? 'quorum' : 'agent'));
         }
       });
       n.appendChild(makeHud(item));
@@ -232,7 +232,13 @@
       }
       n.appendChild(txt);
       const meta = el('span', 'row-meta');
-      meta.appendChild(el('span', 'row-state ' + item.stateMeta.cls, item.stateMeta.label));
+      // waiting 的文字徽标与「待你回复」语义重叠，合并成一个：等回复由 badge 承担，
+      // 这里不再重复渲染「等你」。二者在 status 服务里严格等价（derive.go:114-115
+      // 同一分支既 bump(StateWaiting) 又置 WaitingOnYou），所以不丢信息。
+      // 但 mock / 探针行可能只有 state 没有 waiting_on_you，此时 badge 不出现，
+      // 仍需文字兜底，否则整行会没有任何状态指示。
+      const waitingByBadge = item.stateMeta.cls === 'st-waiting' && a.waiting_on_you === true;
+      if (!waitingByBadge) meta.appendChild(el('span', 'row-state ' + item.stateMeta.cls, item.stateMeta.label));
       const rt = relTime(item.ageSec);
       if (rt) meta.appendChild(el('span', 'row-age', rt));
       n.appendChild(meta);
@@ -269,7 +275,7 @@
           // 子行必须能进会话：父行的点击已被「展开/收起」占用，这里若不给出口，
           // 「点开看状态」就是死路——dsh-main 的桌面 pane 曾因此完全不可达。
           const enter = (ev) => {
-            ev.stopPropagation(); // 否则冒泡到父行触发 activate() 把清单收起
+            ev.stopPropagation(); // 否则冒泡到父行触发「进会话」
             selectAgent(m.id, 'agent');
           };
           line.addEventListener('click', enter);

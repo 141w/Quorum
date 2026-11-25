@@ -96,6 +96,8 @@ function main() {
   check('relTime 支持 刚刚/m/h/d 四档', js.includes("'刚刚'") && js.includes("'m'") && js.includes("'h'") && js.includes("'d'"));
   check('roster 行使用 row-meta 槽位', js.includes("'row-meta'"));
   check('roster 行渲染等待徽标', js.includes("'row-badge'") && js.includes('waiting_on_you'));
+  // 等待的文字徽标与「待你回复」语义重叠，已合并：由 badge 单独承担，避免同一行说两遍。
+  check('等你状态合并进待你回复徽标', js.includes('waitingByBadge') && !css.includes('st-waiting'));
   // dataset.kind 在源码里并不含 'data-kind' 字面量，写属性才与断言一致；同时钉住取值 wait，
   // 否则任何一处无关的 data-kind 都能让断言假绿。
   check('等待徽标带 data-kind="wait"', /data-kind['"]\s*,\s*['"]wait['"]/.test(js));
