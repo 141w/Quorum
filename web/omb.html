@@ -75,9 +75,10 @@
         <section class="settings-section">
           <h2>终端与 Agents</h2>
           <p class="settings-note">CLI 类 Agent 会唤起下面选中的默认终端，并把它贴合到右侧舞台。</p>
-          <fieldset class="terminal-list" id="terminalList">
+          <fieldset class="terminal-list" id="terminalList" aria-describedby="terminalHint">
             <legend class="visually-hidden">默认终端</legend>
           </fieldset>
+          <p class="settings-hint" id="terminalHint">只列出本机已安装的终端；未安装的项目不可选，装好后点「重新扫描」即可出现。</p>
           <div class="settings-row">
             <button class="ctl-pill" id="rescanHosts" type="button">重新扫描</button>
             <span class="settings-status" id="hostScanStatus" role="status"></span>
@@ -88,22 +89,25 @@
         <section class="settings-section">
           <h2>群主 Quorum 与模型</h2>
           <div class="settings-row">
-            <label class="switch-row" for="quorumEnabled"><input type="checkbox" id="quorumEnabled"><span>启用 Quorum 群主</span></label>
+            <label class="switch-row" for="quorumEnabled" aria-describedby="quorumEnabledHint"><input type="checkbox" id="quorumEnabled"><span>启用 Quorum 群主</span></label>
           </div>
+          <p class="settings-hint" id="quorumEnabledHint">关闭后群主不再分诊或派发任务；已经进行的线程不会被删除。</p>
           <div class="settings-row">
-            <label for="quorumModel">模型</label>
+            <label for="quorumModel" aria-describedby="quorumModelHint">模型</label>
             <select id="quorumModel"></select>
           </div>
+          <p class="settings-hint" id="quorumModelHint">当前群主模型；留空表示使用后端默认配置。修改后对新线程生效。</p>
         </section>
         <section class="settings-section">
           <h2>外观</h2>
           <div class="settings-row">
-            <label for="skinChoice">皮肤</label>
+            <label for="skinChoice" aria-describedby="skinHint">皮肤</label>
             <select id="skinChoice">
               <option value="midnight">Midnight（深色）</option>
               <option value="daylight">Daylight（浅色）</option>
             </select>
           </div>
+          <p class="settings-hint" id="skinHint">深色适合夜间，浅色适合强光环境；切换立即生效并保留到下次启动。</p>
         </section>
       </div>
     </div>
