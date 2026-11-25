@@ -43,16 +43,42 @@
   ];
 
   const STATUS_COLOR = { busy: '#3ddc84', waiting: '#ffd23f', failed: '#ff453a', done: '#38d591', idle: '#ffffff1f' };
+  let hoverTimer = null;
+  let railHover = null;
+
+  function hudMetrics() {
+    const rail = document.querySelector('#sidebar')?.dataset.state === 'rail';
+    return rail ? { size: 52, ring: 3.5, logo: 28 } : { size: 40, ring: 3, logo: 22 };
+  }
+
+  function hideRailHover() {
+    if (hoverTimer) { clearTimeout(hoverTimer); hoverTimer = null; }
+    if (railHover) railHover.hidden = true;
+  }
+
+  function showRailHover(row) {
+    if (!railHover || !row) return;
+    railHover.replaceChildren(
+      el('strong', '', row.querySelector('.row-title')?.textContent || row.dataset.id),
+      el('span', '', row.querySelector('.row-sub')?.textContent || ''),
+      el('span', '', row.querySelector('.row-time')?.textContent || ''),
+    );
+    const r = row.getBoundingClientRect();
+    railHover.style.left = Math.min(window.innerWidth - 202, r.right + 10) + 'px';
+    railHover.style.top = Math.max(8, Math.min(window.innerHeight - railHover.offsetHeight - 8, r.top)) + 'px';
+    railHover.hidden = false;
+  }
 
   /* ---- Agent HUD: five-state segmented arc ring, drawn with Canvas ---- */
-  function drawHud(canvas, status, threads) {
+  function drawHud(canvas, status, threads, size, ring) {
     const dpr = window.devicePixelRatio || 1;
-    const size = 60, ring = 4, pad = 2;
+    const pad = 2;
     canvas.width = size * dpr; canvas.height = size * dpr;
     const ctx = canvas.getContext('2d'); ctx.scale(dpr, dpr);
     const cx = size / 2, cy = size / 2, r = (size - ring) / 2 - pad;
     ctx.lineWidth = ring; ctx.lineCap = 'round';
-    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+    const light = document.documentElement.dataset.skin === 'daylight';
+    ctx.strokeStyle = light ? 'rgba(28,28,28,0.12)' : 'rgba(255,255,255,0.12)';
     ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
     if (status !== 'idle') {
       ctx.strokeStyle = STATUS_COLOR[status] || STATUS_COLOR.busy;
@@ -66,17 +92,36 @@
     }
   }
 
+  function disposeHudBots(root) {
+    if (window.OMBBrand) window.OMBBrand.releaseBot(root);
+  }
+
+  function disposeAllHudBots() {
+    hideRailHover();
+    if (window.OMBBrand) window.OMBBrand.disposeAllBots();
+  }
+
   function makeHud(agent) {
+    const m = hudMetrics();
     const hud = el('div', 'hud');
+    hud.style.setProperty('--hud-size', m.size + 'px');
+    hud.style.setProperty('--hud-ring', m.ring + 'px');
     const cv = el('canvas', 'hud-ring');
-    drawHud(cv, agent.status, agent.threads || 0);
+    cv.setAttribute('aria-hidden', 'true');
+    drawHud(cv, agent.status, agent.threads || 0, m.size, m.ring);
     hud.appendChild(cv);
-    const logo = el('div', 'hud-logo');
-    logo.style.background = agent.primary ? 'var(--raised)' : 'color-mix(in srgb,' + agent.color + ' 22%, var(--raised))';
-    logo.style.color = agent.color;
-    logo.textContent = agent.mark;
+    const logo = el('span', 'hud-logo');
+    logo.style.width = m.logo + 'px';
+    logo.style.height = m.logo + 'px';
+    logo.setAttribute('aria-label', agent.name + '，' + (STATE_LABEL[agent.status] || '空闲'));
+    logo.textContent = agent.mark || '•';
     hud.appendChild(logo);
-    if (agent.status === 'waiting') hud.appendChild(el('span', 'waiting-dot'));
+    if (window.OMBBrand) void window.OMBBrand.mountBot(logo, agent.runtime || agent.id, agent.status, m.logo, agent.name);
+    if (agent.status === 'waiting') {
+      const dot = el('span', 'waiting-dot');
+      dot.setAttribute('aria-hidden', 'true');
+      hud.appendChild(dot);
+    }
     return hud;
   }
 
@@ -95,7 +140,9 @@
     const isPrimary = (a) => !!(a.primary || a.role === 'quorum');
     const quorum = list.filter(isPrimary), others = list.filter(a => !isPrimary(a));
     const qc = must('#quorumRow'), ac = must('#agentRows');
+    disposeAllHudBots();
     qc.innerHTML = ''; ac.innerHTML = '';
+    railHover = $('#railHover');
     function row(a) {
       const item = {
         id: a.id,
@@ -111,6 +158,15 @@
       };
       const n = el('div', 'roster-row' + (item.kind === 'thread' ? ' thread-row' : '') + (item.id === selectedId ? ' selected' : ''));
       n.dataset.id = a.id;
+      n.tabIndex = 0;
+      n.setAttribute('role', 'button');
+      n.setAttribute('aria-pressed', String(item.id === selectedId));
+      n.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          selectAgent(item.id, item.kind || (item.primary ? 'quorum' : 'agent'));
+        }
+      });
       n.appendChild(makeHud(item));
       const txt = el('div', 'row-text');
       txt.appendChild(el('div', 'row-title', item.name));
@@ -118,6 +174,16 @@
       n.appendChild(txt);
       n.appendChild(el('span', 'row-time', item.time));
       n.addEventListener('click', () => selectAgent(item.id, item.kind || (item.primary ? 'quorum' : 'agent')));
+      n.addEventListener('mouseenter', () => {
+        if (document.querySelector('#sidebar')?.dataset.state !== 'rail') return;
+        if (hoverTimer) clearTimeout(hoverTimer);
+        hoverTimer = setTimeout(() => showRailHover(n), 400);
+      });
+      n.addEventListener('mouseleave', hideRailHover);
+      n.addEventListener('focus', () => {
+        if (document.querySelector('#sidebar')?.dataset.state === 'rail') showRailHover(n);
+      });
+      n.addEventListener('blur', hideRailHover);
       return n;
     }
     rosterCache = list;
@@ -204,12 +270,21 @@
   }
 
   function renderFaces() {
-    const box = $('#memberFaces'); box.innerHTML = '';
-    ['C','D','P'].forEach((m, i) => {
-      const f = el('span', 'member-face' + (i === 0 ? ' breathing' : ''), m);
+    const box = $('#memberFaces');
+    disposeAllHudBots();
+    box.innerHTML = '';
+    const members = rosterCache.filter((a) => !a.primary && a.role !== 'quorum').slice(0, 4);
+    members.forEach((a, i) => {
+      const f = el('span', 'member-face' + (a.state === 'working' && i === 0 ? ' breathing' : ''));
+      f.setAttribute('aria-label', a.display_name || a.name || a.id);
+      f.textContent = a.mark || '•';
+      if (window.OMBBrand) void window.OMBBrand.renderBrand(f, a.runtime || a.id, a.display_name || a.name);
       box.appendChild(f);
     });
-    box.appendChild(el('span', 'member-face', '+2'));
+    const total = rosterCache.filter((a) => !a.primary).length;
+    if (total > members.length) box.appendChild(el('span', 'member-face', '+' + (total - members.length)));
+    const mark = $('#quorumMark');
+    if (mark && window.OMBBrand) void window.OMBBrand.renderBrand(mark, 'quorum', 'Quorum');
   }
 
   function renderMessages(list) {
@@ -218,7 +293,10 @@
       if (m.type === 'day') { col.appendChild(el('div', 'day-separator', m.text)); continue; }
       if (m.type === 'speaker' || m.type === 'peer-label') {
         const s = el('div', 'speaker');
-        const av = el('span', 'speaker-avatar', m.mark || '•'); av.style.background = 'color-mix(in srgb,var(--ink) 8%,transparent)';
+        const av = el('span', 'speaker-avatar', m.mark || '•');
+        av.setAttribute('aria-hidden', 'true');
+        const source = m.vendor || m.runtime || m.color || 'generic';
+        if (window.OMBBrand && source !== 'generic' && m.name !== '你') void window.OMBBrand.renderBrand(av, source, m.name);
         s.appendChild(av);
         const nm = el('span', 'speaker-name ' + (m.color || ''), m.name); s.appendChild(nm);
         s.appendChild(el('span', 'speaker-meta', m.meta || ''));
@@ -458,7 +536,12 @@
   function bind() {
     $('#btnToggleSidebar').addEventListener('click', () => {
       const sb = $('#sidebar');
-      sb.dataset.state = sb.dataset.state === 'rail' ? 'expanded' : 'rail';
+      const next = sb.dataset.state === 'rail' ? 'expanded' : 'rail';
+      sb.dataset.state = next;
+      $('#btnToggleSidebar').setAttribute('aria-expanded', String(next === 'expanded'));
+      hideRailHover();
+      void renderRoster(($('#sidebarSearch') || {}).value || '');
+      renderFaces();
     });
     document.addEventListener('keydown', (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
@@ -498,6 +581,10 @@
     $('#btnModel').addEventListener('click', () => {
       const root = document.documentElement;
       root.dataset.skin = root.dataset.skin === 'daylight' ? 'midnight' : 'daylight';
+      void renderRoster(($('#sidebarSearch') || {}).value || '');
+      renderFaces();
+      if (groupFallback) renderMessages(groupFallback);
+      if (currentThreadId) void showThread(currentThreadId);
     });
     // Sidebar resize by dragging the handle.
     const handle = $('#resizeHandle'), sb = $('#sidebar');
@@ -541,5 +628,9 @@
     window.__ombReady = true;
     } catch (err) { console.error('[omb] 启动失败:', err); }
   }
+  window.addEventListener('pagehide', () => {
+    disposeAllHudBots();
+    if (window.OMBBrand) window.OMBBrand.shutdownBots();
+  });
   void boot();
 })();

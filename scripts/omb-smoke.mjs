@@ -90,6 +90,15 @@ function main() {
   check('thread chip in markup and css', html.includes('id="threadChip"') && css.includes('.thread-chip'));
   check('chip closes back to group', js.includes('#threadChipClose'));
 
+  console.log('7) T2 品牌与活体 HUD');
+  check('品牌渲染模块存在', existsSync(join(WEB, 'omb-brand.js')));
+  check('品牌素材齐全', ['claude.png','deepseek.png','chatgpt.png','opencode.png','opencode-dark.png','pi.png','quorum-logo.svg'].every(f => existsSync(join(WEB,'assets',f))));
+  check('HUD 展开 40px / Rail 52px', css.includes('--hud-size:40px') && css.includes('--hud-size:52px'));
+  let brand = '';
+  try { brand = readFileSync(join(WEB, 'omb-brand.js'), 'utf8'); } catch { /* 模块不存在 */ }
+  check('Bot 动态 import 且带 dispose', brand.includes("import('./vendor/bots/index.js')") && js.includes('disposeHudBots') && js.includes('disposeAllHudBots') && brand.includes('disposeAllBots'));
+  check('原厂 logo 与消息头像接入', js.includes('renderBrand') && js.includes('speaker-avatar'));
+
   console.log(failures === 0 ? '\nomb-smoke: 全部通过' : '\nomb-smoke: ' + failures + ' 项失败');
   process.exit(failures === 0 ? 0 : 1);
 }

@@ -17,35 +17,120 @@
 
   function shell() { return (typeof window !== 'undefined' && window.shell) ? window.shell : null; }
 
+  const GROUPS = {
+    claude: { name:'Claude Code', aliases:['claude'] },
+    deepseek: { name:'DeepSeek', aliases:['dsh', 'deepseek'] },
+    opencode: { name:'OpenCode', aliases:['opencode'] },
+    pi: { name:'Pi Agent', aliases:['pi'] },
+    codex: { name:'Codex', aliases:['codex'] },
+    chatgpt: { name:'ChatGPT', aliases:['chatgpt'] },
+    gemini: { name:'Gemini CLI', aliases:['gemini'] },
+    qwen: { name:'Qwen Code', aliases:['qwen'] },
+    crush: { name:'Crush', aliases:['crush'] },
+  };
+  const STATE_RANK = { idle:1, done:2, working:3, waiting:4, failed:5 };
+
+  function groupKey(agent) {
+    const id = String(agent.id || '').toLowerCase();
+    const runtime = String(agent.runtime || '').toLowerCase();
+    for (const [key, group] of Object.entries(GROUPS)) {
+      if (group.aliases.some((alias) => runtime === alias || id === alias || id.startsWith(alias + '-'))) return key;
+    }
+    return runtime || id.split('-')[0];
+  }
+
+  function rosterMember(agent) {
+    return {
+      id: agent.id,
+      display_name: agent.display_name || agent.id,
+      runtime: agent.runtime,
+      role: agent.role,
+      wake_mode: agent.wake_mode,
+      state: STATE[agent.state] || 'idle',
+      open_threads: Number(agent.open_threads) || 0,
+      last_thread_title: agent.last_thread_title || agent.display_name || agent.id,
+      waiting_on_you: !!agent.waiting_on_you,
+      snapshot: agent,
+    };
+  }
+
+  function aggregateMembers(key, members) {
+    const primary = members.find((a) => /(^|-)main$/.test(a.id)) || members[0];
+    const state = members.reduce((best, a) => (STATE_RANK[a.state] || 1) > (STATE_RANK[best] || 1) ? a.state : best, 'idle');
+    const openThreads = members.reduce((sum, a) => sum + (Number(a.open_threads) || 0), 0);
+    const ranked = [...members].sort((a, b) => (STATE_RANK[b.state] || 1) - (STATE_RANK[a.state] || 1));
+    const latest = ranked.find((a) => a.last_thread_title) || primary;
+    let summary = String(latest.last_thread_title || latest.display_name || latest.id || key);
+    if (openThreads > 0 && !/线程|thread/i.test(summary)) summary += ' · ' + openThreads + ' 线程';
+    return {
+      ...primary,
+      display_name: (GROUPS[key] && GROUPS[key].name) || primary.display_name,
+      runtime: key,
+      state,
+      open_threads: openThreads,
+      last_thread_title: summary,
+      waiting_on_you: members.some((a) => a.waiting_on_you),
+      members: members.map((a) => a.snapshot),
+    };
+  }
+
+  async function shellCall(s, name) {
+    if (!s || typeof s[name] !== 'function') return null;
+    try { return await s[name](); } catch (err) { console.error('[omb] ' + name + ' 失败:', err); return null; }
+  }
+
   /** 归一化成 omb.js 期望的 AGENTS 形状（mock 形状即契约）。 */
   async function loadAgents() {
     const s = shell();
-    if (!s || typeof s.statusSnapshot !== 'function') return [...MOCK_AGENTS];
-    try {
-      const snap = await s.statusSnapshot();
-      if (!snap || !Array.isArray(snap.agents) || snap.agents.length === 0) return [...MOCK_AGENTS];
-      const quorum = {
-        id:'quorum', display_name:'Quorum 会诊群', runtime:'quorum', role:'quorum',
-        wake_mode:'consult', state: snap.hub && snap.hub.quorum_running ? 'working' : 'idle',
-        open_threads: (snap.hub && snap.hub.open_threads) || 0,
-        last_thread_title: '联合会诊 · ' + ((snap.hub && snap.hub.open_threads) || 0) + ' 个进行中',
-        snapshot: snap,
+    if (!s) return [...MOCK_AGENTS];
+    const [snap, hosts] = await Promise.all([shellCall(s, 'statusSnapshot'), shellCall(s, 'getHosts')]);
+    const rawAgents = snap && Array.isArray(snap.agents) ? snap.agents : [];
+    const probes = hosts && Array.isArray(hosts.agents) ? hosts.agents.filter((p) => p && p.installed === true && p.id) : [];
+    if ((!snap || rawAgents.length === 0) && probes.length === 0) return [...MOCK_AGENTS];
+
+    const openThreads = Number(snap && snap.hub && snap.hub.open_threads) || 0;
+    const quorum = {
+      id:'quorum', display_name:'Quorum 会诊群', runtime:'quorum', role:'quorum',
+      wake_mode:'consult', state: snap && snap.hub && snap.hub.quorum_running ? 'working' : 'idle',
+      open_threads: openThreads,
+      last_thread_title: '联合会诊 · ' + openThreads + ' 个进行中',
+      snapshot: snap,
+    };
+    const grouped = new Map();
+    for (const raw of rawAgents) {
+      if (!raw || !raw.id || raw.id === 'human' || raw.role === 'human' || raw.id === 'quorum' || raw.role === 'quorum') continue;
+      const key = groupKey(raw);
+      if (!grouped.has(key)) grouped.set(key, []);
+      grouped.get(key).push(rosterMember(raw));
+    }
+
+    const terminal = hosts && Array.isArray(hosts.terminals)
+      ? hosts.terminals.find((t) => t && t.id === hosts.defaultTerminal)
+      : null;
+    const terminalName = (terminal && terminal.name) || (hosts && hosts.defaultTerminal) || '默认终端';
+    for (const probe of probes) {
+      const key = groupKey(probe);
+      if (grouped.has(key)) continue;
+      const agent = {
+        id: probe.id,
+        display_name: (GROUPS[key] && GROUPS[key].name) || probe.id,
+        runtime: key,
+        role: 'member',
+        wake_mode: 'consult',
+        state: 'idle',
+        open_threads: 0,
+        last_thread_title: '默认终端: ' + terminalName + ' · 未注册',
+        waiting_on_you: false,
+        command: probe.command,
+        version: probe.version,
+        installed: true,
+        unregistered: true,
+        host_spec: probe,
+        members: [probe],
       };
-      const agents = snap.agents.map((a) => ({
-        id: a.id,
-        display_name: a.display_name || a.id,
-        runtime: a.runtime,
-        role: a.role,
-        wake_mode: a.wake_mode,
-        state: STATE[a.state] || 'idle',
-        open_threads: a.open_threads || 0,
-        last_thread_title: a.last_thread_title || a.display_name || a.id,
-        waiting_on_you: !!a.waiting_on_you,
-        snapshot: a,
-      }));
-      const filtered = agents.filter((a) => a.id !== 'quorum' && a.role !== 'quorum');
-      return [quorum, ...filtered];
-    } catch (err) { console.error('[omb] loadAgents 失败:', err); return [...MOCK_AGENTS]; }
+      grouped.set(key, [agent]);
+    }
+    return [quorum, ...Array.from(grouped, ([key, members]) => aggregateMembers(key, members))];
   }
 
   /** 把 Hub 线程+消息转成 omb.js 的消息流（day / speaker / bubble / bubble-user / peer / approval）。 */
