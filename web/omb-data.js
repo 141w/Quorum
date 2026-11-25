@@ -13,7 +13,7 @@
 
   const COLOR = { claude:'#d97757', deepseek:'#4d6bfe', dsh:'#4d6bfe', pi:'#38d591', opencode:'#a78bfa', chatgpt:'#10a37f', quorum:'#1084fe', generic:'#8e8e93' };
   const MARK = { claude:'C', deepseek:'D', dsh:'D', pi:'P', opencode:'O', chatgpt:'G', quorum:'✦', generic:'•' };
-  // 唯一权威枚举 = StatusAgent.state 的五个值，不再引入 'working' 别名。
+  // 唯一权威枚举 = StatusAgent.state 的五个值；旧的 working 别名已废弃。
   const STATE = { busy:'busy', waiting:'waiting', failed:'failed', done:'done', idle:'idle' };
 
   function shell() { return (typeof window !== 'undefined' && window.shell) ? window.shell : null; }

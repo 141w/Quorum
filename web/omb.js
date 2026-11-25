@@ -19,8 +19,8 @@
 
   const STATE_LABEL = { working:'会诊中', waiting:'等你', done:'刚完成' };
   const AGENTS = [
-    { id: 'quorum', name: 'Quorum 会诊群', sub: 'claude-consult 已回复', time: '14:20', color: '#1084fe', mark: '✦', status: 'working', threads: 3, primary: true },
-    { id: 'claude', name: 'Claude Code', sub: '默认终端: Warp · 1 线程', time: '会诊中', color: '#d97757', mark: 'C', status: 'working' },
+    { id: 'quorum', name: 'Quorum 会诊群', sub: 'claude-consult 已回复', time: '14:20', color: '#1084fe', mark: '✦', status: 'busy', threads: 3, primary: true },
+    { id: 'claude', name: 'Claude Code', sub: '默认终端: Warp · 1 线程', time: '会诊中', color: '#d97757', mark: 'C', status: 'busy' },
     { id: 'deepseek', name: 'DeepSeek Harness', sub: '桌面应用 · 1 项待确认', time: '等你', color: '#4d6bfe', mark: 'D', status: 'waiting' },
     { id: 'pi', name: 'Pi Agent', sub: '默认终端: Warp', time: '刚完成', color: '#38d591', mark: 'P', status: 'done' },
     { id: 'opencode', name: 'OpenCode', sub: '默认终端: Warp', time: '空闲', color: '#a78bfa', mark: 'O', status: 'idle' },
@@ -278,7 +278,7 @@
     box.innerHTML = '';
     const members = rosterCache.filter((a) => !a.primary && a.role !== 'quorum').slice(0, 4);
     members.forEach((a, i) => {
-      const f = el('span', 'member-face' + (a.state === 'working' && i === 0 ? ' breathing' : ''));
+      const f = el('span', 'member-face' + (a.state === 'busy' && i === 0 ? ' breathing' : ''));
       f.setAttribute('aria-label', a.display_name || a.name || a.id);
       f.textContent = a.mark || '•';
       if (window.OMBBrand) void window.OMBBrand.renderBrand(f, a.runtime || a.id, a.display_name || a.name);
@@ -491,7 +491,7 @@
   function updateStopButton() {
     const btn = $('#btnStop');
     if (!btn) return;
-    const busy = Array.isArray(rosterCache) && rosterCache.some((a) => a.state === 'working' || a.state === 'waiting');
+    const busy = Array.isArray(rosterCache) && rosterCache.some((a) => a.state === 'busy' || a.state === 'waiting');
     btn.hidden = !busy;
   }
 

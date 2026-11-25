@@ -87,6 +87,10 @@ function main() {
   check('rosterMember 透传 state_since', data.includes('state_since:'));
   check('rosterMember 透传 last_event_age_s', data.includes('last_event_age_s:'));
   check('aggregateMembers 保留 members 原始数组', /members:\s*members\.map/.test(data));
+  // 状态枚举唯一权威是 StatusAgent.state 五值；'working' 是已废弃别名，
+  // 残留在 omb.js 会造成「急停按钮不亮 / 呼吸动画不跑」这类静默功能损坏。
+  check('omb-data.js 无 working 别名残留', !/['"]working['"]/.test(data));
+  check('omb.js 无 working 别名残留', !/['"]working['"]/.test(js));
 
   console.log('5) sidebar linkage (phase 3)');
   check('omb.js routes selection', js.includes('selectedKind') && js.includes('showAgentNative'));
