@@ -23,12 +23,12 @@
   --bubble-user:#1c1c1c; --bubble-user-ink:#fcfcfc;
 }
 *{box-sizing:border-box} html,body{height:100%;margin:0}
-body{font-family:var(--font-sans);font-weight:var(--fw-normal);letter-spacing:var(--tracking-ui);font-size:13px;background:var(--app);color:var(--ink);overflow:hidden;-webkit-font-smoothing:antialiased}
+body{font-family:var(--font-sans);font-weight:var(--fw-normal);letter-spacing:var(--tracking-ui);font-size:13px;background:transparent;color:var(--ink);overflow:hidden;-webkit-font-smoothing:antialiased}
 button,input,textarea{font:inherit;color:inherit} button{cursor:pointer;background:none;border:0}
-.omb-app{display:flex;width:100vw;height:100vh;background:var(--app)}
+.omb-app{display:flex;width:100vw;height:100vh;background:transparent}
 
 /* ===== sidebar ===== */
-.sidebar{position:relative;flex:0 0 var(--sidebar-w);width:var(--sidebar-w);height:100%;background:color-mix(in srgb,var(--panel) 72%,transparent);backdrop-filter:blur(24px) saturate(180%);border-inline-end:0.5px solid var(--edge);display:flex;flex-direction:column;transition:width .24s cubic-bezier(.22,1,.36,1),flex-basis .24s cubic-bezier(.22,1,.36,1);overflow:hidden}
+.sidebar{position:relative;flex:0 0 var(--sidebar-w);width:var(--sidebar-w);height:100%;background:color-mix(in srgb,var(--panel) 58%,transparent);backdrop-filter:blur(24px) saturate(180%);border-inline-end:0.5px solid var(--edge);display:flex;flex-direction:column;transition:width .24s cubic-bezier(.22,1,.36,1),flex-basis .24s cubic-bezier(.22,1,.36,1);overflow:hidden}
 .sidebar[data-state="rail"]{width:var(--rail-w);flex-basis:var(--rail-w)}
 .sidebar[data-state="rail"] .roster-group-label,.sidebar[data-state="rail"] .foot-label,.sidebar[data-state="rail"] .foot-gear,.sidebar[data-state="rail"] .sidebar-search,.sidebar[data-state="rail"] .row-text,.sidebar[data-state="rail"] .row-time{display:none}
 .sidebar[data-state="rail"] .roster-row,.sidebar[data-state="rail"] .foot-row{justify-content:center;padding-inline:0}
@@ -67,7 +67,7 @@ button,input,textarea{font:inherit;color:inherit} button{cursor:pointer;backgrou
 @media (prefers-reduced-motion:reduce){.hud *{animation:none!important}}
 
 /* ===== main stage ===== */
-.stage{position:relative;flex:1;min-width:0;height:100%;display:flex;flex-direction:column;background:var(--app)}
+.stage{position:relative;flex:1;min-width:0;height:100%;display:flex;flex-direction:column;background:var(--app);isolation:isolate}
 .glass-top{position:absolute;top:0;left:0;right:0;height:60px;z-index:10;pointer-events:none;background:linear-gradient(to bottom,var(--app) 60%,transparent);}
 .glass-top::before{content:"";position:absolute;inset:0;background:color-mix(in srgb,var(--panel) 55%,transparent);backdrop-filter:blur(24px) saturate(180%);mask-image:linear-gradient(to bottom,#000 calc(100% - 20px),transparent)}
 .stage-head{position:relative;height:60px;display:flex;align-items:flex-start;justify-content:space-between;padding:12px 20px;pointer-events:none}

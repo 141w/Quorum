@@ -69,7 +69,9 @@ function main() {
   check('omb.js 发送走 shell.sendGroupMessage', js.includes('window.__ombData.send'));
   let win = '';
   try { win = readFileSync(join(ROOT, 'shell/src/main/window.ts'), 'utf8'); } catch { check('读取 window.ts', false); }
-  check('壳支持 --view=omb 路由', win.includes('--view=omb') && win.includes('QUORUM_VIEW'));
+  check('壳默认加载 omb 且支持 legacy 回退', win.includes("'index' : 'omb'") && win.includes('--view=legacy') && win.includes('QUORUM_VIEW'));
+  check('macOS 背景透明以透出 vibrancy', win.includes("process.platform === 'darwin' ? '#00000000'"));
+  check('应用外壳透明、舞台实色', css.includes('background:transparent') && css.includes('.stage{position:relative;flex:1;min-width:0;height:100%;display:flex;flex-direction:column;background:var(--app)'));
 
   console.log('5) sidebar linkage (phase 3)');
   check('omb.js routes selection', js.includes('selectedKind') && js.includes('showAgentNative'));

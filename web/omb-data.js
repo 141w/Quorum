@@ -74,16 +74,21 @@
     };
   }
 
-  async function shellCall(s, name) {
+  async function shellCall(s, name, options) {
     if (!s || typeof s[name] !== 'function') return null;
-    try { return await s[name](); } catch (err) { console.error('[omb] ' + name + ' 失败:', err); return null; }
+    try { return await s[name](); } catch (err) {
+      // 可选探测（hosts/terminals）失败时静默降级：老版本 Hub 可能没有该路由，
+      // 刷一屏错误对用户没有任何可行动信息。必需数据（statusSnapshot）仍报错。
+      if (!options || !options.optional) console.error('[omb] ' + name + ' 失败:', err);
+      return null;
+    }
   }
 
   /** 归一化成 omb.js 期望的 AGENTS 形状（mock 形状即契约）。 */
   async function loadAgents() {
     const s = shell();
     if (!s) return [...MOCK_AGENTS];
-    const [snap, hosts] = await Promise.all([shellCall(s, 'statusSnapshot'), shellCall(s, 'getHosts')]);
+    const [snap, hosts] = await Promise.all([shellCall(s, 'statusSnapshot'), shellCall(s, 'getHosts', { optional: true })]);
     const rawAgents = snap && Array.isArray(snap.agents) ? snap.agents : [];
     const probes = hosts && Array.isArray(hosts.agents) ? hosts.agents.filter((p) => p && p.installed === true && p.id) : [];
     if ((!snap || rawAgents.length === 0) && probes.length === 0) return [...MOCK_AGENTS];

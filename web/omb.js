@@ -497,7 +497,7 @@
         const terminals = await s.listTerminals();
         let current = 'warp';
         if (typeof s.getHosts === 'function') {
-          try { const h = await s.getHosts(); if (h && h.defaultTerminal) current = h.defaultTerminal; } catch { /* ignore */ }
+          try { const h = await s.getHosts(); if (h && h.defaultTerminal) current = h.defaultTerminal; } catch { /* 探测不可用时保留默认 */ }
         }
         list.replaceChildren();
         (terminals || []).forEach((t) => {
@@ -529,7 +529,7 @@
           li.appendChild(el('span', 'p-badge', a.installed ? '可用' : '缺失'));
           probes.appendChild(li);
         });
-      } catch (err) { console.error('[omb] 探测清单加载失败:', err); }
+      } catch { /* 探测清单不可用：老版本 Hub 无 /v1/hosts，静默留空 */}
     }
     // 群主开关与模型
     if (typeof s.getConfig === 'function') {

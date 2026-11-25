@@ -9,7 +9,9 @@ export function createMainWindow(preloadPath: string): BrowserWindow {
     height: 840,
     minWidth: 980,
     minHeight: 620,
-    backgroundColor: '#1d2022',
+    // macOS：不能给实色 backgroundColor——它会盖死 vibrancy 的透景。
+    // 非 macOS 没有 vibrancy 概念，用纯色兜底。
+    backgroundColor: process.platform === 'darwin' ? '#00000000' : '#1d2022',
     title: 'Agent Hub Shell',
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 14, y: 18 },
@@ -27,9 +29,11 @@ export function createMainWindow(preloadPath: string): BrowserWindow {
 
   // __dirname = shell/dist-electron/main。
   // 开发时 web/ 在仓库根；打包时 package-app 把 web/ 放进 app 根，路径要同时兼容。
-  // 壳级路由：--view=omb（或 QUORUM_VIEW=omb）加载 OpenMausBot 风格会诊页，
-  // 默认仍是工作台 index.html。同一 preload 桥，壳内数据面不变。
-  const viewFlag = process.argv.includes('--view=omb') || process.env.QUORUM_VIEW === 'omb' ? 'omb' : 'index';
+  // 壳级路由：默认加载 OpenMausBot 风格会诊页 omb.html；
+  // --view=legacy（或 QUORUM_VIEW=legacy）可回退旧工作台 index.html。
+  // 同一 preload 桥，壳内数据面不变。
+  const legacy = process.argv.includes('--view=legacy') || process.env.QUORUM_VIEW === 'legacy';
+  const viewFlag = legacy ? 'index' : 'omb';
   const packaged = join(__dirname, '../../web/' + viewFlag + '.html');
   const dev = join(__dirname, '../../../web/' + viewFlag + '.html');
   const target = existsSync(packaged) ? packaged : dev;
