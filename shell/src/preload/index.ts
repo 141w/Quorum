@@ -41,6 +41,9 @@ contextBridge.exposeInMainWorld('shell', {
   closeWebPane: () => ipcRenderer.invoke('webpane:close'),
   webPaneState: () => ipcRenderer.invoke('webpane:state'),
   desktopApps: () => ipcRenderer.invoke('desktoppane:apps'),
+  listTerminals: () => ipcRenderer.invoke('desktoppane:terminals'),
+  openTerminalPane: (terminalId: string, rect: { x: number; y: number; width: number; height: number }) =>
+    ipcRenderer.invoke('desktoppane:openTerminal', { terminalId, rect }),
   openDesktopPane: (agentId: string, rect: { x: number; y: number; width: number; height: number }) =>
     ipcRenderer.invoke('desktoppane:open', { agentId, rect }),
   setDesktopPaneBounds: (rect: { x: number; y: number; width: number; height: number }) =>

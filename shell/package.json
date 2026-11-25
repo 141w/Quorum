@@ -18,7 +18,8 @@
     "desk-pane-test": "node scripts/desk-bounds-test.cjs",
     "status-smoke": "npm run build && node scripts/status-smoke.cjs",
     "status-ipc-smoke": "npm run build && node scripts/status-ipc-smoke.cjs",
-    "package:app": "npm run build && node scripts/package-app.cjs"
+    "package:app": "npm run build && node scripts/package-app.cjs",
+    "terminal-pane-test": "node scripts/terminal-pane-test.cjs"
   },
   "devDependencies": {
     "@electron/packager": "^20.3.0",

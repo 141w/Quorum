@@ -256,15 +256,29 @@
    * - 桌面应用（desktopApps 有登记）→ 桌面贴合面板
    * - 其余（pi 无头会诊 / human）→ 页内详情卡（无原生 UI，如实降级）
    */
+  /** CLI 类 runtime：走本机默认终端（Warp 等）原生窗口，不用内置 xterm。 */
+  const CLI_RUNTIMES = ['claude', 'opencode', 'codex', 'gemini', 'qwen', 'crush', 'dsh', 'pi'];
+
+  /** 默认终端 id：优先 hosts.defaultTerminal，其次 warp，最后 terminal。 */
+  async function defaultTerminalId() {
+    const s = window.shell;
+    if (s && typeof s.getHosts === 'function') {
+      try {
+        const hosts = await s.getHosts();
+        const id = hosts && hosts.defaultTerminal;
+        if (typeof id === 'string' && id) return id;
+      } catch { /* 探测不可用：用兜底顺序 */ }
+    }
+    return 'warp';
+  }
+
   async function openAgentNative(agent) {
     const s = window.shell;
     const meta = vendorMeta(agent.id) || {};
     const webUrl = meta.webUrl || agent.webUrl || '';
     if (!s) return { mode: 'detail', reason: 'browser' };
-    if (agent.runtime === 'claude' || agent.runtime === 'opencode' || agent.runtime === 'codex') {
-      return { mode: 'cli' };
-    }
-    // 桌面应用优先于网页版：同一个 Agent 两者都配了时，桌面贴合更「原生」
+    const isCli = CLI_RUNTIMES.indexOf(String(agent.runtime || '').toLowerCase()) !== -1;
+    // 桌面应用优先：同一个 Agent 两者都配了时，桌面贴合比终端更贴合语义
     // （shell 的 desktoppane:apps 返回的是 Record<agentId, spec>，不是数组）
     if (typeof s.desktopApps === 'function') {
       try {
@@ -274,7 +288,15 @@
           || (Array.isArray(apps) && apps.some((a) => (a && (a.id === agent.id || a.agentId === agent.id))))
         );
         if (hit) return { mode: 'desktop' };
-      } catch { /* 桌面清单不可用：落到网页版 */ }
+      } catch { /* 桌面清单不可用：落到终端 */ }
+    }
+    if (isCli) {
+      const terminalId = await defaultTerminalId();
+      if (typeof s.openTerminalPane === 'function') {
+        try { const st = await s.openTerminalPane(terminalId, { x: 0, y: 0, width: 0, height: 0 }); return { mode: 'terminal', terminalId, state: st || null }; }
+        catch (err) { return { mode: 'detail', reason: String((err && err.message) || err) }; }
+      }
+      return { mode: 'detail', reason: 'terminal-unsupported' };
     }
     if (webUrl) {
       try { const st = await s.openWebPane(agent.id, webUrl); return { mode: 'web', url: webUrl, state: st || null }; }
@@ -289,6 +311,7 @@
     if (!s) return;
     try { if (typeof s.closePty === 'function') await s.closePty(); } catch { /* ignore */ }
     try { if (typeof s.closeWebPane === 'function') await s.closeWebPane(); } catch { /* ignore */ }
+    // 终端与桌面应用共用 desktopPane 的一个实例：关一次即放回目标窗口
     try { if (typeof s.closeDesktopPane === 'function') await s.closeDesktopPane(); } catch { /* ignore */ }
   }
 

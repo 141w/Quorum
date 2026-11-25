@@ -348,96 +348,11 @@
     if (native && !native.hidden) {
       native.hidden = true;
       if (window.__ombData && window.__ombData.closeNative) void window.__ombData.closeNative();
-      disposePty();
     }
     const scroll = $('#chatScroll');
     if (scroll) scroll.style.display = '';
     const dock = $('#composerDock');
     if (dock) dock.style.display = '';
-  }
-
-  let ptyTerm = null;
-  let ptyFit = null;
-  let ptyOffData = null;
-  let ptyOffState = null;
-
-  function ensurePty() {
-    if (ptyTerm) return ptyTerm;
-    if (typeof Terminal === 'undefined') return null;
-    // xterm 的 canvas 渲染不解析 CSS 变量：取计算后的具体字体族
-    const mono = (getComputedStyle(document.documentElement).getPropertyValue('--font-mono') || '').trim() || 'Menlo, Consolas, monospace';
-    ptyTerm = new Terminal({ cursorBlink: true, fontSize: 13, fontFamily: mono, convertEol: true });
-    const FitImpl = (typeof FitAddon !== 'undefined' && FitAddon.FitAddon) ? FitAddon.FitAddon : (typeof FitAddon !== 'undefined' && typeof FitAddon === 'function' ? FitAddon : null);
-    if (FitImpl) {
-      try {
-        ptyFit = new FitImpl();
-        ptyTerm.loadAddon(ptyFit);
-      } catch { ptyFit = null; }
-    }
-    const host = $('#cliTermHost');
-    if (host) {
-      host.innerHTML = '';
-      ptyTerm.open(host);
-      if (ptyFit) ptyFit.fit();
-    }
-    ptyTerm.onData((data) => {
-      if (window.shell && window.shell.writePty) Promise.resolve(window.shell.writePty(data)).catch(() => {});
-    });
-    return ptyTerm;
-  }
-
-  function disposePty() {
-    if (typeof ptyOffData === 'function') { try { ptyOffData(); } catch { /* ignore */ } }
-    if (typeof ptyOffState === 'function') { try { ptyOffState(); } catch { /* ignore */ } }
-    ptyOffData = null; ptyOffState = null;
-    if (ptyTerm) { try { ptyTerm.dispose(); } catch { /* ignore */ } }
-    ptyTerm = null; ptyFit = null;
-  }
-
-  function bindPtyStreams() {
-    if (ptyOffData || !window.shell || !window.shell.onPtyData) return;
-    ptyOffData = window.shell.onPtyData((payload) => {
-      const term = ptyTerm;
-      const text = payload && typeof payload === 'object' ? (payload.data || payload.text || '') : String(payload || '');
-      if (term && text) { try { term.write(text); } catch { /* 终端已销毁 */ } }
-    });
-    if (window.shell.onPtyState) {
-      ptyOffState = window.shell.onPtyState((st) => {
-        const meta = $('#nativeMeta');
-        if (meta && st && st.status) meta.textContent = 'pty ' + st.status;
-        if (st && (st.status === 'exited' || st.status === 'closed')) disposePty();
-      });
-    }
-  }
-
-  function renderDetail(agent, reason) {
-    const box = $('#nativeDetail');
-    if (!box) return;
-    const meta = (window.__ombData && window.__ombData.vendorMeta) ? window.__ombData.vendorMeta(agent.id) : null;
-    const rows = [
-      ['id', agent.id],
-      ['runtime', agent.runtime || '—'],
-      ['角色', agent.role || 'member'],
-      ['唤醒模式', agent.wake_mode || agent.wakeMode || '—'],
-      ['状态', STATE_LABEL[agent.state || agent.status] || '空闲'],
-      ['工作目录', agent.cwd || '—'],
-      ['网址', (meta && meta.webUrl) || '—'],
-    ];
-    box.innerHTML = '';
-    const card = el('div', 'detail-card');
-    card.appendChild(el('h3', '', agent.display_name || agent.id));
-    for (const [k, v] of rows) {
-      const r = el('div', 'detail-row');
-      r.appendChild(el('span', 'k', k));
-      r.appendChild(el('span', 'v', String(v)));
-      card.appendChild(r);
-    }
-    const note = el('div', 'detail-note');
-    note.textContent = reason === 'no-native-ui'
-      ? '该 Agent 无原生 UI（无头会诊进程 / 人类观察员），这里展示其注册信息。'
-      : '浏览器模式下无法唤起原生视图，请在 Electron 壳内使用。';
-    card.appendChild(note);
-    box.appendChild(card);
   }
 
   async function showAgentNative(agent) {
@@ -449,7 +364,6 @@
     if (window.__ombData && window.__ombData.closeNative) {
       try { await window.__ombData.closeNative(); } catch (err) { console.error('[omb] 关闭旧原生视图失败:', err); }
     }
-    disposePty();
     if (window.shell && window.shell.setWebPaneVisible) window.shell.setWebPaneVisible(false).catch(() => {});
     native.hidden = false;
     if (scroll) scroll.style.display = 'none';
@@ -457,35 +371,25 @@
     $('#nativeTitle').textContent = agent.display_name || agent.id;
     const meta = $('#nativeMeta');
     if (meta) meta.textContent = agent.runtime || '';
-    for (const id of ['webPaneSlot', 'desktopPaneSlot', 'cliPaneSlot', 'nativeDetail']) {
+    for (const id of ['webPaneSlot', 'desktopPaneSlot', 'terminalPaneSlot', 'nativeDetail']) {
       const n = $('#' + id);
       if (n) n.hidden = true;
     }
     if (!(window.__ombData && window.__ombData.openAgentNative)) { renderDetail(agent, 'browser'); return; }
     const route = await window.__ombData.openAgentNative(agent);
-    $('#nativeBadge').textContent = route.mode === 'cli' ? 'CLI' : route.mode === 'web' ? '网页' : route.mode === 'desktop' ? '桌面' : '详情';
-    if (route.mode === 'cli') {
-      if (!window.shell || typeof window.shell.openPty !== 'function') {
-        $('#nativeDetail').hidden = false;
-        renderDetail(agent, 'browser');
-        return;
+    const badge = { cli: 'CLI', web: '网页', desktop: '桌面', terminal: '终端', detail: '详情' };
+    $('#nativeBadge').textContent = badge[route.mode] || '详情';
+    if (route.mode === 'terminal') {
+      // 原生终端窗口由壳负责定位；本页只把槽位标为可见（供 setDesktopPaneBounds 取矩形）
+      const slot = $('#terminalPaneSlot');
+      if (slot) {
+        slot.hidden = false;
+        if (window.shell && window.shell.setDesktopPaneBounds) {
+          const r = slot.getBoundingClientRect();
+          window.shell.setDesktopPaneBounds({ x: r.x, y: r.y, width: r.width, height: r.height }).catch(() => {});
+        }
       }
-      // 先露出槽位再建终端：xterm 需要在有布局的宿主里测量行列
-      $('#cliPaneSlot').hidden = false;
-      bindPtyStreams();
-      const term = ensurePty();
-      if (ptyFit) { try { ptyFit.fit(); } catch { /* ignore */ } }
-      try {
-        const cols = term && term.cols ? term.cols : 80;
-        const rows = term && term.rows ? term.rows : 24;
-        await window.shell.openPty(agent.id, cols, rows);
-      } catch (err) {
-        $('#cliPaneSlot').hidden = true;
-        disposePty();
-        if (meta) meta.textContent = 'pty 启动失败: ' + String((err && err.message) || err);
-        $('#nativeDetail').hidden = false;
-        renderDetail(agent, 'pty-error');
-      }
+      if (meta) meta.textContent = '默认终端 · ' + (route.terminalId || 'warp');
       return;
     }
     if (route.mode === 'web') {
@@ -565,7 +469,6 @@
     window.__ombResizeBound = true;
     window.addEventListener('resize', () => {
       if ($('#agentNativeView') && $('#agentNativeView').hidden) return;
-      if (ptyTerm && ptyFit) { try { ptyFit.fit(); if (window.shell && window.shell.resizePty) window.shell.resizePty(ptyTerm.cols, ptyTerm.rows).catch(() => {}); } catch { /* ignore */ } }
       if (window.shell && window.shell.setWebPaneBounds) {
         const slot = $('#webPaneSlot');
         if (slot && !slot.hidden) {

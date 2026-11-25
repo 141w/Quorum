@@ -112,6 +112,19 @@ export function registerIpc(
   ipcMain.handle('webpane:state', () => webPane().getState());
 
   ipcMain.handle('desktoppane:apps', () => desktopPane().getApps());
+  ipcMain.handle('desktoppane:terminals', () => desktopPane().listTerminals());
+  ipcMain.handle('desktoppane:openTerminal', (_evt, payload: unknown) => {
+    const p = (payload ?? {}) as { terminalId?: unknown; rect?: Record<string, unknown> };
+    const r = (p.rect ?? {}) as Record<string, unknown>;
+    const terminalId = typeof p.terminalId === 'string' ? p.terminalId : '';
+    if (!terminalId) return { ok: false, error: '缺少 terminalId' };
+    return desktopPane().openTerminal(terminalId, {
+      x: Number(r.x) || 0,
+      y: Number(r.y) || 0,
+      width: Number(r.width) || 0,
+      height: Number(r.height) || 0,
+    });
+  });
   ipcMain.handle('desktoppane:open', (_evt, payload: unknown) => {
     const p = (payload ?? {}) as { agentId?: unknown; rect?: Record<string, unknown> };
     const r = (p.rect ?? {}) as Record<string, unknown>;

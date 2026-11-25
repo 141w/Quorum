@@ -6,7 +6,7 @@
  */
 import { BrowserWindow, screen, systemPreferences, type Rectangle } from 'electron';
 import { execFile } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -33,6 +33,16 @@ export interface DesktopPaneState {
 const WIN_EVENTS = ['move', 'resize', 'maximize', 'unmaximize', 'restore', 'enter-full-screen', 'leave-full-screen'] as const;
 
 type WinEvent = typeof WIN_EVENTS[number];
+
+const TERMINAL_CATALOG: Array<{ id: string; name: string; apps: string[]; bundleIds: string[] }> = [
+  { id: 'warp', name: 'Warp', apps: ['Warp.app', 'WarpOss.app'], bundleIds: ['dev.warp.Warp-Stable', 'dev.warp.WarpOss'] },
+  { id: 'iterm2', name: 'iTerm2', apps: ['iTerm.app'], bundleIds: ['com.googlecode.iterm2'] },
+  { id: 'ghostty', name: 'Ghostty', apps: ['Ghostty.app'], bundleIds: ['com.mitchellh.ghostty'] },
+  { id: 'wave', name: 'Wave', apps: ['Wave.app'], bundleIds: ['dev.commandline.waveterm'] },
+  { id: 'terminal', name: 'Terminal', apps: ['Terminal.app'], bundleIds: ['com.apple.Terminal'] },
+];
+
+export const TERMINAL_KEY_PREFIX = 'terminal:';
 
 const DEFAULT_APPS: Record<string, DesktopAppSpec> = {
   'dsh-main': {
@@ -91,6 +101,38 @@ export class DesktopPaneHost {
     this.close();
   }
 
+  /** 运行时解析终端 spec：按 .app 实际存在性匹配 bundleId。 */
+  resolveTerminal(terminalId: string): (DesktopAppSpec & { terminalId: string }) | null {
+    const entry = TERMINAL_CATALOG.find((t) => t.id === terminalId);
+    if (!entry) return null;
+    const dirs = ['/Applications', join(homedir(), 'Applications')];
+    const found = entry.apps
+      .flatMap((app) => dirs.map((d) => join(d, app)))
+      .find((p) => existsSync(p));
+    if (!found) return null;
+    const index = entry.apps.findIndex((app) => found.endsWith('/' + app));
+    const bundleId = entry.bundleIds[index] ?? entry.bundleIds[0];
+    const appName = entry.apps[index].replace(/\.app$/, '');
+    return { appName, processName: appName, bundleId, terminalId: entry.id };
+  }
+
+  /** 已安装终端清单（设置页用）。 */
+  listTerminals(): Array<{ id: string; name: string; installed: boolean }> {
+    return TERMINAL_CATALOG.map((t) => ({ id: t.id, name: t.name, installed: this.resolveTerminal(t.id) !== null }));
+  }
+
+  /**
+   * 打开并贴合一个终端（CLI Agent 的默认载体）。
+   * 复用 open() 的定位/600ms 跟随/还原/dispose 链路；键名为 terminal:<id>。
+   */
+  async openTerminal(terminalId: string, rect: Rectangle): Promise<DesktopPaneState & { ok: boolean }> {
+    const spec = this.resolveTerminal(terminalId);
+    if (!spec) {
+      return { ok: false, ...this.getState(), error: '本机未安装终端: ' + terminalId + '（可用 warp / iterm2 / ghostty / wave / terminal）' };
+    }
+    return this.openWithSpec(TERMINAL_KEY_PREFIX + terminalId, spec, rect);
+  }
+
   getApps(): Record<string, DesktopAppSpec> {
     const apps: Record<string, DesktopAppSpec> = { ...DEFAULT_APPS };
     try {
@@ -125,7 +167,14 @@ export class DesktopPaneHost {
     if (!spec) {
       return this.fail('没有为 ' + agentId + ' 配置桌面应用');
     }
+    return this.openWithSpec(agentId, spec, rect);
+  }
 
+  private async openWithSpec(
+    agentId: string,
+    spec: DesktopAppSpec,
+    rect: Rectangle,
+  ): Promise<DesktopPaneState & { ok: boolean }> {
     if (!systemPreferences.isTrustedAccessibilityClient(false)) {
       systemPreferences.isTrustedAccessibilityClient(true);
       this.needsAccessibility = true;
@@ -226,7 +275,10 @@ export class DesktopPaneHost {
   async restoreOriginal(agentId?: string): Promise<boolean> {
     const key = agentId || this.target?.agentId;
     if (!key) return false;
-    const spec = this.getApps()[key];
+    // 终端键走单独一张表（terminal:<id>），与桌面应用同一套还原语义。
+    const spec = key.startsWith(TERMINAL_KEY_PREFIX)
+      ? this.resolveTerminal(key.slice(TERMINAL_KEY_PREFIX.length))
+      : this.getApps()[key];
     const original = this.originals.get(key);
     if (!spec || !original) return false;
     try {

@@ -75,12 +75,14 @@ function main() {
   check('omb.js routes selection', js.includes('selectedKind') && js.includes('showAgentNative'));
   check('adapter has thread loading', data.includes('loadThreads') && data.includes('loadThreadMessages'));
   check('adapter has native routing', data.includes('openAgentNative'));
-  check('routing covers cli/web/desktop/detail', data.includes("'cli'") && data.includes("'web'") && data.includes("'desktop'") && data.includes("'detail'"));
+  check('routing covers terminal/web/desktop/detail', data.includes("'terminal'") && data.includes("'web'") && data.includes("'desktop'") && data.includes("'detail'"));
+  check('CLI runtimes route to default terminal', data.includes('CLI_RUNTIMES') && data.includes('defaultTerminalId'));
+  check('terminal bridge via openTerminalPane', data.includes('openTerminalPane'));
   check('desktop check handles Record shape (desktoppane:apps returns object)', data.includes('hasOwnProperty.call(apps, agent.id)'));
   check('desktop checked before web', data.indexOf("'desktop'") < data.indexOf("openWebPane"));
-  check('pty wiring present', js.includes('onPtyData') && js.includes('writePty') && js.includes('resizePty'));
-  check('xterm loaded', html.includes('vendor/xterm/xterm.js'));
-  check('native view containers', ['agentNativeView','webPaneSlot','desktopPaneSlot','cliPaneSlot','nativeDetail'].every((id) => html.includes('id="' + id + '"')));
+  check('built-in xterm/pty removed', !js.includes('ptyTerm') && !js.includes('openPty') && !html.includes('xterm'));
+  check('terminal slot container present', html.includes('id="terminalPaneSlot"'));
+  check('native view containers', ['agentNativeView','webPaneSlot','desktopPaneSlot','terminalPaneSlot','nativeDetail'].every((id) => html.includes('id="' + id + '"')));
   check('css has native view styles', css.includes('.agent-native') && css.includes('.native-bar'));
   console.log('6) thread selection follow');
   check('follow state declared', js.includes('currentThreadId') && js.includes('threadLoadToken'));
