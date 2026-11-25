@@ -15,6 +15,7 @@
 
 | 文档 | 对应目标 | 状态 |
 | :--- | :--- | :--- |
+| [superpowers/plans/2026-11-25-settings-t3-inspired.md](superpowers/plans/2026-11-25-settings-t3-inspired.md) | 设置页借鉴 T3（行级说明 + 不可用原因可见） | ✅ 2/2 Task 完成 |
 | [superpowers/plans/2026-11-25-omb-sidebar-agent-info.md](superpowers/plans/2026-11-25-omb-sidebar-agent-info.md) | 侧栏 Agent 信息增强（状态徽标/相对时间/待你回复/聚合展开） | ✅ 5/5 Task 完成 |
 | [OMB-POLISH-REPORT-2026-11-25.md](OMB-POLISH-REPORT-2026-11-25.md) | OMB 收尾 T1–T6 总结报告 | ✅ 已完成 |
 | [superpowers/plans/2026-11-24-omb-shell-polish.md](superpowers/plans/2026-11-24-omb-shell-polish.md) | OMB 视觉收尾与默认终端联动 T1–T7 | ✅ 7/7 Task 完成 |
