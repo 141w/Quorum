@@ -30,7 +30,7 @@ button,input,textarea{font:inherit;color:inherit} button{cursor:pointer;backgrou
 /* ===== sidebar ===== */
 .sidebar{position:relative;flex:0 0 var(--sidebar-w);width:var(--sidebar-w);height:100%;background:color-mix(in srgb,var(--panel) 40%,transparent);backdrop-filter:blur(48px) saturate(220%);border-inline-end:0.5px solid var(--edge);display:flex;flex-direction:column;transition:width .24s cubic-bezier(.22,1,.36,1),flex-basis .24s cubic-bezier(.22,1,.36,1);overflow:hidden}
 .sidebar[data-state="rail"]{width:var(--rail-w);flex-basis:var(--rail-w)}
-.sidebar[data-state="rail"] .roster-group-label,.sidebar[data-state="rail"] .foot-label,.sidebar[data-state="rail"] .foot-gear,.sidebar[data-state="rail"] .sidebar-search,.sidebar[data-state="rail"] .row-text,.sidebar[data-state="rail"] .row-time{display:none}
+.sidebar[data-state="rail"] .roster-group-label,.sidebar[data-state="rail"] .foot-label,.sidebar[data-state="rail"] .foot-gear,.sidebar[data-state="rail"] .sidebar-search,.sidebar[data-state="rail"] .row-text,.sidebar[data-state="rail"] .row-meta{display:none}
 .sidebar[data-state="rail"] .roster-row,.sidebar[data-state="rail"] .foot-row{justify-content:center;padding-inline:0}
 .resize-handle{position:absolute;inset-inline-end:0;top:0;width:5px;height:100%;cursor:col-resize;z-index:5}
 .traffic-row{height:46px;flex:0 0 46px;display:flex;align-items:center;gap:8px;padding-inline:14px;-webkit-app-region:drag}
@@ -51,7 +51,16 @@ html[data-shell="1"] .traffic-row{padding-inline-start:72px}
 .roster-row:hover{background:color-mix(in srgb,var(--ink) 6%,transparent)}.roster-row.selected{background:var(--raised)}
 .row-text{min-width:0;flex:1}.row-title{font-size:14px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .row-sub{font-size:13px;color:var(--ink-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
-.row-time{font-size:12px;font-weight:500;color:var(--ink-tertiary);font-variant-numeric:tabular-nums}
+/* 固定 54px 装不下「状态徽标 + 时间」，改最小高度让内容自然撑开。 */
+.roster-row{height:auto;min-height:54px}
+.row-meta{display:flex;align-items:center;gap:6px;flex:none;font-variant-numeric:tabular-nums}
+.row-state{font-size:11px;font-weight:600;padding:1px 6px;border-radius:6px;background:color-mix(in srgb,var(--ink) 7%,transparent);color:var(--ink-secondary)}
+.row-state.st-busy{color:var(--success);background:color-mix(in srgb,var(--success) 12%,transparent)}
+.row-state.st-waiting{color:var(--warning);background:color-mix(in srgb,var(--warning) 14%,transparent)}
+.row-state.st-failed{color:var(--danger);background:color-mix(in srgb,var(--danger) 12%,transparent)}
+.row-state.st-done{color:var(--success);background:color-mix(in srgb,var(--success) 8%,transparent)}
+.row-state.st-idle{color:var(--ink-tertiary)}
+.row-age{font-size:12px;font-weight:500;color:var(--ink-tertiary)}
 .sidebar-foot{border-top:0.5px solid var(--edge);padding:8px}
 .foot-row{height:40px;width:100%;display:flex;align-items:center;gap:10px;padding:8px;border-radius:12px;color:var(--ink);font-size:13px}.foot-row:hover{background:var(--raised-hover)}
 .foot-ico{width:16px;height:16px;border:1.5px solid var(--ink-secondary);border-radius:4px;flex:none}

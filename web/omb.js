@@ -17,7 +17,37 @@
   let groupLoadToken = null;
   const el = (tag, cls, txt) => { const n = document.createElement(tag); if (cls) n.className = cls; if (txt !== undefined) n.textContent = txt; return n; };
 
-  const STATE_LABEL = { working:'会诊中', waiting:'等你', done:'刚完成' };
+  // 五档状态与 StatusAgent.state 一一对应；cls 决定文字颜色（走 CSS 变量，不硬编码色值）。
+  const STATE_META = {
+    busy:    { label:'进行中', cls:'st-busy' },
+    waiting: { label:'等你',   cls:'st-waiting' },
+    failed:  { label:'失败',   cls:'st-failed' },
+    done:    { label:'完成',   cls:'st-done' },
+    idle:    { label:'空闲',   cls:'st-idle' },
+  };
+  const stateLabel = (s) => (STATE_META[s] || STATE_META.idle).label;
+
+  /** 秒级年龄 → 紧凑相对时间。null/负数/非数一律返回空串，让调用方省略该元素。 */
+  function relTime(ageSeconds) {
+    // Number(null) 是 0：不先挡掉空值，「没有时间戳」会显示成「刚刚」（谎报新鲜度）。
+    if (ageSeconds == null || ageSeconds === '') return '';
+    const s = Number(ageSeconds);
+    if (!Number.isFinite(s) || s < 0) return '';
+    if (s < 60) return '刚刚';
+    const m = Math.floor(s / 60);
+    if (m < 60) return m + 'm';
+    const h = Math.floor(m / 60);
+    if (h < 24) return h + 'h';
+    return Math.floor(h / 24) + 'd';
+  }
+
+  /** 把 ISO8601 时间戳换算成秒级年龄；无法解析时返回 null。 */
+  function ageFromIso(iso) {
+    if (!iso) return null;
+    const t = Date.parse(iso);
+    if (!Number.isFinite(t)) return null;
+    return Math.max(0, Math.round((Date.now() - t) / 1000));
+  }
   const AGENTS = [
     { id: 'quorum', name: 'Quorum 会诊群', sub: 'claude-consult 已回复', time: '14:20', color: '#1084fe', mark: '✦', status: 'busy', threads: 3, primary: true },
     { id: 'claude', name: 'Claude Code', sub: '默认终端: Warp · 1 线程', time: '会诊中', color: '#d97757', mark: 'C', status: 'busy' },
@@ -61,7 +91,7 @@
     railHover.replaceChildren(
       el('strong', '', row.querySelector('.row-title')?.textContent || row.dataset.id),
       el('span', '', row.querySelector('.row-sub')?.textContent || ''),
-      el('span', '', row.querySelector('.row-time')?.textContent || ''),
+      el('span', '', row.querySelector('.row-meta')?.textContent || ''),
     );
     const r = row.getBoundingClientRect();
     railHover.style.left = Math.min(window.innerWidth - 202, r.right + 10) + 'px';
@@ -113,7 +143,7 @@
     const logo = el('span', 'hud-logo');
     logo.style.width = m.logo + 'px';
     logo.style.height = m.logo + 'px';
-    logo.setAttribute('aria-label', agent.name + '，' + (STATE_LABEL[agent.status] || '空闲'));
+    logo.setAttribute('aria-label', agent.name + '，' + stateLabel(agent.status));
     logo.textContent = agent.mark || '•';
     hud.appendChild(logo);
     if (window.OMBBrand) void window.OMBBrand.mountBot(logo, agent.runtime || agent.id, agent.status, m.logo, agent.name);
@@ -148,7 +178,8 @@
         id: a.id,
         name: a.display_name || a.name,
         sub: a.last_thread_title || a.sub,
-        time: STATE_LABEL[a.state] || '空闲',
+        ageSec: a.last_event_age_s != null ? a.last_event_age_s : ageFromIso(a.state_since),
+        stateMeta: STATE_META[a.state] || STATE_META.idle,
         color: ((window.__ombData && window.__ombData.COLOR) ? window.__ombData.COLOR[a.runtime || a.id] : '') || a.color || '#8e8e93',
         mark: ((window.__ombData && window.__ombData.MARK) ? window.__ombData.MARK[a.runtime || a.id] : '') || a.mark || '•',
         status: a.state || a.status,
@@ -172,7 +203,11 @@
       txt.appendChild(el('div', 'row-title', item.name));
       txt.appendChild(el('div', 'row-sub', item.sub));
       n.appendChild(txt);
-      n.appendChild(el('span', 'row-time', item.time));
+      const meta = el('span', 'row-meta');
+      meta.appendChild(el('span', 'row-state ' + item.stateMeta.cls, item.stateMeta.label));
+      const rt = relTime(item.ageSec);
+      if (rt) meta.appendChild(el('span', 'row-age', rt));
+      n.appendChild(meta);
       n.addEventListener('click', () => selectAgent(item.id, item.kind || (item.primary ? 'quorum' : 'agent')));
       n.addEventListener('mouseenter', () => {
         if (document.querySelector('#sidebar')?.dataset.state !== 'rail') return;
@@ -407,7 +442,7 @@
     card.appendChild(el('h3', '', agent.display_name || agent.id || 'Agent'));
     const rows = [
       ['类型', agent.runtime || agent.id || '—'],
-      ['状态', STATE_LABEL[agent.state] || '空闲'],
+      ['状态', stateLabel(agent.state)],
       ['进行中线程', String(agent.open_threads || agent.threads || 0)],
     ];
     for (const [k, v] of rows) {

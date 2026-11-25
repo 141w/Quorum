@@ -91,6 +91,12 @@ function main() {
   // 残留在 omb.js 会造成「急停按钮不亮 / 呼吸动画不跑」这类静默功能损坏。
   check('omb-data.js 无 working 别名残留', !/['"]working['"]/.test(data));
   check('omb.js 无 working 别名残留', !/['"]working['"]/.test(js));
+  check('omb.js 定义 STATE_META 五态', js.includes('STATE_META') && /busy:\s*\{/.test(js) && /failed:\s*\{/.test(js));
+  check('omb.js 定义 relTime', js.includes('function relTime'));
+  check('relTime 支持 刚刚/m/h/d 四档', js.includes("'刚刚'") && js.includes("'m'") && js.includes("'h'") && js.includes("'d'"));
+  check('roster 行使用 row-meta 槽位', js.includes("'row-meta'"));
+  // Number(null)===0 会让「无时间戳」显示成「刚刚」；空值必须先返回空串。
+  check('relTime 对 null 返回空串（不谎报刚刚）', /function relTime\([^)]*\)\s*\{[\s\S]{0,220}== null[\s\S]{0,220}return ''/.test(js));
 
   console.log('5) sidebar linkage (phase 3)');
   check('omb.js routes selection', js.includes('selectedKind') && js.includes('showAgentNative'));
