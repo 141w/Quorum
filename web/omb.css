@@ -61,6 +61,8 @@ html[data-shell="1"] .traffic-row{padding-inline-start:72px}
 .row-state.st-done{color:var(--success);background:color-mix(in srgb,var(--success) 8%,transparent)}
 .row-state.st-idle{color:var(--ink-tertiary)}
 .row-age{font-size:12px;font-weight:500;color:var(--ink-tertiary)}
+/* 「待你回复」徽标：挂在 .row-text 内，随 row-text 一起在 rail 折叠态隐藏。 */
+.row-badge{display:inline-flex;align-items:center;font-size:11px;font-weight:600;padding:1px 6px;border-radius:6px;margin-top:4px;width:fit-content;color:var(--warning);background:color-mix(in srgb,var(--warning) 14%,transparent)}
 .sidebar-foot{border-top:0.5px solid var(--edge);padding:8px}
 .foot-row{height:40px;width:100%;display:flex;align-items:center;gap:10px;padding:8px;border-radius:12px;color:var(--ink);font-size:13px}.foot-row:hover{background:var(--raised-hover)}
 .foot-ico{width:16px;height:16px;border:1.5px solid var(--ink-secondary);border-radius:4px;flex:none}
@@ -76,6 +78,7 @@ html[data-shell="1"] .traffic-row{padding-inline-start:72px}
 .hud-logo img,.hud-bot{width:100%;height:100%;object-fit:contain;display:block}
 .rail-hover{position:fixed;z-index:70;width:190px;padding:12px 14px;border-radius:12px;background:color-mix(in srgb,var(--panel) 86%,transparent);backdrop-filter:blur(24px) saturate(180%);box-shadow:0 8px 28px -8px rgba(0,0,0,.28);border:.5px solid var(--edge);display:flex;flex-direction:column;gap:4px;pointer-events:none}
 .rail-hover strong{font-size:13px;font-weight:600}.rail-hover span{font-size:12px;color:var(--ink-secondary)}
+.rail-hover .rail-badge{color:var(--warning);font-weight:600}
 .waiting-dot{position:absolute;right:2px;bottom:2px;width:8px;height:8px;border-radius:50%;background:#e9a16d;box-shadow:0 0 0 2px var(--panel)}
 @media (prefers-reduced-motion:reduce){.hud *{animation:none!important}}
 

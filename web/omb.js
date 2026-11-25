@@ -88,11 +88,17 @@
 
   function showRailHover(row) {
     if (!railHover || !row) return;
-    railHover.replaceChildren(
+    // 状态徽标与相对时间仍留在 tooltip 里（折叠态行内看不到它们），徽标是追加而非替换：
+    // 只替换 .row-meta 会把这个唯一的折叠态信息源删掉。
+    const parts = [
       el('strong', '', row.querySelector('.row-title')?.textContent || row.dataset.id),
       el('span', '', row.querySelector('.row-sub')?.textContent || ''),
       el('span', '', row.querySelector('.row-meta')?.textContent || ''),
-    );
+    ];
+    const badge = row.querySelector('.row-badge');
+    // 没有徽标就不追加空 span：rail-hover 是 flex column + gap，空节点会留一段空隙。
+    if (badge) parts.push(el('span', 'rail-badge', badge.textContent));
+    railHover.replaceChildren(...parts);
     const r = row.getBoundingClientRect();
     railHover.style.left = Math.min(window.innerWidth - 202, r.right + 10) + 'px';
     railHover.style.top = Math.max(8, Math.min(window.innerHeight - railHover.offsetHeight - 8, r.top)) + 'px';
@@ -202,6 +208,14 @@
       const txt = el('div', 'row-text');
       txt.appendChild(el('div', 'row-title', item.name));
       txt.appendChild(el('div', 'row-sub', item.sub));
+      // Agent 明确在等回复（后端 waiting_on_you）时才出徽标；未提供的行（线程行 / mock）
+      // 该字段为 undefined，走 falsy 分支，不会误报。
+      if (a.waiting_on_you) {
+        const bd = el('span', 'row-badge', '待你回复');
+        bd.setAttribute('data-kind', 'wait');
+        bd.setAttribute('role', 'status');
+        txt.appendChild(bd);
+      }
       n.appendChild(txt);
       const meta = el('span', 'row-meta');
       meta.appendChild(el('span', 'row-state ' + item.stateMeta.cls, item.stateMeta.label));

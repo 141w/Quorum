@@ -95,6 +95,10 @@ function main() {
   check('omb.js 定义 relTime', js.includes('function relTime'));
   check('relTime 支持 刚刚/m/h/d 四档', js.includes("'刚刚'") && js.includes("'m'") && js.includes("'h'") && js.includes("'d'"));
   check('roster 行使用 row-meta 槽位', js.includes("'row-meta'"));
+  check('roster 行渲染等待徽标', js.includes("'row-badge'") && js.includes('waiting_on_you'));
+  // dataset.kind 在源码里并不含 'data-kind' 字面量，写属性才与断言一致；同时钉住取值 wait，
+  // 否则任何一处无关的 data-kind 都能让断言假绿。
+  check('等待徽标带 data-kind="wait"', /data-kind['"]\s*,\s*['"]wait['"]/.test(js));
   // Number(null)===0 会让「无时间戳」显示成「刚刚」；空值必须先返回空串。
   check('relTime 对 null 返回空串（不谎报刚刚）', /function relTime\([^)]*\)\s*\{[\s\S]{0,220}== null[\s\S]{0,220}return ''/.test(js));
 
