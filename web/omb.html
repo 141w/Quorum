@@ -89,20 +89,20 @@
         <section class="settings-section">
           <h2>群主 Quorum 与模型</h2>
           <div class="settings-row">
-            <label class="switch-row" for="quorumEnabled" aria-describedby="quorumEnabledHint"><input type="checkbox" id="quorumEnabled"><span>启用 Quorum 群主</span></label>
+            <label class="switch-row" for="quorumEnabled"><input type="checkbox" id="quorumEnabled" aria-describedby="quorumEnabledHint"><span>启用 Quorum 群主</span></label>
           </div>
           <p class="settings-hint" id="quorumEnabledHint">关闭后群主不再分诊或派发任务；已经进行的线程不会被删除。</p>
           <div class="settings-row">
-            <label for="quorumModel" aria-describedby="quorumModelHint">模型</label>
-            <select id="quorumModel"></select>
+            <label for="quorumModel">模型</label>
+            <select id="quorumModel" aria-describedby="quorumModelHint"></select>
           </div>
           <p class="settings-hint" id="quorumModelHint">当前群主模型；留空表示使用后端默认配置。修改后对新线程生效。</p>
         </section>
         <section class="settings-section">
           <h2>外观</h2>
           <div class="settings-row">
-            <label for="skinChoice" aria-describedby="skinHint">皮肤</label>
-            <select id="skinChoice">
+            <label for="skinChoice">皮肤</label>
+            <select id="skinChoice" aria-describedby="skinHint">
               <option value="midnight">Midnight（深色）</option>
               <option value="daylight">Daylight（浅色）</option>
             </select>
