@@ -72,13 +72,12 @@ function main() {
   try { win = readFileSync(join(ROOT, 'shell/src/main/window.ts'), 'utf8'); } catch { check('读取 window.ts', false); }
   check('壳默认加载 omb 且支持 legacy 回退', win.includes("'index' : 'omb'") && win.includes('--view=legacy') && win.includes('QUORUM_VIEW'));
   check('macOS 背景透明以透出 vibrancy', win.includes("process.platform === 'darwin' ? '#00000000'"));
-  // 舞台此前是实色 var(--app)，把 vibrancy 整片盖死，只有侧栏透光 → 观感「毛玻璃不够」。
-  // 现在舞台/设置页/原生视图/气泡/输入框都改成半透明 + backdrop-filter。
+  // 只有左侧栏走毛玻璃；主体（舞台/设置页/原生视图/气泡/输入框）一律实色。
   check('应用外壳透明', css.includes('background:transparent'));
-  check('舞台半透明（不再实色盖死 vibrancy）', /\.stage\{[^}]*background:color-mix\(in srgb,var\(--app\) 46%,transparent\)/.test(css));
-  check('舞台与侧栏都带 backdrop-filter', /\.stage\{[^}]*backdrop-filter:blur\(/.test(css) && /\.sidebar\{[^}]*backdrop-filter:blur\(/.test(css));
-  check('设置页与原生视图半透明', /\.settings-view\{[^}]*color-mix\(in srgb,var\(--app\) 62%,transparent\)/.test(css) && /\.agent-native\{[^}]*color-mix\(in srgb,var\(--app\) 62%,transparent\)/.test(css));
-  check('消息气泡与输入框半透明', /\.bubble\{[^}]*color-mix\(in srgb,var\(--card\) 78%,transparent\)/.test(css) && /\.composer-shell\{[^}]*backdrop-filter:blur\(/.test(css));
+  check('左侧栏半透明 + backdrop-filter', /\.sidebar\{[^}]*color-mix\(in srgb,var\(--panel\) 40%,transparent\)/.test(css) && /\.sidebar\{[^}]*backdrop-filter:blur\(/.test(css));
+  check('主体舞台保持实色', /\.stage\{[^}]*background:var\(--app\)[;}]/.test(css) && !/\.stage\{[^}]*backdrop-filter/.test(css));
+  check('设置页与原生视图保持实色', /\.settings-view\{[^}]*background:var\(--app\)[;}]/.test(css) && /\.agent-native\{[^}]*background:var\(--app\)[;}]/.test(css));
+  check('消息气泡与输入框保持实色', /\.bubble\{[^}]*background:var\(--card\)[;}]/.test(css) && /\.composer-shell\{[^}]*background:var\(--composer\)[;}]/.test(css));
 
   console.log('5) sidebar linkage (phase 3)');
   check('omb.js routes selection', js.includes('selectedKind') && js.includes('showAgentNative'));

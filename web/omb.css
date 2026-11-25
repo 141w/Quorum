@@ -71,9 +71,10 @@ html[data-shell="1"] .traffic-row{padding-inline-start:72px}
 @media (prefers-reduced-motion:reduce){.hud *{animation:none!important}}
 
 /* ===== main stage ===== */
-.stage{position:relative;flex:1;min-width:0;height:100%;display:flex;flex-direction:column;background:color-mix(in srgb,var(--app) 46%,transparent);backdrop-filter:blur(40px) saturate(200%);isolation:isolate}
+/* 主体（舞台区）保持实色：只有左侧栏走毛玻璃。 */
+.stage{position:relative;flex:1;min-width:0;height:100%;display:flex;flex-direction:column;background:var(--app);isolation:isolate}
 .glass-top{position:absolute;top:0;left:0;right:0;height:60px;z-index:10;pointer-events:none;background:linear-gradient(to bottom,var(--app) 60%,transparent);}
-.glass-top::before{content:"";position:absolute;inset:0;background:color-mix(in srgb,var(--panel) 36%,transparent);backdrop-filter:blur(44px) saturate(220%);mask-image:linear-gradient(to bottom,#000 calc(100% - 20px),transparent)}
+.glass-top::before{content:"";position:absolute;inset:0;background:var(--app);mask-image:linear-gradient(to bottom,#000 calc(100% - 20px),transparent)}
 .stage-head{position:relative;height:60px;display:flex;align-items:flex-start;justify-content:space-between;padding:12px 20px;pointer-events:none;-webkit-app-region:drag}
 .stage-head button,.stage-head .head-pill,.stage-head .ctl-pill,.stage-head a{-webkit-app-region:no-drag;pointer-events:auto}
 .head-pill,.ctl-pill{pointer-events:auto;height:36px;border-radius:9999px;background:var(--composer);box-shadow:var(--shadow-float);display:inline-flex;align-items:center;gap:8px;padding:0 12px;font-size:14px;font-weight:500;color:var(--ink)}
@@ -103,12 +104,12 @@ html[data-shell="1"] .traffic-row{padding-inline-start:72px}
 .speaker-name{font-size:13px;font-weight:600}
 .speaker-name.claude{color:#d97757}.speaker-name.deepseek{color:#4d6bfe}.speaker-name.quorum{color:var(--accent)}
 .speaker-meta{font-size:12px;color:var(--ink-tertiary)}
-.bubble{max-width:min(35rem,80%);padding:10px 14px;border-radius:18px;background:color-mix(in srgb,var(--card) 78%,transparent);backdrop-filter:blur(20px) saturate(160%);font-size:15px;line-height:22px;white-space:pre-wrap;overflow-wrap:anywhere;text-wrap:pretty}
+.bubble{max-width:min(35rem,80%);padding:10px 14px;border-radius:18px;background:var(--card);font-size:15px;line-height:22px;white-space:pre-wrap;overflow-wrap:anywhere;text-wrap:pretty}
 .bubble.user{margin-inline-start:auto;background:var(--bubble-user);color:var(--bubble-user-ink);border-end-end-radius:6px}
 .bubble.agent{border-end-start-radius:6px}
 .bubble.joined{margin-top:-12px}
 .bubble code{font-family:var(--font-mono);font-size:.93em;background:color-mix(in srgb,var(--ink) 4%,transparent);padding:1px 4px;border-radius:4px}
-.peer-row{display:inline-flex;align-items:center;gap:6px;max-width:min(35rem,80%);padding:6px 12px;border-radius:12px;background:color-mix(in srgb,var(--card) 78%,transparent);backdrop-filter:blur(20px) saturate(160%);font-size:14px;color:var(--ink-secondary);cursor:pointer}
+.peer-row{display:inline-flex;align-items:center;gap:6px;max-width:min(35rem,80%);padding:6px 12px;border-radius:12px;background:var(--card);font-size:14px;color:var(--ink-secondary);cursor:pointer}
 .peer-row:hover{color:var(--ink)}.peer-row .chev{color:var(--ink-tertiary)}
 .approval-card{max-width:min(35rem,88%);border-radius:12px;background:var(--composer);box-shadow:0 0 0 .5px var(--edge);padding:16px}
 .approval-card h3{font-size:17px;font-weight:600;margin:0 0 4px}.approval-card p{font-size:13px;color:var(--ink-secondary);margin:0 0 12px}
@@ -120,7 +121,7 @@ html[data-shell="1"] .traffic-row{padding-inline-start:72px}
 .approval-done{margin-top:10px;font-size:12px;color:var(--ink-tertiary)}
 
 .composer-dock{position:absolute;bottom:18px;left:0;right:0;display:flex;justify-content:center;padding:0 24px;pointer-events:none}
-.composer-shell{pointer-events:auto;width:min(100%,960px);min-height:44px;border-radius:22px;background:color-mix(in srgb,var(--composer) 82%,transparent);backdrop-filter:blur(28px) saturate(180%);box-shadow:var(--shadow-composer);display:flex;align-items:flex-end;gap:8px;padding:8px 8px 8px 16px;transition:border-radius .18s cubic-bezier(.22,1,.36,1)}
+.composer-shell{pointer-events:auto;width:min(100%,960px);min-height:44px;border-radius:22px;background:var(--composer);box-shadow:var(--shadow-composer);display:flex;align-items:flex-end;gap:8px;padding:8px 8px 8px 16px;transition:border-radius .18s cubic-bezier(.22,1,.36,1)}
 .composer-shell:focus-within{border-radius:18px;box-shadow:0 0 0 .5px var(--composer-ring),var(--shadow-composer)}
 .composer-shell textarea{flex:1;min-height:28px;max-height:120px;resize:none;border:0;outline:none;background:transparent;font-size:15px;line-height:22px;padding:4px 0}
 .composer-shell textarea::placeholder{color:var(--ink-tertiary)}
@@ -155,7 +156,7 @@ html[data-shell="1"] .traffic-row{padding-inline-start:72px}
 .roster-row.thread-row{position:relative}
 
 /* ===== Agent 原生视图（Phase 3 联动） ===== */
-.agent-native{position:absolute;inset:0;display:flex;flex-direction:column;background:color-mix(in srgb,var(--app) 62%,transparent);backdrop-filter:blur(40px) saturate(200%);z-index:20}
+.agent-native{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--app);z-index:20}
 .agent-native[hidden]{display:none}
 .native-bar{height:48px;flex:0 0 48px;display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:.5px solid var(--edge);background:color-mix(in srgb,var(--panel) 72%,transparent);backdrop-filter:blur(24px) saturate(180%)}
 .native-back,.native-close{width:28px;height:28px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;color:var(--ink-secondary);font-size:16px}
@@ -177,7 +178,7 @@ html[data-shell="1"] .traffic-row{padding-inline-start:72px}
 .detail-row .v{color:var(--ink)}
 .detail-note{font-size:12px;color:var(--ink-tertiary);line-height:1.6}
 /* ===== OMB 设置视图（T5a） ===== */
-.settings-view{position:absolute;inset:0;z-index:15;background:color-mix(in srgb,var(--app) 62%,transparent);backdrop-filter:blur(40px) saturate(200%);display:flex;flex-direction:column}
+.settings-view{position:absolute;inset:0;z-index:15;background:var(--app);display:flex;flex-direction:column}
 .settings-view[hidden]{display:none}
 .settings-scroll{flex:1;overflow-y:auto;padding:24px 24px 120px}
 .settings-head{display:flex;align-items:center;justify-content:space-between;max-width:640px;margin:0 auto 20px;width:100%}
