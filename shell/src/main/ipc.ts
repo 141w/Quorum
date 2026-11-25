@@ -114,10 +114,14 @@ export function registerIpc(
   ipcMain.handle('desktoppane:apps', () => desktopPane().getApps());
   ipcMain.handle('desktoppane:terminals', () => desktopPane().listTerminals());
   ipcMain.handle('desktoppane:openTerminal', (_evt, payload: unknown) => {
-    const p = (payload ?? {}) as { terminalId?: unknown; rect?: Record<string, unknown> };
-    const r = (p.rect ?? {}) as Record<string, unknown>;
+    const p = (payload ?? {}) as { terminalId?: unknown; rect?: Record<string, unknown> | null };
     const terminalId = typeof p.terminalId === 'string' ? p.terminalId : '';
     if (!terminalId) return { ok: false, error: '缺少 terminalId' };
+    // rect 为 null：只用原生位置打开终端，不施加壳的贴合矩形
+    if (p.rect === null || p.rect === undefined) {
+      return desktopPane().openTerminalNative(terminalId);
+    }
+    const r = p.rect as Record<string, unknown>;
     return desktopPane().openTerminal(terminalId, {
       x: Number(r.x) || 0,
       y: Number(r.y) || 0,

@@ -116,6 +116,45 @@ export class DesktopPaneHost {
     return { appName, processName: appName, bundleId, terminalId: entry.id };
   }
 
+  /**
+   * 只用原生位置打开终端：启动 App、等窗口就绪、记录原始边界，
+   * 但不施加壳的贴合矩形。调用方之后可用 setBounds 改为贴合。
+   */
+  async openTerminalNative(terminalId: string): Promise<DesktopPaneState & { ok: boolean }> {
+    const spec = this.resolveTerminal(terminalId);
+    if (!spec) {
+      return { ok: false, ...this.getState(), error: '本机未安装终端: ' + terminalId };
+    }
+    const key = TERMINAL_KEY_PREFIX + terminalId;
+    if (!systemPreferences.isTrustedAccessibilityClient(false)) {
+      systemPreferences.isTrustedAccessibilityClient(true);
+      this.needsAccessibility = true;
+      return this.fail('需要「辅助功能」权限：系统设置 → 隐私与安全性 → 辅助功能，勾选 Agent Hub Shell / Electron 后重试');
+    }
+    this.needsAccessibility = false;
+    this.target = { ...spec, agentId: key };
+    this.relative = null;
+    this.active = false;
+    this.error = null;
+    try {
+      await execFileAsync('/usr/bin/open', ['-b', spec.bundleId], { timeout: 8000 }).catch(async () => {
+        await execFileAsync('/usr/bin/open', ['-a', spec.appName], { timeout: 8000 });
+      });
+      const ready = await this.waitForWindow(spec.processName);
+      if (!ready) return this.fail('应用已启动，但没找到可定位的窗口：' + spec.appName);
+      if (!this.originals.has(key)) {
+        const original = await this.readWindowBounds(spec.processName);
+        if (original) this.originals.set(key, original);
+      }
+      this.active = true;
+      this.startWatch();
+      this.emitState();
+      return { ok: true, ...this.getState() };
+    } catch (err) {
+      return this.fail(messageOf(err));
+    }
+  }
+
   /** 已安装终端清单（设置页用）。 */
   listTerminals(): Array<{ id: string; name: string; installed: boolean }> {
     return TERMINAL_CATALOG.map((t) => ({ id: t.id, name: t.name, installed: this.resolveTerminal(t.id) !== null }));
@@ -250,9 +289,17 @@ export class DesktopPaneHost {
     this.emitState();
   }
 
+  /** 按键取 spec：桌面应用与终端（terminal:<id>）两条路径，供 close/restoreOriginal 共用。 */
+  private specForKey(key: string): DesktopAppSpec | null {
+    if (key.startsWith(TERMINAL_KEY_PREFIX)) {
+      return this.resolveTerminal(key.slice(TERMINAL_KEY_PREFIX.length));
+    }
+    return this.getApps()[key] ?? null;
+  }
+
   close(): void {
     const key = this.target?.agentId;
-    const spec = key ? this.getApps()[key] : null;
+    const spec = key ? this.specForKey(key) : null;
     const original = key ? this.originals.get(key) : null;
     this.active = false;
     this.stopWatch();
@@ -276,9 +323,7 @@ export class DesktopPaneHost {
     const key = agentId || this.target?.agentId;
     if (!key) return false;
     // 终端键走单独一张表（terminal:<id>），与桌面应用同一套还原语义。
-    const spec = key.startsWith(TERMINAL_KEY_PREFIX)
-      ? this.resolveTerminal(key.slice(TERMINAL_KEY_PREFIX.length))
-      : this.getApps()[key];
+    const spec = this.specForKey(key);
     const original = this.originals.get(key);
     if (!spec || !original) return false;
     try {

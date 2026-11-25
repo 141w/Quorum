@@ -325,6 +325,11 @@
           const done = (ok) => {
             const note = el('div', 'approval-done', ok ? '已提交：' + answer : '提交失败，请重试');
             c.appendChild(note);
+            if (!ok) {
+              // 失败不锁死：允许用户重试同一个决定
+              c.querySelectorAll('.approval-opt').forEach((b) => { b.disabled = false; });
+              if (inp) inp.disabled = false;
+            }
           };
           if (s && threadId && typeof s.replyThread === 'function') {
             void Promise.resolve(s.replyThread(threadId, answer))
@@ -389,6 +394,35 @@
     if (dock) dock.style.display = '';
   }
 
+  /** 无原生 UI 时的页内详情卡（如实降级：说明为什么没有原生视图）。 */
+  function renderDetail(agent, reason) {
+    const box = $('#nativeDetail');
+    if (!box) return;
+    box.replaceChildren();
+    const card = el('div', 'detail-card');
+    card.appendChild(el('h3', '', agent.display_name || agent.id || 'Agent'));
+    const rows = [
+      ['类型', agent.runtime || agent.id || '—'],
+      ['状态', STATE_LABEL[agent.state] || '空闲'],
+      ['进行中线程', String(agent.open_threads || agent.threads || 0)],
+    ];
+    for (const [k, v] of rows) {
+      const r = el('div', 'detail-row');
+      r.appendChild(el('span', 'k', k));
+      r.appendChild(el('span', 'v', v));
+      card.appendChild(r);
+    }
+    const notes = {
+      'browser': '浏览器模式下无法唤起原生视图，请在 Electron 壳内使用。',
+      'terminal-unsupported': '当前壳版本不支持默认终端唤起，请更新壳。',
+      'no-terminal': '本机没有探测到可用的终端（Warp / iTerm2 / Ghostty / Wave / Terminal），请在设置页安装后重试。',
+      'no-native-ui': '该 Agent 没有可唤起的原生界面（无头会诊 / 人类观察员）。',
+    };
+    card.appendChild(el('div', 'detail-note', notes[reason] || String(reason || '暂无可用原生视图。')));
+    box.appendChild(card);
+    box.hidden = false;
+  }
+
   async function showAgentNative(agent) {
     const native = $('#agentNativeView');
     const scroll = $('#chatScroll'), dock = $('#composerDock');
@@ -451,7 +485,7 @@
   function updateStopButton() {
     const btn = $('#btnStop');
     if (!btn) return;
-    const busy = rosterCache.some((a) => a.state === 'working' || a.state === 'waiting');
+    const busy = Array.isArray(rosterCache) && rosterCache.some((a) => a.state === 'working' || a.state === 'waiting');
     btn.hidden = !busy;
   }
 
@@ -470,6 +504,10 @@
   function showSettings() {
     const view = $('#settingsView');
     if (!view) return;
+    // 与切换 Agent 一致：先真正关掉原生视图，否则终端/桌面窗口会留在后台运行
+    if (window.__ombData && window.__ombData.closeNative) {
+      void window.__ombData.closeNative().catch((err) => console.error('[omb] 关闭原生视图失败:', err));
+    }
     const native = $('#agentNativeView');
     if (native) native.hidden = true;
     const scroll = $('#chatScroll'), dock = $('#composerDock');
@@ -625,7 +663,9 @@
     if (rescan) rescan.addEventListener('click', () => {
       const st = $('#hostScanStatus');
       if (st) st.textContent = '正在扫描…';
-      void refreshSettings().then(() => { if (st) st.textContent = '扫描完成'; });
+      void refreshSettings()
+        .then(() => { if (st) st.textContent = '扫描完成'; })
+        .catch((err) => { if (st) st.textContent = '扫描失败'; console.error('[omb] 重新扫描失败:', err); });
     });
     const skinSel = $('#skinChoice');
     if (skinSel) skinSel.addEventListener('change', () => {
@@ -636,12 +676,18 @@
     const qEnabled = $('#quorumEnabled');
     if (qEnabled) qEnabled.addEventListener('change', () => {
       const s2 = window.shell;
-      if (s2 && typeof s2.patchConfig === 'function') void s2.patchConfig({ quorum: { enabled: qEnabled.checked } });
+      if (s2 && typeof s2.patchConfig === 'function') {
+        void Promise.resolve(s2.patchConfig({ quorum: { enabled: qEnabled.checked } }))
+          .catch((err) => console.error('[omb] 群主开关持久化失败:', err));
+      }
     });
     const qModel = $('#quorumModel');
     if (qModel) qModel.addEventListener('change', () => {
       const s3 = window.shell;
-      if (s3 && typeof s3.saveQuorumModel === 'function') void s3.saveQuorumModel({ model: qModel.value });
+      if (s3 && typeof s3.saveQuorumModel === 'function') {
+        void Promise.resolve(s3.saveQuorumModel({ model: qModel.value }))
+          .catch((err) => console.error('[omb] 模型持久化失败:', err));
+      }
     });
     const stopBtn = $('#btnStop');
     if (stopBtn) stopBtn.addEventListener('click', () => {
@@ -679,6 +725,16 @@
         if (slot && !slot.hidden) {
           const r = slot.getBoundingClientRect();
           window.shell.setWebPaneBounds({ x: r.x, y: r.y, width: r.width, height: r.height }).catch(() => {});
+        }
+      }
+      // 终端与桌面贴合：舞台尺寸变化时同步把原生窗口挪到新矩形
+      if (window.shell && window.shell.setDesktopPaneBounds) {
+        for (const id of ['terminalPaneSlot', 'desktopPaneSlot']) {
+          const slot = $('#' + id);
+          if (slot && !slot.hidden) {
+            const r = slot.getBoundingClientRect();
+            window.shell.setDesktopPaneBounds({ x: r.x, y: r.y, width: r.width, height: r.height }).catch(() => {});
+          }
         }
       }
     });

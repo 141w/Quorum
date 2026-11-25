@@ -275,26 +275,37 @@
   }
 
   /**
-   * 原生视图路由（对齐 app.js 的 runtimeSupportsCli / webUrl / desktopApps 规则）：
-   * - claude / opencode / codex → CLI 面板（embedded pty + xterm）
-   * - 有 webUrl → 网页面板（WebContentsView）
+   * 原生视图路由（优先级从高到低）：
    * - 桌面应用（desktopApps 有登记）→ 桌面贴合面板
-   * - 其余（pi 无头会诊 / human）→ 页内详情卡（无原生 UI，如实降级）
+   * - CLI 类 runtime（claude / opencode / codex / gemini / qwen / crush / dsh / pi）→ 默认终端原生窗口
+   * - 有 webUrl → 网页面板（WebContentsView）
+   * - 其余（human 等无原生 UI）→ 页内详情卡（如实降级）
    */
   /** CLI 类 runtime：走本机默认终端（Warp 等）原生窗口，不用内置 xterm。 */
   const CLI_RUNTIMES = ['claude', 'opencode', 'codex', 'gemini', 'qwen', 'crush', 'dsh', 'pi'];
 
-  /** 默认终端 id：优先 hosts.defaultTerminal，其次 warp，最后 terminal。 */
+  /**
+   * 默认终端 id：优先 shell.defaultTerminal（hosts.defaultTerminal），
+   * 其次本机第一个已安装终端，都拿不到返回 null（由调用方降级到详情卡）。
+   */
   async function defaultTerminalId() {
+    // 注意：本 IIFE 里 shell 是 window.shell 对象，不是第一个 IIFE 的 shell() 取值函数
     const s = window.shell;
     if (s && typeof s.getHosts === 'function') {
       try {
         const hosts = await s.getHosts();
         const id = hosts && hosts.defaultTerminal;
         if (typeof id === 'string' && id) return id;
-      } catch { /* 探测不可用：用兜底顺序 */ }
+      } catch { /* 探测不可用：落到已安装终端 */ }
     }
-    return 'warp';
+    if (s && typeof s.listTerminals === 'function') {
+      try {
+        const list = await s.listTerminals();
+        const hit = (list || []).find((t) => t && t.installed);
+        if (hit) return hit.id;
+      } catch { /* 探测不可用：返回 null 让调用方降级 */ }
+    }
+    return null;
   }
 
   async function openAgentNative(agent) {
@@ -317,9 +328,14 @@
     }
     if (isCli) {
       const terminalId = await defaultTerminalId();
+      if (!terminalId) return { mode: 'detail', reason: 'no-terminal' };
       if (typeof s.openTerminalPane === 'function') {
-        try { const st = await s.openTerminalPane(terminalId, { x: 0, y: 0, width: 0, height: 0 }); return { mode: 'terminal', terminalId, state: st || null }; }
-        catch (err) { return { mode: 'detail', reason: String((err && err.message) || err) }; }
+        // rect 先传 null：0x0 会被 screenBounds 钳成 200x120 小窗。
+        // 壳随后用 terminalPaneSlot 的真实舞台矩形回填定位。
+        try {
+          const st = await s.openTerminalPane(terminalId, null);
+          return { mode: 'terminal', terminalId: terminalId, state: st || null };
+        } catch (err) { return { mode: 'detail', reason: String((err && err.message) || err) }; }
       }
       return { mode: 'detail', reason: 'terminal-unsupported' };
     }
