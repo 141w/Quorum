@@ -19,7 +19,9 @@
     "status-smoke": "npm run build && node scripts/status-smoke.cjs",
     "status-ipc-smoke": "npm run build && node scripts/status-ipc-smoke.cjs",
     "package:app": "npm run build && node scripts/package-app.cjs",
-    "terminal-pane-test": "node scripts/terminal-pane-test.cjs"
+    "terminal-pane-test": "node scripts/terminal-pane-test.cjs",
+    "hosts-bridge-test": "node scripts/hosts-bridge-test.cjs",
+    "omb-hosts-e2e": "node scripts/omb-hosts-e2e.cjs"
   },
   "devDependencies": {
     "@electron/packager": "^20.3.0",

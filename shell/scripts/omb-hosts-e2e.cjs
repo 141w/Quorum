@@ -1,0 +1,23 @@
+const { app, BrowserWindow } = require('electron');
+const { join } = require('node:path');
+app.whenReady().then(async () => {
+  const { HubClient } = require(join(__dirname, '..', 'dist-electron', 'main', 'hub-client.js'));
+  const { registerIpc } = require(join(__dirname, '..', 'dist-electron', 'main', 'ipc.js'));
+  const { DesktopPaneHost } = require(join(__dirname, '..', 'dist-electron', 'main', 'desktop-pane.js'));
+  const hub = new HubClient({ onEvent: () => {}, onStatus: () => {} });
+  hub.start();
+  await new Promise(r => setTimeout(r, 1500));
+  const win = new BrowserWindow({ width: 1440, height: 900, show: false, webPreferences: { preload: join(__dirname, '..', 'dist-electron', 'preload', 'index.js'), contextIsolation: true, sandbox: true } });
+  const pane = new DesktopPaneHost(win, () => {});
+  registerIpc(hub, () => null, () => pane, () => null, () => null);
+  await win.loadFile(join(__dirname, '..', '..', 'web', 'omb.html'));
+  await new Promise(r => setTimeout(r, 3000));
+  const roster = await win.webContents.executeJavaScript("(() => [...document.querySelectorAll('.roster-row')].map(r => ({ id: r.dataset.id, name: r.querySelector('.row-title')?.textContent, sub: r.querySelector('.row-sub')?.textContent })))()", true);
+  await win.webContents.executeJavaScript("document.querySelector('#btnSettings').click()", true);
+  await new Promise(r => setTimeout(r, 1200));
+  const settings = await win.webContents.executeJavaScript("(() => ({ radios: [...document.querySelectorAll('#terminalList input')].map(r => ({ id: r.value, checked: r.checked, disabled: r.disabled })), probes: [...document.querySelectorAll('#probeList li')].map(li => li.textContent.trim()), status: document.querySelector('#hostScanStatus')?.textContent }))()", true);
+  const errs = await win.webContents.executeJavaScript("window.__pageErrors || []", true).catch(() => []);
+  console.log('RESULT ' + JSON.stringify({ roster: roster, settings: settings, errors: errs }));
+  hub.stop();
+  app.exit(0);
+}).catch(e => { console.log('FATAL ' + e.message); app.exit(1); });
