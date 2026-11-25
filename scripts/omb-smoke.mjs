@@ -83,6 +83,11 @@ function main() {
   check('输入框在正常流内（不再绝对浮层）', /\.composer-dock\{[^}]*position:relative/.test(css) && /\.composer-dock\{[^}]*flex:0 0 auto/.test(css));
   check('聊天区不再为浮层留 120px 底部 padding', /\.chat-scroll\{[^}]*padding:76px 24px 8px/.test(css));
 
+  console.log('4.5) roster 数据契约（时间与等待）');
+  check('rosterMember 透传 state_since', data.includes('state_since:'));
+  check('rosterMember 透传 last_event_age_s', data.includes('last_event_age_s:'));
+  check('aggregateMembers 保留 members 原始数组', /members:\s*members\.map/.test(data));
+
   console.log('5) sidebar linkage (phase 3)');
   check('omb.js routes selection', js.includes('selectedKind') && js.includes('showAgentNative'));
   check('adapter has thread loading', data.includes('loadThreads') && data.includes('loadThreadMessages'));

@@ -3,8 +3,8 @@
   'use strict';
 
   const MOCK_AGENTS = [
-    { id:'quorum', display_name:'Quorum 会诊群', runtime:'quorum', role:'quorum', wake_mode:'consult', state:'working', open_threads:3, last_thread_title:'claude-consult 已回复' },
-    { id:'claude', display_name:'Claude Code', runtime:'claude', role:'member', wake_mode:'consult', state:'working', open_threads:1, last_thread_title:'默认终端: Warp · 1 线程' },
+    { id:'quorum', display_name:'Quorum 会诊群', runtime:'quorum', role:'quorum', wake_mode:'consult', state:'busy', open_threads:3, last_thread_title:'claude-consult 已回复' },
+    { id:'claude', display_name:'Claude Code', runtime:'claude', role:'member', wake_mode:'consult', state:'busy', open_threads:1, last_thread_title:'默认终端: Warp · 1 线程' },
     { id:'deepseek', display_name:'DeepSeek Harness', runtime:'dsh', role:'member', wake_mode:'consult', state:'waiting', open_threads:1, last_thread_title:'桌面应用 · 1 项待确认' },
     { id:'pi', display_name:'Pi Agent', runtime:'pi', role:'member', wake_mode:'consult', state:'done', open_threads:0, last_thread_title:'默认终端: Warp' },
     { id:'opencode', display_name:'OpenCode', runtime:'opencode', role:'member', wake_mode:'consult', state:'idle', open_threads:0, last_thread_title:'默认终端: Warp' },
@@ -13,7 +13,8 @@
 
   const COLOR = { claude:'#d97757', deepseek:'#4d6bfe', dsh:'#4d6bfe', pi:'#38d591', opencode:'#a78bfa', chatgpt:'#10a37f', quorum:'#1084fe', generic:'#8e8e93' };
   const MARK = { claude:'C', deepseek:'D', dsh:'D', pi:'P', opencode:'O', chatgpt:'G', quorum:'✦', generic:'•' };
-  const STATE = { busy:'working', working:'working', waiting:'waiting', failed:'failed', done:'done', idle:'idle' };
+  // 唯一权威枚举 = StatusAgent.state 的五个值，不再引入 'working' 别名。
+  const STATE = { busy:'busy', waiting:'waiting', failed:'failed', done:'done', idle:'idle' };
 
   function shell() { return (typeof window !== 'undefined' && window.shell) ? window.shell : null; }
 
@@ -28,7 +29,7 @@
     qwen: { name:'Qwen Code', aliases:['qwen'] },
     crush: { name:'Crush', aliases:['crush'] },
   };
-  const STATE_RANK = { idle:1, done:2, working:3, waiting:4, failed:5 };
+  const STATE_RANK = { idle:1, done:2, busy:3, waiting:4, failed:5 };
 
   function groupKey(agent) {
     const id = String(agent.id || '').toLowerCase();
@@ -47,6 +48,8 @@
       role: agent.role,
       wake_mode: agent.wake_mode,
       state: STATE[agent.state] || 'idle',
+      state_since: agent.state_since || null,
+      last_event_age_s: agent.last_event_age_s == null ? null : Number(agent.last_event_age_s),
       open_threads: Number(agent.open_threads) || 0,
       last_thread_title: agent.last_thread_title || agent.display_name || agent.id,
       waiting_on_you: !!agent.waiting_on_you,
@@ -96,7 +99,7 @@
     const openThreads = Number(snap && snap.hub && snap.hub.open_threads) || 0;
     const quorum = {
       id:'quorum', display_name:'Quorum 会诊群', runtime:'quorum', role:'quorum',
-      wake_mode:'consult', state: snap && snap.hub && snap.hub.quorum_running ? 'working' : 'idle',
+      wake_mode:'consult', state: snap && snap.hub && snap.hub.quorum_running ? 'busy' : 'idle',
       open_threads: openThreads,
       last_thread_title: '联合会诊 · ' + openThreads + ' 个进行中',
       snapshot: snap,
@@ -259,7 +262,7 @@
         kind: 'thread',
         display_name: t.title || t.id,
         last_thread_title: (t.fromAgent || '?') + ' → ' + (t.toAgent || '?'),
-        state: THREAD_STATE[t.status] || 'working',
+        state: THREAD_STATE[t.status] || 'busy',
         time: t.status,
         open_threads: 1,
       }));
