@@ -35,7 +35,8 @@ function main() {
   check('入口 index.html 链接到 omb.html', readFileSync(join(WEB, 'index.html'), 'utf8').includes('href="omb.html"'));
   check('入口加载 omb-bridge.js', readFileSync(join(WEB, 'index.html'), 'utf8').includes('omb-bridge.js'));
   check('bridge 无语法错误', existsSync(join(WEB, 'omb-bridge.js')) && readFileSync(join(WEB, 'omb-bridge.js'), 'utf8').includes('__ombOpen'));
-  check('omb.html 可返回 index.html', html.includes('href="index.html"'));
+  // 工作台方案已下线：OMB 不再提供返回 index.html 的入口，避免误认为还存在双入口
+  check('omb.html 不再有返回工作台入口', !html.includes('href="index.html"') && !html.includes('返回工作台'));
 
   console.log('2) 令牌（与 OMB 源码一致）');
   for (const [name, value] of [
@@ -71,7 +72,13 @@ function main() {
   try { win = readFileSync(join(ROOT, 'shell/src/main/window.ts'), 'utf8'); } catch { check('读取 window.ts', false); }
   check('壳默认加载 omb 且支持 legacy 回退', win.includes("'index' : 'omb'") && win.includes('--view=legacy') && win.includes('QUORUM_VIEW'));
   check('macOS 背景透明以透出 vibrancy', win.includes("process.platform === 'darwin' ? '#00000000'"));
-  check('应用外壳透明、舞台实色', css.includes('background:transparent') && css.includes('.stage{position:relative;flex:1;min-width:0;height:100%;display:flex;flex-direction:column;background:var(--app)'));
+  // 舞台此前是实色 var(--app)，把 vibrancy 整片盖死，只有侧栏透光 → 观感「毛玻璃不够」。
+  // 现在舞台/设置页/原生视图/气泡/输入框都改成半透明 + backdrop-filter。
+  check('应用外壳透明', css.includes('background:transparent'));
+  check('舞台半透明（不再实色盖死 vibrancy）', /\.stage\{[^}]*background:color-mix\(in srgb,var\(--app\) 46%,transparent\)/.test(css));
+  check('舞台与侧栏都带 backdrop-filter', /\.stage\{[^}]*backdrop-filter:blur\(/.test(css) && /\.sidebar\{[^}]*backdrop-filter:blur\(/.test(css));
+  check('设置页与原生视图半透明', /\.settings-view\{[^}]*color-mix\(in srgb,var\(--app\) 62%,transparent\)/.test(css) && /\.agent-native\{[^}]*color-mix\(in srgb,var\(--app\) 62%,transparent\)/.test(css));
+  check('消息气泡与输入框半透明', /\.bubble\{[^}]*color-mix\(in srgb,var\(--card\) 78%,transparent\)/.test(css) && /\.composer-shell\{[^}]*backdrop-filter:blur\(/.test(css));
 
   console.log('5) sidebar linkage (phase 3)');
   check('omb.js routes selection', js.includes('selectedKind') && js.includes('showAgentNative'));

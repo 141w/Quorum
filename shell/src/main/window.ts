@@ -17,7 +17,11 @@ export function createMainWindow(preloadPath: string): BrowserWindow {
     trafficLightPosition: { x: 14, y: 18 },
     // macOS 原生毛玻璃（NEXT_PLAN Phase 1）：侧边栏与主舞台共享桌面背景；
     // 其它平台没有 vibrancy 概念，保持纯色背景。
-    ...(process.platform === 'darwin' ? { vibrancy: 'under-window' as const, visualEffectState: 'active' as const } : {}),
+    // 'fullscreen-ui' 比 'under-window' 更透：under-window 会把桌面壁纸模糊成一层
+    // 偏厚的灰膜，侧栏与舞台叠上去后整体发闷。改用 hud/fullscreen-ui 级别的材质。
+    ...(process.platform === 'darwin'
+      ? { vibrancy: 'fullscreen-ui' as const, visualEffectState: 'active' as const, transparent: true }
+      : {}),
     webPreferences: {
       preload: preloadPath,
       contextIsolation: true,
