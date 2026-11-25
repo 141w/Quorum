@@ -99,6 +99,8 @@ function main() {
   // dataset.kind 在源码里并不含 'data-kind' 字面量，写属性才与断言一致；同时钉住取值 wait，
   // 否则任何一处无关的 data-kind 都能让断言假绿。
   check('等待徽标带 data-kind="wait"', /data-kind['"]\s*,\s*['"]wait['"]/.test(js));
+  check('聚合行有展开箭头', js.includes('row-chevron'));
+  check('聚合行可展开成员', js.includes('roster-submember'));
   // Number(null)===0 会让「无时间戳」显示成「刚刚」；空值必须先返回空串。
   check('relTime 对 null 返回空串（不谎报刚刚）', /function relTime\([^)]*\)\s*\{[\s\S]{0,220}== null[\s\S]{0,220}return ''/.test(js));
 

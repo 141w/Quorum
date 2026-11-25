@@ -161,6 +161,9 @@
     return hud;
   }
 
+  /** 用户手动展开的聚合行 id：跨 renderRoster 重建保留（否则状态事件会把展开态顺手收掉）。 */
+  const expandedIds = new Set();
+
   async function renderRoster(filter) {
     const q = (filter || '').toLowerCase();
     let all = AGENTS;
@@ -194,6 +197,16 @@
         kind: a.kind,
       };
       const n = el('div', 'roster-row' + (item.kind === 'thread' ? ' thread-row' : '') + (item.id === selectedId ? ' selected' : ''));
+      // members 是聚合路径下的原始 StatusAgent 数组；probe 兜底路径恒为单元素，
+      // 所以 length > 1 才是「同厂商多实例」的准确判据。
+      const subMembers = Array.isArray(a.members) ? a.members : [];
+      const expandable = subMembers.length > 1;
+      const expanded = expandable && expandedIds.has(a.id);
+      if (expandable) {
+        n.dataset.expandable = '1';
+        n.classList.toggle('expanded', expanded);
+        n.setAttribute('aria-expanded', String(expanded));
+      }
       n.dataset.id = a.id;
       n.tabIndex = 0;
       n.setAttribute('role', 'button');
@@ -201,7 +214,8 @@
       n.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          selectAgent(item.id, item.kind || (item.primary ? 'quorum' : 'agent'));
+          // 键盘与鼠标走同一条路径，否则聚合行会出现「点开、敲回车却跳会话」的分裂。
+          activate();
         }
       });
       n.appendChild(makeHud(item));
@@ -222,7 +236,63 @@
       const rt = relTime(item.ageSec);
       if (rt) meta.appendChild(el('span', 'row-age', rt));
       n.appendChild(meta);
-      n.addEventListener('click', () => selectAgent(item.id, item.kind || (item.primary ? 'quorum' : 'agent')));
+      // 箭头不能放进 .row-meta：showRailHover() 用 .row-meta 的 textContent 拼折叠态
+      // tooltip，放进去会让气泡尾部多出一个「›」。改作独立兄弟节点，由 rail 规则隐藏。
+      if (expandable) n.appendChild(el('span', 'row-chevron', '›'));
+      // 成员清单：懒建（收起时不产生 DOM），且按当前 expanded 状态挂在行后。
+      const mountSubmembers = () => {
+        const stale = n.nextElementSibling;
+        if (stale && stale.classList.contains('roster-submember')) stale.remove();
+        if (!n.classList.contains('expanded')) return;
+        const box = el('div', 'roster-submember');
+        box.dataset.subOf = item.id;
+        subMembers.forEach((m) => {
+          // members 可能含空洞（探针路径回落的单成员会带 undefined），跳过而不是渲染空行。
+          if (!m || !m.id) return;
+          const line = el('div', 'roster-sub-line');
+          line.dataset.subId = m.id;
+          line.tabIndex = 0;
+          line.setAttribute('role', 'button');
+          line.appendChild(el('span', 'sub-name', m.display_name || m.id));
+          // m 是聚合路径下的原始 StatusAgent，state 未经 omb-data 的 STATE 映射，
+          // 但后端本身就只吐五值；stateLabel 内部对未知值回落到「空闲」，无需再映射一层。
+          line.appendChild(el('span', 'sub-state', stateLabel(m.state || 'idle')));
+          // 子行必须能进会话：父行的点击已被「展开/收起」占用，这里若不给出口，
+          // 「点开看状态」就是死路——dsh-main 的桌面 pane 曾因此完全不可达。
+          const enter = (ev) => {
+            ev.stopPropagation(); // 否则冒泡到父行触发 activate() 把清单收起
+            selectAgent(m.id, 'agent');
+          };
+          line.addEventListener('click', enter);
+          line.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); enter(ev); }
+          });
+          box.appendChild(line);
+        });
+        n.after(box);
+      };
+      // 可展开行：第一次点开成员清单，第二次点收起；展开/收起都不跳会话，
+      // 避免「只想看状态→被弹到终端」。单实例行（expandable 为 false）路径完全不变。
+      const activate = () => {
+        if (!expandable) {
+          selectAgent(item.id, item.kind || (item.primary ? 'quorum' : 'agent'));
+          return;
+        }
+        const open = n.classList.toggle('expanded');
+        n.setAttribute('aria-expanded', String(open));
+        if (open) expandedIds.add(item.id); else expandedIds.delete(item.id);
+        if (open) mountSubmembers(); else {
+          const stale = n.nextElementSibling;
+          if (stale && stale.classList.contains('roster-submember')) stale.remove();
+        }
+      };
+      if (expandable) {
+        n.addEventListener('click', activate);
+        // 重建时恢复展开态。必须用 rAF 等到行已插入容器，否则 n.after() 静默无效。
+        if (expanded) requestAnimationFrame(() => { if (n.isConnected) mountSubmembers(); });
+      } else {
+        n.addEventListener('click', () => selectAgent(item.id, item.kind || (item.primary ? 'quorum' : 'agent')));
+      }
       n.addEventListener('mouseenter', () => {
         if (document.querySelector('#sidebar')?.dataset.state !== 'rail') return;
         if (hoverTimer) clearTimeout(hoverTimer);
@@ -237,6 +307,11 @@
     }
     rosterCache = list;
     updateStopButton();
+    // 展开态是按行 id 记的，不是渲染出来的：状态事件每几秒就会整块重建 roster，
+    // 只存在 DOM 上的展开态会被下一次刷新无声收起（用户眼里就是「点了没反应」）。
+    expandedIds.forEach((id) => {
+      if (!list.some((a) => a.id === id)) expandedIds.delete(id);
+    });
     quorum.forEach(a => qc.appendChild(row(a)));
     others.forEach(a => ac.appendChild(row(a)));
     if (window.__ombData && window.__ombData.loadThreads && !q) {
