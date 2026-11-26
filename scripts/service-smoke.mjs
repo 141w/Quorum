@@ -79,31 +79,6 @@ try {
     delete process.env.AGENT_HUB_SMOKE_ENV_2;
   });
 
-  test('浏览器预览有 MOCK 提示，MCP 弹窗不再硬编码旧路径', () => {
-    const html = readFileSync(join(ROOT, 'web', 'index.html'), 'utf8');
-    const js = readFileSync(join(ROOT, 'web', 'app.js'), 'utf8');
-    assert.ok(html.includes('browserPreviewBanner'), '缺少浏览器预览横幅');
-    assert.ok(html.includes('MOCK'), '缺少 MOCK 标识');
-    assert.ok(js.includes('浏览器预览模式'), '缺少浏览器预览提示文案');
-    assert.ok(js.includes('mcpConfigNote'), '缺少 MCP 配置备注位');
-    assert.ok(!js.includes('/Users/wweiqi/Desktop/update plan/Agent-Hub'), '仍存在旧项目硬编码路径');
-    assert.ok(!js.includes("'agtok_xxxxxxxx'"), '仍存在占位 token');
-  });
-
-  test('CLI 面板槽绝对定位铺满 viewport（不再靠 flex 撑高）', () => {
-    const css = readFileSync(join(ROOT, 'web', 'style.css'), 'utf8');
-    const rule = css.split('.cli-pane-slot {')[1]?.split('}')[0] ?? '';
-    const host = css.split('.cli-term-host {')[1]?.split('}')[0] ?? '';
-    assert.ok(rule.length > 0, '找不到 .cli-pane-slot 规则');
-    assert.ok(/position:\s*absolute/.test(rule), 'cli-pane-slot 需要 position:absolute（viewport 是块级容器，flex 拿不到高度）');
-    assert.ok(/inset:\s*0/.test(rule), 'cli-pane-slot 需要 inset:0');
-    // FitAddon 量的是 term 元素父容器的 clientHeight（含 padding）：留白只能在 host 的 inset 上
-    assert.ok(!/padding/.test(rule), 'cli-pane-slot 不能有 padding（会让 fit 多算行数、裁掉最后一行）');
-    assert.ok(/inset:\s*8px/.test(host), '.cli-term-host 用 inset 提供留白');
-    const js = readFileSync(join(ROOT, 'web', 'app.js'), 'utf8');
-    assert.ok(/term\.open\(host\)/.test(js), 'xterm 必须挂在 .cli-term-host 里，不能直接挂在带留白的槽上');
-  });
-
   test('打包脚本锁 Electron 版本、非 macOS 早停、签名/出盘失败即非零', () => {
     const s = readFileSync(join(ROOT, 'shell', 'scripts', 'package-app.cjs'), 'utf8');
     // 断言锚在具体表达式上：只匹配关键字的话，把 throw 降级成 console.error、

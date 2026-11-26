@@ -33,13 +33,9 @@ export function createMainWindow(preloadPath: string): BrowserWindow {
 
   // __dirname = shell/dist-electron/main。
   // 开发时 web/ 在仓库根；打包时 package-app 把 web/ 放进 app 根，路径要同时兼容。
-  // 壳级路由：默认加载 OpenMausBot 风格会诊页 omb.html；
-  // --view=legacy（或 QUORUM_VIEW=legacy）可回退旧工作台 index.html。
-  // 同一 preload 桥，壳内数据面不变。
-  const legacy = process.argv.includes('--view=legacy') || process.env.QUORUM_VIEW === 'legacy';
-  const viewFlag = legacy ? 'index' : 'omb';
-  const packaged = join(__dirname, '../../web/' + viewFlag + '.html');
-  const dev = join(__dirname, '../../../web/' + viewFlag + '.html');
+  // 壳级路由：只加载 OpenMausBot 风格会诊页 omb.html（旧工作台已下线）。
+  const packaged = join(__dirname, '../../web/omb.html');
+  const dev = join(__dirname, '../../../web/omb.html');
   const target = existsSync(packaged) ? packaged : dev;
   void win.loadFile(target);
   return win;

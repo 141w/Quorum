@@ -32,9 +32,9 @@ function main() {
   for (const id of ['sidebar','roster','quorumRow','agentRows','chatColumn','peerDrawer','composerInput','btnToggleSidebar','memberFaces']) {
     check('HTML 含 #' + id, html.includes('id="' + id + '"'));
   }
-  check('入口 index.html 链接到 omb.html', readFileSync(join(WEB, 'index.html'), 'utf8').includes('href="omb.html"'));
-  check('入口加载 omb-bridge.js', readFileSync(join(WEB, 'index.html'), 'utf8').includes('omb-bridge.js'));
-  check('bridge 无语法错误', existsSync(join(WEB, 'omb-bridge.js')) && readFileSync(join(WEB, 'omb-bridge.js'), 'utf8').includes('__ombOpen'));
+  // 旧工作台（index.html / app.js / omb-bridge.js）已下线：omb.html 是唯一入口。
+  check('omb.html 是唯一入口（无 index.html 引用）', !html.includes('index.html'));
+  check('旧工作台文件已移除', !existsSync(join(WEB, 'index.html')) && !existsSync(join(WEB, 'app.js')) && !existsSync(join(WEB, 'omb-bridge.js')));
   // 工作台方案已下线：OMB 不再提供返回 index.html 的入口，避免误认为还存在双入口
   check('omb.html 不再有返回工作台入口', !html.includes('href="index.html"') && !html.includes('返回工作台'));
 
@@ -70,7 +70,8 @@ function main() {
   check('omb.js 发送走 shell.sendGroupMessage', js.includes('window.__ombData.send'));
   let win = '';
   try { win = readFileSync(join(ROOT, 'shell/src/main/window.ts'), 'utf8'); } catch { check('读取 window.ts', false); }
-  check('壳默认加载 omb 且支持 legacy 回退', win.includes("'index' : 'omb'") && win.includes('--view=legacy') && win.includes('QUORUM_VIEW'));
+  // 旧工作台已下线：壳只加载 omb.html，不再保留 --view=legacy 回退。
+  check('壳只加载 omb.html（legacy 回退已下线）', win.includes("web/omb.html") && !win.includes('--view=legacy') && !win.includes("QUORUM_VIEW"));
   check('macOS 背景透明以透出 vibrancy', win.includes("process.platform === 'darwin' ? '#00000000'"));
   // 只有左侧栏走毛玻璃；主体（舞台/设置页/原生视图/气泡/输入框）一律实色。
   check('应用外壳透明', css.includes('background:transparent'));

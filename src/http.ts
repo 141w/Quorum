@@ -697,11 +697,11 @@ function serveStatic(req: IncomingMessage, res: ServerResponse, pathname: string
     const webDir = candidateDirs.find((d) => existsSync(d));
     if (!webDir) return false;
 
-    let targetFile = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+    let targetFile = pathname === '/' ? 'omb.html' : pathname.replace(/^\/+/, '');
     let fullPath = join(webDir, targetFile);
 
     if (!existsSync(fullPath) || statSync(fullPath).isDirectory()) {
-      fullPath = join(webDir, 'index.html');
+      fullPath = join(webDir, 'omb.html');
       if (!existsSync(fullPath)) return false;
     }
 
