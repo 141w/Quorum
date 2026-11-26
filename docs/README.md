@@ -1,6 +1,6 @@
 # 文档索引
 
-> 最后整理：2026-11-25 · 本索引是找文档的唯一入口。
+> 最后整理：2026-11-27 · 本索引是找文档的唯一入口。
 > 项目状态以 [DELIVERY.md](DELIVERY.md) 为准；产品演进方向以仓库根的 [NEXT_PLAN.md](../NEXT_PLAN.md) 为准。
 
 ## 一、先看这些
@@ -15,6 +15,7 @@
 
 | 文档 | 对应目标 | 状态 |
 | :--- | :--- | :--- |
+| [superpowers/plans/2026-11-27-quorum-v5-daily-driver.md](superpowers/plans/2026-11-27-quorum-v5-daily-driver.md) | 下一阶段计划：跨 Agent 互联实战、OMB 日常化与 `Quorum.app` 瘦身封装（M1–M4 / T1–T10） | 📋 待执行 |
 | [PROGRESS-REPORT-2026-11-27.md](PROGRESS-REPORT-2026-11-27.md) | 当前进度总结（五阶段完成 + 本轮三轮工作 + OCR 修复） | ✅ 活文档 |
 | [superpowers/plans/2026-11-25-settings-t3-inspired.md](superpowers/plans/2026-11-25-settings-t3-inspired.md) | 设置页借鉴 T3（行级说明 + 不可用原因可见） | ✅ 2/2 Task 完成 |
 | [superpowers/plans/2026-11-25-omb-sidebar-agent-info.md](superpowers/plans/2026-11-25-omb-sidebar-agent-info.md) | 侧栏 Agent 信息增强（状态徽标/相对时间/待你回复/聚合展开） | ✅ 5/5 Task 完成 |
