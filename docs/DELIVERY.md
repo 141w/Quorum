@@ -2,6 +2,8 @@
 
 状态：2026-11-22（编排内核 v2 交付轮）。面向 macOS 本机交付；Windows / Linux 未支持。
 
+> **2026-11-27 更新（用户实测小修 5 项）**：会诊折叠条抽屉改为按 `threadId` 拉真实线程消息；聚合子成员点击保留 runtime/state；活体 Bot 滚出视口保留 observer 订阅；群聊频道 SSE 新消息主动重载；设置页群主模型下拉提供 `PI_PROVIDERS` 候选列表。同步修正设置页条目里 `aria-disabled` 旧描述。`a847f21` / `1eee1df` 两次提交完成，`npm run verify` 与 24 项 `omb-accept` 全绿。
+>
 > **2026-11-22 更新（NEXT_PLAN Phase 1 数据面 + Phase 4/5 编排内核）**：
 > - 新增 `POST /mcp` HTTP MCP 端点（JSON-RPC）与 16 工具目录；stdio 垫片改为薄桥，两条传输一份实现。
 > - 新增 `POST /v1/sessions` 会话级动态 Bearer 令牌（HMAC + 四级能力 + 禁止逐级提权）。

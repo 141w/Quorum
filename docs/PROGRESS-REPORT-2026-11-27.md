@@ -29,6 +29,13 @@
    - 新建 [docs/README.md](README.md) 作为文档入口；6 篇 status-bar 旧文档归档到 [archive/](archive/)。
    - 入库此前未跟踪但代码依赖的 `cmd/quorum-status/`（Go sidecar）、`designs/quorum-prototype/`、[NEXT_PLAN.md](../NEXT_PLAN.md) 与两份计划文档。
    - `.dsh-progress/`、`.sb-review/` 加入 `.gitignore`。
+4. **用户实测反馈的 5 项小修**（`a847f21`、`1eee1df`）
+   - 会诊折叠条抽屉空白：`openDrawer` 在 peer 行只有 `threadId` 时用 `shell.getThread` 拉真实消息渲染。
+   - 展开聚合行后点子成员丢 runtime/state：`selectAgent` 查找时遍历 `a.members`。
+   - 活体 Bot 滚出视口不重挂：`releaseBot(n, false)` 保留 IntersectionObserver 订阅。
+   - 群聊频道 SSE 新消息不上屏：`currentThreadId === null` 时带 `groupLoadToken` 主动重载群聊消息。
+   - `#quorumModel` 只有当前一项：后端 `/v1/quorum/models` 返回 `PI_PROVIDERS` 候选列表，下拉框填充候选项且保留自定义当前值。
+   - 同步修正 [DELIVERY.md](DELIVERY.md) 关于 `aria-disabled` 的旧描述。
 
 ## 四、代码评审与修复
 
