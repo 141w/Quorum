@@ -88,7 +88,10 @@ try {
     assert.ok(s.includes("if (process.platform !== 'darwin')"), '缺少 macOS 平台守卫');
     assert.ok(/throw new Error\('codesign 失败/.test(s), 'codesign 失败必须抛错，不能只打印');
     assert.ok(/throw new Error\('dmg 生成失败/.test(s), 'hdiutil 失败必须抛错，不能只打印');
-    assert.ok(s.includes("'app.asar.unpacked'"), '打包后应断言 node-pty 解包目录存在');
+    // T7 剥离原生模块后不再有 unpacked 目录：产物自检只认入口二进制与 asar。
+    assert.ok(s.includes("'app.asar'"), '打包后应自检 app.asar 存在');
+    // 只否定代码用法，不否定注释里「已剥离 node-pty」这类说明。
+    assert.ok(!/require\(['"]node-pty|dependencies\[['"]node-pty/.test(s), '打包脚本不应再依赖 node-pty');
     assert.ok(s.includes('if (!existsSync(fwPlist))'), '回读版本前先确认 Electron Framework 的 plist 在位');
     assert.ok(/fwVersion\s*!==\s*electronVersionPin/.test(s), '必须把产物里的 Electron 版本与锁定版本比对，不一致即抛错');
   });

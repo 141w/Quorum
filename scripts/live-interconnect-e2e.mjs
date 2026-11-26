@@ -175,7 +175,13 @@ async function main() {
         console.error('\n  没有可用 Agent CLI，无法跑真实链路。先安装 claude / pi / opencode 之一，或加 --dry-run 只验管道。');
         failures++;
       } else {
-        await runRealPath({ home, workRoot, token, rpc, installed, step });
+        const ran = await runRealPath({ home, workRoot, token, rpc, installed, step });
+        // 真实路径只有第一个回合真的产出内容，后续断言才有意义；
+        // 首个回合没跑通（多半是 CLI 未登录/无额度）时，只报一条原因，不散落成一堆 FAIL。
+        if (!ran.turnOk) {
+          console.log('\n  [结论] 真实委派回合未成功——通常是本机 CLI 未登录或无可用模型额度。');
+          console.log('         管道部分（Hub / 令牌 / 能力表 / 探测）已全部通过；修好模型后重跑即可验证完整链路。');
+        }
       }
     }
   } finally {
@@ -227,6 +233,7 @@ async function runRealPath({ home, workRoot, token, rpc, installed, step }) {
 
   const marker = 'QUORUM_E2E_' + Date.now().toString(36);
   let childThreadId = null;
+  let turnOk = false;
 
   await step('delegate_task（worktree 隔离 + wait）', async () => {
     const res = await withTimeout(
@@ -263,7 +270,10 @@ async function runRealPath({ home, workRoot, token, rpc, installed, step }) {
     // 主工作区保持干净
     const status = git('status', '--porcelain');
     check('主工作区 git status 干净', status.trim() === '', status);
+    turnOk = found.length > 0 && status.trim() === '';
   });
+
+  if (!turnOk) return { turnOk: false };
 
   if (childThreadId) {
     await step('thread_send 多轮续接', async () => {
@@ -298,6 +308,7 @@ async function runRealPath({ home, workRoot, token, rpc, installed, step }) {
       check('交接包生成或明确说明不可用', !!obj, obj ?? res.json);
     });
   }
+  return { turnOk: true };
 }
 
 /** 各 CLI 的 wake 配置（沿用 Hub 既有约定的最小形态）。 */

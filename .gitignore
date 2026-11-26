@@ -30,3 +30,6 @@ refs/
 
 # 打包产物（不入库）
 shell/dist-app/
+
+# 用户粘贴的临时片段（不入库）
+pastes/

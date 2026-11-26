@@ -2,6 +2,18 @@
 
 状态：2026-11-22（编排内核 v2 交付轮）。面向 macOS 本机交付；Windows / Linux 未支持。
 
+> **2026-11-27 更新（v5 日常化 M1–M3）**：
+> - **M1 T1 MCP 安装器升级**：`InstallTarget` 增 `codex`；claude 默认写 HTTP `mcpServers.quorum`（`--transport stdio` 保留老客户端兼容），codex 写 `~/.codex/config.toml` 托管块并注册 `quorum` / `quorum-direct` 双入口，opencode 升为 remote HTTP 且支持 `--session-key` 会话隔离；`POST /mcp` 增 `?profile=standard|direct` 工具集过滤（不传仍返全量 16 工具）；`mcp-info` 补 codex/pi 探测，所有 snippet 与预览脱敏 token。
+> - **M1 T2 Pi 动态 RPC 扩展桥接**：新增 `src/pi-mcp-extension.ts`，按内容哈希生成自包含扩展到 `~/.agent-hub/cache/`，把 Hub MCP 工具注册成 Pi 原生工具并透传 `AbortSignal`，绕开 pi mcp.json 的 60s 硬超时；每回合签发绑定 (agentId, childThreadId, caps) 的临时 token，回合结束立即吊销（`session.ts` 增 `revokeSession`，只存 sha256）。
+> - **M1 T3 真实端到端联调**：新增 `scripts/live-interconnect-e2e.mjs`（`npm run e2e:live`，opt-in 不进 verify），`--dry-run` 验管道，真实路径跑 worktree 隔离委派 → 多轮追问 → 分页读 → 交接包，并断言主工作区 git status 干净。
+> - **M2 T4 设置页凭据与偏好持久化**：设置页新增 BaseURL / API Key / 「保存凭据」（掩码只进 placeholder，不回填明文；留空只改模型）；皮肤、侧栏折叠态与宽度用 localStorage 持久化（`try/catch` 防隐私模式，宽度钳制 200–420），boot 首帧前恢复避免闪烁。
+> - **M2 T5 安全 Markdown 与 @Agent 提及**：新增 `web/omb-markdown.js`，全程 DOM API + `textContent`，零原始标记注入；支持围栏代码块（含复制，走壳桥）、行内代码、加粗、列表、表格、http(s) 外链（走 `openExternal`，拒绝 javascript:/file:）；输入框 `@` 弹候选（`isComposing` 守卫，不干扰中文 IME），支持上下键/回车/Tab/Esc。
+> - **M2 T6 Geist 字体**：引入 SIL OFL 1.1 的 `GeistVariable.woff2` / `GeistMonoVariable.woff2`（约 70KB/个）与许可，`@font-face` `font-weight: 100 900` / `font-display: swap`，正文 415 / 列表 500 / 标题 600 三档字重真实生效。
+> - **M3 T7 剥离原生依赖**：删除 `cli-pane.ts` 与所有 `ptypane:*` IPC，移除 `node-pty` / `@xterm/*` / `@electron/rebuild`，`postinstall` 精简为 `ensure-electron`，不再触发 C++ 原生编译。
+> - **M3 T8 下线 Legacy 工作台**：删除 `index.html` / `app.js` / `style.css` 等约 350KB 旧文件与 `web/vendor/xterm/`；`omb.html` 成为壳与 `http://127.0.0.1:7676/` 的唯一入口，`--view=legacy` 回退分支移除。
+> - **M3 T9 Quorum.app 打包**：产物更名 `Quorum.app` / `Quorum-0.2.0-arm64.dmg`，纯 JS `app.asar`（无 unpacked 原生目录），图标由 `quorum-logo.svg` 生成 `shell/assets/Quorum.icns`，保留 Electron 版本锁与 ad-hoc 签名。
+> - **验证**：`npm run verify` exit=0 / 0 FAIL（smoke 套件增至 17，含新增 mcp-install-smoke 与 pi-mcp-extension-smoke）；`npm run e2e:live -- --dry-run` 14 项断言全过；`npm --prefix shell run package:app` 产出 Quorum.app + dmg 并回读 Electron 44.7.0 VERIFY ok。
+
 > **2026-11-27 更新（用户实测小修 5 项）**：会诊折叠条抽屉改为按 `threadId` 拉真实线程消息；聚合子成员点击保留 runtime/state；活体 Bot 滚出视口保留 observer 订阅；群聊频道 SSE 新消息主动重载；设置页群主模型下拉提供 `PI_PROVIDERS` 候选列表。同步修正设置页条目里 `aria-disabled` 旧描述。`a847f21` / `1eee1df` 两次提交完成，`npm run verify` 与 24 项 `omb-accept` 全绿。
 >
 > **2026-11-22 更新（NEXT_PLAN Phase 1 数据面 + Phase 4/5 编排内核）**：
@@ -38,14 +50,12 @@
 
 - **Hub 守护进程**：`dist/main.js serve`，REST + SSE，默认 `127.0.0.1:7676`。
 - **Web 控制台**：Hub 在 `/` 托管的 Warp 风格界面；浏览器直接打开是 mock 预览（有 MOCK 横幅），真实数据只在 Electron 壳里。
-- **Electron 壳**：真实 Agent / 线程 / 群聊 / 群主状态；网页版 `WebContentsView`、桌面 App 浮窗、CLI 面板（node-pty + xterm）。
 - **Quorum 群主**：pi 驱动的只读协调者；浏览器中继（方案 C）默认关闭。
 
 ## 2. 前置条件
 
 - macOS（Apple Silicon 已在 2026-10-31 实测；Intel 未实测）。
 - Node.js **>= 22.19.0**（Hub 使用 `node:sqlite`，会打印 ExperimentalWarning）。
-- Xcode Command Line Tools（安装 `node-pty` 并做 Electron ABI 重建）。
 - 可选：macOS「辅助功能」权限（只影响桌面 App 浮窗）。
 - 外部 CLI：`claude` / `opencode` / `codex` 至少一个（对应 runtime 的 CLI 面板）；`vendor/pi` 由仓库源码构建。
 
@@ -58,7 +68,6 @@ npm run build
 npm run build:pi            # vendor/pi 源码构建，首次较慢
 
 cd shell
-npm install                 # postinstall 会重建 node-pty 的 Electron ABI
 cd ..
 
 node dist/main.js serve     # 或安装 LaunchAgent（见 4）
@@ -94,14 +103,12 @@ node dist/main.js service uninstall --home ~/.agent-hub
 ```bash
 cd shell
 npm start                   # 开发运行
-npm run pty-smoke           # Electron ABI 下的 node-pty 冒烟
-npm run selftest:pty        # 打开窗口，真实拉起 claude 的 CLI 面板并截图
 npm run package:app         # 生成未公证的 .app + dmg
 ```
 
 产物：`shell/dist-app/Agent Hub-darwin-arm64/Agent Hub.app` 与 `shell/dist-app/Agent-Hub-<version>-arm64.dmg`（约 160MB）。
 
-- `package:app` 把 Electron 版本锁到 `shell/package.json` 的 `devDependencies.electron`，打包后回读产物里的框架版本做比对（`ELECTRON 44.7.0 · VERIFY ok`）；非 macOS、缺入口二进制/asar/node-pty 解包目录、codesign 或 hdiutil 失败都以非零退出。
+- `package:app` 把 Electron 版本锁到 `shell/package.json` 的 `devDependencies.electron`，打包后回读产物里的框架版本做比对（`ELECTRON 44.7.0 · VERIFY ok`）；非 macOS、缺入口二进制/asar、codesign 或 hdiutil 失败都以非零退出。
 - 默认路径下 `@electron/get` 仍会访问 github.com 取 `SHASUMS256.txt` 校验缓存；到不了 github 的机器用离线通道：
   `ELECTRON_ZIP_DIR=<放着 electron-v44.7.0-darwin-arm64.zip 的目录> npm run package:app`（例如 `~/Library/Caches/electron/<hash>/`，已实测）。
 - dmg 为 **ad-hoc 签名、未公证**；本机可打开，对外分发前请用你自己的 Developer ID 重新签名并 notarize。
@@ -115,8 +122,6 @@ npm run package:app         # 生成未公证的 .app + dmg
 | `npm run build` | tsc 通过 |
 | `npm run smoke` | Hub、Quorum、service/doctor、URL guard 全部 PASS |
 | `npm --prefix shell run build` | 壳 tsc 通过 |
-| `npm --prefix shell run pty-smoke` | `{"ok":true,...}` |
-| `npm --prefix shell run selftest:pty` | 报告 `ptyTest.state.status=ready`，`cliText` 含 Claude Code，关闭后 `closed` |
 | `npm --prefix shell run package:app` | 生成 .app 与 dmg；`ELECTRON <版本> · VERIFY ok` + CODESIGN ad-hoc |
 | 打包后 app + `SHELL_SELFTEST=1 SHELL_SELFTEST_PTY=1 SHELL_SELFTEST_OUT=/tmp/...` | `ready=true`、`online=true`、pty ready |
 | `agent-hub service install/status` | 安装后在线；kill 进程 15 秒内新 pid |

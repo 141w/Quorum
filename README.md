@@ -1,10 +1,8 @@
 # Agent Hub — P0 最小 MVP + 群主 Quorum
 
-跨厂商 AI Agent 协作总线 + 群主 Quorum + Warp 风格控制台 + Electron 工作台壳。Hub 是事实源，壳只做展示与交互；群主由从源码构建的 **pi** 驱动，负责分诊、派发、贴条、升级给人，并可在受控条件下直连浏览器中继。
+跨厂商 AI Agent 协作总线 + 群主 Quorum + OpenMausBot 风格会诊界面 + Electron 壳。Hub 是事实源，壳只做展示与交互；群主由从源码构建的 **pi** 驱动，负责分诊、派发、贴条、升级给人，并可在受控条件下直连浏览器中继。
 
-> **2026-10-31 当前状态**：Hub、Quorum、控制台、壳 M1–M4（含 CLI 面板）、浏览器中继均已落地并验收；Hub 已安装 LaunchAgent 常驻；打包产物为 ad-hoc 签名的 `.app` / `.dmg`。完整的安装、验证、回滚与已知限制见 [docs/DELIVERY.md](docs/DELIVERY.md)。文档导航见 [docs/README.md](docs/README.md)。
->
-> **浏览器直接打开 Hub 是 mock 预览**：页面顶部有 MOCK 横幅；真实线程/Agent/群主数据只有 Electron 壳内可见。
+> **2026-11-27 当前状态（v0.2 Quorum）**：NEXT_PLAN v4 五阶段与 v5 日常化计划 M1-M3 均已落地——OMB 会诊页是**唯一入口**，CLI 类 Agent 走系统默认终端原生贴合，内置 xterm/pty 与旧工作台已彻底下线，产物为 `Quorum.app` / `Quorum-<ver>-arm64.dmg`（纯 JS，无原生模块，ad-hoc 签名）。跨厂商互联支持 `POST /mcp`（HTTP JSON-RPC，含 `?profile=standard|direct` 工具集过滤）、会话级 Bearer、`delegate_task`（worktree 隔离）、`thread_send` 四态、`thread_read` 分页、`outputSchema` 与交接包。完整安装、验证矩阵与已知限制见 [docs/DELIVERY.md](docs/DELIVERY.md)，文档导航见 [docs/README.md](docs/README.md)。
 
 本目录在方案之上实现了：MCP stdio 垫片（任何支持 MCP 的 Agent 都能接入）、三个运行时的配置安装/卸载/回滚、群聊式 CLI 日志与 SSE 事件流、急停、LaunchAgent 服务化与 `doctor` 自检。
 
