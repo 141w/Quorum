@@ -579,7 +579,7 @@ export async function runCli(argv: string[]): Promise<number> {
         console.log(r.preview);
         return 0;
       }
-      console.log('已写入 MCP 配置（' + (r.key ?? (r.keys ?? []).join(', ') ?? 'quorum') + '）。重启该 Agent 的会话后生效。');
+      console.log('已写入 MCP 配置（' + (r.key ?? (r.keys && r.keys.length ? r.keys.join(', ') : (r.key || 'quorum')) ?? 'quorum') + '）。重启该 Agent 的会话后生效。');
       console.log(r.preview);
       return 0;
     }

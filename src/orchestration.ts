@@ -89,10 +89,15 @@ const ISOLATIONS: DelegationIsolation[] = ['shared', 'worktree'];
 const QUESTION_RE = /\[\[QUESTION\]\]\s*([\s\S]*?)\s*\[\[\/QUESTION\]\]/;
 
 /** Pi 回合签发绑定 (agentId, childThreadId, caps) 的短时凭证，回合结束立即吊销。 */
-function issuePiTurnCredential(home: string, agent: Agent, childThreadId: string): string {
+function issuePiTurnCredential(home: string, agent: Agent, childThreadId: string, timeoutS: number): string {
   const caps: Cap[] = agent.role === 'quorum' ? ['read'] : ['read', 'orchestrate', 'submit'];
-  return issueSession(home, { sub: agent.id, thread: childThreadId, capabilities: caps, ttlS: 180 }).token;
+  // TTL 必须盖住整个回合：写死 180s 会让长耗时 delegate/thread_wait 在中途 401。
+  const ttlS = Math.min(3600, Math.max(180, Math.round(timeoutS) + 60));
+  return issueSession(home, { sub: agent.id, thread: childThreadId, capabilities: caps, ttlS }).token;
 }
+
+/** Pi 里与「允许工具」冲突的开关；注入扩展前必须剔除。 */
+const NO_TOOL_ARGS = new Set(['--no-tools', '-nt', '--no-mcp', '--no-extensions']);
 
 interface TurnOpts {
   taskId: string | null;
@@ -426,6 +431,12 @@ export class Orchestrator {
     });
   }
 
+  /** Hub 的 MCP 端点地址；端口以运行配置为准，避免硬编码 7676 在改端口后失效。 */
+  private mcpUrl(): string {
+    const port = (this.deps as { port?: number }).port ?? 7676;
+    return 'http://127.0.0.1:' + port + '/mcp';
+  }
+
   private async runTurn(opts: TurnOpts): Promise<DelegateResult> {
     let target: Agent = opts.worktreePath
       ? { ...opts.target, cwd: opts.worktreePath }
@@ -433,13 +444,17 @@ export class Orchestrator {
     const steerable = opts.target.wake.steerable === true;
     this.activeThreads.add(opts.childThreadId);
     let tempToken: string | undefined;
-    if (target.runtime === 'pi' && (steerable || target.wake.steerable !== true)) {
-      tempToken = issuePiTurnCredential(this.deps.home, target, opts.childThreadId);
-      const ext = ensurePiMcpExtension(this.deps.home);
-      target = { ...target, wake: { ...target.wake, args: [...target.wake.args, '--extension', ext] } };
-    }
     try {
-      const res = await this.deps.waker.run(target, opts.prompt, opts.timeoutS, opts.childThreadId, steerable ? { keepStdinOpen: true, tempToken } : { tempToken });
+      // Pi 默认唤醒参数带 --no-tools / --no-mcp / --no-extensions（Quorum 只读约束），
+      // 它们会让扩展注册的工具被整体过滤掉；注入扩展时必须同时放开这三项。
+      // 放在 try 内：ensurePiMcpExtension 抛错时 finally 仍会回收 activeThreads 与临时 token。
+      if (target.runtime === 'pi') {
+        tempToken = issuePiTurnCredential(this.deps.home, target, opts.childThreadId, opts.timeoutS);
+        const ext = ensurePiMcpExtension(this.deps.home);
+        const baseArgs = target.wake.args.filter((a) => !NO_TOOL_ARGS.has(a));
+        target = { ...target, wake: { ...target.wake, args: [...baseArgs, '--extension', ext] } };
+      }
+      const res = await this.deps.waker.run(target, opts.prompt, opts.timeoutS, opts.childThreadId, { keepStdinOpen: steerable, tempToken, mcpUrl: this.mcpUrl() });
       return await this.finishTurn(opts, res);
     } finally {
       if (tempToken) revokeSession(tempToken);

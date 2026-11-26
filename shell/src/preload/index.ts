@@ -60,6 +60,4 @@ contextBridge.exposeInMainWorld('shell', {
   onStatus: (cb: EventCallback) => subscribe('hub:status', cb),
   onWebPaneState: (cb: EventCallback) => subscribe('webpane:state', cb),
   onDesktopPaneState: (cb: EventCallback) => subscribe('desktoppane:state', cb),
-  onPtyData: (cb: EventCallback) => subscribe('pty:data', cb),
-  onPtyState: (cb: EventCallback) => subscribe('pty:state', cb),
 });

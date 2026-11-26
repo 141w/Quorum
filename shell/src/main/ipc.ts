@@ -21,6 +21,12 @@ export function registerIpc(
     if (!host) throw new Error('窗口尚未就绪');
     return host;
   };
+  // Markdown 气泡的「复制」按钮走这里（preload 暴露为 shell.copyText）。
+  ipcMain.handle('shell:copyText', (_evt, text: unknown) => {
+    clipboard.writeText(String(text ?? ''));
+    return true;
+  });
+
   ipcMain.handle('shell:snapshot', () => hub.snapshot());
 
   ipcMain.handle('shell:thread', (_evt, id: unknown) => hub.getThread(String(id ?? '')));

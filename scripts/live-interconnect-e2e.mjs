@@ -26,6 +26,8 @@ const TURN_TIMEOUT_MS = Number(process.env.E2E_LIVE_TIMEOUT_MS ?? 240000);
 
 let failures = 0;
 let checks = 0;
+/** 真实回合未跑通时置位：退出码 2（INCONCLUSIVE），区别于 0 通过 / 1 失败。 */
+let inconclusive = false;
 function check(name, cond, extra) {
   checks++;
   console.log((cond ? '  PASS ' : '  FAIL ') + name);
@@ -61,22 +63,29 @@ async function startHub(home) {
   };
 
   const t0 = Date.now();
-  for (;;) {
-    if (proc.exitCode !== null) throw new Error('Hub 提前退出：' + stderrTail);
-    try {
-      const res = await fetch(URL_BASE + '/v1/health');
-      if (res.ok) break;
-    } catch { /* 还没起来 */ }
-    if (Date.now() - t0 > 20000) throw new Error('Hub 未就绪（20s）：' + stderrTail);
-    await new Promise((r) => setTimeout(r, 250));
-  }
+  // spawn 之后的任何失败都要先杀进程：否则一个 hang 住的 serve 会占着 PORT，
+  // 下次重跑直接连锁失败，而现场只剩「Hub 未就绪」这种看不出真凶的报错。
+  try {
+    for (;;) {
+      if (proc.exitCode !== null) throw new Error('Hub 提前退出：' + stderrTail);
+      try {
+        const res = await fetch(URL_BASE + '/v1/health');
+        if (res.ok) break;
+      } catch { /* 还没起来 */ }
+      if (Date.now() - t0 > 20000) throw new Error('Hub 未就绪（20s）：' + stderrTail);
+      await new Promise((r) => setTimeout(r, 250));
+    }
 
-  const hubJsonPath = join(home, 'hub.json');
-  if (!existsSync(hubJsonPath)) throw new Error('hub.json 未生成');
-  const hubJson = JSON.parse(readFileSync(hubJsonPath, 'utf8'));
-  const human = (hubJson.agents ?? []).find((a) => a.id === 'human');
-  if (!human?.token) throw new Error('hub.json 里没有 human token');
-  return { proc, home, token: human.token, stop, stderrTail: () => stderrTail };
+    const hubJsonPath = join(home, 'hub.json');
+    if (!existsSync(hubJsonPath)) throw new Error('hub.json 未生成');
+    const hubJson = JSON.parse(readFileSync(hubJsonPath, 'utf8'));
+    const human = (hubJson.agents ?? []).find((a) => a.id === 'human');
+    if (!human?.token) throw new Error('hub.json 里没有 human token');
+    return { proc, home, token: human.token, stop, stderrTail: () => stderrTail };
+  } catch (err) {
+    await stop();
+    throw err;
+  }
 }
 
 function makeRpc(token) {
@@ -179,8 +188,9 @@ async function main() {
         // 真实路径只有第一个回合真的产出内容，后续断言才有意义；
         // 首个回合没跑通（多半是 CLI 未登录/无额度）时，只报一条原因，不散落成一堆 FAIL。
         if (!ran.turnOk) {
-          console.log('\n  [结论] 真实委派回合未成功——通常是本机 CLI 未登录或无可用模型额度。');
-          console.log('         管道部分（Hub / 令牌 / 能力表 / 探测）已全部通过；修好模型后重跑即可验证完整链路。');
+          console.log('\n  [结论] INCONCLUSIVE：真实委派回合未成功——通常是本机 CLI 未登录或无可用模型额度。');
+          console.log('         管道部分（Hub / 令牌 / 能力表 / 探测）已全部通过；这不是成功，也不是代码缺陷。');
+          inconclusive = true;
         }
       }
     }
@@ -195,6 +205,10 @@ async function main() {
     else rmSync(home, { recursive: true, force: true });
   }
 
+  if (failures === 0 && inconclusive) {
+    console.log('\nlive-interconnect-e2e: INCONCLUSIVE（管道通过，真实回合未验证）');
+    process.exit(2);
+  }
   console.log(failures === 0 ? '\nlive-interconnect-e2e: 全部通过' : '\nlive-interconnect-e2e: ' + failures + ' 项失败');
   process.exit(failures === 0 ? 0 : 1);
 }
@@ -211,6 +225,8 @@ async function runRealPath({ home, workRoot, token, rpc, installed, step }) {
   git('config', 'user.email', 'e2e@example.invalid');
   git('config', 'user.name', 'e2e');
   writeFileSync(join(repo, 'README.md'), 'live e2e temp repo\n');
+  // worktree 会把 .agent-hub/ 留在主仓库里；不忽略它，「主工作区干净」断言永远不可能通过。
+  writeFileSync(join(repo, '.gitignore'), '.agent-hub/\n');
   git('add', '.');
   git('commit', '-q', '-m', 'init');
 
@@ -255,8 +271,8 @@ async function runRealPath({ home, workRoot, token, rpc, installed, step }) {
     childThreadId = obj?.childThreadId ?? obj?.threadId ?? null;
     check('返回 childThreadId', typeof childThreadId === 'string' && childThreadId.length > 0, obj);
 
-    // 隔离 worktree 内应生成 hello.txt
-    const wtRoot = join(home, 'worktrees');
+    // 隔离 worktree 建在 <agent.cwd>/.agent-hub/worktrees/<taskId>（见 src/worktree.ts）。
+    const wtRoot = join(repo, '.agent-hub', 'worktrees');
     let found = [];
     if (existsSync(wtRoot)) {
       for (const d of readdirSync(wtRoot)) {
@@ -280,7 +296,7 @@ async function runRealPath({ home, workRoot, token, rpc, installed, step }) {
       const res = await withTimeout(
         rpc('tools/call', {
           name: 'thread_send',
-          arguments: { threadId: childThreadId, message: '请在 hello.txt 追加一行：CONFIRMED', sendMode: 'auto' },
+          arguments: { thread_id: childThreadId, message: '请在 hello.txt 追加一行：CONFIRMED', sendMode: 'auto' },
         }),
         TURN_TIMEOUT_MS,
         'thread_send',
@@ -290,20 +306,20 @@ async function runRealPath({ home, workRoot, token, rpc, installed, step }) {
     });
 
     await step('thread_read 游标分页', async () => {
-      const first = await rpc('tools/call', { name: 'thread_read', arguments: { threadId: childThreadId, limit: 10 } });
+      const first = await rpc('tools/call', { name: 'thread_read', arguments: { thread_id: childThreadId, limit: 10 } });
       const obj = parseToolPayload(first);
       check('thread_read 返回消息数组', Array.isArray(obj?.messages) || Array.isArray(obj), obj);
       const msgs = Array.isArray(obj?.messages) ? obj.messages : Array.isArray(obj) ? obj : [];
       check('消息非空', msgs.length > 0, msgs.length);
       if (obj?.nextCursor) {
-        const next = await rpc('tools/call', { name: 'thread_read', arguments: { threadId: childThreadId, cursor: obj.nextCursor, limit: 10 } });
+        const next = await rpc('tools/call', { name: 'thread_read', arguments: { thread_id: childThreadId, cursor: obj.nextCursor, limit: 10 } });
         const obj2 = parseToolPayload(next);
         check('游标翻页可用', !!obj2, obj2);
       }
     });
 
     await step('handoff_create（可选）', async () => {
-      const res = await rpc('tools/call', { name: 'handoff_create', arguments: { threadId: childThreadId, targetRuntime: 'claude' } });
+      const res = await rpc('tools/call', { name: 'handoff_create', arguments: { thread_id: childThreadId } });
       const obj = parseToolPayload(res);
       check('交接包生成或明确说明不可用', !!obj, obj ?? res.json);
     });

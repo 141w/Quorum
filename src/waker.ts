@@ -101,7 +101,7 @@ export class Waker {
     }
   }
 
-  async run(agent: Agent, prompt: string, timeoutS: number, threadId: string, opts?: { keepStdinOpen?: boolean; tempToken?: string }): Promise<ConsultResult> {
+  async run(agent: Agent, prompt: string, timeoutS: number, threadId: string, opts?: { keepStdinOpen?: boolean; tempToken?: string; mcpUrl?: string }): Promise<ConsultResult> {
     const spec: WakeSpec = agent.wake;
     if (!spec.command) {
       return { ok: false, text: 'Agent ' + agent.id + ' 未配置 wake.command', timedOut: false, exitCode: null, elapsedMs: 0, stderrTail: '', tokensEstimated: 0 };
@@ -111,7 +111,7 @@ export class Waker {
     // QUORUM_MCP_* 只在这次 Pi 子进程里注入；cleanEnv 会先剔除所有外部同名变量。
     if (agent.runtime === 'pi') {
       if (opts?.tempToken) env.QUORUM_MCP_BEARER_TOKEN = opts.tempToken;
-      if (env.QUORUM_MCP_URL === undefined && process.env.AGENT_HUB_MCP_URL) env.QUORUM_MCP_URL = process.env.AGENT_HUB_MCP_URL;
+      if (!env.QUORUM_MCP_URL && opts?.mcpUrl) env.QUORUM_MCP_URL = opts.mcpUrl;
     }
 
     const cwd = agent.cwd || process.cwd();

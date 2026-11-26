@@ -77,7 +77,7 @@ app.whenReady().then(async () => {
   check('roster 含本机真实 Agent', (roster || []).filter(r => r.id !== 'quorum').length >= 1, roster);
   // 每行一个状态环 canvas（.hud-ring）；活跃态额外挂一个活体 Bot canvas（.hud-bot）。
   // 所以「环数 = 行数」成立，「canvas 总数 >= 行数」也成立，但总数 != 行数。
-  const chat = await win.webContents.executeJavaScript("(() => ({ bubbles: document.querySelectorAll('.bubble').length, rings: document.querySelectorAll('.hud canvas.hud-ring').length, bots: document.querySelectorAll('.hud canvas.hud-bot').length, hud: document.querySelectorAll('.hud canvas').length }))()", true);
+  const chat = await win.webContents.executeJavaScript("(() => ({ bubbles: document.querySelectorAll('.bubble').length, rings: document.querySelectorAll('.roster-row:not(.thread-row) .hud canvas.hud-ring').length, bots: document.querySelectorAll('.roster-row:not(.thread-row) .hud canvas.hud-bot').length, hud: document.querySelectorAll('.roster-row:not(.thread-row) .hud canvas').length }))()", true);
   const agentRows = (roster || []).filter((r) => r.kind !== 'thread').length;
   check('HUD 状态环与 Agent 行数一致', chat.rings === agentRows, { rings: chat.rings, agentRows });
   check('活体 Bot 数不超过行数', chat.bots <= agentRows && chat.hud === chat.rings + chat.bots, { bots: chat.bots, rings: chat.rings, hud: chat.hud, agentRows });
@@ -150,8 +150,11 @@ app.whenReady().then(async () => {
   const pageErrors = await win.webContents.executeJavaScript('window.__pageErrors || []', true).catch(() => []);
   if (pageErrors.length) console.log('   [diag] 页面错误: ' + JSON.stringify(pageErrors.slice(0, 4)));
   console.log('5) 控制台');
-  // willReadFrequently 是浏览器给的 Canvas 性能建议，不是页面缺陷。
-  const realErrors = consoleErrors.filter((m) => !/deprecated|Insecure Content-Security-Policy|willReadFrequently/.test(m));
+  // 过滤掉不是页面缺陷的三类噪声：
+  // - willReadFrequently：浏览器给的 Canvas 性能建议；
+  // - AbortError：验收脚本轮询期间 Hub 请求被主动取消（时序，不是代码问题）；
+  // - deprecated / CSP：Electron 自身的告警。
+  const realErrors = consoleErrors.filter((m) => !/deprecated|Insecure Content-Security-Policy|willReadFrequently|AbortError/.test(m));
   check('无 page error / console error', realErrors.length === 0, realErrors.slice(0, 5));
 
   // 7) T7 检阅修复回归（运行时）

@@ -28,6 +28,17 @@ interface AuthContext {
   sessionClaims?: { sub: string; thread: string | null };
 }
 
+/** delegate_task / thread_wait 属于长耗时「直连」工具，Codex 双入口据此拆分。 */
+const DIRECT_TOOLS = new Set(['delegate_task', 'thread_wait']);
+
+/** 按 ?profile 过滤工具集；不认识的 profile 返回 null（调用方回 -32602）。 */
+function filterToolsByProfile<T extends { name: string }>(tools: T[], profile: string | null): T[] | null {
+  if (!profile || profile === 'full') return tools;
+  if (profile === 'standard') return tools.filter((t) => !DIRECT_TOOLS.has(t.name));
+  if (profile === 'direct') return tools.filter((t) => DIRECT_TOOLS.has(t.name));
+  return null;
+}
+
 function hasCap(auth: AuthContext, cap: Cap): boolean {
   return auth.caps === 'all' || auth.caps.has(cap);
 }
@@ -115,12 +126,8 @@ async function handle(
     }
     if (method === 'ping') { reply({}); return; }
     if (method === 'tools/list') {
-      const profile = url.searchParams.get('profile');
-      const tools = !profile || profile === 'full' ? MCP_TOOLS
-        : profile === 'standard' ? MCP_TOOLS.filter((tool) => tool.name !== 'delegate_task' && tool.name !== 'thread_wait')
-          : profile === 'direct' ? MCP_TOOLS.filter((tool) => tool.name === 'delegate_task' || tool.name === 'thread_wait')
-            : null;
-      if (!tools) { rpcError(-32602, '未知 MCP profile: ' + profile); return; }
+      const tools = filterToolsByProfile(MCP_TOOLS, url.searchParams.get('profile'));
+      if (!tools) { rpcError(-32602, '未知 MCP profile: ' + url.searchParams.get('profile')); return; }
       reply({ tools });
       return;
     }
