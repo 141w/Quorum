@@ -957,15 +957,23 @@
     return at;
   }
 
-  function mentionCandidates() {
-    const out = [{ id: 'quorum', name: 'Quorum', primary: true }];
+  function mentionCandidates(query) {
+    const q = String(query || '').toLowerCase();
+    const all = [{ id: 'quorum', name: 'Quorum', primary: true }];
     (rosterCache || []).forEach((a) => {
       if (!a || !a.id || a.kind === 'thread') return;
       if (a.id === 'quorum' || a.primary) return;
       if (a.role === 'quorum') return;
-      out.push(a);
+      all.push(a);
     });
-    return out;
+    if (!q) return all;
+    // 先按 id / 显示名前缀匹配；没命中再退回落成全量，避免用户敲错就什么都选不了。
+    const hit = all.filter((a) => {
+      const id = String(a.id || '').toLowerCase();
+      const nm = String(a.display_name || a.name || '').toLowerCase();
+      return id.startsWith(q) || nm.startsWith(q) || id.includes(q) || nm.includes(q);
+    });
+    return hit.length ? hit : all;
   }
 
   function closeMention() {
@@ -980,7 +988,9 @@
   function updateMention(input) {
     const at = mentionStart(input);
     if (at < 0) { closeMention(); return; }
-    const items = mentionCandidates();
+    const caret = input.selectionStart ?? 0;
+    const query = input.value.slice(at + 1, caret);
+    const items = mentionCandidates(query);
     if (!items.length) { closeMention(); return; }
     mention.open = true;
     mention.items = items;
@@ -1029,6 +1039,11 @@
 
   /** 菜单打开时接管上下键/回车/Tab/Esc；返回 true 表示已处理。 */
   function handleMentionKey(e) {
+    // 光标横移/跳转后 mention.start 会失真，继续插入会把文本插到错误位置（甚至重复）。
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
+      closeMention();
+      return false;
+    }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       const n = mention.items.length;

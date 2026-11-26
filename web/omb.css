@@ -275,6 +275,7 @@ html[data-shell="1"] .traffic-row{padding-inline-start:72px}
 .md-link:hover{text-decoration:underline}
 
 /* ===== 输入框 @Agent 提及浮层 ===== */
+.composer-shell{position:relative}
 .mention-menu{position:absolute;inset-inline:0;bottom:calc(100% + 8px);max-height:240px;overflow-y:auto;padding:6px;border-radius:12px;border:.5px solid var(--hairline);background:color-mix(in srgb,var(--composer) 92%,transparent);backdrop-filter:blur(18px);box-shadow:0 12px 32px rgba(0,0,0,.28);z-index:30}
 .mention-menu[hidden]{display:none}
 .mention-item{display:flex;align-items:center;gap:8px;width:100%;min-height:34px;padding:5px 8px;border:0;border-radius:8px;background:transparent;font:inherit;font-size:13px;color:var(--ink);cursor:pointer;text-align:start}

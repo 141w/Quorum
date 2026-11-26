@@ -136,7 +136,9 @@ function main() {
   // @ 提及
   check('提及菜单容器存在', html.includes('id="mentionMenu"') && html.includes('aria-controls="mentionMenu"'));
   check('提及按 isComposing 守卫', /if \(e\.isComposing\) return;/.test(js));
-  check('提及候选来自 rosterCache', /function mentionCandidates\(\)[\s\S]{0,300}rosterCache/.test(js));
+  check('提及候选来自 rosterCache', /function mentionCandidates\(query\)[\s\S]{0,400}rosterCache/.test(js));
+  check('提及候选按已输入内容过滤', /const query = input\.value\.slice\(at \+ 1, caret\)[\s\S]{0,120}mentionCandidates\(query\)/.test(js));
+  check('光标横移会关闭提及菜单', /ArrowLeft[\s\S]{0,200}closeMention\(\)/.test(js));
   check('提及只认行首/空格后的 @', /function mentionStart\(input\)[\s\S]{0,420}lastIndexOf\('@'\)/.test(js));
   check('提及支持上下键/回车/Tab/Esc', /ArrowDown[\s\S]{0,400}ArrowUp[\s\S]{0,600}Escape/.test(js));
   check('提及插入后恢复光标', /setSelectionRange\(pos, pos\)/.test(js));
