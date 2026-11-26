@@ -1,0 +1,103 @@
+{
+  "v": 3,
+  "attachments": {},
+  "boards": {
+    "AgentContainer.dc.html": {
+      "h": 900,
+      "is_interactive": true,
+      "title": "Agent 容器 · 信息 / 网页版 / 命令行",
+      "w": 1440,
+      "x": 0,
+      "y": 1200
+    },
+    "Main.dc.html": {
+      "h": 900,
+      "is_interactive": true,
+      "title": "主界面 · 群聊频道",
+      "w": 1440,
+      "x": 0,
+      "y": 0
+    },
+    "SettingsAgents.dc.html": {
+      "h": 900,
+      "title": "设置 · Agents 注册表",
+      "w": 1440,
+      "x": 1520,
+      "y": 2400
+    },
+    "SettingsModel.dc.html": {
+      "h": 900,
+      "title": "设置 · 群主模型",
+      "w": 1440,
+      "x": 0,
+      "y": 2400
+    },
+    "SettingsQuorum.dc.html": {
+      "h": 900,
+      "is_interactive": true,
+      "title": "设置 · 群主 Quorum",
+      "w": 1440,
+      "x": 1520,
+      "y": 1200
+    },
+    "SidebarStates.dc.html": {
+      "h": 900,
+      "title": "侧栏五态 · 状态环与注意力条",
+      "w": 480,
+      "x": 3040,
+      "y": 2400
+    },
+    "ThreadConsult.dc.html": {
+      "h": 900,
+      "title": "会诊线程 · 提问到采纳",
+      "w": 1440,
+      "x": 1520,
+      "y": 0
+    }
+  },
+  "createdOnFiles": {
+    "at": "2026-11-16T03:48:34Z",
+    "v": 1
+  },
+  "designSystems": [],
+  "launch": {
+    "view": "canvas"
+  },
+  "notes": {
+    "n1": {
+      "kind": "title1",
+      "maxW": 2960,
+      "text": "Quorum 控制台 · 原型图",
+      "w": 240,
+      "x": 0,
+      "y": -260
+    },
+    "n2": {
+      "kind": "title1",
+      "maxW": 2960,
+      "text": "会诊线程 与 Agent 容器",
+      "w": 240,
+      "x": 0,
+      "y": 940
+    },
+    "n3": {
+      "kind": "title1",
+      "maxW": 3520,
+      "text": "设置（壳内真实配置）与 组件研究",
+      "w": 240,
+      "x": 0,
+      "y": 2140
+    }
+  },
+  "order": [
+    "Main.dc.html",
+    "ThreadConsult.dc.html",
+    "AgentContainer.dc.html",
+    "SettingsQuorum.dc.html",
+    "SettingsModel.dc.html",
+    "SettingsAgents.dc.html",
+    "SidebarStates.dc.html"
+  ],
+  "pages": [],
+  "title": "Quorum 控制台 · 原型图"
+}
