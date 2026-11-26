@@ -1,3 +1,19 @@
+/* ===== fonts: Geist variable (SIL OFL 1.1, see assets/fonts/LICENSE-Geist.txt) ===== */
+@font-face {
+  font-family: "Geist Variable";
+  src: url("assets/fonts/GeistVariable.woff2") format("woff2-variations");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist Mono Variable";
+  src: url("assets/fonts/GeistMonoVariable.woff2") format("woff2-variations");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
   color-scheme: dark;
   --app:#121212; --panel:#0e0e0e; --raised:#202020; --raised-hover:#2c2c2c;
