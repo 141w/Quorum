@@ -6,13 +6,10 @@
   "description": "Agent Hub 工作台壳（M1–M4 + CLI 面板 + 打包）",
   "main": "dist-electron/main/index.js",
   "scripts": {
-    "postinstall": "node scripts/ensure-electron.cjs && npm run rebuild:pty",
-    "rebuild:pty": "electron-rebuild -f -w node-pty",
+    "postinstall": "node scripts/ensure-electron.cjs",
     "build": "tsc -p tsconfig.json",
     "start": "npm run build && env -u ELECTRON_RUN_AS_NODE electron .",
     "selftest": "npm run build && env -u ELECTRON_RUN_AS_NODE SHELL_SELFTEST=1 electron .",
-    "selftest:pty": "npm run build && env -u ELECTRON_RUN_AS_NODE SHELL_SELFTEST=1 SHELL_SELFTEST_PTY=1 electron .",
-    "pty-smoke": "ELECTRON_RUN_AS_NODE=1 electron scripts/pty-smoke.cjs",
     "hub-smoke": "npm run build && node scripts/hub-smoke.cjs",
     "omb-accept": "node scripts/omb-accept.cjs",
     "desk-pane-test": "node scripts/desk-bounds-test.cjs",
@@ -25,14 +22,9 @@
   },
   "devDependencies": {
     "@electron/packager": "^20.3.0",
-    "@electron/rebuild": "^4.2.1",
     "@types/node": "^22.10.0",
     "electron": "44.7.0",
     "typescript": "^5.6.0"
   },
-  "dependencies": {
-    "@xterm/addon-fit": "^0.11.0",
-    "@xterm/xterm": "^6.0.0",
-    "node-pty": "^1.1.0"
-  }
+  "dependencies": {}
 }

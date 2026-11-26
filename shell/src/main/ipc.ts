@@ -2,18 +2,13 @@ import { clipboard, ipcMain, shell } from 'electron';
 import type { HubClient } from './hub-client';
 import type { WebPaneHost } from './web-pane';
 import type { DesktopPaneHost } from './desktop-pane';
-import type { CliPane } from './cli-pane';
 import type { StatusClient } from './status-client';
 
-/**
- * IPC 白名单。CLI 面板只接受 agentId；命令/环境/cwd 由 main 的 CliPane 决定，
- * renderer 不能直接指定 command/env/cwd（见 DESIGN.md P0 建议）。
- */
+/** IPC 白名单：renderer 只能调用这里显式列出的能力。 */
 export function registerIpc(
   hub: HubClient,
   getWebPane: () => WebPaneHost | null,
   getDesktopPane: () => DesktopPaneHost | null,
-  getCliPane: () => CliPane | null,
   getStatus: () => StatusClient | null,
 ): void {
   const webPane = (): WebPaneHost => {
@@ -26,12 +21,6 @@ export function registerIpc(
     if (!host) throw new Error('窗口尚未就绪');
     return host;
   };
-  const cliPane = (): CliPane => {
-    const host = getCliPane();
-    if (!host) throw new Error('窗口尚未就绪');
-    return host;
-  };
-
   ipcMain.handle('shell:snapshot', () => hub.snapshot());
 
   ipcMain.handle('shell:thread', (_evt, id: unknown) => hub.getThread(String(id ?? '')));
@@ -161,40 +150,10 @@ export function registerIpc(
   ipcMain.handle('desktoppane:state', () => desktopPane().getDebugState());
 
   // CLI 面板：只接受 agentId，不许 renderer 指定 command / args / env。
-  ipcMain.handle('ptypane:open', async (_evt, payload: unknown) => {
-    const p = (payload ?? {}) as { agentId?: unknown; cols?: unknown; rows?: unknown };
-    const agentId = String(p.agentId ?? '');
-    const snap = await hub.snapshot();
-    const agent = (snap.agents || []).find((a) => a.id === agentId);
-    if (!agent) throw new Error('Agent 不存在或 Hub 离线：' + agentId);
-    return cliPane().open(
-      { id: agent.id, runtime: agent.runtime, cwd: agent.cwd },
-      Number(p.cols) || 80,
-      Number(p.rows) || 24,
-    );
-  });
 
-  ipcMain.handle('ptypane:input', (_evt, data: unknown) => {
-    cliPane().write(String(data ?? ''));
-    return true;
-  });
 
-  ipcMain.handle('ptypane:resize', (_evt, cols: unknown, rows: unknown) => {
-    cliPane().resize(Number(cols) || 80, Number(rows) || 24);
-    return true;
-  });
 
-  ipcMain.handle('ptypane:close', () => {
-    cliPane().close();
-    return true;
-  });
 
-  ipcMain.handle('ptypane:state', () => cliPane().getState());
-
-  ipcMain.handle('shell:copyText', (_evt, text: unknown) => {
-    clipboard.writeText(String(text ?? ''));
-    return true;
-  });
 
   ipcMain.handle('shell:openExternal', async (_evt, rawUrl: unknown) => {
     const url = String(rawUrl ?? '');

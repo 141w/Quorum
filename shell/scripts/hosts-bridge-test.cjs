@@ -13,7 +13,7 @@ app.whenReady().then(async () => {
   await new Promise(r => setTimeout(r, 1500));
   const win = new BrowserWindow({ width: 1280, height: 840, show: false, webPreferences: { preload: join(__dirname, '..', 'dist-electron', 'preload', 'index.js'), contextIsolation: true, sandbox: true } });
   const pane = new DesktopPaneHost(win, () => {});
-  registerIpc(hub, () => null, () => pane, () => null, () => null);
+  registerIpc(hub, () => null, () => pane, () => null);
   await win.loadFile(join(__dirname, '..', '..', 'web', 'omb.html'));
   await new Promise(r => setTimeout(r, 2500));
   const out = await win.webContents.executeJavaScript("(async () => { const h = await window.shell.getHosts(); const t = await window.shell.listTerminals(); return { hosts: h, terminals: t }; })()", true).catch(e => ({ error: e.message }));

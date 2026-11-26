@@ -19,7 +19,7 @@
     "smoke:quorum": "node scripts/quorum-smoke.mjs",
     "smoke:service": "node scripts/service-smoke.mjs",
     "smoke:guard": "node scripts/guard-smoke.mjs",
-    "verify": "npm run build && npm run build:status && npm run smoke && npm --prefix shell run build && npm --prefix shell run pty-smoke && npm --prefix shell run status-ipc-smoke && npm --prefix shell run status-smoke",
+    "verify": "npm run build && npm run build:status && npm run smoke && npm --prefix shell run build && npm --prefix shell run status-ipc-smoke && npm --prefix shell run status-smoke",
     "build:pi": "npm --prefix vendor/pi install --ignore-scripts && npm --prefix vendor/pi run build:offline",
     "build:status": "node scripts/build-status.mjs",
     "smoke:status": "node scripts/status-smoke.mjs",

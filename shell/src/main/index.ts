@@ -7,14 +7,12 @@ import { createMainWindow } from './window';
 import { registerIpc } from './ipc';
 import { WebPaneHost } from './web-pane';
 import { DesktopPaneHost } from './desktop-pane';
-import { CliPane } from './cli-pane';
 import { StatusClient } from './status-client';
 
 let mainWindow: BrowserWindow | null = null;
 let hub: HubClient | null = null;
 let webPane: WebPaneHost | null = null;
 let desktopPane: DesktopPaneHost | null = null;
-let cliPane: CliPane | null = null;
 /** app 级单例：多窗口时只能有一个 Go 进程（设计稿 §5.1）。 */
 let status: StatusClient | null = null;
 /** before-quit 会重入：收尾完成后放行，避免无限 preventDefault。 */
@@ -54,16 +52,13 @@ function openWindow(): BrowserWindow {
   mainWindow = win;
   webPane = new WebPaneHost(win, send);
   desktopPane = new DesktopPaneHost(win, send);
-  cliPane = new CliPane(send);
 
   win.on('closed', () => {
     webPane?.close();
     webPane = null;
     desktopPane?.close();
     desktopPane = null;
-    cliPane?.close();
-    cliPane = null;
-    if (mainWindow === win) mainWindow = null;
+      if (mainWindow === win) mainWindow = null;
   });
 
   if (process.env.SHELL_SELFTEST === '1') {
@@ -76,7 +71,7 @@ app.whenReady().then(() => {
   const client = ensureHub();
   const statusClient = ensureStatus(client);
   if (!ipcReady) {
-    registerIpc(client, () => webPane, () => desktopPane, () => cliPane, () => status);
+    registerIpc(client, () => webPane, () => desktopPane, () => status);
     ipcReady = true;
   }
   client.start();
@@ -95,7 +90,6 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', (event) => {
-  cliPane?.close();
   hub?.stop();
   // Go 子进程要 SIGTERM + 等 3s 再 SIGKILL：异步收尾期间先拦住退出，
   // 否则 app 立刻 quit 会留下孤儿进程。
@@ -233,94 +227,6 @@ async function runSelfTest(win: BrowserWindow): Promise<void> {
     consoleLogs.push('[agent-click] ' + String(err));
   }
 
-  let ptyTest: unknown = null;
-  if (process.env.SHELL_SELFTEST_PTY === '1') {
-    try {
-      const picked = await win.webContents.executeJavaScript(
-        `(() => {
-          const items = [...document.querySelectorAll('#agentList .warp-list-item')];
-          const target = items.find((el) => /claude|opencode/i.test(el.textContent)) || items[1];
-          if (!target) return null;
-          target.click();
-          return target.textContent.trim().slice(0, 80);
-        })()`,
-        true,
-      );
-      await delay(700);
-      const btnVisible = await win.webContents.executeJavaScript(
-        "(() => { const b = document.getElementById('btnSegCli'); return !!b && b.style.display !== 'none'; })()",
-        true,
-      );
-      await win.webContents.executeJavaScript(
-        "document.getElementById('btnSegCli')?.click()",
-        true,
-      );
-      let state: unknown = null;
-      const deadline = Date.now() + 20_000;
-      while (Date.now() < deadline) {
-        state = cliPane?.getState() ?? null;
-        const s = state as { status?: string } | null;
-        if (s && (s.status === 'ready' || s.status === 'error' || s.status === 'exited')) break;
-        await delay(300);
-      }
-      await delay(2_000);
-      const uiState = await win.webContents.executeJavaScript('window.__shellState?.cliPane ?? null', true);
-      const cliText = await win.webContents.executeJavaScript(
-        "(() => { const el = document.querySelector('#cliPaneSlot .xterm-rows'); return el ? el.innerText.slice(0, 500) : ''; })()",
-        true,
-      );
-      let captured = false;
-      try {
-        const image = await win.webContents.capturePage();
-        writeFileSync(join(SELFTEST_DIR, 'selftest-cli.png'), image.toPNG());
-        captured = true;
-      } catch (err) {
-        consoleLogs.push('[cli-capture] ' + String(err));
-      }
-      // 连点回归：同一帧内两次点「命令行」会排两个 rAF，上一帧必须被取消。
-      // 观测两件事：面板最终是否只挂一个宿主且终端在位；以及整个过程起了几个 pty
-      // （没取消的话同一帧会 open 两遍，第一个 pty 刚起来就被顶掉）。
-      await win.webContents.executeJavaScript(
-        `(() => {
-          window.__pidSeen = [];
-          window.__pidTimer = setInterval(() => {
-            const pid = window.__shellState?.cliPane?.pid ?? null;
-            if (pid && !window.__pidSeen.includes(pid)) window.__pidSeen.push(pid);
-          }, 40);
-          const b = document.getElementById('btnSegCli');
-          b.click(); b.click();
-        })()`,
-        true,
-      );
-      await delay(3_000);
-      const doubleOpen = await win.webContents.executeJavaScript(
-        `(() => {
-          clearInterval(window.__pidTimer);
-          const slot = document.getElementById('cliPaneSlot');
-          const hosts = slot ? slot.querySelectorAll('.cli-term-host').length : -1;
-          const rows = slot ? slot.querySelector('.xterm-rows') : null;
-          return {
-            hosts,
-            attached: Boolean(rows && slot.contains(rows)),
-            pids: (window.__pidSeen || []).length,
-            text: rows ? rows.innerText.replace(/\\s+/g, ' ').trim().slice(0, 120) : '',
-            mode: window.__shellState?.cliPane?.mode ?? null,
-            status: window.__shellState?.cliPane?.status ?? null,
-          };
-        })()`,
-        true,
-      ) as { hosts: number; attached: boolean; pids: number; text: string; mode: boolean | null; status: string | null };
-      await win.webContents.executeJavaScript(
-        "document.getElementById('btnSegOfficialUI')?.click()",
-        true,
-      );
-      await delay(500);
-      const afterClose = cliPane?.getState() ?? null;
-      ptyTest = { picked, btnVisible, state, uiState, cliText, captured, doubleOpen, afterClose };
-    } catch (err) {
-      consoleLogs.push('[pty] ' + String(err));
-    }
-  }
 
   let webTest: unknown = null;
   if (process.env.SHELL_SELFTEST_WEB === '1') {
@@ -722,7 +628,6 @@ async function runSelfTest(win: BrowserWindow): Promise<void> {
     threadState,
     threadDetail,
     agentShot,
-    ptyTest,
     webTest,
     desktopTest,
     bubbleTest,

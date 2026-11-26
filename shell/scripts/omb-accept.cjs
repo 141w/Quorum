@@ -46,7 +46,7 @@ app.whenReady().then(async () => {
   const desktopPane = new DesktopPaneHost(win, (channel, payload) => {
     try { if (!win.isDestroyed()) win.webContents.send(channel, payload); } catch { /* ignore */ }
   });
-  registerIpc(hub, () => null, () => desktopPane, () => null, () => status);
+  registerIpc(hub, () => null, () => desktopPane, () => status);
   const consoleErrors = [];
   const allConsole = [];
   win.webContents.on('console-message', (_e, level, message) => { allConsole.push('[' + level + '] ' + message); if (level >= 2) consoleErrors.push(message); });

@@ -9,7 +9,7 @@ app.whenReady().then(async () => {
   await new Promise(r => setTimeout(r, 1500));
   const win = new BrowserWindow({ width: 1440, height: 900, show: false, webPreferences: { preload: join(__dirname, '..', 'dist-electron', 'preload', 'index.js'), contextIsolation: true, sandbox: true } });
   const pane = new DesktopPaneHost(win, () => {});
-  registerIpc(hub, () => null, () => pane, () => null, () => null);
+  registerIpc(hub, () => null, () => pane, () => null);
   await win.loadFile(join(__dirname, '..', '..', 'web', 'omb.html'));
   await new Promise(r => setTimeout(r, 3000));
   const roster = await win.webContents.executeJavaScript("(() => [...document.querySelectorAll('.roster-row')].map(r => ({ id: r.dataset.id, name: r.querySelector('.row-title')?.textContent, sub: r.querySelector('.row-sub')?.textContent })))()", true);

@@ -52,12 +52,6 @@ contextBridge.exposeInMainWorld('shell', {
   hideDesktopPane: () => ipcRenderer.invoke('desktoppane:hide'),
   closeDesktopPane: () => ipcRenderer.invoke('desktoppane:close'),
   desktopPaneState: () => ipcRenderer.invoke('desktoppane:state'),
-  openPty: (agentId: string, cols: number, rows: number) =>
-    ipcRenderer.invoke('ptypane:open', { agentId, cols, rows }),
-  writePty: (data: string) => ipcRenderer.invoke('ptypane:input', data),
-  resizePty: (cols: number, rows: number) => ipcRenderer.invoke('ptypane:resize', cols, rows),
-  closePty: () => ipcRenderer.invoke('ptypane:close'),
-  ptyState: () => ipcRenderer.invoke('ptypane:state'),
   statusSnapshot: () => ipcRenderer.invoke('status:snapshot'),
   statusState: () => ipcRenderer.invoke('status:state'),
   onStatusEvent: (cb: EventCallback) => subscribe('status:event', cb),

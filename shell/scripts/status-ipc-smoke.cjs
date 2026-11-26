@@ -48,7 +48,7 @@ async function main() {
   const fakeHub = { snapshot: async () => ({ hub: {}, agents: [], threads: [], groupMessages: [], events: [] }) };
 
   // 1. 有 StatusClient：两通道注册且能取到值
-  registerIpc(fakeHub, () => null, () => null, () => null, () => fakeStatus);
+  registerIpc(fakeHub, () => null, () => null, () => fakeStatus);
   check('status:snapshot 已注册', handlers.has('status:snapshot'));
   check('status:state 已注册', handlers.has('status:state'));
   check('既有 shell:snapshot 未被破坏', handlers.has('shell:snapshot'));
@@ -59,7 +59,7 @@ async function main() {
 
   // 2. StatusClient 为 null（二进制缺失/未装配）→ 返回 null，不抛错
   handlers.clear();
-  registerIpc(fakeHub, () => null, () => null, () => null, () => null);
+  registerIpc(fakeHub, () => null, () => null, () => null);
   let threw = null;
   let nullSnap, nullState;
   try {
