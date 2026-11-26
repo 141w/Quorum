@@ -27,3 +27,6 @@ refs/
 # 本地运行时状态与评审产物（不入库）
 .dsh-progress/
 .sb-review/
+
+# 打包产物（不入库）
+shell/dist-app/

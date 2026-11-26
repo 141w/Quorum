@@ -1,6 +1,6 @@
 {
   "name": "agent-hub-shell",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "MIT",
   "description": "Agent Hub 工作台壳（M1–M4 + CLI 面板 + 打包）",

@@ -1,10 +1,8 @@
-/**
- * 生成未签名 macOS .app（electron-packager）。
- * - 只带运行时需要的 node_modules：node-pty / node-addon-api / @xterm（xterm 运行时实际用 web/vendor 副本，保留依赖仅用于版本一致性）；
- * - web/ 复制到 app 根，window.ts 在打包后会读 app.asar/web；
- * - node-pty 的 .node 从 asar 解包；
+/** 生成未签名 macOS .app（electron-packager）。
+ * - 纯 JS 应用：不再携带 node-pty / @xterm 等原生模块，app.asar 完整自包含；
+ * - web/ 复制到 app 根，window.ts 在打包后读 app 根下的 web/omb.html；
  * - 只做 ad-hoc 签名（本机/受控分发能启动），不做公证：对外分发仍需自己的 Developer ID 重新签名 + notarize；
- * - codesign / hdiutil 任一步失败即非零退出，不产出"看起来成功"的半成品。
+ * - codesign / hdiutil 任一步失败即非零退出，不产出「看起来成功」的半成品。
  */
 const { packager } = require('@electron/packager');
 const { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
@@ -16,6 +14,9 @@ const repoRoot = resolve(shellRoot, '..');
 const out = join(shellRoot, 'dist-app');
 const stage = join(out, 'stage');
 const pkg = JSON.parse(readFileSync(join(shellRoot, 'package.json'), 'utf8'));
+
+/** 产品名：产物 .app / dmg 都叫 Quorum。 */
+const PRODUCT_NAME = 'Quorum';
 
 // 只产出 macOS 包：非 darwin 上直接停手，避免把半成品当成成功结果。
 if (process.platform !== 'darwin') {
@@ -32,7 +33,9 @@ if (!electronVersion) {
 // devDependencies 可能写 ^44.7.0，比对时取版本号本体
 const electronVersionPin = String(electronVersion).replace(/^[\^~]/, '');
 const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
-const dmgPath = join(out, 'Agent-Hub-' + pkg.version + '-' + arch + '.dmg');
+const dmgPath = join(out, PRODUCT_NAME + '-' + pkg.version + '-' + arch + '.dmg');
+/** 可选 .icns 图标（有就带上，没有不阻塞打包）。 */
+const iconPath = join(shellRoot, 'assets', PRODUCT_NAME + '.icns');
 
 /**
  * 离线打包通道：ELECTRON_ZIP_DIR 指向一个放着 electron-v<版本>-darwin-<arch>.zip 的目录。
@@ -46,12 +49,9 @@ if (zipDir && !existsSync(join(zipDir, zipName))) {
   process.exit(1);
 }
 
-const required = [
-  'node-pty',
-  'node-addon-api',
-  '@xterm',
-];
-const optional = ['@electron'];
+// 纯 JS 应用：不再需要任何原生模块（node-pty / @xterm 已在 T7 剥离）。
+const required = [];
+const optional = [];
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(stage, 'node_modules'), { recursive: true });
@@ -75,25 +75,21 @@ const minimal = {
   description: pkg.description,
   main: pkg.main,
   private: true,
-  dependencies: {
-    'node-pty': pkg.dependencies['node-pty'],
-    '@xterm/xterm': pkg.dependencies['@xterm/xterm'],
-    '@xterm/addon-fit': pkg.dependencies['@xterm/addon-fit'],
-  },
 };
 writeFileSync(join(stage, 'package.json'), JSON.stringify(minimal, null, 2) + '\n');
 
 async function main() {
   const appPaths = await packager({
     dir: stage,
-    name: 'Agent Hub',
+    name: PRODUCT_NAME,
     platform: 'darwin',
     arch,
     out,
     overwrite: true,
-    asar: { unpackDir: 'node_modules/node-pty' },
+    asar: true,
     prune: false,
     osxSign: false,
+    ...(existsSync(iconPath) ? { icon: iconPath } : {}),
     electronVersion: electronVersionPin,
     ...(zipDir ? { electronZipDir: zipDir } : {}),
     appVersion: pkg.version,
@@ -102,12 +98,11 @@ async function main() {
   if (appPaths.length === 0) throw new Error('packager 没有产出任何 .app');
   console.log('PACKAGED ' + appPaths.join('\nPACKAGED '));
   for (const appPath of appPaths) {
-    const bundle = join(appPath, 'Agent Hub.app');
-    // 产物结构自检：入口二进制、asar、node-pty 解包目录缺一不可。
+    const bundle = join(appPath, PRODUCT_NAME + '.app');
+    // 产物结构自检：入口二进制与 asar 缺一不可（纯 JS，无 unpacked 原生模块）。
     const checks = [
-      join(bundle, 'Contents', 'MacOS', 'Agent Hub'),
+      join(bundle, 'Contents', 'MacOS', PRODUCT_NAME),
       join(bundle, 'Contents', 'Resources', 'app.asar'),
-      join(bundle, 'Contents', 'Resources', 'app.asar.unpacked', 'node_modules', 'node-pty'),
     ];
     for (const p of checks) {
       if (!existsSync(p)) throw new Error('打包产物缺少 ' + p + '（.app 结构不完整，拒绝签名/出 dmg）');
@@ -130,7 +125,7 @@ async function main() {
     }
     console.log('CODESIGN ' + bundle + ' ok (ad-hoc)');
     writeFileSync(join(appPath, 'README-FIRST.txt'), [
-      'Agent Hub Shell ' + pkg.version,
+      PRODUCT_NAME + ' ' + pkg.version,
       '',
       '前置条件：',
       '1. macOS（当前构建：' + process.arch + '）；',
@@ -142,12 +137,12 @@ async function main() {
       '- 未签名/未公证（ad-hoc 签名）。首次打开如被 Gatekeeper 拦截，请右键 → 打开；',
       '- 对外分发前请用自己的 Developer ID 重新 codesign 并 notarize；',
       '- 桌面浮窗需要 macOS「辅助功能」权限；',
-      '- CLI 面板只支持 claude / opencode / codex；网页版依赖各站点自己的登录。',
+      '- CLI 类 Agent 会唤起系统默认终端；网页版依赖各站点自己的登录。',
       '',
-      '启动：双击 Agent Hub.app。',
+      '启动：双击 ' + PRODUCT_NAME + '.app。',
     ].join('\n'));
     const dmg = dmgPath;
-    const r = spawnSync('hdiutil', ['create', '-volname', 'Agent Hub', '-srcfolder', appPath, '-ov', '-format', 'UDZO', dmg], { encoding: 'utf8' });
+    const r = spawnSync('hdiutil', ['create', '-volname', PRODUCT_NAME, '-srcfolder', appPath, '-ov', '-format', 'UDZO', dmg], { encoding: 'utf8' });
     if (r.status !== 0 || !existsSync(dmg)) {
       throw new Error('dmg 生成失败：' + String(r.stderr || r.stdout || 'unknown').slice(-500));
     }
