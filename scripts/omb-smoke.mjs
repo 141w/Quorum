@@ -176,6 +176,8 @@ function main() {
   // P0-4：接口契约
   check('群主开关走 setQuorumConfig', js.includes('setQuorumConfig({ enabled: qEnabled.checked })'));
   check('模型按 current 结构读取', js.includes('res.current') && !js.includes('(models || []).forEach'));
+  check('模型下拉有候选列表', js.includes('res.options') && js.includes('Array.isArray(res && res.options)'));
+  check('模型清单由后端 PI_PROVIDERS 提供', readFileSync(join(ROOT, 'src', 'http.ts'), 'utf8').includes('PI_PROVIDERS.map'));
   // P1-5：视图切换
   check('showConsultation 先 hideSettings', /function showConsultation\(\)[\s\S]{0,200}hideSettings\(\)/.test(js));
   check('showAgentNative 先 hideSettings', /async function showAgentNative[\s\S]{0,200}hideSettings\(\)/.test(js));

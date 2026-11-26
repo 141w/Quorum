@@ -746,23 +746,32 @@
         if (box) box.checked = !!(cfg && cfg.quorum && cfg.quorum.enabled);
         const sel = $('#quorumModel');
         if (sel && typeof s.quorumModels === 'function') {
-          // 后端 GET /v1/quorum/models 返回 { current: { model, provider, baseUrl, ... } }，
-          // 不是数组；当数组处理会抛 TypeError。当前模型用可编辑输入项渲染。
+          // 后端 GET /v1/quorum/models 返回 { options: [{value,label}], current: {...} }。
+          // options 来自 PI_PROVIDERS 默认模型；当前模型不在列表里时补一项，保留用户自定义值。
           const res = await s.quorumModels();
           const current = (res && res.current) || {};
           const cur = (cfg && cfg.quorum && cfg.quorum.model) || current.model || '';
+          const options = Array.isArray(res && res.options) ? res.options : [];
           sel.replaceChildren();
-          if (cur) {
-            const opt = el('option', '', cur);
-            opt.value = cur;
-            opt.selected = true;
-            sel.appendChild(opt);
-          } else {
+          if (!cur) {
             const opt = el('option', '', '未配置模型');
             opt.value = '';
             sel.appendChild(opt);
           }
-          if (cur) sel.dataset.current = cur;
+          const values = new Set();
+          options.forEach((o) => {
+            if (!o || typeof o.value !== 'string' || values.has(o.value)) return;
+            values.add(o.value);
+            const opt = el('option', '', o.label || o.value);
+            opt.value = o.value;
+            sel.appendChild(opt);
+          });
+          if (cur && !values.has(cur)) {
+            const opt = el('option', '', cur + '（当前）');
+            opt.value = cur;
+            sel.appendChild(opt);
+          }
+          if (cur) { sel.value = cur; sel.dataset.current = cur; }
         }
       } catch (err) { console.error('[omb] 配置读取失败:', err); }
     }

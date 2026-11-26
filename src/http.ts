@@ -12,7 +12,7 @@ import type { Router, EventSink } from './router.js';
 import type { Waker } from './waker.js';
 import type { Quorum } from './quorum.js';
 import { HUB_VERSION, loadConfig, saveConfig, makeAgent, resolveAgent } from './config.js';
-import { applyQuorumConfig, PI_HUB_PROVIDER, readQuorumModelSetup, syncBrowseOff, writeQuorumModelSetup } from './quorum.js';
+import { applyQuorumConfig, PI_HUB_PROVIDER, PI_PROVIDERS, readQuorumModelSetup, syncBrowseOff, writeQuorumModelSetup } from './quorum.js';
 import { HubError } from './router.js';
 import { mcpInfoForAgent } from './mcp-info.js';
 import { isTerminalId, scanHosts } from './host-discovery.js';
@@ -266,6 +266,7 @@ async function handle(
     requireHuman(agent);
     const setup = readQuorumModelSetup(svc.cfg);
     sendJson(res, 200, {
+      options: PI_PROVIDERS.map((p) => ({ value: p.model, label: p.label + ' · ' + p.model })),
       current: {
         model: setup.model,
         provider: svc.cfg.quorum.provider ?? '',
