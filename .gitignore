@@ -23,3 +23,7 @@ archive-2026-11-09/
 
 # 第三方参照仓库（学习/评估用，非 Quorum 代码）
 refs/
+
+# 本地运行时状态与评审产物（不入库）
+.dsh-progress/
+.sb-review/
