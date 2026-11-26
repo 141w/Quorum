@@ -5,6 +5,11 @@
 
 ---
 
+> **执行状态（2026-11-27）**：T1–T10 全部完成并逐任务提交（`0831a6d` → `b7a66d3`）。
+> 验证：`npm run verify` exit=0 / 0 FAIL（17 套 smoke，含新增 mcp-install-smoke、pi-mcp-extension-smoke）；
+> `npm run e2e:live:dry` 14 项断言全过；`omb-accept` 25 PASS / 0 FAIL；`npm --prefix shell run package:app` 产出 `Quorum.app` + `Quorum-0.2.0-arm64.dmg`（Electron 44.7.0 VERIFY ok）。
+> 执行中的偏差记录：T6 因目录未变，字体取自 jsdelivr 官方 `geist@1.9.2` 而非本地构建；T9 的 `.icns` 被 packager 以 `electron.icns` 名义写入（MD5 校验一致，不影响生效）。
+
 ## 明确不做（本轮边界）
 
 以下事项仍保持延后，避免范围膨胀：
