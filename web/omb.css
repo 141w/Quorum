@@ -256,3 +256,30 @@ html[data-shell="1"] .traffic-row{padding-inline-start:72px}
 
 /* 线程行（侧栏第三组） */
 .roster-row.thread-row .row-sub{font-variant-numeric:tabular-nums}
+/* ===== 安全 Markdown（会诊气泡 / 抽屉） ===== */
+.bubble .md-p{margin:0 0 8px}
+.bubble .md-p:last-child{margin-bottom:0}
+.md-code{margin:8px 0;border:1px solid var(--hairline);border-radius:10px;overflow:hidden;background:color-mix(in srgb,var(--ink) 4%,transparent)}
+.md-code-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 10px;border-bottom:1px solid var(--hairline)}
+.md-code-lang{font-size:11px;color:var(--ink-tertiary);font-family:var(--font-mono)}
+.md-copy{font:inherit;font-size:11px;color:var(--ink-secondary);background:transparent;border:0;border-radius:6px;padding:2px 8px;cursor:pointer}
+.md-copy:hover{background:var(--raised-hover);color:var(--ink)}
+.md-code-body{margin:0;padding:10px;overflow-x:auto;font-family:var(--font-mono);font-size:12px;line-height:1.55;color:var(--ink)}
+.md-code-inline{font-family:var(--font-mono);font-size:.92em;padding:1px 5px;border-radius:5px;background:color-mix(in srgb,var(--ink) 8%,transparent)}
+.md-list{margin:6px 0;padding-inline-start:20px}
+.md-list li{margin:2px 0}
+.md-table{border-collapse:collapse;margin:8px 0;font-size:12px}
+.md-table th,.md-table td{border:1px solid var(--hairline);padding:4px 10px;text-align:start}
+.md-table th{background:color-mix(in srgb,var(--ink) 5%,transparent);font-weight:500}
+.md-link{color:var(--accent);text-decoration:none}
+.md-link:hover{text-decoration:underline}
+
+/* ===== 输入框 @Agent 提及浮层 ===== */
+.mention-menu{position:absolute;inset-inline:0;bottom:calc(100% + 8px);max-height:240px;overflow-y:auto;padding:6px;border-radius:12px;border:.5px solid var(--hairline);background:color-mix(in srgb,var(--composer) 92%,transparent);backdrop-filter:blur(18px);box-shadow:0 12px 32px rgba(0,0,0,.28);z-index:30}
+.mention-menu[hidden]{display:none}
+.mention-item{display:flex;align-items:center;gap:8px;width:100%;min-height:34px;padding:5px 8px;border:0;border-radius:8px;background:transparent;font:inherit;font-size:13px;color:var(--ink);cursor:pointer;text-align:start}
+.mention-item:hover,.mention-item.active{background:var(--raised-hover)}
+.mention-avatar{width:18px;height:18px;flex:none;border-radius:9999px;overflow:hidden;display:inline-flex;align-items:center;justify-content:center}
+.mention-avatar img,.mention-avatar canvas{width:100%;height:100%;object-fit:contain}
+.mention-name{font-weight:500}
+.mention-id{margin-inline-start:auto;font-size:11px;color:var(--ink-tertiary);font-family:var(--font-mono)}

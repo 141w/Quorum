@@ -133,7 +133,8 @@
 
     <div class="composer-dock" id="composerDock">
       <div class="composer-shell" id="composerShell">
-        <textarea id="composerInput" rows="1" placeholder="Message Quorum…（支持 @Agent）" aria-label="发消息"></textarea>
+        <div class="mention-menu" id="mentionMenu" role="listbox" aria-label="选择 Agent" hidden></div>
+        <textarea id="composerInput" rows="1" placeholder="Message Quorum…（支持 @Agent）" aria-label="发消息" aria-autocomplete="list" aria-controls="mentionMenu"></textarea>
         <div class="composer-actions">
           <button class="composer-plus" id="btnPlus" title="附加" aria-label="附加">+</button>
           <button class="composer-send" id="btnSend" title="发送" aria-label="发送">↑</button>
@@ -151,6 +152,7 @@
 
 </div>
 <script src="omb-brand.js"></script>
+<script src="omb-markdown.js"></script>
 <script src="omb-data.js"></script>
 <script src="omb.js"></script>
 </body>

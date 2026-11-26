@@ -117,6 +117,30 @@ function main() {
   check('子成员查找遍历聚合 members', /rosterCache\.find\([\s\S]{0,200}flatMap\(a => Array\.isArray\(a\.members\)/.test(js));
   check('群聊频道 SSE 事件主动重载', /followed === null && window\.__ombData\.loadMessages[\s\S]{0,300}loadMessages\(\)/.test(js));
 
+  console.log('4.8) 安全 Markdown 与 @Agent 提及');
+  let md = '';
+  try { md = readFileSync(join(WEB, 'omb-markdown.js'), 'utf8'); } catch { /* 模块缺失 */ }
+  // XSS 安全：内容路径不得出现 innerHTML/outerHTML/insertAdjacentHTML
+  check('markdown 模块存在', md.length > 0);
+  check('markdown 无 innerHTML 注入', !/innerHTML|outerHTML|insertAdjacentHTML/.test(md));
+  check('markdown 用 textContent 建节点', md.includes('textContent'));
+  check('markdown 只是 http(s) 放行', md.includes('ALLOWED_LINK') && /\^https\?:\\\/\\\//.test(md));
+  check('代码块有复制按钮并走壳桥', md.includes('md-copy') && /function copyText\(text\)[\s\S]{0,400}s\.copyText\(text\)/.test(md));
+  check('外链走 openExternal', md.includes('openExternal'));
+  // 真实接线：气泡与抽屉都调用渲染器
+  check('气泡接入 markdown 渲染', /m\.type === 'bubble' && window\.OmbMarkdown[\s\S]{0,60}render\(b, m\.text\)/.test(js));
+  check('抽屉接入 markdown 渲染', /OmbMarkdown\.render\(msg, line\.text\)/.test(js));
+  check('用户气泡保持纯文本', /else b\.textContent = String/.test(js));
+  check('omb.html 引入 markdown 模块且在 omb.js 之前', html.indexOf('omb-markdown.js') > 0 && html.indexOf('omb-markdown.js') < html.indexOf('src="omb.js"'));
+  // @ 提及
+  check('提及菜单容器存在', html.includes('id="mentionMenu"') && html.includes('aria-controls="mentionMenu"'));
+  check('提及按 isComposing 守卫', /if \(e\.isComposing\) return;/.test(js));
+  check('提及候选来自 rosterCache', /function mentionCandidates\(\)[\s\S]{0,300}rosterCache/.test(js));
+  check('提及只认行首/空格后的 @', /function mentionStart\(input\)[\s\S]{0,420}lastIndexOf\('@'\)/.test(js));
+  check('提及支持上下键/回车/Tab/Esc', /ArrowDown[\s\S]{0,400}ArrowUp[\s\S]{0,600}Escape/.test(js));
+  check('提及插入后恢复光标', /setSelectionRange\(pos, pos\)/.test(js));
+  check('提及菜单样式存在', css.includes('.mention-menu') && css.includes('.mention-item.active'));
+
   console.log('5) sidebar linkage (phase 3)');
   check('omb.js routes selection', js.includes('selectedKind') && js.includes('showAgentNative'));
   check('adapter has thread loading', data.includes('loadThreads') && data.includes('loadThreadMessages'));

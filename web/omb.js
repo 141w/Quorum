@@ -504,7 +504,11 @@
         col.appendChild(r); continue;
       }
       if (m.type === 'bubble' || m.type === 'bubble-user') {
-        const b = el('div', 'bubble ' + (m.type === 'bubble-user' ? 'user' : 'agent') + (m.joined ? ' joined' : ''), m.text);
+        const b = el('div', 'bubble ' + (m.type === 'bubble-user' ? 'user' : 'agent') + (m.joined ? ' joined' : ''));
+        // Agent 气泡走安全 Markdown（代码块/列表/表格）；用户自己发的内容保持纯文本，
+        // 避免「我输入的星号被当成语法」这种反直觉行为。
+        if (m.type === 'bubble' && window.OmbMarkdown) window.OmbMarkdown.render(b, m.text);
+        else b.textContent = String(m.text === undefined || m.text === null ? '' : m.text);
         col.appendChild(b); continue;
       }
       if (m.type === 'approval') {
@@ -581,7 +585,10 @@
     exchange.forEach(line => {
       const li = el('li'); li.dataset.from = line.from === 'peer' ? 'peer' : 'self';
       li.appendChild(el('div', 'drawer-meta', line.name + ' · ' + (line.from === 'peer' ? '请求' : '回复')));
-      li.appendChild(el('div', 'drawer-msg', line.text));
+      const msg = el('div', 'drawer-msg');
+      if (window.OmbMarkdown) window.OmbMarkdown.render(msg, line.text);
+      else msg.textContent = String(line.text ?? '');
+      li.appendChild(msg);
       list.appendChild(li);
     });
     drawer.hidden = false; scrim.hidden = false;
@@ -934,6 +941,113 @@
   }
   function autoGrow(t) { t.style.height = 'auto'; t.style.height = Math.min(120, t.scrollHeight) + 'px'; }
 
+  /* ---- 输入框 @Agent 提及浮层 ---- */
+  const mention = { open: false, items: [], index: 0, start: -1 };
+
+  /** 取光标前是否处在「@ 开头/空格后」的提及上下文；返回 @ 的下标或 -1。 */
+  function mentionStart(input) {
+    const caret = input.selectionStart ?? 0;
+    const before = input.value.slice(0, caret);
+    // 只认最后一个 @，且它必须在行首或空白之后，避免把邮箱里的 @ 当成提及。
+    const at = before.lastIndexOf('@');
+    if (at < 0) return -1;
+    const prev = at === 0 ? '' : before.charAt(at - 1);
+    if (prev && !/\s/.test(prev)) return -1;
+    if (/\s/.test(before.slice(at + 1))) return -1;
+    return at;
+  }
+
+  function mentionCandidates() {
+    const out = [{ id: 'quorum', name: 'Quorum', primary: true }];
+    (rosterCache || []).forEach((a) => {
+      if (!a || !a.id || a.kind === 'thread') return;
+      if (a.id === 'quorum' || a.primary) return;
+      if (a.role === 'quorum') return;
+      out.push(a);
+    });
+    return out;
+  }
+
+  function closeMention() {
+    mention.open = false;
+    mention.items = [];
+    mention.index = 0;
+    mention.start = -1;
+    const menu = $('#mentionMenu');
+    if (menu) { menu.hidden = true; menu.replaceChildren(); }
+  }
+
+  function updateMention(input) {
+    const at = mentionStart(input);
+    if (at < 0) { closeMention(); return; }
+    const items = mentionCandidates();
+    if (!items.length) { closeMention(); return; }
+    mention.open = true;
+    mention.items = items;
+    mention.start = at;
+    if (mention.index >= items.length) mention.index = 0;
+    renderMentionMenu(items, mention.index);
+  }
+
+  function renderMentionMenu(items, active) {
+    const menu = $('#mentionMenu');
+    if (!menu) return;
+    menu.replaceChildren();
+    items.forEach((a, i) => {
+      const row = el('button', 'mention-item' + (i === active ? ' active' : ''));
+      row.type = 'button';
+      row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', String(i === active));
+      const av = el('span', 'mention-avatar');
+      const source = a.vendor || a.runtime || a.color || 'generic';
+      if (window.OMBBrand && source !== 'generic') void window.OMBBrand.renderBrand(av, source, a.name || a.display_name || a.id);
+      row.appendChild(av);
+      row.appendChild(el('span', 'mention-name', a.display_name || a.name || a.id));
+      row.appendChild(el('span', 'mention-id', '@' + a.id));
+      // mousedown 而非 click：click 前 blur 会先关掉菜单。
+      row.addEventListener('mousedown', (e) => { e.preventDefault(); insertMention(a.id); });
+      menu.appendChild(row);
+    });
+    menu.hidden = false;
+  }
+
+  function insertMention(id) {
+    const input = $('#composerInput');
+    if (!input) return;
+    const caret = input.selectionStart ?? input.value.length;
+    const at = mention.start >= 0 ? mention.start : mentionStart(input);
+    if (at < 0) { closeMention(); return; }
+    const before = input.value.slice(0, at);
+    const after = input.value.slice(caret);
+    input.value = before + '@' + id + ' ' + after;
+    const pos = before.length + id.length + 2;
+    closeMention();
+    input.focus();
+    try { input.setSelectionRange(pos, pos); } catch { /* 不支持的宿主 */ }
+    autoGrow(input);
+  }
+
+  /** 菜单打开时接管上下键/回车/Tab/Esc；返回 true 表示已处理。 */
+  function handleMentionKey(e) {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const n = mention.items.length;
+      if (!n) return true;
+      mention.index = (mention.index + (e.key === 'ArrowDown' ? 1 : -1) + n) % n;
+      renderMentionMenu(mention.items, mention.index);
+      return true;
+    }
+    if (e.key === 'Enter' || e.key === 'Tab') {
+      const pick = mention.items[mention.index];
+      if (!pick) return false;
+      e.preventDefault();
+      insertMention(pick.id);
+      return true;
+    }
+    if (e.key === 'Escape') { e.preventDefault(); closeMention(); return true; }
+    return false;
+  }
+
   function bind() {
     $('#btnToggleSidebar').addEventListener('click', () => {
       const sb = $('#sidebar');
@@ -1059,8 +1173,14 @@
       }
     });
     }
-    $('#composerInput').addEventListener('input', (e) => autoGrow(e.target));
-    $('#composerInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
+    $('#composerInput').addEventListener('input', (e) => { autoGrow(e.target); updateMention(e.target); });
+    $('#composerInput').addEventListener('keydown', (e) => {
+      // 中文输入法选字时不能触发提及菜单或发送，否则回车会被抢走。
+      if (e.isComposing) return;
+      if (mention.open && handleMentionKey(e)) return;
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
+    });
+    $('#composerInput').addEventListener('blur', () => closeMention());
     $('#btnSend').addEventListener('click', send);
     // 顶栏模型名是「当前群主模型」，点击应打开设置页定位到群主模型；
     // 切皮肤统一在设置页外观区，不再由这里切换。
