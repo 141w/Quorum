@@ -112,6 +112,10 @@ function main() {
   check('聚合行可展开成员', js.includes('roster-submember'));
   // Number(null)===0 会让「无时间戳」显示成「刚刚」；空值必须先返回空串。
   check('relTime 对 null 返回空串（不谎报刚刚）', /function relTime\([^)]*\)\s*\{[\s\S]{0,220}== null[\s\S]{0,220}return ''/.test(js));
+  console.log('4.7) bug 修复回归');
+  check('peer 抽屉用 threadId 拉真实线程', /openDrawer[\s\S]{0,600}shell\.getThread\(m\.threadId\)/.test(js));
+  check('子成员查找遍历聚合 members', /rosterCache\.find\([\s\S]{0,200}flatMap\(a => Array\.isArray\(a\.members\)/.test(js));
+  check('群聊频道 SSE 事件主动重载', /followed === null && window\.__ombData\.loadMessages[\s\S]{0,300}loadMessages\(\)/.test(js));
 
   console.log('5) sidebar linkage (phase 3)');
   check('omb.js routes selection', js.includes('selectedKind') && js.includes('showAgentNative'));
@@ -141,6 +145,7 @@ function main() {
   let brand = '';
   try { brand = readFileSync(join(WEB, 'omb-brand.js'), 'utf8'); } catch { /* 模块不存在 */ }
   check('Bot 动态 import 且带 dispose', brand.includes("import('./vendor/bots/index.js')") && js.includes('disposeHudBots') && js.includes('disposeAllHudBots') && brand.includes('disposeAllBots'));
+  check('Bot 滚出视口保留 observer 订阅（滚回可重挂）', brand.includes('releaseBot(n, false)'));
   check('原厂 logo 与消息头像接入', js.includes('renderBrand') && js.includes('speaker-avatar'));
 
   console.log('8) T5 设置视图与顶栏真操作');

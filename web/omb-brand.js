@@ -183,7 +183,8 @@
             if (botMarks.has(n)) continue;
             void mountBot(n, n.dataset.botSource, n.dataset.botState, Number(n.dataset.brandSize) || 22, n.dataset.brandLabel || '');
           } else {
-            releaseBot(n);
+            // 滚出视口只回收 Canvas，保留 observer 订阅；滚回来才能自动重挂。
+            releaseBot(n, false);
           }
         }
       }, { rootMargin: '80px' });

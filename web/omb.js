@@ -385,7 +385,11 @@
     try {
       if (selectedKind === 'thread') { await showThread(id); return; }
       if (selectedKind === 'agent') {
-        const agent = rosterCache.find(a => a.id === id) || { id, display_name: id };
+        // 聚合父行的成员藏在 a.members 里、顶层只有父 id；点子成员时要在成员中查，
+        // 否则回落成 {id, display_name:id} 会丢 runtime（CLI 路由失效）与 state。
+        const agent = rosterCache.find(a => a.id === id)
+          || rosterCache.flatMap(a => Array.isArray(a.members) ? a.members : []).find(m => m && m.id === id)
+          || { id, display_name: id };
         await showAgentNative(agent);
         threadLoadToken = null;
         groupLoadToken = null;
@@ -509,11 +513,24 @@
     }
   }
 
-  function openDrawer(m) {
+  async function openDrawer(m) {
     const drawer = $('#peerDrawer'), scrim = $('#drawerScrim');
     $('#drawerTitle').textContent = '会诊往来 · ' + ((m.text || '').slice(0, 24));
     const list = $('#drawerList'); list.innerHTML = '';
-    (m.exchange || []).forEach(line => {
+    let exchange = m.exchange || [];
+    // 真实壳里 peer 行只带 threadId，没有 exchange；用 getThread 拉真实消息填抽屉。
+    if (!exchange.length && m.threadId && window.shell && typeof window.shell.getThread === 'function') {
+      try {
+        const detail = await window.shell.getThread(m.threadId);
+        const msgs = (detail && detail.messages) || [];
+        exchange = msgs.map((msg) => ({
+          from: msg.from === 'human' ? 'self' : 'peer',
+          name: msg.from === 'human' ? '你' : (msg.from || 'Agent'),
+          text: String(msg.text || ''),
+        }));
+      } catch (err) { console.error('[omb] 会诊抽屉加载线程失败:', err); }
+    }
+    exchange.forEach(line => {
       const li = el('li'); li.dataset.from = line.from === 'peer' ? 'peer' : 'self';
       li.appendChild(el('div', 'drawer-meta', line.name + ' · ' + (line.from === 'peer' ? '请求' : '回复')));
       li.appendChild(el('div', 'drawer-msg', line.text));
@@ -949,7 +966,6 @@
     if (window.__ombData && window.__ombData.subscribe) {
       window.__ombData.subscribe(() => {
         void renderRoster('');
-        if (currentThreadId === null) groupFallback = null;
         // 主视图正在跟随某个线程：事件到达时刷新该线程消息（新回复/新提问）
         const followed = currentThreadId;
         if (followed && window.__ombData.loadThreadMessages) {
@@ -958,6 +974,17 @@
           window.__ombData.loadThreadMessages(followed)
             .then((live) => { if (threadLoadToken === token && live) renderMessages(live); })
             .catch((err) => console.error('[omb] 跟随线程刷新失败:', err));
+        } else if (followed === null && window.__ombData.loadMessages) {
+          // 停在群聊频道：SSE 新消息要主动重载并上屏（此前只清 fallback，不重拉）。
+          const token = Symbol();
+          groupLoadToken = token;
+          window.__ombData.loadMessages()
+            .then((live) => {
+              if (groupLoadToken !== token || currentThreadId !== null) return;
+              groupFallback = live || groupFallback;
+              if (live) renderMessages(live);
+            })
+            .catch((err) => console.error('[omb] 群聊刷新失败:', err));
         }
       });
     }
