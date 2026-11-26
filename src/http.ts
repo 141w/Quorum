@@ -114,7 +114,16 @@ async function handle(
       return;
     }
     if (method === 'ping') { reply({}); return; }
-    if (method === 'tools/list') { reply({ tools: MCP_TOOLS }); return; }
+    if (method === 'tools/list') {
+      const profile = url.searchParams.get('profile');
+      const tools = !profile || profile === 'full' ? MCP_TOOLS
+        : profile === 'standard' ? MCP_TOOLS.filter((tool) => tool.name !== 'delegate_task' && tool.name !== 'thread_wait')
+          : profile === 'direct' ? MCP_TOOLS.filter((tool) => tool.name === 'delegate_task' || tool.name === 'thread_wait')
+            : null;
+      if (!tools) { rpcError(-32602, '未知 MCP profile: ' + profile); return; }
+      reply({ tools });
+      return;
+    }
     if (method === 'tools/call') {
       const params = (body.params ?? {}) as { name?: string; arguments?: Record<string, unknown> };
       const name = String(params.name ?? '');

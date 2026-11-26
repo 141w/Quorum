@@ -6,6 +6,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import type { Agent, WakeSpec } from './types.js';
 import { estimateTokens } from './util.js';
+import { revokeSession } from './session.js';
 
 export interface ConsultResult {
   ok: boolean;
@@ -26,6 +27,8 @@ interface Running {
   startedAt: number;
   /** steer 插话：true 表示该实例 stdin 保持打开，可中途追加输入 */
   steerable: boolean;
+  /** 本轮签发给 Pi 扩展的临时 session token（收尾与急停时吊销） */
+  tempToken?: string;
 }
 
 export class Waker {
@@ -38,11 +41,18 @@ export class Waker {
     for (const [key, r] of this.running) {
       if (r.threadId === threadId) {
         this.killTree(r.child);
+        this.revokeTemp(r);
         this.running.delete(key);
         n++;
       }
     }
     return n;
+  }
+
+  private revokeTemp(r: Running): void {
+    if (!r.tempToken) return;
+    try { revokeSession(r.tempToken); } catch { /* 吊销不阻塞收尾 */ }
+    r.tempToken = undefined;
   }
 
   /**
@@ -70,6 +80,7 @@ export class Waker {
     let n = 0;
     for (const r of this.running.values()) {
       this.killTree(r.child);
+      this.revokeTemp(r);
       n++;
     }
     this.running.clear();
@@ -90,21 +101,22 @@ export class Waker {
     }
   }
 
-  /**
-   * 跑一个会诊实例。prompt 默认经 stdin 送入，stdout 收答案。
-   */
-  async run(agent: Agent, prompt: string, timeoutS: number, threadId: string, opts?: { keepStdinOpen?: boolean }): Promise<ConsultResult> {
+  async run(agent: Agent, prompt: string, timeoutS: number, threadId: string, opts?: { keepStdinOpen?: boolean; tempToken?: string }): Promise<ConsultResult> {
     const spec: WakeSpec = agent.wake;
     if (!spec.command) {
       return { ok: false, text: 'Agent ' + agent.id + ' 未配置 wake.command', timedOut: false, exitCode: null, elapsedMs: 0, stderrTail: '', tokensEstimated: 0 };
     }
     const startedAt = Date.now();
     const env: Record<string, string> = { ...cleanEnv(process.env), ...(spec.env ?? {}) };
+    // QUORUM_MCP_* 只在这次 Pi 子进程里注入；cleanEnv 会先剔除所有外部同名变量。
+    if (agent.runtime === 'pi') {
+      if (opts?.tempToken) env.QUORUM_MCP_BEARER_TOKEN = opts.tempToken;
+      if (env.QUORUM_MCP_URL === undefined && process.env.AGENT_HUB_MCP_URL) env.QUORUM_MCP_URL = process.env.AGENT_HUB_MCP_URL;
+    }
 
-    // 起飞前检查：cwd 不存在或可执行文件找不到，都会让 spawn 抛一句看不懂的 ENOENT，
-    // 在这里提前给出可操作的报错（实测踩过：cwd 被写成未展开的路径变量字面量）。
     const cwd = agent.cwd || process.cwd();
     if (!existsSync(cwd)) {
+      if (opts?.tempToken) revokeSession(opts.tempToken);
       return {
         ok: false,
         text: '会诊实例启动失败：工作目录不存在 ' + cwd + '（Agent ' + agent.id + ' 的 cwd 配置有误；用 agent rm 后重新 agent add --cwd <真实路径> 修正）',
@@ -113,6 +125,7 @@ export class Waker {
     }
     const resolvedCmd = resolveCommand(spec.command, env.PATH ?? '');
     if (!resolvedCmd) {
+      if (opts?.tempToken) revokeSession(opts.tempToken);
       return {
         ok: false,
         text: '会诊实例启动失败：找不到可执行文件 ' + spec.command + '（已在这些目录里找过：' + (env.PATH ?? '').split(':').slice(0, 6).join('、') + ' …）。请在 wake.command 里写绝对路径，或把该命令加进 PATH',
@@ -123,11 +136,11 @@ export class Waker {
     const child = spawn(resolvedCmd, spec.args, {
       cwd,
       env,
-      detached: true,        // 独立进程组，便于整组强杀
+      detached: true,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     const key = agent.id + ':' + threadId;
-    this.running.set(key, { agentId: agent.id, threadId, child, startedAt, steerable: opts?.keepStdinOpen === true });
+    this.running.set(key, { agentId: agent.id, threadId, child, startedAt, steerable: opts?.keepStdinOpen === true, ...(opts?.tempToken ? { tempToken: opts.tempToken } : {}) });
 
     let stdout = '';
     let stderr = '';
@@ -141,7 +154,6 @@ export class Waker {
     if (spec.stdinPrompt) {
       child.stdin?.on('error', () => { /* 实例提前退出时忽略 EPIPE */ });
       if (opts?.keepStdinOpen) {
-        // steer 模式：提示词写入后不 EOF，实例可持续读后续行；退出时由 close 收尾
         child.stdin?.write(prompt + '\n');
       } else {
         child.stdin?.end(prompt);
@@ -161,6 +173,8 @@ export class Waker {
       try { child.stdin?.end(); } catch { /* 已退出 */ }
     }
     clearTimeout(timer);
+    const running = this.running.get(key);
+    if (running) this.revokeTemp(running);
     this.running.delete(key);
 
     const elapsedMs = Date.now() - startedAt;
@@ -178,7 +192,6 @@ export class Waker {
   }
 }
 
-/** 在 PATH 里找可执行文件；找不到返回 null（命令本身带路径时只检查存在性） */
 function resolveCommand(cmd: string, pathEnv: string): string | null {
   if (cmd.includes('/')) return existsSync(cmd) ? cmd : null;
   for (const dir of pathEnv.split(':')) {
@@ -189,12 +202,12 @@ function resolveCommand(cmd: string, pathEnv: string): string | null {
   return null;
 }
 
-/** 只透递干净的环境变量，避免把调用方 shell 的全部状态带进会诊实例 */
 function cleanEnv(src: NodeJS.ProcessEnv): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(src)) {
     if (v === undefined) continue;
     if (k.startsWith('AGENT_HUB_')) continue;
+    if (k.startsWith('QUORUM_MCP_')) continue;
     out[k] = v;
   }
   out.PATH = src.PATH ?? '/usr/bin:/bin';
@@ -206,7 +219,6 @@ export function parseOutput(spec: WakeSpec, stdout: string): string {
   const trimmed = stdout.trim();
   if (!trimmed) return '';
   if (spec.parse === 'claude-json') {
-    // claude -p --output-format json：取 result 字段
     try {
       const obj = JSON.parse(trimmed) as { result?: string; is_error?: boolean };
       if (typeof obj.result === 'string') return obj.result;

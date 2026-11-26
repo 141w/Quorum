@@ -7,7 +7,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { defaultHome, defaultWakeSpec, HUB_VERSION, loadConfig, makeAgent, peekPort, saveConfig, resolveAgent, configPath } from './config.js';
 import type { Runtime, WakeSpec } from './types.js';
-import { installMcp, uninstallMcp, rollback, type InstallTarget } from './installers.js';
+import { installMcp, uninstallMcp, rollback, type InstallTarget, type InstallTransport } from './installers.js';
 import { buildLaunchAgentPlist, buildServiceSpec, installService, restartService, serviceStatus, startService, stopService, uninstallService, waitForHealth } from './service.js';
 import { runDoctor, type DoctorLevel } from './doctor.js';
 import { scanHosts } from './host-discovery.js';
@@ -60,6 +60,22 @@ function flagNum(flags: Record<string, string | boolean>, key: string, def?: num
 
 function flagBool(flags: Record<string, string | boolean>, key: string): boolean {
   return flags[key] === true || flags[key] === 'true';
+}
+
+function parseInstallTarget(value?: string): InstallTarget {
+  const target = value ?? 'claude';
+  if (target !== 'dsh' && target !== 'claude' && target !== 'codex' && target !== 'opencode') {
+    throw new Error('未知 --target: ' + target + '（可用 dsh | claude | codex | opencode）');
+  }
+  return target;
+}
+
+function parseInstallTransport(value?: string): InstallTransport {
+  const transport = value ?? 'http';
+  if (transport !== 'http' && transport !== 'stdio') {
+    throw new Error('未知 --transport: ' + transport + '（可用 http | stdio）');
+  }
+  return transport;
 }
 
 function maskToken(token: string): string {
@@ -527,12 +543,35 @@ export async function runCli(argv: string[]): Promise<number> {
 
     case 'install': {
       const id = flagStr(flags, 'agent') ?? 'human';
-      const target = (flagStr(flags, 'target') ?? 'claude') as InstallTarget;
+      let target: InstallTarget;
+      let transport: InstallTransport;
+      try {
+        target = parseInstallTarget(flagStr(flags, 'target'));
+        transport = parseInstallTransport(flagStr(flags, 'transport'));
+      } catch (err) {
+        console.error((err as Error).message);
+        return 2;
+      }
       const cfg = loadConfig(home);
       const agent = resolveAgent(cfg, id);
       if (!agent) { console.error('Agent 不存在: ' + id + '（先 agent add）'); return 2; }
       const url = hubUrlFromFlags(flags, home);
-      const r = installMcp({ target, agent, hubUrl: url, profile: flagStr(flags, 'profile'), dryRun: flagBool(flags, 'dry-run') });
+      const sessionKey = flagStr(flags, 'session-key');
+      if (sessionKey && !/^[A-Za-z0-9._-]+$/.test(sessionKey)) {
+        console.error('--session-key 只能包含字母数字 . _ -');
+        return 2;
+      }
+      if (sessionKey && target !== 'opencode') {
+        console.error('--session-key 仅用于 opencode 多会话隔离');
+        return 2;
+      }
+      let r;
+      try {
+        r = installMcp({ target, agent, hubUrl: url, profile: flagStr(flags, 'profile'), transport, sessionKey, dryRun: flagBool(flags, 'dry-run') });
+      } catch (err) {
+        console.error((err as Error).message);
+        return 2;
+      }
       console.log('目标文件: ' + r.file);
       if (r.backup) console.log('备份:     ' + r.backup);
       if (flagBool(flags, 'dry-run')) {
@@ -540,20 +579,28 @@ export async function runCli(argv: string[]): Promise<number> {
         console.log(r.preview);
         return 0;
       }
-      console.log('已写入 MCP 配置（serverName: agenthub）。重启该 Agent 的会话后生效。');
+      console.log('已写入 MCP 配置（' + (r.key ?? (r.keys ?? []).join(', ') ?? 'quorum') + '）。重启该 Agent 的会话后生效。');
       console.log(r.preview);
       return 0;
     }
 
     case 'uninstall': {
-      const target = (flagStr(flags, 'target') ?? 'claude') as InstallTarget;
-      const r = uninstallMcp(target, flagStr(flags, 'profile'));
+      let target: InstallTarget;
+      try { target = parseInstallTarget(flagStr(flags, 'target')); } catch (err) {
+        console.error((err as Error).message);
+        return 2;
+      }
+      const r = uninstallMcp(target, flagStr(flags, 'profile'), flagStr(flags, 'session-key'));
       console.log(r.changed ? '已从 ' + r.file + ' 移除 agent-hub 配置（原文件已备份）' : r.file + ' 中没有 agent-hub 配置');
       return 0;
     }
 
     case 'rollback': {
-      const target = (flagStr(flags, 'target') ?? 'claude') as InstallTarget;
+      let target: InstallTarget;
+      try { target = parseInstallTarget(flagStr(flags, 'target')); } catch (err) {
+        console.error((err as Error).message);
+        return 2;
+      }
       const r = rollback(target, flagStr(flags, 'profile'));
       console.log('已回滚 ' + r.file + ' <- ' + r.restored);
       return 0;
@@ -688,9 +735,10 @@ function printHelp(): void {
   agent-hub quorum status|review|enable|disable  群主 Quorum：状态 / 手动巡检 / 开关
   agent-hub quorum browse on|off                  开/关浏览器中继（写入 Hub 配置并热生效）
                    （steward 是旧名，以上命令写成 steward 同样有效）
-  agent-hub install --agent ID --target dsh|claude|opencode [--profile desktop] [--dry-run]
-  agent-hub uninstall --target dsh|claude|opencode [--profile desktop]
-  agent-hub rollback --target dsh|claude|opencode [--profile desktop]
+  agent-hub install --agent ID --target dsh|claude|codex|opencode [--transport http|stdio]
+                   [--profile desktop] [--session-key ID] [--dry-run]
+  agent-hub uninstall --target dsh|claude|codex|opencode [--profile desktop] [--session-key ID]
+  agent-hub rollback --target dsh|claude|codex|opencode [--profile desktop]
   agent-hub stop                                  急停：杀掉所有会诊实例
 
 环境变量：AGENT_HUB_HOME（配置目录，默认 ~/.agent-hub）

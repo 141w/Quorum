@@ -18,6 +18,8 @@ import { renderDelegatePrompt } from './prompt.js';
 import { collectWorktreeDiff, createWorktree, removeWorktree } from './worktree.js';
 import { buildHandoff, type HandoffPacket } from './handoff.js';
 import { clamp, nowIso, shortId } from './util.js';
+import { issueSession, revokeSession, type Cap } from './session.js';
+import { ensurePiMcpExtension } from './pi-mcp-extension.js';
 
 export interface OrchestratorDeps {
   home: string;
@@ -86,6 +88,12 @@ const ISOLATIONS: DelegationIsolation[] = ['shared', 'worktree'];
 /** 子任务阻塞提问上浮标记（提示词契约，见 renderDelegatePrompt）。 */
 const QUESTION_RE = /\[\[QUESTION\]\]\s*([\s\S]*?)\s*\[\[\/QUESTION\]\]/;
 
+/** Pi 回合签发绑定 (agentId, childThreadId, caps) 的短时凭证，回合结束立即吊销。 */
+function issuePiTurnCredential(home: string, agent: Agent, childThreadId: string): string {
+  const caps: Cap[] = agent.role === 'quorum' ? ['read'] : ['read', 'orchestrate', 'submit'];
+  return issueSession(home, { sub: agent.id, thread: childThreadId, capabilities: caps, ttlS: 180 }).token;
+}
+
 interface TurnOpts {
   taskId: string | null;
   childThreadId: string;
@@ -98,6 +106,8 @@ interface TurnOpts {
   respondedBy?: string;
   /** 启动时的线程世代；finishTurn 发现世代已变（被 restart）则让位 */
   generation?: number;
+  /** 该回合签名给 Pi 扩展的临时 session token（只经 spawn env 传递） */
+  tempToken?: string;
 }
 
 export class Orchestrator {
@@ -417,15 +427,22 @@ export class Orchestrator {
   }
 
   private async runTurn(opts: TurnOpts): Promise<DelegateResult> {
-    const target: Agent = opts.worktreePath
+    let target: Agent = opts.worktreePath
       ? { ...opts.target, cwd: opts.worktreePath }
       : opts.target;
     const steerable = opts.target.wake.steerable === true;
     this.activeThreads.add(opts.childThreadId);
+    let tempToken: string | undefined;
+    if (target.runtime === 'pi' && (steerable || target.wake.steerable !== true)) {
+      tempToken = issuePiTurnCredential(this.deps.home, target, opts.childThreadId);
+      const ext = ensurePiMcpExtension(this.deps.home);
+      target = { ...target, wake: { ...target.wake, args: [...target.wake.args, '--extension', ext] } };
+    }
     try {
-      const res = await this.deps.waker.run(target, opts.prompt, opts.timeoutS, opts.childThreadId, steerable ? { keepStdinOpen: true } : undefined);
+      const res = await this.deps.waker.run(target, opts.prompt, opts.timeoutS, opts.childThreadId, steerable ? { keepStdinOpen: true, tempToken } : { tempToken });
       return await this.finishTurn(opts, res);
     } finally {
+      if (tempToken) revokeSession(tempToken);
       this.activeThreads.delete(opts.childThreadId);
       void this.drainQueue(opts.childThreadId);
     }

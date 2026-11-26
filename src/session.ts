@@ -8,7 +8,7 @@
  * 形态：qs1.<base64url(payload)>.<base64url(hmacSHA256(secret, header.payload))>
  * secret 落 <home>/session-secret（0600），重启后旧会话令牌全部失效（可接受：TTL 本身很短）。
  */
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmodSync, existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -39,6 +39,9 @@ export interface IssueResult {
 const TOKEN_PREFIX = 'qs1';
 const DEFAULT_TTL_S = 900;
 const MAX_TTL_S = 3600;
+
+/** 进程内瞬时吊销集：只存哈希，不存 token 明文；重启后 secret 变化，旧 token 自然失效。 */
+const revokedTokenHashes = new Set<string>();
 
 export function isCap(v: unknown): v is Cap {
   return typeof v === 'string' && (ALL_CAPS as string[]).includes(v);
@@ -96,7 +99,13 @@ export function issueSession(
   return { token, expiresAt: new Date(claims.exp * 1000).toISOString(), capabilities: claims.caps };
 }
 
-/** 验签 + 验期。任何一步不满足都返回 null（调用方按未授权处理）。 */
+/** 立即吊销：只保存 sha256(token)，不打印/记录 token 本身。 */
+export function revokeSession(token: string): void {
+  if (!token) return;
+  revokedTokenHashes.add(createHash('sha256').update(token, 'utf8').digest('hex'));
+}
+
+/** 验签 + 验期 + 吊销检查。任何一步不满足都返回 null（调用方按未授权处理）。 */
 export function verifySession(home: string, token: string): SessionClaims | null {
   if (!token.startsWith(TOKEN_PREFIX + '.')) return null;
   const parts = token.split('.');
@@ -106,6 +115,7 @@ export function verifySession(home: string, token: string): SessionClaims | null
   const got = Buffer.from(parts[2]);
   const want = Buffer.from(expected);
   if (got.length !== want.length || !timingSafeEqual(got, want)) return null;
+  if (revokedTokenHashes.has(createHash('sha256').update(token, 'utf8').digest('hex'))) return null;
   let claims: SessionClaims;
   try {
     claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as SessionClaims;
