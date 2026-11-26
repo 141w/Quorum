@@ -1,0 +1,313 @@
+#!/usr/bin/env node
+/**
+ * 真实异构 Agent 端到端联调（opt-in，不在 npm run smoke/verify 里）。
+ *
+ * 为什么单独跑：真实链路要调用本机已装的 CLI Agent 与真实模型，受额度与网络影响，
+ * 不能进无模型回归。无模型回归请用 mcp-http-smoke / delegate-smoke / thread-send-smoke。
+ *
+ * 用法：
+ *   node scripts/live-interconnect-e2e.mjs --dry-run   仅验证管道（起 Hub / 签发 / 能力表 / 探测），不调模型
+ *   node scripts/live-interconnect-e2e.mjs             真实链路（需要本机已装 claude / pi / opencode 且可用模型）
+ *   node scripts/live-interconnect-e2e.mjs --keep      失败时保留临时目录便于排查
+ */
+import { spawn } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
+const PORT = Number(process.env.E2E_LIVE_PORT ?? 7833);
+const URL_BASE = 'http://127.0.0.1:' + PORT;
+const DRY_RUN = process.argv.includes('--dry-run');
+const KEEP = process.argv.includes('--keep');
+const TURN_TIMEOUT_MS = Number(process.env.E2E_LIVE_TIMEOUT_MS ?? 240000);
+
+let failures = 0;
+let checks = 0;
+function check(name, cond, extra) {
+  checks++;
+  console.log((cond ? '  PASS ' : '  FAIL ') + name);
+  if (!cond) {
+    failures++;
+    if (extra !== undefined) console.log('        -> ' + String(typeof extra === 'string' ? extra : JSON.stringify(extra)).slice(0, 400));
+  }
+}
+
+function withTimeout(promise, ms, label) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(label + ' 超时（' + ms + 'ms）')), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+/** 起一个隔离 Hub；返回 { proc, home, token, stop() }。 */
+async function startHub(home) {
+  mkdirSync(home, { recursive: true });
+  const proc = spawn(process.execPath, [join(ROOT, 'dist', 'main.js'), 'serve', '--port', String(PORT)], {
+    cwd: ROOT,
+    env: { ...process.env, AGENT_HUB_HOME: home },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stderrTail = '';
+  proc.stderr.on('data', (b) => { stderrTail = (stderrTail + String(b)).slice(-2000); });
+  proc.stdout.on('data', () => {});
+
+  const stop = async () => {
+    try { proc.kill('SIGTERM'); } catch { /* 已退出 */ }
+    await new Promise((r) => { const t = setTimeout(r, 3000); proc.once('exit', () => { clearTimeout(t); r(); }); });
+  };
+
+  const t0 = Date.now();
+  for (;;) {
+    if (proc.exitCode !== null) throw new Error('Hub 提前退出：' + stderrTail);
+    try {
+      const res = await fetch(URL_BASE + '/v1/health');
+      if (res.ok) break;
+    } catch { /* 还没起来 */ }
+    if (Date.now() - t0 > 20000) throw new Error('Hub 未就绪（20s）：' + stderrTail);
+    await new Promise((r) => setTimeout(r, 250));
+  }
+
+  const hubJsonPath = join(home, 'hub.json');
+  if (!existsSync(hubJsonPath)) throw new Error('hub.json 未生成');
+  const hubJson = JSON.parse(readFileSync(hubJsonPath, 'utf8'));
+  const human = (hubJson.agents ?? []).find((a) => a.id === 'human');
+  if (!human?.token) throw new Error('hub.json 里没有 human token');
+  return { proc, home, token: human.token, stop, stderrTail: () => stderrTail };
+}
+
+function makeRpc(token) {
+  return async (method, params) => {
+    const body = { jsonrpc: '2.0', id: Math.floor(Math.random() * 1e6), method, ...(params === undefined ? {} : { params }) };
+    const res = await fetch(URL_BASE + '/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: JSON.stringify(body),
+    });
+    let json = null;
+    try { json = await res.json(); } catch { /* 202 空体 */ }
+    return { status: res.status, json };
+  };
+}
+
+/** MCP tools/call 的 content[0].text 通常是 JSON 字符串。 */
+function parseToolPayload(rpcResult) {
+  const text = rpcResult?.json?.result?.content?.[0]?.text;
+  if (typeof text !== 'string') return null;
+  try { return JSON.parse(text); } catch { return { raw: text }; }
+}
+
+async function main() {
+  const t00 = Date.now();
+  const home = mkdtempSync(join(tmpdir(), 'quorum-live-e2e-'));
+  const workRoot = join(home, 'work');
+  mkdirSync(workRoot, { recursive: true });
+  let hub = null;
+  const timings = [];
+  const step = async (label, fn) => {
+    const t = Date.now();
+    const out = await fn();
+    const ms = Date.now() - t;
+    timings.push({ step: label, ms });
+    console.log('  [step] ' + label + ' · ' + ms + 'ms');
+    return out;
+  };
+
+  console.log(DRY_RUN ? '== LIVE E2E（dry-run：只验管道）==' : '== LIVE E2E（真实模型链路）==');
+  console.log('home: ' + home);
+
+  try {
+    hub = await step('起隔离 Hub', () => startHub(home));
+    const token = hub.token;
+    const rpc = makeRpc(token);
+
+    await step('initialize', async () => {
+      const init = await rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'live-e2e', version: '1' } });
+      check('POST /mcp initialize 200', init.status === 200, init.status);
+      await rpc('notifications/initialized', {});
+    });
+
+    await step('tools/list 全量', async () => {
+      const list = await rpc('tools/list', {});
+      const names = (list.json?.result?.tools ?? []).map((t) => t.name);
+      check('工具目录 16 个', names.length === 16, names.length);
+      for (const need of ['orchestrator_capabilities', 'delegate_task', 'thread_send', 'thread_read', 'handoff_create']) {
+        check('目录含 ' + need, names.includes(need));
+      }
+    });
+
+    await step('orchestrator_capabilities 真实能力表', async () => {
+      const caps = await rpc('tools/call', { name: 'orchestrator_capabilities', arguments: {} });
+      const obj = parseToolPayload(caps);
+      check('能力表可解析', !!obj && Array.isArray(obj.agents), obj);
+      check('能力表含 human', Array.isArray(obj?.agents) && obj.agents.some((a) => a.id === 'human'));
+      check('能力表带 limits', !!obj?.limits, obj?.limits);
+    });
+
+    const hosts = await step('/v1/hosts 本机探测', async () => {
+      const res = await fetch(URL_BASE + '/v1/hosts', { headers: { Authorization: 'Bearer ' + token } });
+      const json = await res.json();
+      check('/v1/hosts 200', res.ok, res.status);
+      return json;
+    });
+
+    const installed = (hosts?.agents ?? []).filter((a) => a.installed).map((a) => a.id);
+    console.log('  本机已装 CLI：' + (installed.length ? installed.join(', ') : '（无）'));
+    check('至少探测到一个已装 Agent CLI', installed.length > 0, installed);
+
+    if (DRY_RUN) {
+      await step('会话令牌签发（dry-run）', async () => {
+        const res = await fetch(URL_BASE + '/v1/sessions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+          body: JSON.stringify({ capabilities: ['read', 'orchestrate'] }),
+        });
+        const json = await res.json();
+        check('POST /v1/sessions 200', res.ok, res.status);
+        check('返回 token 与 capabilities', typeof json?.token === 'string' && Array.isArray(json?.capabilities), Object.keys(json ?? {}));
+      });
+      console.log('\n  dry-run 结束：管道可跑通。去掉 --dry-run 并确保已装 CLI 有可用模型，即可跑真实链路。');
+    } else {
+      if (installed.length === 0) {
+        console.error('\n  没有可用 Agent CLI，无法跑真实链路。先安装 claude / pi / opencode 之一，或加 --dry-run 只验管道。');
+        failures++;
+      } else {
+        await runRealPath({ home, workRoot, token, rpc, installed, step });
+      }
+    }
+  } finally {
+    if (hub) await hub.stop();
+    const total = Date.now() - t00;
+    console.log('\n== 耗时 ==');
+    for (const t of timings) console.log('  ' + t.step.padEnd(34) + t.ms + 'ms');
+    console.log('  总计'.padEnd(34) + total + 'ms');
+    console.log('\n结果：' + checks + ' 项断言，' + failures + ' 项失败');
+    if (KEEP) console.log('保留临时目录：' + home);
+    else rmSync(home, { recursive: true, force: true });
+  }
+
+  console.log(failures === 0 ? '\nlive-interconnect-e2e: 全部通过' : '\nlive-interconnect-e2e: ' + failures + ' 项失败');
+  process.exit(failures === 0 ? 0 : 1);
+}
+
+/** 真实链路：注册目标 Agent → worktree 隔离委派 → 多轮追问 → 分页读 → 交接包。 */
+async function runRealPath({ home, workRoot, token, rpc, installed, step }) {
+  const targetCli = installed.includes('claude') ? 'claude' : installed.includes('opencode') ? 'opencode' : installed[0];
+
+  // 临时 git 仓库：用来验证 worktree 隔离与主工作区干净
+  const repo = join(workRoot, 'repo');
+  mkdirSync(repo, { recursive: true });
+  const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' });
+  git('init', '-q');
+  git('config', 'user.email', 'e2e@example.invalid');
+  git('config', 'user.name', 'e2e');
+  writeFileSync(join(repo, 'README.md'), 'live e2e temp repo\n');
+  git('add', '.');
+  git('commit', '-q', '-m', 'init');
+
+  const agentSpec = {
+    id: 'e2e-' + targetCli,
+    runtime: targetCli,
+    wake_mode: 'consult',
+    cwd: repo,
+    wake: wakeFor(targetCli),
+  };
+
+  await step('注册目标 Agent（' + targetCli + '）', async () => {
+    const res = await fetch(URL_BASE + '/v1/agents', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: JSON.stringify(agentSpec),
+    });
+    check('注册 Agent 201', res.status === 201, await res.clone().text().catch(() => res.status));
+  });
+
+  const marker = 'QUORUM_E2E_' + Date.now().toString(36);
+  let childThreadId = null;
+
+  await step('delegate_task（worktree 隔离 + wait）', async () => {
+    const res = await withTimeout(
+      rpc('tools/call', {
+        name: 'delegate_task',
+        arguments: {
+          to: agentSpec.id,
+          role: 'implementation',
+          isolation: 'worktree',
+          mode: 'wait',
+          task: '在当前目录创建 hello.txt，内容只有一行：' + marker,
+          clientRequestId: 'live-e2e-1',
+        },
+      }),
+      TURN_TIMEOUT_MS,
+      'delegate_task',
+    );
+    const obj = parseToolPayload(res);
+    childThreadId = obj?.childThreadId ?? obj?.threadId ?? null;
+    check('返回 childThreadId', typeof childThreadId === 'string' && childThreadId.length > 0, obj);
+
+    // 隔离 worktree 内应生成 hello.txt
+    const wtRoot = join(home, 'worktrees');
+    let found = [];
+    if (existsSync(wtRoot)) {
+      for (const d of readdirSync(wtRoot)) {
+        const f = join(wtRoot, d, 'hello.txt');
+        if (existsSync(f)) found.push({ path: f, text: readFileSync(f, 'utf8') });
+      }
+    }
+    check('隔离 worktree 内生成 hello.txt', found.length > 0, { wtRoot, entries: existsSync(wtRoot) ? readdirSync(wtRoot) : null });
+    if (found.length) check('hello.txt 含约定校验串', found[0].text.includes(marker), found[0].text.slice(0, 200));
+
+    // 主工作区保持干净
+    const status = git('status', '--porcelain');
+    check('主工作区 git status 干净', status.trim() === '', status);
+  });
+
+  if (childThreadId) {
+    await step('thread_send 多轮续接', async () => {
+      const res = await withTimeout(
+        rpc('tools/call', {
+          name: 'thread_send',
+          arguments: { threadId: childThreadId, message: '请在 hello.txt 追加一行：CONFIRMED', sendMode: 'auto' },
+        }),
+        TURN_TIMEOUT_MS,
+        'thread_send',
+      );
+      const obj = parseToolPayload(res);
+      check('thread_send 成功', res.json?.error === undefined && !!obj, obj ?? res.json);
+    });
+
+    await step('thread_read 游标分页', async () => {
+      const first = await rpc('tools/call', { name: 'thread_read', arguments: { threadId: childThreadId, limit: 10 } });
+      const obj = parseToolPayload(first);
+      check('thread_read 返回消息数组', Array.isArray(obj?.messages) || Array.isArray(obj), obj);
+      const msgs = Array.isArray(obj?.messages) ? obj.messages : Array.isArray(obj) ? obj : [];
+      check('消息非空', msgs.length > 0, msgs.length);
+      if (obj?.nextCursor) {
+        const next = await rpc('tools/call', { name: 'thread_read', arguments: { threadId: childThreadId, cursor: obj.nextCursor, limit: 10 } });
+        const obj2 = parseToolPayload(next);
+        check('游标翻页可用', !!obj2, obj2);
+      }
+    });
+
+    await step('handoff_create（可选）', async () => {
+      const res = await rpc('tools/call', { name: 'handoff_create', arguments: { threadId: childThreadId, targetRuntime: 'claude' } });
+      const obj = parseToolPayload(res);
+      check('交接包生成或明确说明不可用', !!obj, obj ?? res.json);
+    });
+  }
+}
+
+/** 各 CLI 的 wake 配置（沿用 Hub 既有约定的最小形态）。 */
+function wakeFor(cli) {
+  if (cli === 'claude') return { command: 'claude', args: ['-p', '--output-format', 'json'], stdinPrompt: true, parse: 'claude-json' };
+  if (cli === 'opencode') return { command: 'opencode', args: ['run', '--print'], stdinPrompt: true, parse: 'raw' };
+  return { command: cli, args: [], stdinPrompt: true, parse: 'raw' };
+}
+
+main().catch((err) => {
+  console.error('\nFATAL: ' + (err?.message ?? err));
+  process.exit(1);
+});

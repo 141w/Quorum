@@ -24,7 +24,9 @@
     "build:status": "node scripts/build-status.mjs",
     "smoke:status": "node scripts/status-smoke.mjs",
     "smoke:install": "node scripts/mcp-install-smoke.mjs",
-    "smoke:pi-ext": "node scripts/pi-mcp-extension-smoke.mjs"
+    "smoke:pi-ext": "node scripts/pi-mcp-extension-smoke.mjs",
+    "e2e:live": "node scripts/live-interconnect-e2e.mjs",
+    "e2e:live:dry": "node scripts/live-interconnect-e2e.mjs --dry-run"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.17.0"
