@@ -696,9 +696,8 @@
           label.appendChild(radio);
           label.appendChild(el('span', 't-name', t.name));
           if (!t.installed) {
-            // 只靠 opacity 表达不可用会让色觉/低视力用户无法判断原因；
-            // 同时禁用原生 radio 会把它移出 Tab 顺序，故在 label 上补 aria-disabled。
-            label.setAttribute('aria-disabled', 'true');
+            // 只靠灰度表达不可用会让色觉/低视力用户无法判断原因；
+            // radio.disabled 已向读屏器传达原生禁用语义，这里只需补可见原因。
             label.appendChild(el('span', 't-reason', '未安装'));
           } else {
             label.appendChild(el('span', 't-state', ''));
