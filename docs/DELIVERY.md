@@ -2,6 +2,7 @@
 
 状态：2026-11-22（编排内核 v2 交付轮）。面向 macOS 本机交付；Windows / Linux 未支持。
 
+> - **v5 收尾的 OCR 评审**：范围 `3ae68f4..b7a66d3`（30 文件 / 30 完成 / 0 失败）→ **0 critical / 7 high / 18 medium**；全部 high 与关键 medium 已在 `666afbf`、`1e7eb0a` 修复：(1) 恢复缺失的 `shell:copyText` IPC（否则 Markdown 复制按钮永远失败）；(2) 重新生成 `shell/package-lock.json`（否则 `npm ci` 与 CI 双 job 必挂）；(3) E2E worktree 路径改 `<cwd>/.agent-hub/worktrees`、初始化带 `.gitignore` 忽略 `.agent-hub/`、MCP 参数改 snake_case `thread_id`；(4) Pi 注入扩展时剔除 `--no-tools/--no-mcp/--no-extensions`（否则扩展工具被整体过滤，桥接形同虚设）；(5) 临时 token TTL 按回合超时签发（`min(3600, max(180, timeoutS+60))`），避免长任务中途 401；(6) `orchestration` 把 Pi 设置移进 `try` 保证 `finally` 清理；(7) 清理 preload 里 `onPtyData/onPtyState` 死桥接与 `terminal-pane-test` 脚本残留；(8) 嵌套三元改辅助函数 `filterToolsByProfile`；(9) 提及候选按已输入内容过滤、光标横移关闭浮层；(10) `omb-markdown.js` 迁到 `const/let`；(11) E2E 增加 `INCONCLUSIVE` 退出码 2 并在 spawn 失败时杀 Hub 进程。修复后 `npm run verify` exit=0 / 0 FAIL、`omb-accept` 25 PASS / 0 FAIL。
 > **2026-11-27 更新（v5 日常化 M1–M3）**：
 > - **M1 T1 MCP 安装器升级**：`InstallTarget` 增 `codex`；claude 默认写 HTTP `mcpServers.quorum`（`--transport stdio` 保留老客户端兼容），codex 写 `~/.codex/config.toml` 托管块并注册 `quorum` / `quorum-direct` 双入口，opencode 升为 remote HTTP 且支持 `--session-key` 会话隔离；`POST /mcp` 增 `?profile=standard|direct` 工具集过滤（不传仍返全量 16 工具）；`mcp-info` 补 codex/pi 探测，所有 snippet 与预览脱敏 token。
 > - **M1 T2 Pi 动态 RPC 扩展桥接**：新增 `src/pi-mcp-extension.ts`，按内容哈希生成自包含扩展到 `~/.agent-hub/cache/`，把 Hub MCP 工具注册成 Pi 原生工具并透传 `AbortSignal`，绕开 pi mcp.json 的 60s 硬超时；每回合签发绑定 (agentId, childThreadId, caps) 的临时 token，回合结束立即吊销（`session.ts` 增 `revokeSession`，只存 sha256）。
