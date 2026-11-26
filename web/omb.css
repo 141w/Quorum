@@ -228,6 +228,12 @@ html[data-shell="1"] .traffic-row{padding-inline-start:72px}
 .probe-list .p-name{font-weight:500}
 .probe-list .p-version{font-size:12px;color:var(--ink-tertiary);font-variant-numeric:tabular-nums}
 .probe-list .p-badge{margin-inline-start:auto;font-size:11px;padding:2px 8px;border-radius:9999px;background:var(--raised);color:var(--ink-secondary)}
+/* 凭据输入行（T4）：与 select 同高同描边，宽度撑满但可在窄窗收缩。 */
+.settings-input{font:inherit;font-size:13px;color:var(--ink);background:var(--inset);border:.5px solid var(--hairline);border-radius:8px;padding:6px 10px;min-height:32px;flex:1;min-width:0}
+.cred-input{font-family:var(--font-mono);font-size:12px;letter-spacing:0}
+.settings-input::placeholder{color:var(--ink-tertiary)}
+.settings-input:focus-visible{outline:none;box-shadow:0 0 0 2px var(--accent)}
+#quorumSaveModel:disabled{opacity:.5;cursor:default}
 .switch-row{display:flex;align-items:center;gap:8px;cursor:pointer;min-height:24px}
 .settings-view select{font:inherit;font-size:13px;color:var(--ink);background:var(--inset);border:.5px solid var(--hairline);border-radius:8px;padding:6px 10px;min-height:32px}
 .visually-hidden{position:absolute!important;clip-path:inset(50%)!important;overflow:hidden;width:1px;height:1px;margin:-1px;padding:0;border:0;white-space:nowrap}

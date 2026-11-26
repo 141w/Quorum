@@ -97,6 +97,21 @@
             <select id="quorumModel" aria-describedby="quorumModelHint"></select>
           </div>
           <p class="settings-hint" id="quorumModelHint">当前使用的群主模型；修改后对新线程生效。</p>
+          <div class="settings-row">
+            <label for="quorumBaseUrl">BaseURL</label>
+            <input class="settings-input cred-input" id="quorumBaseUrl" type="text" autocomplete="off" spellcheck="false" placeholder="https://api.openai.com/v1" aria-describedby="quorumBaseUrlHint">
+          </div>
+          <p class="settings-hint" id="quorumBaseUrlHint">群主模型的 OpenAI 兼容接口地址，保存后写入隔离目录里的 models.json。</p>
+          <div class="settings-row">
+            <label for="quorumApiKey">API Key</label>
+            <input class="settings-input cred-input" id="quorumApiKey" type="password" autocomplete="off" placeholder="输入 API Key" aria-describedby="quorumApiKeyHint">
+          </div>
+          <p class="settings-hint" id="quorumApiKeyHint">只显示掩码，不回填明文；留空表示沿用已保存的 Key，此时只能改模型。</p>
+          <div class="settings-row">
+            <button class="ctl-pill" id="quorumSaveModel" type="button" aria-describedby="quorumSaveModelHint">保存凭据</button>
+            <span class="settings-status" id="quorumModelStatus" role="status" aria-live="polite"></span>
+          </div>
+          <p class="settings-hint" id="quorumSaveModelHint">一次写入 BaseURL、API Key 与模型；成功后顶栏模型名与掩码立即刷新。</p>
         </section>
         <section class="settings-section">
           <h2>外观</h2>
@@ -107,7 +122,7 @@
               <option value="daylight">Daylight（浅色）</option>
             </select>
           </div>
-          <p class="settings-hint" id="skinHint">深色适合夜间，浅色适合强光环境；切换立即生效（仅本次会话）。</p>
+          <p class="settings-hint" id="skinHint">深色适合夜间，浅色适合强光环境；切换立即生效并自动记住。</p>
         </section>
       </div>
     </div>

@@ -191,6 +191,60 @@ function main() {
   try { paneTs = readFileSync(join(ROOT, 'shell', 'src', 'main', 'desktop-pane.ts'), 'utf8'); } catch { /* ignore */ }
   check('appDirs 含系统 Utilities', hostDisc.includes('/System/Applications/Utilities'));
   check('resolveTerminal 含系统 Utilities', paneTs.includes('/System/Applications/Utilities'));
+
+  console.log('10) T4 模型凭据与偏好持久化');
+  // 凭据行：id 必须钉住，否则 aria-describedby 的说明与控件会静默脱钩。
+  for (const id of ['quorumBaseUrl', 'quorumApiKey', 'quorumSaveModel', 'quorumModelStatus']) {
+    check('HTML 含 #' + id, new RegExp('id="' + id + '"').test(html));
+  }
+  check('BaseURL 为文本输入', /<input[^>]*id="quorumBaseUrl"[^>]*type="text"/.test(html));
+  check('API Key 为密码输入（不回显明文）', /<input[^>]*id="quorumApiKey"[^>]*type="password"/.test(html));
+  // aria-describedby 必须挂在控件本身：挂在 <label> 上读屏器读不到该控件的说明。
+  const pairOf = (ctrl, hint) => {
+    const m = html.match(new RegExp('<input[^>]*id="' + ctrl + '"[^>]*>'));
+    return Boolean(m) && m[0].includes('aria-describedby="' + hint + '"');
+  };
+  check('BaseURL 控件带 aria-describedby', pairOf('quorumBaseUrl', 'quorumBaseUrlHint'));
+  check('API Key 控件带 aria-describedby', pairOf('quorumApiKey', 'quorumApiKeyHint'));
+  check('BaseURL 说明文字存在', html.includes('id="quorumBaseUrlHint"'));
+  check('API Key 说明文字存在', html.includes('id="quorumApiKeyHint"'));
+  const saveTag = (html.match(/<button[^>]*id="quorumSaveModel"[^>]*>/) || [''])[0];
+  check('保存按钮带 aria-describedby', saveTag.includes('aria-describedby="quorumSaveModelHint"'));
+  check('保存按钮文案为「保存凭据」', /id="quorumSaveModel"[^>]*>保存凭据</.test(html));
+  check('说明文字不是挂在 label 上', !/<label[^>]*aria-describedby/.test(html));
+  check('凭据行有单句中文说明（settings-hint）', ['quorumBaseUrlHint','quorumApiKeyHint','quorumSaveModelHint']
+    .every((id) => new RegExp('class="settings-hint" id="' + id + '"').test(html)));
+
+  // 保存路径：必须真的调 saveQuorumModel，并把三个字段一起提交。
+  check('保存走 shell.saveQuorumModel', js.includes('saveQuorumModel({ baseUrl, apiKey: typedKey, model })'));
+  check('保存按钮已接线', /#quorumSaveModel'\)[\s\S]{0,120}saveQuorumCredentials/.test(js));
+  check('成功反馈写到 status 节点', js.includes("const status = $('#quorumModelStatus')") && js.includes("say('已保存："));
+  check('失败展示后端错误', /catch[\s\S]{0,120}say\('保存失败：'/.test(js));
+  check('保存后刷新 #btnModel', /async function saveQuorumCredentials[\s\S]{0,2000}refreshModelLabel\(\)/.test(js));
+  check('保存后刷新 apiKeyMask（走 refreshSettings）', /async function saveQuorumCredentials[\s\S]{0,2000}await refreshSettings\(\)/.test(js));
+  // 空 Key：明文只存在后端，前端只有掩码，所以沿用分支不能再打 saveQuorumModel（会被判 Key 不能为空）。
+  check('留空 Key 走沿用分支（不发整包）', js.includes('stored.apiKeyMask') && js.includes('if (!typedKey && storedKey)'));
+  check('API Key 永不写入 value（只写 placeholder 掩码）', /keyEl\.placeholder = current\.apiKeyMask \|\| '输入 API Key'/.test(js));
+  check('BaseURL 自动回填 current.baseUrl', /baseEl\.value = current\.baseUrl/.test(js));
+
+  // 偏好持久化：三个键名 + try/catch 包裹 + 宽度钳制。
+  for (const key of ['quorum.omb.skin', 'quorum.omb.sidebarState', 'quorum.omb.sidebarWidth']) {
+    check('localStorage 键 ' + key, js.includes("'" + key + "'"));
+  }
+  check('偏好读写包在 try/catch 中', /function readPref\([^)]*\)\s*\{\s*try\s*\{/.test(js) && /function writePref\([^)]*\)\s*\{\s*try\s*\{/.test(js));
+  check('宽度钳制 200..420', /SIDEBAR_W_MIN = 200/.test(js) && /SIDEBAR_W_MAX = 420/.test(js) && /Math\.max\(SIDEBAR_W_MIN, Math\.min\(SIDEBAR_W_MAX/.test(js));
+  check('非数字宽度回落到默认值', /clampSidebarWidth[\s\S]{0,200}Number\.isFinite[\s\S]{0,80}SIDEBAR_W_DEFAULT/.test(js));
+  check('拖拽结束才落盘宽度', /addEventListener\('mouseup'[\s\S]{0,200}PREF_KEYS\.sidebarWidth/.test(js));
+  check('折叠态变更即持久化', /applySidebarState\(next\)[\s\S]{0,120}PREF_KEYS\.sidebarState/.test(js));
+  check('切皮肤即持久化', /writePref\(PREF_KEYS\.skin, applySkin\(skinSel\.value\)\)/.test(js));
+  // 恢复必须在首次 renderRoster 之前：晚一步就会先闪一帧默认皮肤/宽度。
+  const bootAt = js.indexOf('async function boot');
+  const bootBody = bootAt >= 0 ? js.slice(bootAt, bootAt + 600) : '';
+  check('boot() 首次渲染前恢复偏好', /restorePrefs\(\)[\s\S]{0,200}await renderRoster/.test(bootBody));
+
+  // 皮肤说明文案：不再声称「仅本次会话」——T4 起切换会自动记住。
+  check('皮肤说明不再写「仅本次会话」', !html.includes('仅本次会话'));
+  check('皮肤说明改为自动记住', html.includes('切换立即生效并自动记住'));
   console.log(failures === 0 ? '\nomb-smoke: 全部通过' : '\nomb-smoke: ' + failures + ' 项失败');
   process.exit(failures === 0 ? 0 : 1);
 }

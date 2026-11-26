@@ -15,6 +15,8 @@
   let groupFallback = null;
   /** 群聊加载令牌：快速来回切换时防止过期响应覆盖 */
   let groupLoadToken = null;
+  /** 群主模型凭据快照（quorumModels().current）：只含掩码，绝不含明文 Key */
+  let quorumSetup = null;
   const el = (tag, cls, txt) => { const n = document.createElement(tag); if (cls) n.className = cls; if (txt !== undefined) n.textContent = txt; return n; };
 
   // 五档状态与 StatusAgent.state 一一对应；cls 决定文字颜色（走 CSS 变量，不硬编码色值）。
@@ -75,6 +77,52 @@
   const STATUS_COLOR = { busy: '#3ddc84', waiting: '#ffd23f', failed: '#ff453a', done: '#38d591', idle: '#ffffff1f' };
   let hoverTimer = null;
   let railHover = null;
+
+  /* ---- T4：外观偏好持久化（隐私模式下 localStorage 会抛错，一律吞掉） ---- */
+  const PREF_KEYS = {
+    skin: 'quorum.omb.skin',
+    sidebarState: 'quorum.omb.sidebarState',
+    sidebarWidth: 'quorum.omb.sidebarWidth',
+  };
+  const SIDEBAR_W_MIN = 200, SIDEBAR_W_MAX = 420, SIDEBAR_W_DEFAULT = 280;
+  /** 宽度钳制：非数字 / 越界一律落回合法区间，避免把 --sidebar-w 写成 NaNpx。 */
+  function clampSidebarWidth(px) {
+    const n = Number(px);
+    if (!Number.isFinite(n)) return SIDEBAR_W_DEFAULT;
+    return Math.max(SIDEBAR_W_MIN, Math.min(SIDEBAR_W_MAX, Math.round(n)));
+  }
+  function readPref(key) { try { return window.localStorage.getItem(key); } catch { return null; } }
+  function writePref(key, value) { try { window.localStorage.setItem(key, value); } catch { /* 隐私模式忽略 */ } }
+  /** 侧栏折叠态 / 宽度落到 DOM：boot() 与拖拽、⌘B 共用同一条路径。 */
+  function applySidebarState(state) {
+    const sb = document.querySelector('#sidebar');
+    if (!sb) return;
+    const next = state === 'rail' ? 'rail' : 'expanded';
+    sb.dataset.state = next;
+    const toggle = document.querySelector('#btnToggleSidebar');
+    if (toggle) toggle.setAttribute('aria-expanded', String(next === 'expanded'));
+  }
+  function applySidebarWidth(px) {
+    const w = clampSidebarWidth(px);
+    document.documentElement.style.setProperty('--sidebar-w', w + 'px');
+    return w;
+  }
+  function applySkin(skin) {
+    const next = skin === 'daylight' ? 'daylight' : 'midnight';
+    document.documentElement.dataset.skin = next;
+    const sel = document.querySelector('#skinChoice');
+    if (sel) sel.value = next;
+    return next;
+  }
+  /** 首次渲染前恢复：先落 DOM 再画 roster/faces，避免闪一下默认皮肤与宽度。 */
+  function restorePrefs() {
+    applySkin(readPref(PREF_KEYS.skin));
+    const sb = document.querySelector('#sidebar');
+    const state = readPref(PREF_KEYS.sidebarState) || (sb && sb.dataset.state) || 'expanded';
+    applySidebarState(state);
+    const savedW = readPref(PREF_KEYS.sidebarWidth);
+    if (savedW != null && savedW !== '') applySidebarWidth(savedW);
+  }
 
   function hudMetrics() {
     const rail = document.querySelector('#sidebar')?.dataset.state === 'rail';
@@ -772,11 +820,79 @@
             sel.appendChild(opt);
           }
           if (cur) { sel.value = cur; sel.dataset.current = cur; }
+          // 凭据行：BaseURL 回填真实值；API Key 只把掩码写进 placeholder，永不写 value。
+          quorumSetup = current;
+          const baseEl = $('#quorumBaseUrl');
+          // 正在输入时不覆盖用户已敲的内容（后台刷新会由 SSE/配置变更触发）。
+          if (baseEl && document.activeElement !== baseEl) baseEl.value = current.baseUrl || '';
+          const keyEl = $('#quorumApiKey');
+          if (keyEl) {
+            keyEl.placeholder = current.apiKeyMask || '输入 API Key';
+            if (document.activeElement !== keyEl) keyEl.value = '';
+          }
         }
       } catch (err) { console.error('[omb] 配置读取失败:', err); }
     }
     const skin = $('#skinChoice');
     if (skin) skin.value = document.documentElement.dataset.skin || 'midnight';
+  }
+
+  /**
+   * 保存群主模型凭据。
+   * API Key 留空 + 已有凭据时只更新其他字段：后端 writeQuorumModelSetup 把空 apiKey
+   * 判为「API Key 不能为空」，整包提交必然失败；而明文 Key 前端从不持有（只有掩码），
+   * 无法代填。所以沿用分支改走 POST /v1/quorum/config 只落模型——
+   * 那是唯一能脱离 Key 单独写的字段；BaseURL 位于 models.json，必须与 Key 一起写，
+   * 因此改了 BaseURL 却没重输 Key 时明确提示，而不是发一次注定失败的请求。
+   */
+  async function saveQuorumCredentials() {
+    const s = window.shell;
+    const status = $('#quorumModelStatus');
+    const btn = $('#quorumSaveModel');
+    const baseEl = $('#quorumBaseUrl'), keyEl = $('#quorumApiKey'), modelEl = $('#quorumModel');
+    const say = (msg) => { if (status) status.textContent = msg; };
+    if (!s || typeof s.saveQuorumModel !== 'function') { say('当前环境不支持保存凭据'); return; }
+    const baseUrl = String((baseEl && baseEl.value) || '').trim();
+    const typedKey = String((keyEl && keyEl.value) || '').trim();
+    const model = String((modelEl && modelEl.value) || '').trim();
+    say('');
+    const stored = quorumSetup || {};
+    const storedKey = Boolean(stored.apiKeyMask);
+    if (!typedKey && storedKey) {
+      if (baseUrl && baseUrl !== String(stored.baseUrl || '')) {
+        say('改 BaseURL 需重新输入 API Key：已保存的 Key 只显示掩码，不回填明文');
+        return;
+      }
+      if (!model) { say('请先选择模型'); return; }
+      if (typeof s.setQuorumConfig !== 'function') { say('当前环境不支持只更新模型'); return; }
+      if (btn) btn.disabled = true;
+      try {
+        await s.setQuorumConfig({ model });
+        say('已保存模型 ' + model + '（沿用已保存的 API Key）');
+        await refreshSettings();
+        void refreshModelLabel();
+      } catch (err) {
+        say('保存失败：' + String((err && err.message) || err));
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+      return;
+    }
+    if (!typedKey) { say('请输入 API Key'); return; }
+    if (btn) btn.disabled = true;
+    try {
+      const res = await s.saveQuorumModel({ baseUrl, apiKey: typedKey, model });
+      if (res && res.ok === false) throw new Error(res.error || '保存失败');
+      // 成功后清空输入框：明文 Key 不再留在 DOM 里，掩码由 refreshSettings 重新拉取。
+      if (keyEl) keyEl.value = '';
+      say('已保存：' + ((res && res.model) || model || '（未命名模型）'));
+      await refreshSettings();
+      void refreshModelLabel();
+    } catch (err) {
+      say('保存失败：' + String((err && err.message) || err));
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   }
 
   async function setDefaultTerminal(terminalId) {
@@ -822,8 +938,8 @@
     $('#btnToggleSidebar').addEventListener('click', () => {
       const sb = $('#sidebar');
       const next = sb.dataset.state === 'rail' ? 'expanded' : 'rail';
-      sb.dataset.state = next;
-      $('#btnToggleSidebar').setAttribute('aria-expanded', String(next === 'expanded'));
+      applySidebarState(next);
+      writePref(PREF_KEYS.sidebarState, next);
       hideRailHover();
       void renderRoster(($('#sidebarSearch') || {}).value || '');
       renderFaces();
@@ -856,9 +972,20 @@
     });
     const skinSel = $('#skinChoice');
     if (skinSel) skinSel.addEventListener('change', () => {
-      document.documentElement.dataset.skin = skinSel.value;
+      writePref(PREF_KEYS.skin, applySkin(skinSel.value));
       void renderRoster(($('#sidebarSearch') || {}).value || '');
       renderFaces();
+    });
+    const saveBtn = $('#quorumSaveModel');
+    if (saveBtn) saveBtn.addEventListener('click', () => { void saveQuorumCredentials(); });
+    // 掩码提示随输入切换：用户重输 Key 后，说明文字不该还挂着「沿用已保存的 Key」。
+    const keyInput = $('#quorumApiKey');
+    if (keyInput) keyInput.addEventListener('input', () => {
+      const hint = $('#quorumApiKeyHint');
+      if (!hint) return;
+      hint.textContent = keyInput.value
+        ? '将用这次输入的新 Key 覆盖已保存的凭据。'
+        : '只显示掩码，不回填明文；留空表示沿用已保存的 Key，此时只能改模型。';
     });
     const qEnabled = $('#quorumEnabled');
     if (qEnabled) qEnabled.addEventListener('change', () => {
@@ -947,15 +1074,23 @@
       }
     });
     // Sidebar resize by dragging the handle.
-    const handle = $('#resizeHandle'), sb = $('#sidebar');
+    const handle = $('#resizeHandle');
     let dragging = false;
+    let lastWidth = null;
     handle.addEventListener('mousedown', (e) => { dragging = true; e.preventDefault(); });
-    window.addEventListener('mouseup', () => { dragging = false; });
+    // mouseup 才落盘：拖拽过程中每帧写 localStorage 是同步 IO，会让拖影掉帧。
+    window.addEventListener('mouseup', () => {
+      if (dragging && lastWidth != null) writePref(PREF_KEYS.sidebarWidth, String(lastWidth));
+      dragging = false;
+    });
     window.addEventListener('mousemove', (e) => {
       if (!dragging) return;
-      const w = Math.max(88, Math.min(420, e.clientX));
-      sb.dataset.state = 'expanded';
-      document.documentElement.style.setProperty('--sidebar-w', w + 'px');
+      // 与 boot() 恢复时同一套钳制：200..420，避免拖出的宽度下次启动被收回。
+      lastWidth = applySidebarWidth(e.clientX);
+      if ($('#sidebar').dataset.state !== 'expanded') {
+        applySidebarState('expanded');
+        writePref(PREF_KEYS.sidebarState, 'expanded');
+      }
     });
   }
 
@@ -963,6 +1098,9 @@
     try {
     // 壳内标记：用于隐藏手画交通灯、启用窗口拖拽区
     if (window.shell) document.documentElement.dataset.shell = '1';
+    // 偏好必须在第一次绘制前落到 DOM：renderRoster() 之前恢复，否则会先闪
+    // 一帧 Midnight + 280px，再跳到用户上次的皮肤/宽度。
+    restorePrefs();
     await renderRoster('');
     renderFaces();
     if (window.__ombData && window.__ombData.loadMessages) {
