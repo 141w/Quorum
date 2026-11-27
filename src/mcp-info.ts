@@ -35,7 +35,8 @@ export function mcpConfigPath(target: McpTarget, profile = 'desktop'): string {
     case 'codex': return join(homedir(), '.codex', 'config.toml');
     case 'dsh': return join(homedir(), '.dsh', 'profiles', profile, 'cordis.patch.yml');
     case 'opencode': return join(homedir(), '.config', 'opencode', 'opencode.json');
-    case 'pi': return join(homedir(), '.pi', 'mcp.json');
+    // Pi 读的是 <agentDir>/mcp.json（默认 ~/.pi/agent/mcp.json），不是 ~/.pi/mcp.json。
+    case 'pi': return join(homedir(), '.pi', 'agent', 'mcp.json');
   }
 }
 

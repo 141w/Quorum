@@ -115,13 +115,18 @@ async function main() {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   serve.stderr.on('data', () => {});
-  await waitForHealth(serve);
-  const hubJson = JSON.parse(readFileSync(join(HOME, 'hub.json'), 'utf8'));
-  const token = hubJson.agents.find((agent) => agent.id === 'human').token;
-  smokeToken = token;
+  // spawn 之后的准备工作必须也在 try 内：health 超时 / hub.json 缺失 / 无 human
+  // 都会在进入原始 try 之前抛错，Hub 子进程会泄漏并占住端口，下一次运行直接失败。
+  let token = '';
   const cliArgs = ['--home', HOME, '--url', URL_BASE, '--agent', 'human'];
 
   try {
+    await waitForHealth(serve);
+    const hubJson = JSON.parse(readFileSync(join(HOME, 'hub.json'), 'utf8'));
+    const human = (hubJson.agents ?? []).find((agent) => agent.id === 'human');
+    if (!human || !human.token) throw new Error('hub.json 里没有 human token');
+    token = human.token;
+    smokeToken = token;
     console.log('1) 四家 install --dry-run');
     for (const target of TARGETS) {
       const res = run(['install', ...cliArgs, '--target', target, '--dry-run'], env);

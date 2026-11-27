@@ -11,7 +11,7 @@ import { createServer } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
@@ -81,7 +81,8 @@ async function main() {
     const tsc = spawnSync(process.execPath, [join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc'), '--outDir', join(HOME, 'compiled'), '--module', 'nodenext', '--target', 'es2022', join(ROOT, 'src', 'pi-mcp-extension.ts')], { encoding: 'utf8' });
     check('TypeScript generator compiles', tsc.status === 0, tsc.stderr);
     if (tsc.status !== 0) throw new Error('generator compile failed');
-    parsed = await import(fileURLToPath(new URL('../' + join(HOME, 'compiled', 'pi-mcp-extension.js'), import.meta.url)));
+    // HOME 已是绝对路径，前面再拼 '../' 会被 URL 解析成 <repo>/tmp/...（丢掉 /tmp）；用 pathToFileURL。
+    parsed = await import(pathToFileURL(join(HOME, 'compiled', 'pi-mcp-extension.js')).href);
   }
   const ensure = parsed.ensurePiMcpExtension;
   const ext = ensure(HOME);

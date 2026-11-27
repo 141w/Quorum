@@ -165,7 +165,13 @@ async function main() {
 
     const installed = (hosts?.agents ?? []).filter((a) => a.installed).map((a) => a.id);
     console.log('  本机已装 CLI：' + (installed.length ? installed.join(', ') : '（无）'));
-    check('至少探测到一个已装 Agent CLI', installed.length > 0, installed);
+    // dry-run 只验管道：没装 CLI 也应通过（干净的 CI 机器就是这种情况），这里只提示。
+    // 非 dry-run 才把它当硬条件——但只计一次失败，避免下面再 failures++ 重复计数。
+    if (DRY_RUN) {
+      if (!installed.length) console.log('  NOTE 未探测到已装 CLI；dry-run 不要求，真实链路需要先安装。');
+    } else {
+      check('至少探测到一个已装 Agent CLI', installed.length > 0, installed);
+    }
 
     if (DRY_RUN) {
       await step('会话令牌签发（dry-run）', async () => {
@@ -181,8 +187,8 @@ async function main() {
       console.log('\n  dry-run 结束：管道可跑通。去掉 --dry-run 并确保已装 CLI 有可用模型，即可跑真实链路。');
     } else {
       if (installed.length === 0) {
+        // 失败已在上面 check() 计过一次，这里只给结论，不再重复计数。
         console.error('\n  没有可用 Agent CLI，无法跑真实链路。先安装 claude / pi / opencode 之一，或加 --dry-run 只验管道。');
-        failures++;
       } else {
         const ran = await runRealPath({ home, workRoot, token, rpc, installed, step });
         // 真实路径只有第一个回合真的产出内容，后续断言才有意义；
