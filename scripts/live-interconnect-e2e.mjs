@@ -335,7 +335,11 @@ async function runRealPath({ home, workRoot, token, rpc, installed, step }) {
 
 /** 各 CLI 的 wake 配置（沿用 Hub 既有约定的最小形态）。 */
 function wakeFor(cli) {
-  if (cli === 'claude') return { command: 'claude', args: ['-p', '--output-format', 'json'], stdinPrompt: true, parse: 'claude-json' };
+  // acceptEdits 是必须的：无头模式下不给它，模型会因「写文件需批准」而停下并上浮提问，
+  // 委派回合永远产不出文件（实测：不加时 pending_question = 写入权限被拒）。
+  if (cli === 'claude') {
+    return { command: 'claude', args: ['-p', '--output-format', 'json', '--permission-mode', 'acceptEdits'], stdinPrompt: true, parse: 'claude-json' };
+  }
   if (cli === 'opencode') return { command: 'opencode', args: ['run', '--print'], stdinPrompt: true, parse: 'raw' };
   return { command: cli, args: [], stdinPrompt: true, parse: 'raw' };
 }
