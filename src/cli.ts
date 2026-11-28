@@ -620,7 +620,8 @@ export async function runCli(argv: string[]): Promise<number> {
       const dryRun = flagBool(flags, 'dry-run');
       const print = flagBool(flags, 'print');
       if (sub === 'install') {
-        const r = await installService({ home, port, plistDir, dryRun, print });
+        const fromApp = flagBool(flags, 'from-app') || flagBool(flags, 'launch-from-app');
+        const r = await installService({ home, port, plistDir, dryRun, print, launchFromApp: fromApp });
         if (!r.ok) {
           console.error('服务安装失败：' + r.error);
           return 1;

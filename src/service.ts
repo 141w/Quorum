@@ -61,13 +61,25 @@ export function servicePaths(home: string, plistDir = join(homedir(), 'Library',
   };
 }
 
+/** 已安装的 Quorum.app 内自带的 Hub 入口；不存在返回 null。 */
+export function appHubEntry(appPath = '/Applications/Quorum.app'): string | null {
+  const entry = join(appPath, 'Contents', 'Resources', 'hub', 'main.js');
+  return existsSync(entry) ? entry : null;
+}
+
 /** 从当前进程推导一份可安装的服务描述（不写盘） */
-export function buildServiceSpec(home: string, opts: { port?: number; plistDir?: string; mainPath?: string; nodePath?: string; cwd?: string } = {}): { spec: LaunchAgentSpec; paths: ServicePaths } {
+export function buildServiceSpec(home: string, opts: { port?: number; plistDir?: string; mainPath?: string; nodePath?: string; cwd?: string; launchFromApp?: boolean; appPath?: string } = {}): { spec: LaunchAgentSpec; paths: ServicePaths } {
   const resolvedHome = resolve(home);
   const paths = servicePaths(resolvedHome, opts.plistDir);
-  const mainPath = resolve(opts.mainPath ?? process.argv[1] ?? join(process.cwd(), 'dist', 'main.js'));
+  // launchFromApp：优先指向 /Applications/Quorum.app 自带的 Hub，彻底脱离仓库。
+  const appEntry = opts.launchFromApp ? appHubEntry(opts.appPath) : null;
+  if (opts.launchFromApp && !appEntry) {
+    throw new Error('找不到 ' + (opts.appPath ?? '/Applications/Quorum.app') + '/Contents/Resources/hub/main.js；先安装打包好的 Quorum.app');
+  }
+  const mainPath = resolve(appEntry ?? opts.mainPath ?? process.argv[1] ?? join(process.cwd(), 'dist', 'main.js'));
   const mainDir = dirname(mainPath);
-  const repoRoot = basename(mainDir) === 'dist' ? dirname(mainDir) : resolve(opts.cwd ?? process.cwd());
+  // app 内 Hub 的 cwd 用 app 资源目录：既不依赖仓库，也避免 WorkingDirectory 失效。
+  const repoRoot = appEntry ? dirname(mainPath) : (basename(mainDir) === 'dist' ? dirname(mainDir) : resolve(opts.cwd ?? process.cwd()));
   return {
     spec: {
       label: paths.label,
@@ -250,6 +262,9 @@ export interface InstallOptions {
   mainPath?: string;
   nodePath?: string;
   cwd?: string;
+  /** 指向 /Applications/Quorum.app 自带的 Hub，不再依赖仓库 */
+  launchFromApp?: boolean;
+  appPath?: string;
 }
 
 export async function installService(opts: InstallOptions): Promise<{ ok: boolean; error?: string; plistPath: string; label: string; text: string }> {

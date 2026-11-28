@@ -68,6 +68,12 @@ for (const name of optional) {
   if (existsSync(from)) cpSync(from, join(stage, 'node_modules', name), { recursive: true });
 }
 
+// 1b) Hub 运行时：让 /Applications/Quorum.app 自带 Hub，LaunchAgent 不必再依赖仓库。
+// 只拷 dist 的 .js（跳过 142MB 双架构 status 二进制，壳自带 arm64 那份）+ MCP SDK。
+const stageHub = require('./hub-bundle.cjs');
+const hubInfo = stageHub(repoRoot, stage);
+console.log('HUB staged: ' + hubInfo.jsCount + ' js files -> ' + hubInfo.hubDir);
+
 // 2. 最小 package.json（不把 postinstall / devDependencies 带进 app）
 const minimal = {
   name: pkg.name,
@@ -87,6 +93,8 @@ async function main() {
     out,
     overwrite: true,
     asar: true,
+    // hub/ 必须落在 Resources/ 平级（asar 内的文件没法作为 Node 入口直接执行）。
+    extraResource: existsSync(join(stage, 'hub')) ? [join(stage, 'hub')] : [],
     prune: false,
     osxSign: false,
     ...(existsSync(iconPath) ? { icon: iconPath } : {}),
@@ -103,6 +111,7 @@ async function main() {
     const checks = [
       join(bundle, 'Contents', 'MacOS', PRODUCT_NAME),
       join(bundle, 'Contents', 'Resources', 'app.asar'),
+      join(bundle, 'Contents', 'Resources', 'hub', 'main.js'),
     ];
     for (const p of checks) {
       if (!existsSync(p)) throw new Error('打包产物缺少 ' + p + '（.app 结构不完整，拒绝签名/出 dmg）');
