@@ -12,7 +12,7 @@
 | F3 | 不局限于所列 Agent，qoder / DSH desktop / codex 等桌面端也要可加入 | 功能 | 🔴 |
 | F4 | 设置页列表布局加切换为图标布局的按钮 | UI | 🔴 |
 | F5 | 图标从技能 asstryx 中查找，其他图标也替换 | UI/图标 | 🔴 |
-| F6 | 此次打包的可以删除，改动后不需要打包，先做好测试 | 工程 | 🔴 |
+| F6 | 此次打包的可以删除，改动后不需要打包，先做好测试 | 工程 | 🟢 已闭环 |
 | F7 | 主页面本机 Agent 不需要全部列举 | UI | 🔴 |
 | F8 | 提供初始化页面，首次安装时设置必填项等配置 | 功能 | 🔴 |
 | F9 | 会诊线程是什么功能？ | 文档/交互 | 🔴 |
@@ -58,7 +58,7 @@
 
 - 现状/方向：shell/dist-app 有 Quorum.app + dmg，LaunchAgent 指向 /Applications 内 Hub。本轮删除产物与安装，LaunchAgent 切回仓库 dist/main.js 以便测试；封版时再打包。
 - 验收：dist-app 不存在、LaunchAgent 指向仓库、测试基于源码。
-- 状态：🔴
+- 状态：🟢 已闭环 — 删除 shell/dist-app；LaunchAgent 重新生成指向仓库 dist/main.js（PID 96155），Hub health ok/agents=8；hub-bundle.cjs 保留以确保打包脚本可运行。本轮只做源码构建与测试，不打包。
 
 ## F7 主页面不全量列举
 
