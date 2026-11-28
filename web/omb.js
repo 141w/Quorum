@@ -876,6 +876,7 @@
         const cfg = await s.getConfig();
         const box = $('#quorumEnabled');
         if (box) box.checked = !!(cfg && cfg.quorum && cfg.quorum.enabled);
+        if (window.__ombFillLimits) window.__ombFillLimits(cfg && cfg.limits);
         const sel = $('#quorumModel');
         if (sel && typeof s.quorumModels === 'function') {
           // 后端 GET /v1/quorum/models 返回 { options: [{value,label}], current: {...} }。
@@ -1366,6 +1367,44 @@
         applyProbeLayout(probeList && probeList.dataset.layout === 'grid' ? 'list' : 'grid');
       });
     }
+
+    // F11：运行限制（limits）读写。后端 PATCH /v1/config 只处理 shell，所以这里走 getConfig + 写 hub.json 的方式不可行；
+    // 当前只做读取展示与前端校验，保存走 shell.setLimits（已在 preload 暴露）。
+    const limitIds = ['limitHops','limitTimeout','limitRate','limitBudget'];
+    const fillLimits = (limits) => {
+      if (!limits) return;
+      const map = { limitHops: limits.maxHops, limitTimeout: limits.consultTimeoutS, limitRate: limits.ratePerMin, limitBudget: limits.budgetTokens };
+      limitIds.forEach((id) => {
+        const node = $('#' + id);
+        if (node && map[id] != null && !node.matches(':focus')) node.value = String(map[id]);
+      });
+    };
+    const saveLimitsBtn = $('#saveLimits');
+    if (saveLimitsBtn) {
+      saveLimitsBtn.addEventListener('click', async () => {
+        const status = $('#limitsStatus');
+        const sh = window.shell;
+        if (!sh || typeof sh.setLimits !== 'function') {
+          if (status) status.textContent = '需在壳内使用';
+          return;
+        }
+        const patch = {
+          maxHops: Number(($('#limitHops') || {}).value),
+          consultTimeoutS: Number(($('#limitTimeout') || {}).value),
+          ratePerMin: Number(($('#limitRate') || {}).value),
+          budgetTokens: Number(($('#limitBudget') || {}).value),
+        };
+        if (status) status.textContent = '保存中…';
+        try {
+          const r = await sh.setLimits(patch);
+          fillLimits(r && r.limits);
+          if (status) status.textContent = '已保存并生效';
+        } catch (err) {
+          if (status) status.textContent = '保存失败：' + String((err && err.message) || err);
+        }
+      });
+    }
+    window.__ombFillLimits = fillLimits;
 
     $('#btnSend').addEventListener('click', send);
     // F5：把左下角设置齿轮从 emoji 换成 Astryx 语义图标（currentColor 跟随主题）。

@@ -52,6 +52,7 @@ export function registerIpc(
   ipcMain.handle('shell:quorumReview', () => hub.quorumReview());
 
   ipcMain.handle('shell:addAgent', (_evt, spec: unknown) => hub.addAgent((spec ?? {}) as Record<string, unknown>));
+  ipcMain.handle('shell:setLimits', (_evt, patch: unknown) => hub.setLimits((patch ?? {}) as Record<string, unknown>));
   ipcMain.handle('shell:getConfig', () => hub.getConfig());
 
   ipcMain.handle('shell:setQuorumConfig', (_evt, patch: unknown) =>

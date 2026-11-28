@@ -17,6 +17,8 @@ function check(name, cond, extra) {
 }
 
 function main() {
+  let src = '';
+  try { src = readFileSync(join(ROOT, 'src', 'http.ts'), 'utf8'); } catch { /* x */ }
   let html = '', css = '', js = '';
   try {
     html = readFileSync(join(WEB, 'omb.html'), 'utf8');
@@ -161,6 +163,12 @@ function main() {
   check('未注册 Agent 不进主页 roster', js.indexOf('unregistered === true') >= 0);
   check('左下只保留单一设置入口', html.indexOf('btnTerminals') < 0 && html.indexOf('id=\"btnSettings\"') >= 0);
   check('设置入口文案为设置', html.indexOf('>设置<') >= 0);
+  console.log('4.12) F11 运行限制设置');
+  check('限制分区存在', html.indexOf('saveLimits') >= 0 && html.indexOf('limitHops') >= 0);
+  check('限制项带 aria-describedby', html.indexOf('aria-describedby="limitHopsHint"') >= 0);
+  check('保存走壳桥 setLimits', js.indexOf('sh.setLimits(patch)') >= 0);
+  check('限制项回填自 getConfig', js.indexOf('__ombFillLimits') >= 0);
+  check('后端 PATCH 支持 limits', src.indexOf('body.limits !== undefined') >= 0);
   console.log('5) sidebar linkage (phase 3)');
   check('omb.js routes selection', js.includes('selectedKind') && js.includes('showAgentNative'));
   check('adapter has thread loading', data.includes('loadThreads') && data.includes('loadThreadMessages'));

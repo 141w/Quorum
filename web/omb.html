@@ -117,6 +117,20 @@
           <p class="settings-hint" id="quorumSaveModelHint">一次写入 BaseURL、API Key 与模型；成功后顶栏模型名与掩码立即刷新。</p>
         </section>
         <section class="settings-section">
+          <h2>运行限制</h2>
+          <p class="settings-note">群主与委派的运行时上限；保存后立即生效（不重启 Hub）。</p>
+          <div class="settings-row"><label for="limitHops">线程跳数上限</label><input class="settings-input limit-input" id="limitHops" type="number" min="1" max="20" aria-describedby="limitHopsHint"></div>
+          <p class="settings-hint" id="limitHopsHint">单个委派链最多接力几次，防止协作无限套娃。</p>
+          <div class="settings-row"><label for="limitTimeout">会诊超时（秒）</label><input class="settings-input limit-input" id="limitTimeout" type="number" min="10" max="600" aria-describedby="limitTimeoutHint"></div>
+          <p class="settings-hint" id="limitTimeoutHint">单次会诊/委派的墙钟上限，超时即强制结束进程组。</p>
+          <div class="settings-row"><label for="limitRate">每分钟派发上限</label><input class="settings-input limit-input" id="limitRate" type="number" min="1" max="120" aria-describedby="limitRateHint"></div>
+          <p class="settings-hint" id="limitRateHint">限流保护，避免群主在短时间内反复派发。</p>
+          <div class="settings-row"><label for="limitBudget">线程 token 预算</label><input class="settings-input limit-input" id="limitBudget" type="number" min="1000" step="1000" aria-describedby="limitBudgetHint"></div>
+          <p class="settings-hint" id="limitBudgetHint">估算上限，用于交接包与上下文裁剪。</p>
+          <div class="settings-row"><button class="ctl-pill" id="saveLimits" type="button" aria-describedby="saveLimitsHint">保存限制</button><span class="settings-status" id="limitsStatus" role="status" aria-live="polite"></span></div>
+          <p class="settings-hint" id="saveLimitsHint">写入 hub.json 的 limits 段；非法值会被后端拒绝并回报原因。</p>
+        </section>
+        <section class="settings-section">
           <h2>外观</h2>
           <div class="settings-row">
             <label for="skinChoice">皮肤</label>

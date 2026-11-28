@@ -247,9 +247,22 @@ async function handle(
       }
       svc.cfg.shell = normalizeShell({ defaultTerminal: raw.defaultTerminal ?? svc.cfg.shell?.defaultTerminal });
     }
+    if (body.limits !== undefined) {
+      const raw = body.limits as Record<string, unknown>;
+      const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+      const next = { ...svc.cfg.limits } as Record<string, number>;
+      const pairs: Array<[string, number, number]> = [['maxHops',1,20],['consultTimeoutS',10,600],['ratePerMin',1,120],['budgetTokens',1000,10000000],['maxConcurrentPerAgent',1,10],['maxReplyChars',200,200000]];
+      for (const [key, lo, hi] of pairs) {
+        const v = num(raw[key]);
+        if (v === undefined) continue;
+        if (v < lo || v > hi) { sendJson(res, 400, { ok: false, error: key + ' 超出范围 ' + lo + '..' + hi }); return; }
+        next[key] = Math.round(v);
+      }
+      svc.cfg.limits = next as typeof svc.cfg.limits;
+    }
     saveConfig(svc.cfg);
     svc.router.setConfig(svc.cfg);
-    sendJson(res, 200, { ok: true, shell: svc.cfg.shell, hosts: scanHosts(svc.cfg.shell.defaultTerminal) });
+    sendJson(res, 200, { ok: true, shell: svc.cfg.shell, limits: svc.cfg.limits, hosts: scanHosts(svc.cfg.shell.defaultTerminal) });
     return;
   }
 

@@ -221,6 +221,11 @@ export class HubClient {
   }
 
   /** 注册本机探测到的 Agent（候选列表的「添加」按钮走这条）。 */
+  /** F11: persist runtime limits. */
+  async setLimits(patch: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.request('/v1/config', { method: 'PATCH', body: JSON.stringify({ limits: patch }) });
+  }
+
   async addAgent(spec: Record<string, unknown>): Promise<Record<string, unknown>> {
     return this.request('/v1/agents', { method: 'POST', body: JSON.stringify(spec) });
   }
