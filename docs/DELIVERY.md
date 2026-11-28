@@ -4,6 +4,7 @@
 
 > - **真实跨厂商链路首次跑通（`7b88331`）**：`npm run e2e:live` 在真机 claude 上全链路 PASS（21 项断言 / 0 失败 / exit=0）：`orchestrator_capabilities` → `delegate_task(isolation:'worktree', mode:'wait')` 真实建出隔离 worktree 并写入约定校验串 → 主工作区 `git status` 保持干净 → `thread_send` 多轮续接 → `thread_read` 分页 → `handoff_create` 交接包。首次尝试失败并暴露一个真实配置缺陷：无头 claude 不加 `--permission-mode acceptEdits` 时，Write 工具与 shell 重定向都会被判为「需批准」，模型只能通过 `pending_question` 上浮提问（该反向提问机制本身工作正常），委派回合永远产不出文件；已在 `wakeFor()` 补上该参数。
 
+> - **Hub 内置进 Quorum.app，LaunchAgent 脱离仓库（`db90513`）**：此前 plist 指向仓库 `dist/main.js`，改后端必须回仓库 build。现在 `package-app` 用 `extraResource` 把 Hub 运行时（dist 的 24 个 .js + `@modelcontextprotocol/sdk`，约 22MB；跳过 142MB 双架构 status 二进制，壳自带 arm64 那份）打进 `Quorum.app/Contents/Resources/hub/`，并新增 `service install --from-app`（`buildServiceSpec({launchFromApp:true})`）让 LaunchAgent 指向 `Resources/hub/main.js`，WorkingDirectory 也落在 app 内。实测：Hub 以 PID 75931 从 `/Applications/Quorum.app` 启动，真实 claude worktree 委派产出 `APP_OK` 且无 pending_question，主仓库干净。`npm run verify` exit=0 / 0 FAIL、`omb-accept` 31 PASS / 0 FAIL、`e2e:live:dry` exit=0。
 > - **外部检阅 P0/P1/P2 收口（`8826b61`）**：
 >   - **P0-1 代码块崩溃**：`1e7eb0a` 把 `omb-markdown.js` 的 `var head` 改名为 `const headEl` 时漏改三处引用，任何含围栏代码块的 Agent 消息都会抛 `ReferenceError: head is not defined` 并中断整轮渲染。已修，并在 `omb-accept.cjs` 新增「5b) Markdown 运行时渲染」真执行测试（代码块/表格/XSS 载荷/`javascript:` 链接 4 项），静态正则再也盖不住这类悬空引用。
 >   - **P0-2 旧产物**：`dist-app` 里是修复前的包。已 `rm -rf dist-electron dist-app` 后重建，确认包内含 `headEl` 与 `shell:copyText`，且清掉了 tsc 遗留的 `cli-pane.js`。
