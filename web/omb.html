@@ -83,8 +83,11 @@
             <button class="ctl-pill" id="rescanHosts" type="button">重新扫描</button>
             <span class="settings-status" id="hostScanStatus" role="status"></span>
           </div>
-          <h3>本机已探测的 Agent CLI</h3>
-          <ul class="probe-list" id="probeList"></ul>
+          <div class="probe-head">
+            <h3>本机已探测的 Agent</h3>
+            <button class="ctl-pill probe-layout" id="probeLayout" type="button" aria-pressed="false" title="切换列表 / 图标布局">图标布局</button>
+          </div>
+          <ul class="probe-list" id="probeList" data-layout="list"></ul>
         </section>
         <section class="settings-section">
           <h2>群主 Quorum 与模型</h2>

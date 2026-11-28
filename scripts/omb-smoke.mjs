@@ -149,6 +149,14 @@ function main() {
   check('未添加候选渲染添加按钮', js.indexOf("'p-add', '添加'") >= 0);
   check('添加走壳桥 addAgent', js.indexOf('s.addAgent(spec)') >= 0);
   check('已注册标记为已添加', js.indexOf("'已添加'") >= 0);
+  console.log('4.10) F4/F5 布局切换与图标');
+  check('布局切换按钮存在', html.indexOf('probeLayout') >= 0);
+  check('probeList 带 data-layout', html.indexOf('data-layout="list"') >= 0);
+  check('布局偏好持久化', js.indexOf('quorum.omb.probeLayout') >= 0);
+  check('图标库存在且为内联 SVG', js.indexOf('ICON_PATHS') >= 0 && js.indexOf('createElementNS') >= 0);
+  check('合理图标名已引用', ['wrench','search','copy','externalLink','viewColumns'].every((n) => js.indexOf(n) >= 0));
+  check('设置齿轮已换成 wrench 图标', js.indexOf("icon('wrench'") >= 0);
+  check('网格布局样式存在', css.indexOf('data-layout="grid"') >= 0);
   console.log('5) sidebar linkage (phase 3)');
   check('omb.js routes selection', js.includes('selectedKind') && js.includes('showAgentNative'));
   check('adapter has thread loading', data.includes('loadThreads') && data.includes('loadThreadMessages'));

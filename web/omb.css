@@ -303,3 +303,11 @@ html[data-focus-modality="pointer"] .composer-shell:has(.composer-input:focus-vi
 .probe-list .p-add{margin-inline-start:auto;font:inherit;font-size:11px;padding:3px 10px;border-radius:9999px;border:.5px solid var(--hairline);background:var(--raised);color:var(--ink);cursor:pointer}
 .probe-list .p-add:hover:not(:disabled){background:var(--raised-hover)}
 .probe-list .p-add:disabled{opacity:.6;cursor:default}
+/* F4/F5 settings probe layout switch + icons */
+.probe-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:20px 0 8px}
+.probe-head h3{margin:0}
+.probe-list[data-layout="grid"]{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}
+.probe-list[data-layout="grid"] li{flex-direction:column;align-items:flex-start;gap:6px;padding:10px;text-align:start}
+.probe-list[data-layout="grid"] .p-add{margin-inline-start:0;width:100%}
+.foot-gear svg{width:14px;height:14px;display:block}
+.plus-item svg,.md-copy svg{width:13px;height:13px;margin-inline-end:6px;vertical-align:-2px}

@@ -493,6 +493,30 @@
     }
   }
 
+  /* ---- F5：操作型图标（取自 Astryx 语义图标集：wrench/search/copy/externalLink/viewColumns/menu/chevronRight） ---- */
+  const ICON_PATHS = {
+    wrench: 'M14.7 6.3a4 4 0 0 1-5.4 5.4L4 17v3h3l5.3-5.3a4 4 0 0 1 5.4-5.4l-2.1 2.1-1.4-1.4 2.1-2.1z',
+    search: 'M10 4a6 6 0 1 0 3.5 10.9l4.3 4.3 1.4-1.4-4.3-4.3A6 6 0 0 0 10 4zm0 2a4 4 0 1 1 0 8 4 4 0 0 1 0-8z',
+    copy: 'M8 3h9a1 1 0 0 1 1 1v9h-2V5H8V3zm-2 4h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z',
+    externalLink: 'M14 3h7v7h-2V6.4l-7.3 7.3-1.4-1.4L17.6 5H14V3zM5 5h5v2H7v10h10v-3h2v5H5V5z',
+    viewColumns: 'M3 5h18v14H3V5zm2 2v10h4V7H5zm6 0v10h4V7h-4z',
+    menu: 'M4 6h16v2H4V6zm0 5h16v2H4v-2zm0 5h16v2H4v-2z',
+    chevronRight: 'M9 6l6 6-6 6-1.4-1.4L12.2 12 7.6 7.4 9 6z',
+  };
+
+  /** 生成内联 SVG 图标；currentColor 跟随文字色，双皮肤自动适配。 */
+  function icon(name, size) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', String(size || 16));
+    svg.setAttribute('height', String(size || 16));
+    svg.setAttribute('fill', 'currentColor');
+    svg.setAttribute('aria-hidden', 'true');
+    const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    p.setAttribute('d', ICON_PATHS[name] || ICON_PATHS.menu);
+    svg.appendChild(p);
+    return svg;
+  }
   function renderFaces() {
     const box = $('#memberFaces');
     // 不要在此 disposeAllHudBots()：boot()/折叠/切肤都会在 renderRoster() 之后
@@ -1318,7 +1342,30 @@
     $('#composerInput').addEventListener('blur', () => closeMention());
     bindFocusModality();
     bindPlusMenu();
+    // F4：设置页候选列表 / 图标布局切换，偏好持久化。
+    const layoutBtn = $('#probeLayout');
+    const probeList = $('#probeList');
+    const applyProbeLayout = (mode) => {
+      const next = mode === 'grid' ? 'grid' : 'list';
+      if (probeList) probeList.dataset.layout = next;
+      if (layoutBtn) {
+        layoutBtn.setAttribute('aria-pressed', String(next === 'grid'));
+        layoutBtn.textContent = next === 'grid' ? '列表布局' : '图标布局';
+      }
+      writePref('quorum.omb.probeLayout', next);
+    };
+    if (layoutBtn) {
+      applyProbeLayout(readPref('quorum.omb.probeLayout') || 'list');
+      layoutBtn.addEventListener('click', () => {
+        applyProbeLayout(probeList && probeList.dataset.layout === 'grid' ? 'list' : 'grid');
+      });
+    }
+
     $('#btnSend').addEventListener('click', send);
+    // F5：把左下角设置齿轮从 emoji 换成 Astryx 语义图标（currentColor 跟随主题）。
+    const gear = document.querySelector('.foot-gear');
+    if (gear) { gear.replaceChildren(icon('wrench', 14)); }
+
     // 顶栏模型名是「当前群主模型」，点击应打开设置页定位到群主模型；
     // 切皮肤统一在设置页外观区，不再由这里切换。
     $('#btnModel').addEventListener('click', () => {
