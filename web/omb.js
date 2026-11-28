@@ -1406,6 +1406,38 @@
     }
     window.__ombFillLimits = fillLimits;
 
+    // F1：清理历史数据（范围显式，二次确认）。
+    const purgeBtn = $('#purgeRun');
+    if (purgeBtn) {
+      purgeBtn.addEventListener('click', async () => {
+        const status = $('#purgeStatus');
+        const scope = {
+          messages: !!($('#purgeMessages') || {}).checked,
+          threads: !!($('#purgeThreads') || {}).checked,
+          events: !!($('#purgeEvents') || {}).checked,
+        };
+        if (!scope.messages && !scope.threads && !scope.events) {
+          if (status) status.textContent = '请先勾选要清理的数据';
+          return;
+        }
+        const sh = window.shell;
+        if (!sh || typeof sh.purgeHistory !== 'function') {
+          if (status) status.textContent = '需在壳内使用';
+          return;
+        }
+        if (status) status.textContent = '清理中…';
+        try {
+          const r = await sh.purgeHistory(scope);
+          const d = (r && r.done) || {};
+          if (status) status.textContent = '已清理：消息 ' + (d.messages || 0) + ' · 线程 ' + (d.threads || 0) + ' · 事件 ' + (d.events || 0);
+          await renderRoster(($('#sidebarSearch') || {}).value || '');
+          renderFaces();
+        } catch (err) {
+          if (status) status.textContent = '清理失败：' + String((err && err.message) || err);
+        }
+      });
+    }
+
     $('#btnSend').addEventListener('click', send);
     // F5：把左下角设置齿轮从 emoji 换成 Astryx 语义图标（currentColor 跟随主题）。
     const gear = document.querySelector('.foot-gear');

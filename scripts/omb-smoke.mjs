@@ -169,6 +169,11 @@ function main() {
   check('保存走壳桥 setLimits', js.indexOf('sh.setLimits(patch)') >= 0);
   check('限制项回填自 getConfig', js.indexOf('__ombFillLimits') >= 0);
   check('后端 PATCH 支持 limits', src.indexOf('body.limits !== undefined') >= 0);
+  console.log('4.13) F1 历史数据清理');
+  check('数据维护分区存在', html.indexOf('purgeRun') >= 0 && html.indexOf('purgeMessages') >= 0);
+  check('清理范围三项可选', ['purgeMessages','purgeThreads','purgeEvents'].every((id) => html.indexOf(id) >= 0));
+  check('清理走壳桥 purgeHistory', js.indexOf('sh.purgeHistory(scope)') >= 0);
+  check('后端提供 purge 端点且不动 Agent', src.indexOf('maintenance/purge') >= 0 && src.indexOf('deleteThread') >= 0);
   console.log('5) sidebar linkage (phase 3)');
   check('omb.js routes selection', js.includes('selectedKind') && js.includes('showAgentNative'));
   check('adapter has thread loading', data.includes('loadThreads') && data.includes('loadThreadMessages'));

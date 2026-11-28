@@ -117,6 +117,15 @@
           <p class="settings-hint" id="quorumSaveModelHint">一次写入 BaseURL、API Key 与模型；成功后顶栏模型名与掩码立即刷新。</p>
         </section>
         <section class="settings-section">
+          <h2>数据维护</h2>
+          <p class="settings-note">清理历史数据不会影响 Agent 注册、模型凭据与配置。</p>
+          <div class="settings-row"><label class="switch-row" for="purgeMessages"><input type="checkbox" id="purgeMessages"><span>清空群聊消息</span></label></div>
+          <div class="settings-row"><label class="switch-row" for="purgeThreads"><input type="checkbox" id="purgeThreads"><span>删除全部会诊线程与委派</span></label></div>
+          <div class="settings-row"><label class="switch-row" for="purgeEvents"><input type="checkbox" id="purgeEvents"><span>清空事件日志</span></label></div>
+          <div class="settings-row"><button class="ctl-pill" id="purgeRun" type="button" aria-describedby="purgeHint">清理所选数据</button><span class="settings-status" id="purgeStatus" role="status" aria-live="polite"></span></div>
+          <p class="settings-hint" id="purgeHint">勾选后点击按钮执行；线程删除不可恢复，建议先确认没有正在跑的委派。</p>
+        </section>
+        <section class="settings-section">
           <h2>运行限制</h2>
           <p class="settings-note">群主与委派的运行时上限；保存后立即生效（不重启 Hub）。</p>
           <div class="settings-row"><label for="limitHops">线程跳数上限</label><input class="settings-input limit-input" id="limitHops" type="number" min="1" max="20" aria-describedby="limitHopsHint"></div>

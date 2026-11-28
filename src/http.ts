@@ -535,6 +535,25 @@ async function handle(
   }
 
   // 清空群聊频道消息（不可恢复）
+  // F1: purge historical data. Explicit scope; agents/credentials/config untouched.
+  if (req.method === 'POST' && path === '/v1/maintenance/purge') {
+    requireCap(auth, 'orchestrate');
+    requireHuman(agent);
+    const body = await readJson(req);
+    const scope = (body.scope ?? {}) as { messages?: unknown; threads?: unknown; events?: unknown };
+    const done: Record<string, number> = {};
+    if (scope.messages === true) { const r = svc.router.clearGroupMessages(agent); done.messages = (r && typeof r.cleared === 'number') ? r.cleared : 0; }
+    if (scope.threads === true) {
+      const all = svc.store.listThreads(1000);
+      let n = 0;
+      for (const t of all) { if (svc.store.deleteThread(t.id)) n++; }
+      done.threads = n;
+    }
+    if (scope.events === true) done.events = svc.store.clearEvents();
+    sendJson(res, 200, { ok: true, scope, done });
+    return;
+  }
+
   if (req.method === 'POST' && path === '/v1/group/messages/clear') {
     requireCap(auth, 'write');
     const r = svc.router.clearGroupMessages(agent);

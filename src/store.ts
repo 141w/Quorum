@@ -165,6 +165,13 @@ export class Store {
   }
 
   /** 清空群聊频道全部消息及其 group.message 事件（不可恢复）。返回删除的消息条数。 */
+  /** F1：清空事件流（SSE 历史）。返回删除条数。 */
+  clearEvents(): number {
+    const before = (this.db.prepare('SELECT COUNT(*) AS n FROM events').get() as { n: number }).n;
+    this.db.exec('DELETE FROM events');
+    return before;
+  }
+
   clearGroupMessages(): number {
     const info = this.db.prepare('DELETE FROM group_messages').run();
     this.db.prepare("DELETE FROM events WHERE kind = 'group.message'").run();
