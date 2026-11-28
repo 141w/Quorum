@@ -157,6 +157,10 @@ function main() {
   check('合理图标名已引用', ['wrench','search','copy','externalLink','viewColumns'].every((n) => js.indexOf(n) >= 0));
   check('设置齿轮已换成 wrench 图标', js.indexOf("icon('wrench'") >= 0);
   check('网格布局样式存在', css.indexOf('data-layout="grid"') >= 0);
+  console.log('4.11) F7/F10 首页精简与左下入口');
+  check('未注册 Agent 不进主页 roster', js.indexOf('unregistered === true') >= 0);
+  check('左下只保留单一设置入口', html.indexOf('btnTerminals') < 0 && html.indexOf('id=\"btnSettings\"') >= 0);
+  check('设置入口文案为设置', html.indexOf('>设置<') >= 0);
   console.log('5) sidebar linkage (phase 3)');
   check('omb.js routes selection', js.includes('selectedKind') && js.includes('showAgentNative'));
   check('adapter has thread loading', data.includes('loadThreads') && data.includes('loadThreadMessages'));

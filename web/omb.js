@@ -222,7 +222,13 @@
     const list = all.filter(a => {
       const name = a.display_name || a.name || '';
       const sub = a.last_thread_title || a.sub || '';
-      return !q || name.toLowerCase().includes(q) || sub.toLowerCase().includes(q);
+      // F7：主页面只列已注册 / 正在工作 / 待你处理的 Agent，
+      // 本机探测到但未添加的候选只在设置页出现（F2/F3）。
+      // F7: main roster shows registered/active agents only; locally-detected but
+      // unregistered ones stay as settings-page candidates (F2/F3).
+      if (a.unregistered === true || a.registered === false) return false;
+      if (!q || name.toLowerCase().includes(q) || sub.toLowerCase().includes(q)) return true;
+      return false;
     });
     const isPrimary = (a) => !!(a.primary || a.role === 'quorum');
     const quorum = list.filter(isPrimary), others = list.filter(a => !isPrimary(a));
