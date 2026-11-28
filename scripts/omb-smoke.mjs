@@ -144,6 +144,11 @@ function main() {
   check('提及插入后恢复光标', /setSelectionRange\(pos, pos\)/.test(js));
   check('提及菜单样式存在', css.includes('.mention-menu') && css.includes('.mention-item.active'));
 
+  console.log('4.9) F2/F3 扫描与添加 Agent');
+  check('候选列表支持 candidates', js.indexOf('hosts.candidates') >= 0);
+  check('未添加候选渲染添加按钮', js.indexOf("'p-add', '添加'") >= 0);
+  check('添加走壳桥 addAgent', js.indexOf('s.addAgent(spec)') >= 0);
+  check('已注册标记为已添加', js.indexOf("'已添加'") >= 0);
   console.log('5) sidebar linkage (phase 3)');
   check('omb.js routes selection', js.includes('selectedKind') && js.includes('showAgentNative'));
   check('adapter has thread loading', data.includes('loadThreads') && data.includes('loadThreadMessages'));
@@ -173,6 +178,10 @@ function main() {
   try { brand = readFileSync(join(WEB, 'omb-brand.js'), 'utf8'); } catch { /* 模块不存在 */ }
   check('Bot 动态 import 且带 dispose', brand.includes("import('./vendor/bots/index.js')") && js.includes('disposeHudBots') && js.includes('disposeAllHudBots') && brand.includes('disposeAllBots'));
   check('Bot 滚出视口保留 observer 订阅（滚回可重挂）', brand.includes('releaseBot(n, false)'));
+  let hostSrc = '';
+  try { hostSrc = readFileSync(join(ROOT, 'src', 'host-discovery.ts'), 'utf8'); } catch { /* x */ }
+  check('探测含 qoder/DSH/codex 桌面应用', ['qoder','dsh-desktop','codex-desktop'].every((id) => hostSrc.indexOf(id) >= 0));
+  check('探测仅在有证据时标 installed', hostSrc.indexOf('installed:') >= 0 && hostSrc.indexOf('existsSync') >= 0);
   check('原厂 logo 与消息头像接入', js.includes('renderBrand') && js.includes('speaker-avatar'));
 
   console.log('8) T5 设置视图与顶栏真操作');
@@ -272,6 +281,26 @@ function main() {
   // 皮肤说明文案：不再声称「仅本次会话」——T4 起切换会自动记住。
   check('皮肤说明不再写「仅本次会话」', !html.includes('仅本次会话'));
   check('皮肤说明改为自动记住', html.includes('切换立即生效并自动记住'));
+
+  console.log('11) F12/F13 输入框与附加菜单');
+  check('F12 composer 输入框带 .composer-input', /<textarea[^>]*id="composerInput"[^>]*class="composer-input"|<textarea[^>]*class="[^"]*composer-input[^"]*"[^>]*id="composerInput"/.test(html));
+  check('F12 鼠标 focus-within 不再加高亮环', /\.composer-shell:focus-within\{[^}]*box-shadow:var\(--shadow-composer\)/.test(css));
+  check('F12 键盘焦点由 :has + data-focus-modality="key" 画 2px 环', /html\[data-focus-modality="key"\] \.composer-shell:has\(\.composer-input:focus-visible\)\{[^}]*box-shadow:0 0 0 2px var\(--accent-text\)/.test(css));
+  check('F12 鼠标焦点收敛为无环（pointer 只留基础阴影）', /html\[data-focus-modality="pointer"\] \.composer-shell:has\(\.composer-input:focus-visible\)\{box-shadow:var\(--shadow-composer\)\}/.test(css));
+  check('F12 输入方式在 bind() 里接线（mousedown=pointer / keydown=key）', /function bindFocusModality\(\)[\s\S]{0,400}addEventListener\('mousedown'[\s\S]{0,200}paint\('pointer'\)[\s\S]{0,300}addEventListener\('keydown'[\s\S]{0,120}paint\('key'\)/.test(js) && /bindFocusModality\(\);\s*bindPlusMenu\(\);/.test(js));
+  check('F12 不再把 composer 塞进旧的高亮 box-shadow 组合选择器', !/\.composer-shell textarea:focus-visible[^{]*\{[^}]*box-shadow:0 0 0 2px var\(--accent\)/.test(css));
+  check('F12 强制颜色模式保留 outline 兜底', /@media \(forced-colors: active\)[\s\S]{0,160}\.composer-shell textarea:focus-visible\{[^}]*outline:2px solid Highlight/.test(css));
+  check('F12 不支持 :has 时退回 textarea 自身细环', /@supports not selector\(:has\(\*\)\)\{\.composer-shell textarea:focus-visible\{[^}]*box-shadow/.test(css));
+  check('F13 #btnPlus 有 aria 菜单关联', /id="btnPlus"[^>]*aria-haspopup="menu"[^>]*aria-expanded="false"[^>]*aria-controls="plusMenu"/.test(html) && /id="plusMenu"[^>]*role="menu"/.test(html));
+  check('F13 bindPlusMenu 有真实 click handler 并切换 aria-expanded', /#btnPlus'\), menu = \$\('#plusMenu'\)[\s\S]{0,400}btn\.addEventListener\('click'[\s\S]{0,400}setAttribute\('aria-expanded'/.test(js));
+  check('F13 附加菜单在 bind() 中调用（不是只有定义）', /function bind\(\)[\s\S]*?\n    bindPlusMenu\(\);/.test(js) && (js.match(/bindPlusMenu\(\);/g) || []).length === 1);
+  check('F13 附加菜单含 @/代码块/清单三个动作', ['data-insert="mention"','data-insert="code"','data-insert="checklist"'].every((s) => html.includes(s)));
+  const plusInsertBody = js.slice(js.indexOf('function insertPlusTemplate'), js.indexOf('function bindPlusMenu'));
+  check('F13 三个模板定义齐全', /mention:\s*'@'/.test(plusInsertBody) && /code:\s*String\.fromCharCode\(96,96,96,10\)/.test(plusInsertBody) && /checklist:\s*'- \[ \] 待办 1'/.test(plusInsertBody));
+  check('F13 插入后聚焦 textarea 并校正光标', /input\.value = before \+ text \+ after[\s\S]{0,200}input\.focus\(\)[\s\S]{0,200}setSelectionRange\(caret, caret\)/.test(plusInsertBody));
+  check('F13 插入后补发 input 事件（@ 模板才唤起提及菜单）', /setSelectionRange\(caret, caret\)[\s\S]{0,300}dispatchEvent\(new Event\('input', \{ bubbles: true \}\)\)/.test(plusInsertBody));
+  check('F13 菜单支持 Esc 关闭并把焦点还给按钮', /function closePlusMenu\(restoreFocus\)[\s\S]{0,260}if \(restoreFocus\) btn\.focus\(\)/.test(js) && /e\.key === 'Escape'[^\n]*closePlusMenu\(true\)/.test(js));
+  check('F12 只有 Tab 才切回键盘焦点（点完接着打字不炸出高亮）', /addEventListener\('keydown', \(e\) => \{ if \(e\.key === 'Tab'\) paint\('key'\); \}, true\)/.test(js));
   console.log(failures === 0 ? '\nomb-smoke: 全部通过' : '\nomb-smoke: ' + failures + ' 项失败');
   process.exit(failures === 0 ? 0 : 1);
 }

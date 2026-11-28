@@ -220,6 +220,11 @@ export class HubClient {
     return this.request('/v1/threads/' + encodeURIComponent(id));
   }
 
+  /** 注册本机探测到的 Agent（候选列表的「添加」按钮走这条）。 */
+  async addAgent(spec: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.request('/v1/agents', { method: 'POST', body: JSON.stringify(spec) });
+  }
+
   async getThreads(): Promise<HubThread[]> {
     const data = await this.request<{ threads: HubThread[] }>('/v1/threads?limit=100');
     return data.threads ?? [];

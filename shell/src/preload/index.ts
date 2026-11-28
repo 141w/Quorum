@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('shell', {
     ipcRenderer.invoke('shell:setQuorumConfig', patch),
   quorumModels: () => ipcRenderer.invoke('shell:quorumModels'),
   getHosts: () => ipcRenderer.invoke('shell:getHosts'),
+  addAgent: (spec: unknown) => ipcRenderer.invoke('shell:addAgent', spec),
   patchConfig: (patch: Record<string, unknown>) =>
     ipcRenderer.invoke('shell:patchConfig', patch),
   saveQuorumModel: (input: Record<string, unknown>) =>

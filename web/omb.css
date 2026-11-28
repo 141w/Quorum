@@ -162,12 +162,22 @@ html[data-shell="1"] .traffic-row{padding-inline-start:72px}
    不再靠 padding-bottom 给浮层让位——那样长对话仍会滑到输入框底下。 */
 .composer-dock{position:relative;flex:0 0 auto;display:flex;justify-content:center;padding:8px 24px 18px;pointer-events:none}
 .composer-shell{pointer-events:auto;width:min(100%,960px);min-height:44px;border-radius:22px;background:var(--composer);box-shadow:var(--shadow-composer);display:flex;align-items:flex-end;gap:8px;padding:8px 8px 8px 16px;transition:border-radius .18s cubic-bezier(.22,1,.36,1)}
-.composer-shell:focus-within{border-radius:18px;box-shadow:0 0 0 .5px var(--composer-ring),var(--shadow-composer)}
+.composer-shell:focus-within{border-radius:18px;box-shadow:var(--shadow-composer)}
+/* F12：textarea 属于「可键盘输入」控件，:focus-visible 在鼠标点击时同样命中，
+   所以环的强弱由输入方式决定（html[data-focus-modality] 由 bindFocusModality 维护）：
+   未标记时给一圈细环兜底，键盘 Tab 进来画 2px 环，鼠标点进来只保留圆角收敛。 */
+.composer-shell:has(.composer-input:focus-visible){box-shadow:0 0 0 1px var(--accent-text),var(--shadow-composer)}
+html[data-focus-modality="key"] .composer-shell:has(.composer-input:focus-visible){box-shadow:0 0 0 2px var(--accent-text),var(--shadow-composer)}
+html[data-focus-modality="pointer"] .composer-shell:has(.composer-input:focus-visible){box-shadow:var(--shadow-composer)}
 .composer-shell textarea{flex:1;min-height:28px;max-height:120px;resize:none;border:0;outline:none;background:transparent;font-size:15px;line-height:22px;padding:4px 0}
 .composer-shell textarea::placeholder{color:var(--ink-tertiary)}
-.composer-actions{display:flex;align-items:center;gap:6px}
+.composer-actions{position:relative;display:flex;align-items:center;gap:6px}
 .composer-plus{width:28px;height:28px;border-radius:50%;background:color-mix(in srgb,var(--ink) 6%,transparent);font-size:16px;color:var(--ink-secondary)}
-.composer-plus:hover{background:color-mix(in srgb,var(--ink) 10%,transparent);color:var(--ink)}
+.composer-plus:hover,.composer-plus[aria-expanded="true"]{background:color-mix(in srgb,var(--ink) 10%,transparent);color:var(--ink)}
+.plus-menu{position:absolute;inset-inline-end:34px;bottom:calc(100% + 8px);min-width:150px;padding:6px;border-radius:10px;border:.5px solid var(--hairline);background:var(--raised);box-shadow:0 10px 28px rgba(0,0,0,.28);z-index:31;display:flex;flex-direction:column;gap:2px}
+.plus-menu[hidden]{display:none}
+.plus-item{min-height:32px;padding:5px 10px;border-radius:7px;color:var(--ink);font-size:12px;text-align:start;white-space:nowrap}
+.plus-item:hover,.plus-item:focus-visible{background:var(--raised-hover)}
 .composer-send{width:28px;height:28px;border-radius:50%;background:var(--ink);color:var(--app);font-size:15px;font-weight:600}
 .composer-send:hover{opacity:.9}
 
@@ -181,7 +191,12 @@ html[data-shell="1"] .traffic-row{padding-inline-start:72px}
 .drawer-list li[data-from="self"] .drawer-msg{background:color-mix(in srgb,var(--inset) 40%,transparent)}
 [hidden]{display:none!important}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.sidebar-search input:focus-visible,.composer-shell textarea:focus-visible,.approval-input:focus-visible{outline:none;box-shadow:0 0 0 2px var(--accent)}
+.sidebar-search input:focus-visible,.approval-input:focus-visible{outline:none;box-shadow:0 0 0 2px var(--accent)}
+/* F12：鼠标点进输入框只留 focus-within 的圆角收敛，不再整圈高亮；
+   Tab 进来的键盘焦点才由 .composer-shell:has() 画一圈细环，强制颜色模式退回 outline。 */
+.composer-shell textarea:focus-visible{outline:none}
+@supports not selector(:has(*)){.composer-shell textarea:focus-visible{box-shadow:0 0 0 2px var(--accent-text)}}
+@media (forced-colors: active){.composer-shell textarea:focus-visible{outline:2px solid Highlight;outline-offset:2px}}
 .hidden{display:none!important}
 
 /* 跟随线程指示胶囊：主视图正在看某条会诊线程时显示在顶部 */
@@ -284,3 +299,7 @@ html[data-shell="1"] .traffic-row{padding-inline-start:72px}
 .mention-avatar img,.mention-avatar canvas{width:100%;height:100%;object-fit:contain}
 .mention-name{font-weight:500}
 .mention-id{margin-inline-start:auto;font-size:11px;color:var(--ink-tertiary);font-family:var(--font-mono)}
+/* F2/F3 candidate add button */
+.probe-list .p-add{margin-inline-start:auto;font:inherit;font-size:11px;padding:3px 10px;border-radius:9999px;border:.5px solid var(--hairline);background:var(--raised);color:var(--ink);cursor:pointer}
+.probe-list .p-add:hover:not(:disabled){background:var(--raised-hover)}
+.probe-list .p-add:disabled{opacity:.6;cursor:default}

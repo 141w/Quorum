@@ -4,9 +4,11 @@
  * 设计边界：只做"存在性 + 版本"探测，不读取任何 Agent 的凭据或会话内容。
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, readFileSync } from 'node:fs';
+import { homedir, platform } from 'node:os';
 import { join } from 'node:path';
+
+export type CandidateKind = 'cli' | 'desktop';
 
 export type TerminalId = 'warp' | 'iterm2' | 'ghostty' | 'wave' | 'terminal';
 
@@ -24,10 +26,22 @@ export interface AgentProbe {
   version?: string;
 }
 
+/** 设置页「添加」候选项：稳定 id + 证据标记；installed 只由真实探测证据置位。 */
+export interface AgentCandidate {
+  id: string;
+  name: string;
+  kind: CandidateKind;
+  installed: boolean;
+  appPath?: string;
+  bundleId?: string;
+  version?: string;
+}
+
 export interface HostScan {
   platform: string;
   terminals: TerminalInfo[];
   agents: AgentProbe[];
+  candidates: AgentCandidate[];
   defaultTerminal: TerminalId;
 }
 
@@ -90,16 +104,142 @@ export function scanAgents(): AgentProbe[] {
   return AGENT_CATALOG.map((a) => ({ id: a.id, command: a.command, ...probeAgentCommand(a.command) }));
 }
 
+/** 桌面应用探测目录：只读检查 bundle id / app bundle / 配置目录，不启动进程、不读凭据。 */
+const DESKTOP_CANDIDATES: Array<{
+  id: string;
+  name: string;
+  apps: string[];
+  bundleIds: string[];
+  processNames: string[];
+  configDirs: string[];
+}> = [
+  {
+    id: 'qoder',
+    name: 'Qoder',
+    apps: ['Qoder.app'],
+    bundleIds: ['com.qoder.desktop', 'com.alibaba.qoder'],
+    processNames: ['Qoder'],
+    configDirs: ['.qoder'],
+  },
+  {
+    id: 'dsh-desktop',
+    name: 'DSH Desktop',
+    apps: ['DeepSeek Harness.app'],
+    bundleIds: ['com.deepseek.dsh'],
+    processNames: ['DeepSeek Harness'],
+    configDirs: ['.dsh'],
+  },
+  {
+    id: 'codex-desktop',
+    name: 'Codex Desktop',
+    apps: ['Codex.app'],
+    bundleIds: ['com.openai.codex'],
+    processNames: ['Codex'],
+    configDirs: ['.codex'],
+  },
+];
+
+/**
+ * 正在运行的进程名（小写 basename）。走 ps 而不是 osascript：
+ * System Events 查询会触发「自动化」授权弹窗，探测不该在扫描路径上打扰用户。
+ */
+function runningProcessNames(): Set<string> {
+  if (platform() === 'win32') return new Set();
+  const r = spawnSync('/bin/ps', ['-axo', 'comm='], { timeout: 3000, encoding: 'utf8' });
+  if (r.error || r.status !== 0) return new Set();
+  return new Set(String(r.stdout ?? '')
+    .split('\n')
+    .map((line) => line.trim().split('/').pop() ?? '')
+    .filter(Boolean)
+    .map((name) => name.toLowerCase()));
+}
+
+/** 只读解析 bundle 元数据：真实的 bundle id / 版本来自磁盘上的 Info.plist，不靠猜。 */
+function readBundleMeta(appPath: string): { bundleId?: string; version?: string } {
+  try {
+    const text = readFileSync(join(appPath, 'Contents', 'Info.plist'), 'utf8');
+    const id = text.match(/<key>CFBundleIdentifier<\/key>\s*<string>([^<]+)<\/string>/);
+    const ver = text.match(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/);
+    return {
+      ...(id ? { bundleId: id[1].trim() } : {}),
+      ...(ver ? { version: ver[1].trim().slice(0, 60) } : {}),
+    };
+  } catch {
+    return {};
+  }
+}
+
+function desktopEvidence(
+  c: (typeof DESKTOP_CANDIDATES)[number],
+  running: Set<string>,
+): { appPath?: string; bundleId?: string; version?: string } {
+  if (platform() === 'darwin') {
+    const appPath = appDirs()
+      .flatMap((d) => c.apps.map((app) => join(d, app)))
+      .find((p) => existsSync(p));
+    if (appPath) {
+      const meta = readBundleMeta(appPath);
+      // plist 读不到时用目录里那份 bundle id：目录已确证该 App 存在，不是臆测
+      return { appPath, bundleId: meta.bundleId ?? c.bundleIds[0], ...(meta.version ? { version: meta.version } : {}) };
+    }
+    // 不在标准目录但在运行：只凭进程名确认「装过并跑着」，不编造路径
+    const proc = c.processNames.find((name) => running.has(name.toLowerCase()));
+    if (proc) return { bundleId: c.bundleIds[0] };
+  }
+  const configDir = c.configDirs.map((d) => join(homedir(), d)).find((p) => existsSync(p));
+  if (configDir) return { appPath: configDir };
+  return {};
+}
+
+export function scanDesktopCandidates(): AgentCandidate[] {
+  const running = runningProcessNames();
+  return DESKTOP_CANDIDATES.map((c) => {
+    const evidence = desktopEvidence(c, running);
+    return {
+      id: c.id,
+      name: c.name,
+      kind: 'desktop' as const,
+      installed: Object.keys(evidence).length > 0,
+      ...evidence,
+    };
+  });
+}
+
+export function scanCandidates(): AgentCandidate[] {
+  const agents = scanAgents();
+  return [
+    ...agents.map((a) => ({
+      id: a.id,
+      name: a.id,
+      kind: 'cli' as const,
+      installed: a.installed,
+      ...(a.version ? { version: a.version } : {}),
+    })),
+    ...scanDesktopCandidates(),
+  ];
+}
+
 let cache: { at: number; scan: Omit<HostScan, 'defaultTerminal'> } | null = null;
 
 /** 全量扫描（带 30s 缓存）。defaultTerminal 由调用方按配置注入。 */
 export function scanHostsBase(): Omit<HostScan, 'defaultTerminal'> {
   const now = Date.now();
   if (cache && now - cache.at < 30_000) return cache.scan;
+  const agents = scanAgents();
   const scan = {
     platform: process.platform,
     terminals: scanTerminals(),
-    agents: scanAgents(),
+    agents,
+    candidates: [
+      ...agents.map((a) => ({
+        id: a.id,
+        name: a.id,
+        kind: 'cli' as const,
+        installed: a.installed,
+        ...(a.version ? { version: a.version } : {}),
+      })),
+      ...scanDesktopCandidates(),
+    ],
   };
   cache = { at: now, scan };
   return scan;

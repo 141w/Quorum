@@ -462,6 +462,37 @@
     chip.hidden = false;
   }
 
+  /** 把设置页候选注册成 Hub Agent；成功后就地刷新 roster 与候选列表。 */
+  async function addCandidateAgent(candidate, btn) {
+    const s = window.shell;
+    const id = candidate && candidate.id;
+    if (!id) return;
+    if (!s || typeof s.addAgent !== 'function') {
+      btn.disabled = true;
+      btn.textContent = '需在壳内使用';
+      return;
+    }
+    const prev = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '添加中…';
+    try {
+      const spec = { id: id, runtime: id, wake_mode: 'consult' };
+      if (candidate.kind === 'desktop' && (candidate.bundleId || candidate.appPath)) {
+        spec.desktopPane = { appPath: candidate.appPath, bundleId: candidate.bundleId };
+      }
+      await s.addAgent(spec);
+      btn.textContent = '已添加';
+      await renderRoster(($('#sidebarSearch') || {}).value || '');
+      renderFaces();
+      const scan = $('#rescanHosts');
+      if (scan) scan.click();
+    } catch (err) {
+      btn.disabled = false;
+      btn.textContent = prev;
+      console.error('[omb] 添加 Agent 失败:', err);
+    }
+  }
+
   function renderFaces() {
     const box = $('#memberFaces');
     // 不要在此 disposeAllHudBots()：boot()/折叠/切肤都会在 renderRoster() 之后
@@ -784,11 +815,27 @@
       try {
         const hosts = await s.getHosts();
         probes.replaceChildren();
-        (hosts.agents || []).forEach((a) => {
+        const registered = new Set();
+        (rosterCache || []).forEach((a) => {
+          if (!a || !a.id || a.kind === 'thread') return;
+          registered.add(a.id);
+          (Array.isArray(a.members) ? a.members : []).forEach((m) => { if (m && m.id) registered.add(m.id); });
+        });
+        const candidates = Array.isArray(hosts.candidates) && hosts.candidates.length
+          ? hosts.candidates
+          : (hosts.agents || []).map((a) => ({ id: a.id, name: a.id, kind: 'cli', installed: a.installed, version: a.version }));
+        candidates.forEach((c) => {
           const li = el('li');
-          li.appendChild(el('span', 'p-name', a.id));
-          li.appendChild(el('span', 'p-version', a.version || (a.installed ? '已安装' : '未安装')));
-          li.appendChild(el('span', 'p-badge', a.installed ? '可用' : '缺失'));
+          li.appendChild(el('span', 'p-name', c.name || c.id));
+          const kind = c.kind === 'desktop' ? '桌面应用' : '命令行';
+          li.appendChild(el('span', 'p-version', c.version || kind));
+          if (!c.installed) { li.appendChild(el('span', 'p-badge', '未检测到')); probes.appendChild(li); return; }
+          if (registered.has(c.id)) { li.appendChild(el('span', 'p-badge', '已添加')); probes.appendChild(li); return; }
+          const btn = el('button', 'p-add', '添加');
+          btn.type = 'button';
+          btn.setAttribute('aria-label', '添加 ' + (c.name || c.id));
+          btn.addEventListener('click', () => { void addCandidateAgent(c, btn); });
+          li.appendChild(btn);
           probes.appendChild(li);
         });
       } catch { /* 探测清单不可用：老版本 Hub 无 /v1/hosts，静默留空 */}
@@ -1021,6 +1068,79 @@
     menu.hidden = false;
   }
 
+  /** F12：textarea 的 :focus-visible 鼠标点击也会命中，按最近一次输入方式标记根节点，
+      键盘才画高亮环，鼠标只留圆角收敛（键鼠混合使用时下次按键即可恢复环）。 */
+  function bindFocusModality() {
+    const root = document.documentElement;
+    const paint = (modality) => { root.dataset.focusModality = modality; };
+    // 只认 Tab：鼠标点进输入框后继续打字，不应把高亮环又带回来。
+    document.addEventListener('mousedown', () => paint('pointer'), true);
+    document.addEventListener('keydown', (e) => { if (e.key === 'Tab') paint('key'); }, true);
+  }
+
+  function closePlusMenu(restoreFocus) {
+    const btn = $('#btnPlus'), menu = $('#plusMenu');
+    if (!btn || !menu || menu.hidden) return;
+    menu.hidden = true;
+    btn.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) btn.focus();
+  }
+
+  function insertPlusTemplate(kind) {
+    const input = $('#composerInput');
+    if (!input) return;
+    const templates = {
+      mention: '@',
+      code: String.fromCharCode(96,96,96,10) + '代码' + String.fromCharCode(10,96,96,96),
+      checklist: '- [ ] 待办 1' + String.fromCharCode(10) + '- [ ] 待办 2',
+    };
+    const text = templates[kind];
+    if (!text) return;
+    const start = input.selectionStart ?? input.value.length;
+    const end = input.selectionEnd ?? start;
+    const before = input.value.slice(0, start);
+    const after = input.value.slice(end);
+    input.value = before + text + after;
+    closePlusMenu(false);
+    input.focus();
+    const caret = start + (kind === 'code' ? 4 : kind === 'checklist' ? 6 : text.length);
+    try { input.setSelectionRange(caret, caret); } catch { /* 不支持的宿主 */ }
+    autoGrow(input);
+    // 程序改 value 不会触发 input：补一发，@ 模板才会唤出提及菜单。
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  function bindPlusMenu() {
+    const btn = $('#btnPlus'), menu = $('#plusMenu');
+    if (!btn || !menu) return;
+    btn.addEventListener('click', () => {
+      const open = menu.hidden;
+      menu.hidden = !open;
+      btn.setAttribute('aria-expanded', String(open));
+      if (open) {
+        closeMention();
+        const first = menu.querySelector('.plus-item');
+        if (first) first.focus();
+      }
+    });
+    menu.querySelectorAll('.plus-item').forEach((item) => {
+      item.addEventListener('click', () => insertPlusTemplate(item.dataset.insert));
+    });
+    btn.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !menu.hidden) { e.preventDefault(); closePlusMenu(true); }
+    });
+    menu.addEventListener('keydown', (e) => {
+      const items = Array.from(menu.querySelectorAll('.plus-item'));
+      const i = items.indexOf(document.activeElement);
+      if (e.key === 'Escape') { e.preventDefault(); closePlusMenu(true); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length]?.focus(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length]?.focus(); }
+    });
+    menu.addEventListener('focusout', (e) => {
+      if (!menu.contains(e.relatedTarget) && e.relatedTarget !== btn) closePlusMenu(false);
+    });
+  }
+
   function insertMention(id) {
     const input = $('#composerInput');
     if (!input) return;
@@ -1196,6 +1316,8 @@
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
     });
     $('#composerInput').addEventListener('blur', () => closeMention());
+    bindFocusModality();
+    bindPlusMenu();
     $('#btnSend').addEventListener('click', send);
     // 顶栏模型名是「当前群主模型」，点击应打开设置页定位到群主模型；
     // 切皮肤统一在设置页外观区，不再由这里切换。

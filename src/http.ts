@@ -3,7 +3,7 @@
  * 这是 Hub 与外界（MCP 垫片、CLI、将来的 Web UI）的唯一通道。
  */
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
-import { statSync, existsSync, readFileSync } from 'node:fs';
+import { statSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { HubConfig, Agent, Runtime } from './types.js';
@@ -15,7 +15,7 @@ import { HUB_VERSION, loadConfig, saveConfig, makeAgent, resolveAgent } from './
 import { applyQuorumConfig, PI_HUB_PROVIDER, PI_PROVIDERS, readQuorumModelSetup, syncBrowseOff, writeQuorumModelSetup } from './quorum.js';
 import { HubError } from './router.js';
 import { mcpInfoForAgent } from './mcp-info.js';
-import { isTerminalId, scanHosts } from './host-discovery.js';
+import { isTerminalId, scanHosts, scanHostsBase, type AgentCandidate } from './host-discovery.js';
 import { normalizeShell } from './config.js';
 import { isCap, issueSession, looksLikeSessionToken, verifySession, type Cap } from './session.js';
 import type { DelegateInput, Orchestrator } from './orchestration.js';
