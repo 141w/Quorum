@@ -155,7 +155,7 @@ export function registerIpc(
   });
   ipcMain.handle('desktoppane:state', () => desktopPane().getDebugState());
 
-  // CLI 面板：只接受 agentId，不许 renderer 指定 command / args / env。
+  // 只接受 agentId，不许 renderer 指定 command / args / env。
 
 
 

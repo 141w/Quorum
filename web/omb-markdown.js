@@ -102,7 +102,7 @@
   function buildCodeBlock(lang, code) {
     const wrap = el('div', 'md-code');
     const headEl = el('div', 'md-code-head');
-    head.appendChild(el('span', 'md-code-lang', lang || 'text'));
+    headEl.appendChild(el('span', 'md-code-lang', lang || 'text'));
     let btn = el('button', 'md-copy', '复制');
     btn.type = 'button';
     btn.addEventListener('click', function () {
@@ -111,8 +111,8 @@
         setTimeout(function () { btn.textContent = '复制'; }, 1400);
       });
     });
-    head.appendChild(btn);
-    wrap.appendChild(head);
+    headEl.appendChild(btn);
+    wrap.appendChild(headEl);
     wrap.appendChild(el('pre', 'md-code-body', code));
     return wrap;
   }

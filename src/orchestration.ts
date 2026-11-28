@@ -106,6 +106,8 @@ interface TurnOpts {
   prompt: string;
   timeoutS: number;
   worktreePath: string | null;
+  /** 委派角色；仅 implementation/test + worktree 时才放开 claude 写权限。 */
+  role?: DelegationRole;
   outputSchema?: Record<string, unknown>;
   /** 该轮由 pending_request 代答触发（落库时标注来源） */
   respondedBy?: string;
@@ -208,7 +210,7 @@ export class Orchestrator {
       from: fromAgent, target, task, role, childThreadId,
       worktreePath: worktreePath ?? undefined, outputSchema: input.outputSchema,
     });
-    const runPromise = this.runTurn({ taskId, childThreadId, target, prompt, timeoutS, worktreePath, outputSchema: input.outputSchema, generation: this.generations.get(childThreadId) ?? 0 });
+    const runPromise = this.runTurn({ taskId, childThreadId, target, prompt, timeoutS, worktreePath, role, outputSchema: input.outputSchema, generation: this.generations.get(childThreadId) ?? 0 });
 
     if (input.mode === 'async') {
       void runPromise.catch(() => { /* 收尾路径已落库与事件 */ });
@@ -426,6 +428,7 @@ export class Orchestrator {
     return await this.runTurn({
       taskId, childThreadId: thread.id, target: resumeTarget, prompt, timeoutS,
       worktreePath: d?.isolation === 'worktree' ? d.worktreePath : null,
+      role: d?.role as DelegationRole | undefined,
       respondedBy: opts?.respondedBy,
       generation: this.generations.get(thread.id) ?? 0,
     });
@@ -433,7 +436,8 @@ export class Orchestrator {
 
   /** Hub 的 MCP 端点地址；端口以运行配置为准，避免硬编码 7676 在改端口后失效。 */
   private mcpUrl(): string {
-    const port = (this.deps as { port?: number }).port ?? 7676;
+    // 端口以当前 hub 配置为准；OrchestratorDeps 从来就没有 port 字段，之前强转只会永远回落 7676。
+    const port = this.deps.getConfig().port || 7676;
     return 'http://127.0.0.1:' + port + '/mcp';
   }
 
@@ -448,6 +452,19 @@ export class Orchestrator {
       // Pi 默认唤醒参数带 --no-tools / --no-mcp / --no-extensions（Quorum 只读约束），
       // 它们会让扩展注册的工具被整体过滤掉；注入扩展时必须同时放开这三项。
       // 放在 try 内：ensurePiMcpExtension 抛错时 finally 仍会回收 activeThreads 与临时 token。
+      // 真实注册的 claude Agent 默认带 --disallowedTools Edit,Write,...（只读会诊安全闸）。
+      // 但 worktree 委派的实现/测试角色必须能写文件，否则无头模式只会 pending_question；
+      // 仅在这一种场景放开，普通会诊实例仍保持只读。
+      const needsWriteAccess = target.runtime === 'claude'
+        && Boolean(opts.worktreePath)
+        && (opts.role === 'implementation' || opts.role === 'test');
+      if (needsWriteAccess) {
+        const args = target.wake.args
+          .filter((arg) => arg !== '--disallowedTools' && !/^Edit,Write/.test(arg))
+          .concat(['--permission-mode', 'acceptEdits']);
+        target = { ...target, wake: { ...target.wake, args } };
+      }
+
       if (target.runtime === 'pi') {
         tempToken = issuePiTurnCredential(this.deps.home, target, opts.childThreadId, opts.timeoutS);
         const ext = ensurePiMcpExtension(this.deps.home);

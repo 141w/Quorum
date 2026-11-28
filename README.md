@@ -373,7 +373,8 @@ src/
   prompt.ts      会诊实例提示词模板（只读顾问 + 结构化上下文包）
   http.ts        REST + SSE，token 鉴权
   mcp-shim.ts    MCP stdio 垫片（官方 MCP SDK；list/ask/reply/post_message/close）
-  installers.ts  dsh / claude / opencode 配置写入、卸载、回滚
+  installers.ts  dsh / claude / codex / opencode 配置写入（HTTP 或 stdio）、卸载、回滚
+  pi-mcp-extension.ts  Pi 动态 RPC 扩展生成（绕过 60s 硬超时）
   cli.ts         命令行
   main.ts        入口
 scripts/
@@ -385,11 +386,10 @@ vendor/
   pi/                 pi 源码快照（不含 node_modules / test / docs）
                       npm run build:pi 从源码构建到 packages/coding-agent/dist/bundle/cli.js
 web/
-  index.html/app.js/style.css + assets/ + vendor/xterm/
-                      Warp 风格控制台，由 Hub 在 / 托管。浏览器直接打开是 mock 预览（顶部有 MOCK 横幅）；
-                      Electron 壳内（window.shell 存在）才切到真实 Hub 数据。
+  omb.html + omb.css + omb.js + omb-data.js + omb-brand.js + omb-markdown.js + assets/
+                      OpenMausBot 风格会诊页，由 Hub 在 / 与 Electron 壳共同加载（唯一入口）。
+                      浏览器直接打开是 mock 预览；壳内（window.shell 存在）才切到真实 Hub 数据。
 shell/
-  src/main/cli-pane.ts  node-pty 托管真实 claude/opencode；IPC 只接受 agentId
   src/main/web-pane.ts  WebContentsView 网页版（独立 persist 分区）
   src/main/desktop-pane.ts  macOS 桌面 App 浮窗覆盖
   scripts/package-app.cjs   生成 ad-hoc 签名的 .app + dmg
@@ -407,6 +407,6 @@ docs/DELIVERY.md      交付、验证矩阵、已知限制、回滚
 - **网页版登录**：ChatGPT / Gemini / Claude 的逐家登录流程未验证；Claude 曾受区域限制。
 - **单人本机**：没有多用户、多机互联、A2A。
 - **数据库**：SQLite（Node 实验特性），没有 schema 迁移/自动备份；升级前备份 `~/.agent-hub/hub.db`。
-- **许可**：本项目为 MIT；`vendor/pi` 为 MIT，xterm 许可随 `web/vendor/xterm/` 保留，第三方声明见 `THIRD_PARTY_NOTICES.md`。
+- **许可**：本项目为 MIT；`vendor/pi` 为 MIT；字体为 SIL OFL 1.1（`web/assets/fonts/LICENSE-Geist.txt`），第三方声明见 `THIRD_PARTY_NOTICES.md`。
 - **群主质量/成本**：有每小时巡检次数上限，但没有 token/金额硬预算；模型质量未做系统评测。
 - Adapter 一键安装的交互式差异确认（已有 dry-run + 备份回滚）、`check_inbox` 交互会话轮询、多机协作仍未做。

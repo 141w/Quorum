@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "license": "MIT",
-  "description": "Agent Hub 工作台壳（M1–M4 + CLI 面板 + 打包）",
+  "description": "Quorum 工作台壳（OpenMausBot 会诊页 + 原生视图路由 + 打包）",
   "main": "dist-electron/main/index.js",
   "scripts": {
     "postinstall": "node scripts/ensure-electron.cjs",

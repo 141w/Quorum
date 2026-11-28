@@ -202,6 +202,43 @@ app.whenReady().then(async () => {
     console.log('   [diag] 群聊气泡 ' + t7.bubbleCount + ' 条: ' + JSON.stringify(t7.bubbles));
   }
 
+  // 5b) 安全 Markdown：必须在真实 DOM 里执行一次。
+  // 不要在模板字符串里写反引号（转义后会变成字面反斜杠导致语法错误），用 fromCharCode(96) 拼围栏。
+  console.log('5b) Markdown 运行时渲染');
+  const mdRun = await win.webContents.executeJavaScript(`(() => {
+    const out = {};
+    const fence = String.fromCharCode(96).repeat(3);
+    try {
+      const host = document.createElement('div');
+      const src = [
+        fence + 'ts',
+        'const n = 1;',
+        fence,
+        '',
+        '<script>window.__xss = 1<\\/script>',
+        '[bad](javascript:alert(1))',
+        '[ok](https://example.com)',
+        '',
+        '| a | b |',
+        '| - | - |',
+        '| 1 | 2 |',
+      ].join(String.fromCharCode(10));
+      window.OmbMarkdown.render(host, src);
+      out.blocks = host.querySelectorAll('.md-code').length;
+      out.copy = host.querySelectorAll('.md-copy').length;
+      out.script = host.querySelectorAll('script').length;
+      out.xss = !!window.__xss;
+      out.badLinks = [...host.querySelectorAll('a')].filter((a) => /^javascript:/i.test(a.getAttribute('href') || '')).length;
+      out.okLinks = [...host.querySelectorAll('a')].filter((a) => /^https:/i.test(a.getAttribute('href') || '')).length;
+      out.tables = host.querySelectorAll('.md-table').length;
+    } catch (err) { out.error = String(err && err.message || err); }
+    return out;
+  })()`, true).catch((err) => ({ error: err.message }));
+  check('Markdown 代码块真实渲染不抛错', !mdRun.error && mdRun.blocks === 1 && mdRun.copy === 1, mdRun);
+  check('Markdown 表格真实渲染', mdRun.tables === 1, mdRun);
+  check('XSS 载荷只作纯文本', mdRun.script === 0 && mdRun.xss === false, mdRun);
+  check('javascript: 链接降级为纯文本', mdRun.badLinks === 0 && mdRun.okLinks === 1, mdRun);
+
   // 6) 桌面 pane 路径（dsh-main 有桌面 spec → 走 openDesktopPane 而非网页版）
   const deskCheck = await win.webContents.executeJavaScript("(async () => {\n    const row = document.querySelector('[data-id=dsh-main]');\n    if (!row) return { skipped: 'no-dsh-row' };\n    row.click();\n    await new Promise(r => setTimeout(r, 2500));\n    const st = await window.shell.desktopPaneState();\n    return {\n      badge: (document.querySelector('#nativeBadge') || {}).textContent,\n      deskHidden: document.querySelector('#desktopPaneSlot').hidden,\n      webHidden: document.querySelector('#webPaneSlot').hidden,\n      state: st ? { agentId: st.agentId, appName: st.appName, active: st.active, needsAccessibility: st.needsAccessibility, error: st.error ? String(st.error).slice(0, 60) : null } : null,\n    };\n  })()", true).catch((e) => ({ error: e.message }));
   console.log('6) 桌面 pane 路径');

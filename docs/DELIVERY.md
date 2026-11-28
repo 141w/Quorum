@@ -109,7 +109,7 @@ npm start                   # 开发运行
 npm run package:app         # 生成未公证的 .app + dmg
 ```
 
-产物：`shell/dist-app/Agent Hub-darwin-arm64/Agent Hub.app` 与 `shell/dist-app/Agent-Hub-<version>-arm64.dmg`（约 160MB）。
+产物：`shell/dist-app/Quorum-darwin-arm64/Quorum.app` 与 `shell/dist-app/Quorum-<version>-arm64.dmg`（约 140MB，纯 JS app.asar）。
 
 - `package:app` 把 Electron 版本锁到 `shell/package.json` 的 `devDependencies.electron`，打包后回读产物里的框架版本做比对（`ELECTRON 44.7.0 · VERIFY ok`）；非 macOS、缺入口二进制/asar、codesign 或 hdiutil 失败都以非零退出。
 - 默认路径下 `@electron/get` 仍会访问 github.com 取 `SHASUMS256.txt` 校验缓存；到不了 github 的机器用离线通道：
@@ -158,7 +158,7 @@ node dist/main.js quorum browse on|off
 - **网页版登录**：ChatGPT / Gemini / Claude 的逐家登录流程未验；Claude 曾受区域限制。
 - **多用户/多机**：单用户本机；无 A2A、多机互联。
 - **数据库**：SQLite（Node 实验特性）；没有 schema 迁移和自动备份；升级前备份 `~/.agent-hub/hub.db`。
-- **许可**：本项目为 MIT（根目录 `LICENSE`）；`vendor/pi` 为 MIT，xterm 许可证随 `web/vendor/xterm/` 保留，第三方声明见 `THIRD_PARTY_NOTICES.md`。
+- **许可**：本项目为 MIT（根目录 `LICENSE`）；`vendor/pi` 为 MIT，字体为 SIL OFL 1.1（见 `web/assets/fonts/LICENSE-Geist.txt`），第三方声明见 `THIRD_PARTY_NOTICES.md`。
 - **成本**：群主巡检有小时次数上限，但没有按 token/金额的硬预算；模型质量未做系统评测。
 
 ## 9. 回滚与清理
