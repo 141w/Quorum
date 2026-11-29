@@ -1414,9 +1414,10 @@
         const scope = {
           messages: !!($('#purgeMessages') || {}).checked,
           threads: !!($('#purgeThreads') || {}).checked,
+          delegations: !!($('#purgeDelegations') || {}).checked,
           events: !!($('#purgeEvents') || {}).checked,
         };
-        if (!scope.messages && !scope.threads && !scope.events) {
+        if (!scope.messages && !scope.threads && !scope.delegations && !scope.events) {
           if (status) status.textContent = '请先勾选要清理的数据';
           return;
         }
@@ -1429,7 +1430,7 @@
         try {
           const r = await sh.purgeHistory(scope);
           const d = (r && r.done) || {};
-          if (status) status.textContent = '已清理：消息 ' + (d.messages || 0) + ' · 线程 ' + (d.threads || 0) + ' · 事件 ' + (d.events || 0);
+          if (status) status.textContent = '已清理：消息 ' + (d.messages || 0) + ' · 线程 ' + (d.threads || 0) + ' · 委派 ' + (d.delegations || 0) + ' · 事件 ' + (d.events || 0);
           await renderRoster(($('#sidebarSearch') || {}).value || '');
           renderFaces();
         } catch (err) {
@@ -1492,11 +1493,59 @@
         } catch (err) { console.error('[omb] 初始化预填失败:', err); }
       })();
     }
+    // 向导状态：当前步骤与扫描缓存
+    let obStep = 0;
+    const obPanes = [...document.querySelectorAll('.onboard-pane')];
+    const obTabs = [...document.querySelectorAll('.onboard-tab')];
+    const obBack = $('#obBack');
+    const obNext = $('#obNext');
+    const gotoStep = (n) => {
+      obStep = Math.max(0, Math.min(2, n));
+      obPanes.forEach((p) => { p.hidden = Number(p.dataset.pane) !== obStep; });
+      obTabs.forEach((t) => {
+        const active = Number(t.dataset.step) === obStep;
+        t.classList.toggle('active', active);
+        t.setAttribute('aria-selected', String(active));
+      });
+      if (obBack) obBack.hidden = obStep === 0;
+      if (obNext) obNext.textContent = obStep === 2 ? '完成并进入' : '下一步';
+      if (obStep === 1) void runObScan();
+    };
+    if (obBack) obBack.addEventListener('click', () => gotoStep(obStep - 1));
+    obTabs.forEach((t) => t.addEventListener('click', () => gotoStep(Number(t.dataset.step))));
+    const runObScan = async () => {
+      const status = $('#obScanStatus');
+      const sh = window.shell;
+      if (!sh || typeof sh.getHosts !== 'function') { if (status) status.textContent = '需在壳内使用'; return; }
+      if (status) status.textContent = '扫描中…';
+      try {
+        const hosts = await sh.getHosts();
+        const registered = new Set((rosterCache || []).filter((a) => a && a.id && a.unregistered !== true).map((a) => a.id));
+        const cands = (Array.isArray(hosts.candidates) && hosts.candidates.length) ? hosts.candidates : (hosts.agents || []).map((a) => ({ id: a.id, name: a.id, kind: 'cli', installed: a.installed, version: a.version }));
+        const list = $('#obCandidates');
+        if (list) {
+          list.replaceChildren();
+          cands.forEach((c) => {
+            const li = el('li');
+            li.appendChild(el('span', 'p-name', c.name || c.id));
+            li.appendChild(el('span', 'p-version', c.kind === 'desktop' ? '桌面应用' : (c.version || '命令行')));
+            if (!c.installed) { li.appendChild(el('span', 'p-badge', '未检测到')); list.appendChild(li); return; }
+            if (registered.has(c.id)) { li.appendChild(el('span', 'p-badge', '已添加')); list.appendChild(li); return; }
+            const btn = el('button', 'p-add', '添加');
+            btn.type = 'button';
+            btn.addEventListener('click', () => { void addCandidateAgent(c, btn); });
+            li.appendChild(btn);
+            list.appendChild(li);
+          });
+        }
+        if (status) status.textContent = '';
+      } catch (err) { if (status) status.textContent = '扫描失败：' + String((err && err.message) || err); }
+    };
     const obSkip = $('#obSkip');
     if (obSkip) obSkip.addEventListener('click', closeOnboard);
-    const obDone = $('#obDone');
-    if (obDone) {
-      obDone.addEventListener('click', async () => {
+    if (obNext) {
+      obNext.addEventListener('click', async () => {
+        if (obStep < 2) { gotoStep(obStep + 1); return; }
         const status = $('#obStatus');
         const sh = window.shell;
         if (status) status.textContent = '保存中…';
@@ -1504,16 +1553,10 @@
           const baseUrl = ($('#obBaseUrl') || {}).value || '';
           const apiKey = ($('#obApiKey') || {}).value || '';
           const model = ($('#obModel') || {}).value || '';
-          if (sh && apiKey && typeof sh.saveQuorumModel === 'function') {
-            await sh.saveQuorumModel({ baseUrl, apiKey, model });
-          }
+          if (sh && apiKey && typeof sh.saveQuorumModel === 'function') await sh.saveQuorumModel({ baseUrl, apiKey, model });
           const term = document.querySelector('#obTerminals input:checked');
-          if (sh && term && typeof sh.setDefaultTerminal === 'function') {
-            await sh.setDefaultTerminal(term.value);
-          }
-          if (sh && typeof sh.setQuorumConfig === 'function') {
-            await sh.setQuorumConfig({ enabled: !!($('#obQuorum') || {}).checked });
-          }
+          if (sh && term && typeof sh.setDefaultTerminal === 'function') await sh.setDefaultTerminal(term.value);
+          if (sh && typeof sh.setQuorumConfig === 'function') await sh.setQuorumConfig({ enabled: !!($('#obQuorum') || {}).checked });
           if (status) status.textContent = '';
           closeOnboard();
           await renderRoster(($('#sidebarSearch') || {}).value || '');
@@ -1521,9 +1564,7 @@
           if (status) status.textContent = '保存失败：' + String((err && err.message) || err);
         }
       });
-    }
-
-    $('#btnSend').addEventListener('click', send);
+    }    $('#btnSend').addEventListener('click', send);
     // F5：把左下角设置齿轮从 emoji 换成 Astryx 语义图标（currentColor 跟随主题）。
     const gear = document.querySelector('.foot-gear');
     if (gear) { gear.replaceChildren(icon('wrench', 14)); }

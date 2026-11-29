@@ -166,6 +166,12 @@ export class Store {
 
   /** 清空群聊频道全部消息及其 group.message 事件（不可恢复）。返回删除的消息条数。 */
   /** F1：清空事件流（SSE 历史）。返回删除条数。 */
+  clearDelegations(): number {
+    const before = (this.db.prepare('SELECT COUNT(*) AS n FROM delegations').get() as { n: number }).n;
+    this.db.exec('DELETE FROM delegations');
+    return before;
+  }
+
   clearEvents(): number {
     const before = (this.db.prepare('SELECT COUNT(*) AS n FROM events').get() as { n: number }).n;
     this.db.exec('DELETE FROM events');

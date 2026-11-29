@@ -177,6 +177,7 @@ function main() {
   console.log('4.14) F8 首次安装引导');
   check('引导容器存在', html.indexOf('onboardView') >= 0);
   check('引导三步字段存在', ['obBaseUrl','obApiKey','obModel','obTerminals','obQuorum'].every((id) => html.indexOf(id) >= 0));
+  check('引导为全屏向导（tab + 上一步）', html.indexOf('onboard-tab') >= 0 && html.indexOf('obBack') >= 0 && html.indexOf('obScan') >= 0);
   check('完成后写向本地标记', js.indexOf('quorum.omb.onboarded') >= 0);
   check('完成走壳桥保存凭据与终端', js.indexOf('sh.saveQuorumModel') >= 0 && js.indexOf('sh.setDefaultTerminal') >= 0);
   check('引导样式存在', css.indexOf('.onboard-card') >= 0);

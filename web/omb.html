@@ -66,32 +66,42 @@
       </div>
     </div>
 
-    <!-- F8: first-run onboarding. Shown once per browser profile; re-runnable from settings. -->
-    <div class="onboard-view" id="onboardView" hidden>
-      <div class="onboard-card">
-        <h1>欢迎使用 Quorum</h1>
-        <p class="onboard-sub">三步完成初始配置。凭据只保存在本机；之后可在设置页随时修改。</p>
-        <section class="onboard-step">
-          <h2>1. 群主模型</h2>
-          <p class="settings-hint">填 BaseURL 与 API Key 后群主才能分诊与派发；暂时不填也可以，稍后在设置页补。</p>
-          <div class="settings-row"><label for="obBaseUrl">BaseURL</label><input class="settings-input" id="obBaseUrl" type="text" autocomplete="off" placeholder="https://api.openai.com/v1"></div>
-          <div class="settings-row"><label for="obApiKey">API Key</label><input class="settings-input" id="obApiKey" type="password" autocomplete="off" placeholder="sk-..."></div>
-          <div class="settings-row"><label for="obModel">模型</label><select id="obModel"></select></div>
-        </section>
-        <section class="onboard-step">
-          <h2>2. 默认终端</h2>
-          <p class="settings-hint">CLI 类 Agent 会唤起这个终端。可稍后重新扫描。</p>
-          <fieldset class="terminal-list" id="obTerminals"><legend class="visually-hidden">默认终端</legend></fieldset>
-        </section>
-        <section class="onboard-step">
-          <h2>3. 群主开关</h2>
-          <label class="switch-row" for="obQuorum"><input type="checkbox" id="obQuorum" checked><span>启用 Quorum 群主（自动分诊与派发）</span></label>
-        </section>
-        <div class="onboard-actions">
-          <span class="settings-status" id="obStatus" role="status" aria-live="polite"></span>
-          <button class="ctl-pill" id="obSkip" type="button">稍后配置</button>
-          <button class="ctl-pill primary" id="obDone" type="button">完成并进入</button>
+    <!-- F8: full-screen first-run wizard: model -> agents -> terminal. -->
+    <div class="onboard-view" id="onboardView" hidden role="dialog" aria-label="初始设置">
+      <div class="onboard-frame">
+        <header class="onboard-head">
+          <h1>配置 Quorum</h1>
+          <p>首次使用需要完成三项设置；凭据只保存在本机。完成后即可开始会诊。</p>
+          <div class="onboard-tabs" role="tablist">
+            <button class="onboard-tab active" role="tab" data-step="0" aria-selected="true">1 · 群主模型</button>
+            <button class="onboard-tab" role="tab" data-step="1" aria-selected="false">2 · 扫描本机 Agent</button>
+            <button class="onboard-tab" role="tab" data-step="2" aria-selected="false">3 · 选择终端</button>
+          </div>
+        </header>
+        <div class="onboard-body">
+          <section class="onboard-pane" data-pane="0">
+            <p class="settings-note">群主负责分诊与派发，需要一个 OpenAI 兼容模型。没有也可以先跳过，之后在设置页补。</p>
+            <div class="settings-row"><label for="obBaseUrl">BaseURL</label><input class="settings-input" id="obBaseUrl" type="text" autocomplete="off" placeholder="https://api.openai.com/v1"></div>
+            <div class="settings-row"><label for="obApiKey">API Key</label><input class="settings-input" id="obApiKey" type="password" autocomplete="off" placeholder="sk-..."></div>
+            <div class="settings-row"><label for="obModel">模型</label><select id="obModel"></select></div>
+            <label class="switch-row" for="obQuorum"><input type="checkbox" id="obQuorum" checked><span>启用 Quorum 群主</span></label>
+          </section>
+          <section class="onboard-pane" data-pane="1" hidden>
+            <p class="settings-note">扫描本机已安装的 CLI 与桌面应用，选择要加入会诊的 Agent；也可以以后在设置页添加。</p>
+            <div class="settings-row"><button class="ctl-pill" id="obScan" type="button">扫描本机 Agent</button><span class="settings-status" id="obScanStatus" role="status"></span></div>
+            <ul class="probe-list onboard-candidates" id="obCandidates"></ul>
+          </section>
+          <section class="onboard-pane" data-pane="2" hidden>
+            <p class="settings-note">CLI 类 Agent 会被唤起到这个终端；只列出本机已安装的。</p>
+            <fieldset class="terminal-list" id="obTerminals"><legend class="visually-hidden">默认终端</legend></fieldset>
+          </section>
         </div>
+        <footer class="onboard-foot">
+          <span class="settings-status" id="obStatus" role="status" aria-live="polite"></span>
+          <button class="ctl-pill" id="obBack" type="button" hidden>上一步</button>
+          <button class="ctl-pill" id="obSkip" type="button">跳过引导</button>
+          <button class="ctl-pill primary" id="obNext" type="button">下一步</button>
+        </footer>
       </div>
     </div>
 
@@ -150,6 +160,7 @@
           <p class="settings-note">清理历史数据不会影响 Agent 注册、模型凭据与配置。</p>
           <div class="settings-row"><label class="switch-row" for="purgeMessages"><input type="checkbox" id="purgeMessages"><span>清空群聊消息</span></label></div>
           <div class="settings-row"><label class="switch-row" for="purgeThreads"><input type="checkbox" id="purgeThreads"><span>删除全部会诊线程与委派</span></label></div>
+          <div class="settings-row"><label class="switch-row" for="purgeDelegations"><input type="checkbox" id="purgeDelegations" checked><span>删除委派任务单（会诊线程列表来源）</span></label></div>
           <div class="settings-row"><label class="switch-row" for="purgeEvents"><input type="checkbox" id="purgeEvents"><span>清空事件日志</span></label></div>
           <div class="settings-row"><button class="ctl-pill" id="purgeRun" type="button" aria-describedby="purgeHint">清理所选数据</button><span class="settings-status" id="purgeStatus" role="status" aria-live="polite"></span></div>
           <p class="settings-hint" id="purgeHint">勾选后点击按钮执行；线程删除不可恢复，建议先确认没有正在跑的委派。</p>

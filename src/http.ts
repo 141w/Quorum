@@ -540,7 +540,7 @@ async function handle(
     requireCap(auth, 'orchestrate');
     requireHuman(agent);
     const body = await readJson(req);
-    const scope = (body.scope ?? {}) as { messages?: unknown; threads?: unknown; events?: unknown };
+    const scope = (body.scope ?? {}) as { messages?: unknown; threads?: unknown; delegations?: unknown; events?: unknown };
     const done: Record<string, number> = {};
     if (scope.messages === true) { const r = svc.router.clearGroupMessages(agent); done.messages = (r && typeof r.cleared === 'number') ? r.cleared : 0; }
     if (scope.threads === true) {
@@ -549,6 +549,7 @@ async function handle(
       for (const t of all) { if (svc.store.deleteThread(t.id)) n++; }
       done.threads = n;
     }
+    if (scope.delegations === true) done.delegations = svc.store.clearDelegations();
     if (scope.events === true) done.events = svc.store.clearEvents();
     sendJson(res, 200, { ok: true, scope, done });
     return;
