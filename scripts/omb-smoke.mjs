@@ -174,6 +174,12 @@ function main() {
   check('清理范围三项可选', ['purgeMessages','purgeThreads','purgeEvents'].every((id) => html.indexOf(id) >= 0));
   check('清理走壳桥 purgeHistory', js.indexOf('sh.purgeHistory(scope)') >= 0);
   check('后端提供 purge 端点且不动 Agent', src.indexOf('maintenance/purge') >= 0 && src.indexOf('deleteThread') >= 0);
+  console.log('4.14) F8 首次安装引导');
+  check('引导容器存在', html.indexOf('onboardView') >= 0);
+  check('引导三步字段存在', ['obBaseUrl','obApiKey','obModel','obTerminals','obQuorum'].every((id) => html.indexOf(id) >= 0));
+  check('完成后写向本地标记', js.indexOf('quorum.omb.onboarded') >= 0);
+  check('完成走壳桥保存凭据与终端', js.indexOf('sh.saveQuorumModel') >= 0 && js.indexOf('sh.setDefaultTerminal') >= 0);
+  check('引导样式存在', css.indexOf('.onboard-card') >= 0);
   console.log('5) sidebar linkage (phase 3)');
   check('omb.js routes selection', js.includes('selectedKind') && js.includes('showAgentNative'));
   check('adapter has thread loading', data.includes('loadThreads') && data.includes('loadThreadMessages'));

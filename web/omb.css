@@ -311,3 +311,15 @@ html[data-focus-modality="pointer"] .composer-shell:has(.composer-input:focus-vi
 .probe-list[data-layout="grid"] .p-add{margin-inline-start:0;width:100%}
 .foot-gear svg{width:14px;height:14px;display:block}
 .plus-item svg,.md-copy svg{width:13px;height:13px;margin-inline-end:6px;vertical-align:-2px}
+/* F8 first-run onboarding */
+.onboard-view{position:absolute;inset:0;z-index:40;display:flex;align-items:center;justify-content:center;background:var(--app);padding:24px;overflow-y:auto}
+.onboard-view[hidden]{display:none}
+.onboard-card{width:min(560px,100%);background:var(--card);border:.5px solid var(--hairline);border-radius:16px;padding:28px;box-shadow:0 24px 64px rgba(0,0,0,.32)}
+.onboard-card h1{margin:0 0 6px;font-size:20px;font-weight:600}
+.onboard-sub{margin:0 0 20px;font-size:12px;color:var(--ink-tertiary);line-height:1.6}
+.onboard-step{margin-bottom:18px;padding-bottom:16px;border-bottom:.5px solid var(--hairline)}
+.onboard-step:last-of-type{border-bottom:0}
+.onboard-step h2{margin:0 0 6px;font-size:14px;font-weight:600}
+.onboard-actions{display:flex;align-items:center;gap:10px;justify-content:flex-end;margin-top:8px}
+.onboard-actions .settings-status{margin-inline-end:auto}
+.ctl-pill.primary{background:var(--accent);color:#fff;border-color:transparent}

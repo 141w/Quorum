@@ -66,6 +66,35 @@
       </div>
     </div>
 
+    <!-- F8: first-run onboarding. Shown once per browser profile; re-runnable from settings. -->
+    <div class="onboard-view" id="onboardView" hidden>
+      <div class="onboard-card">
+        <h1>欢迎使用 Quorum</h1>
+        <p class="onboard-sub">三步完成初始配置。凭据只保存在本机；之后可在设置页随时修改。</p>
+        <section class="onboard-step">
+          <h2>1. 群主模型</h2>
+          <p class="settings-hint">填 BaseURL 与 API Key 后群主才能分诊与派发；暂时不填也可以，稍后在设置页补。</p>
+          <div class="settings-row"><label for="obBaseUrl">BaseURL</label><input class="settings-input" id="obBaseUrl" type="text" autocomplete="off" placeholder="https://api.openai.com/v1"></div>
+          <div class="settings-row"><label for="obApiKey">API Key</label><input class="settings-input" id="obApiKey" type="password" autocomplete="off" placeholder="sk-..."></div>
+          <div class="settings-row"><label for="obModel">模型</label><select id="obModel"></select></div>
+        </section>
+        <section class="onboard-step">
+          <h2>2. 默认终端</h2>
+          <p class="settings-hint">CLI 类 Agent 会唤起这个终端。可稍后重新扫描。</p>
+          <fieldset class="terminal-list" id="obTerminals"><legend class="visually-hidden">默认终端</legend></fieldset>
+        </section>
+        <section class="onboard-step">
+          <h2>3. 群主开关</h2>
+          <label class="switch-row" for="obQuorum"><input type="checkbox" id="obQuorum" checked><span>启用 Quorum 群主（自动分诊与派发）</span></label>
+        </section>
+        <div class="onboard-actions">
+          <span class="settings-status" id="obStatus" role="status" aria-live="polite"></span>
+          <button class="ctl-pill" id="obSkip" type="button">稍后配置</button>
+          <button class="ctl-pill primary" id="obDone" type="button">完成并进入</button>
+        </div>
+      </div>
+    </div>
+
     <div class="settings-view" id="settingsView" hidden>
       <div class="settings-scroll">
         <header class="settings-head">

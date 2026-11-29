@@ -1438,6 +1438,91 @@
       });
     }
 
+    // F8：首次启动引导。完成或跳过写 localStorage 标记，后续不再打扰。
+    const ONBOARD_KEY = 'quorum.omb.onboarded';
+    const onboardView = $('#onboardView');
+    const closeOnboard = () => {
+      if (onboardView) onboardView.hidden = true;
+      writePref(ONBOARD_KEY, '1');
+    };
+    if (onboardView && readPref(ONBOARD_KEY) !== '1') {
+      onboardView.hidden = false;
+      // 预填当前模型与终端候选
+      void (async () => {
+        const sh = window.shell;
+        if (!sh) return;
+        try {
+          if (typeof sh.quorumModels === 'function') {
+            const res = await sh.quorumModels();
+            const sel = $('#obModel');
+            const opts = (res && res.options) || [];
+            if (sel) {
+              sel.replaceChildren();
+              opts.forEach((o) => {
+                const opt = el('option', '', o.label || o.value);
+                opt.value = o.value;
+                sel.appendChild(opt);
+              });
+              const cur = (res && res.current && res.current.model) || '';
+              if (cur) sel.value = cur;
+            }
+            const bu = $('#obBaseUrl');
+            if (bu && res && res.current && res.current.baseUrl) bu.value = res.current.baseUrl;
+          }
+          if (typeof sh.listTerminals === 'function') {
+            const terms = await sh.listTerminals();
+            const box = $('#obTerminals');
+            if (box) {
+              box.replaceChildren();
+              (terms || []).forEach((t) => {
+                const label = el('label', 'terminal-opt' + (t.installed ? '' : ' is-off'));
+                const radio = el('input');
+                radio.type = 'radio';
+                radio.name = 'obTerminal';
+                radio.value = t.id;
+                radio.disabled = !t.installed;
+                label.appendChild(radio);
+                label.appendChild(el('span', 't-name', t.name));
+                box.appendChild(label);
+              });
+              const first = box.querySelector('input:not(:disabled)');
+              if (first) first.checked = true;
+            }
+          }
+        } catch (err) { console.error('[omb] 初始化预填失败:', err); }
+      })();
+    }
+    const obSkip = $('#obSkip');
+    if (obSkip) obSkip.addEventListener('click', closeOnboard);
+    const obDone = $('#obDone');
+    if (obDone) {
+      obDone.addEventListener('click', async () => {
+        const status = $('#obStatus');
+        const sh = window.shell;
+        if (status) status.textContent = '保存中…';
+        try {
+          const baseUrl = ($('#obBaseUrl') || {}).value || '';
+          const apiKey = ($('#obApiKey') || {}).value || '';
+          const model = ($('#obModel') || {}).value || '';
+          if (sh && apiKey && typeof sh.saveQuorumModel === 'function') {
+            await sh.saveQuorumModel({ baseUrl, apiKey, model });
+          }
+          const term = document.querySelector('#obTerminals input:checked');
+          if (sh && term && typeof sh.setDefaultTerminal === 'function') {
+            await sh.setDefaultTerminal(term.value);
+          }
+          if (sh && typeof sh.setQuorumConfig === 'function') {
+            await sh.setQuorumConfig({ enabled: !!($('#obQuorum') || {}).checked });
+          }
+          if (status) status.textContent = '';
+          closeOnboard();
+          await renderRoster(($('#sidebarSearch') || {}).value || '');
+        } catch (err) {
+          if (status) status.textContent = '保存失败：' + String((err && err.message) || err);
+        }
+      });
+    }
+
     $('#btnSend').addEventListener('click', send);
     // F5：把左下角设置齿轮从 emoji 换成 Astryx 语义图标（currentColor 跟随主题）。
     const gear = document.querySelector('.foot-gear');
