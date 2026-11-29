@@ -5,6 +5,784 @@
 > - **真实跨厂商链路首次跑通（`7b88331`）**：`npm run e2e:live` 在真机 claude 上全链路 PASS（21 项断言 / 0 失败 / exit=0）：`orchestrator_capabilities` → `delegate_task(isolation:'worktree', mode:'wait')` 真实建出隔离 worktree 并写入约定校验串 → 主工作区 `git status` 保持干净 → `thread_send` 多轮续接 → `thread_read` 分页 → `handoff_create` 交接包。首次尝试失败并暴露一个真实配置缺陷：无头 claude 不加 `--permission-mode acceptEdits` 时，Write 工具与 shell 重定向都会被判为「需批准」，模型只能通过 `pending_question` 上浮提问（该反向提问机制本身工作正常），委派回合永远产不出文件；已在 `wakeFor()` 补上该参数。
 
 > - **Hub 内置进 Quorum.app，LaunchAgent 脱离仓库（`db90513`）**：此前 plist 指向仓库 `dist/main.js`，改后端必须回仓库 build。现在 `package-app` 用 `extraResource` 把 Hub 运行时（dist 的 24 个 .js + `@modelcontextprotocol/sdk`，约 22MB；跳过 142MB 双架构 status 二进制，壳自带 arm64 那份）打进 `Quorum.app/Contents/Resources/hub/`，并新增 `service install --from-app`（`buildServiceSpec({launchFromApp:true})`）让 LaunchAgent 指向 `Resources/hub/main.js`，WorkingDirectory 也落在 app 内。实测：Hub 以 PID 75931 从 `/Applications/Quorum.app` 启动，真实 claude worktree 委派产出 `APP_OK` 且无 pending_question，主仓库干净。`npm run verify` exit=0 / 0 FAIL、`omb-accept` 31 PASS / 0 FAIL、`e2e:live:dry` exit=0。
+> - **用户实测二轮修复（）**：(1)  端点漏掉 —— 的「会诊线程」列表读的是委派任务单，导致清理后侧栏残留两条旧委派。补 ，范围新增 ，前端加勾选项。(2) F8 初始化页重做为**全屏三步向导**（群主模型 → 扫描本机 Agent → 选择终端），带 tab 切换、上一步/下一步、扫描候选并可直接添加。验证：
+> agent-hub@0.2.0 verify
+> npm run build && npm run build:status && npm run smoke && npm --prefix shell run build && npm --prefix shell run status-ipc-smoke && npm --prefix shell run status-smoke
+
+
+> agent-hub@0.2.0 build
+> tsc -p tsconfig.json
+
+
+> agent-hub@0.2.0 build:status
+> node scripts/build-status.mjs
+
+[build:status] darwin/arm64 → dist/status/quorum-status-darwin-arm64
+[build:status] darwin/amd64 → dist/status/quorum-status-darwin-amd64
+[build:status] 完成 version=0.2.0
+
+> agent-hub@0.2.0 smoke
+> node scripts/smoke.mjs && node scripts/quorum-smoke.mjs && node scripts/service-smoke.mjs && node scripts/guard-smoke.mjs && node scripts/status-smoke.mjs && node scripts/hosts-smoke.mjs && node scripts/session-smoke.mjs && node scripts/store-smoke.mjs && node scripts/delegate-smoke.mjs && node scripts/thread-send-smoke.mjs && node scripts/output-smoke.mjs && node scripts/handoff-smoke.mjs && node scripts/mcp-http-smoke.mjs && node scripts/mcp-shim-smoke.mjs && node scripts/omb-smoke.mjs && node scripts/mcp-install-smoke.mjs && node scripts/pi-mcp-extension-smoke.mjs
+
+1) 鉴权
+  PASS 无 token 返回 401
+  PASS 错误 token 返回 401
+2) 注册 manual Agent（热重载）
+  PASS 注册返回 201
+  PASS 列表含 web-ai
+  PASS 列表不返回任何 token
+  PASS query 传 token 被拒（401）
+3) ask manual → pending，reply → answered
+  PASS manual ask 返回 pending
+  PASS reply 成功
+  PASS 线程 completed
+  PASS 含 question+answer 两条消息
+  PASS 上下文包已落库
+4) 错误处理
+  PASS 未知 Agent 返回 404
+  PASS 空问题返回 400
+  PASS 重复注册返回 409
+  PASS 注册时一次性返回 token
+  PASS 非被求助方 reply 返回 403
+  PASS 非参与方 close 返回 403
+  PASS 非 human 角色注册 Agent 返回 403
+  PASS 非 human 角色修改群主配置返回 403
+  PASS 非 human 角色急停返回 403
+5) 起飞前检查（不真跑模型）
+  PASS 注册 consult Agent 成功
+  PASS cwd 不存在 → status failed
+  PASS 报错说明是工作目录不存在
+  PASS 可执行文件找不到 → status failed
+  PASS 报错说明找不到可执行文件
+  PASS 失败线程状态为 failed
+6) close_thread + stop
+  PASS close 成功
+  PASS 重复 close 返回 400
+  PASS stop 返回 killed
+7) 异步 ask (wait=false) + 长轮询
+  PASS 异步 ask 立即返回 pending + asyncConsult
+  PASS 长轮询拿到 completed + answer
+
+冒烟测试全部通过
+1) 注册 worker 与假群主
+  PASS worker 注册成功
+  PASS quorum 注册成功
+  PASS 旧角色名 steward 仍可注册（201）
+  PASS 旧角色名 steward 归一为 quorum
+  PASS claude Agent 注册成功（用于 MCP 元数据）
+  PASS claude Agent 带 MCP target/configFile
+  PASS MCP 示例不含 token
+  PASS /v1/config 也带 MCP 元数据
+  PASS generic Agent 的 MCP 元数据为 null
+  PASS 普通 ask 直连群主被拒（400）
+  PASS 旧角色 Agent 同样拒绝普通 ask（400）
+2) 用旧配置键 steward 打开群主并手动巡检（兼容层）
+  PASS 旧 steward 配置键仍能驱动巡检
+2b) 迁移到新配置键 quorum
+  PASS 新 quorum 配置键巡检成功
+  PASS 动作数 0
+2c) 派发、去重与贴条拒绝
+  PASS 巡检成功
+  PASS 动作数 3
+  PASS 执行 1 条（重复派发与不存在的线程被拒）
+  PASS 两次重复派发中的第二次被拒（冷却或目标正忙）
+  PASS 快照提示词已送到假 pi
+  PASS 提示词包含 worker 与 quorum
+3) 派发线程与群聊公告
+  PASS 产生了 quorum -> worker 线程
+  PASS worker 的答案已回写并完成
+  PASS 线程里含 question + answer（群主公告不混入答案）
+  PASS 群聊频道有群主公告
+  PASS 有 quorum.dispatch 审计事件
+  PASS 有 quorum.dispatch_finished 审计事件
+4) @steward（旧名）触发巡检
+  PASS 群聊发言成功
+  PASS @steward 触发了巡检
+  PASS @steward 的那轮巡检已结束
+  PASS 群主回应已进群聊频道
+5) 线程 note 里的 @steward 也能触发
+  PASS 线程贴条成功（note）
+  PASS note 里的 @steward 触发了巡检
+5b) @Quorum 也能触发
+  PASS 群聊发言成功（@Quorum）
+  PASS @Quorum 触发了巡检
+6) suggest 模式不执行派发
+  PASS suggest 巡检成功
+  PASS suggest 模式把动作记为建议
+  PASS suggest 模式没有产生新线程
+7) CLI 与 HTTP 兼容层（旧名 steward）
+  PASS agent-hub chat 能读到群主公告
+  PASS agent-hub chat 显示群主对外名称 Quorum
+  PASS agent-hub quorum status 返回 JSON
+  PASS agent-hub steward status（旧名别名）同样返回 JSON
+  PASS GET /v1/steward/status（旧路径）仍可用
+  PASS POST /v1/steward/review（旧路径）仍可触发巡检
+  PASS quorum init 注册 pi 群主
+  PASS quorum init 的显示名为 Quorum
+  PASS quorum init 写入源码构建的 pi 路径
+  PASS quorum init 写入模型与未启用状态
+  PASS quorum init 的配置键是 quorum（不再是 steward）
+8) 真实 pi 构建产物可启动（无凭据时应明确报错，不烧额度）
+  PASS vendor/pi CLI 输出版本号
+  PASS 无凭据时 pi 明确提示 No API key
+9) 方案 C：浏览器中继（无模型、不碰真网页）
+  PASS JSON 前后带叙述文字仍能解析（parseDecision 加固）
+  PASS browse 补丁被接受且越界值被夹
+  PASS browse 白名单归一化（小写、去空、剔脏项）
+  PASS 白名单传空数组保持为空（不回退默认）
+  PASS browse 传非对象被拒绝
+  PASS 关闭时 mcp.json 条目被显式断开
+  PASS 工具白名单只有 10 个且含 take_snapshot / press_key，不含 click
+  PASS wrapper 拒绝清单含 evaluate_script 和 click，且不含 press_key
+  PASS wrapper 指向仓库内脚本
+  PASS 额度用尽时 browse_blocked 有明确原因
+  PASS 额度用尽时条目仍是断开态
+  PASS status 暴露 browse 段与 wrapper 就绪标志
+  PASS status 暴露巡检小时预算
+  PASS 巡检小时上限阻断自动巡检
+
+群主 Quorum 冒烟测试全部通过
+PASS label 稳定且按 home 区分
+PASS plist 含运行参数 / KeepAlive / 日志路径，且不含 token
+PASS plist 对 XML 特殊字符转义
+PASS servicePaths 的日志路径在 home/logs 下
+PASS env 文件解析：引号、注释、不覆盖已有值
+PASS 打包脚本锁 Electron 版本、非 macOS 早停、签名/出盘失败即非零
+PASS CLI service install --dry-run 输出 plist 且不写 plist
+PASS doctor 在临时 home 上输出结构化检查（16 项）
+PASS doctor 对未初始化 home 报 hub.json 尚未创建
+PASS waitForPortRelease：占用时不返回成功，释放后返回成功
+service smoke total: 10 passed, 0 failed
+PASS 中继子进程全程存活（未因脏输入崩溃）
+PASS list_pages 放行
+PASS 非白名单 URL 拒绝
+PASS 白名单 URL 放行
+PASS click 被拒绝
+PASS press_key 非 Enter 被拒绝
+PASS press_key Enter 放行
+PASS 超过单次调用上限拒绝
+PASS JSON-RPC 批处理请求被拒绝
+PASS 审计文件记录了放行与拒绝（含超限与批处理）
+guard smoke: 全部通过
+  ok  无 token 得 401
+  ok  错 token 得 401
+  ok  带 token 得 200
+  ok  schema_version=1
+  ok  hub.online=true
+  ok  hub.quorum_running=true
+  ok  a-work=busy（working 线程）
+  ok  a-fail=failed（24h 内）
+  ok  a-done=done（窗口内 completed）
+  ok  a-idle=idle（无线程）
+  ok  human=waiting（manual open）
+  ok  quorum=busy（status.running）
+  ok  human.waiting_on_you=true
+  ok  attention 倒序 [failed_thread, pending_manual]
+  ok  stats open=2 completed=1 failed=1 pending_manual=1
+  ok  替身收到状态改写
+  ok  quorum busy→failed 事件
+  ok  刷新后 quorum=failed
+  ok  attention 增加 quorum_error
+[status-smoke] 全部通过
+1) GET /v1/hosts 结构
+  PASS 返回 200
+  PASS terminals 覆盖 5 个已知终端 id
+  PASS 每个终端项有 id/name/appPath/installed
+  PASS 本机至少探测到一个已安装终端（Warp/WarpOss）
+  PASS agents 是数组且每项有 id/command/installed
+  PASS 默认终端为 warp
+  PASS 探测到至少一个已安装 CLI Agent（本机 node 也算 generic，跳过则宽松断言）
+2) 默认终端可改可读
+  PASS PATCH /v1/config 返回 200
+  PASS 默认终端已变为 iterm2
+  PASS 非法终端名返回 400
+3) CLI hosts 子命令（本地扫描，不连 Hub）
+  PASS CLI 退出码 0
+  PASS CLI 输出含终端区与 Agent 区
+  PASS CLI --json 输出可解析且含 terminals/agents
+
+hosts-smoke: 全部通过
+1) 静态 token 仍可用（兼容已安装 MCP 配置）
+  PASS GET /v1/agents 200
+  PASS 静态 token 可过会诊路由（404 即鉴权通过）
+2) 签发只读会话令牌
+  PASS POST /v1/sessions 201
+  PASS 返回 token/expiresAt/capabilities
+3) cap 鉴权
+  PASS read cap：GET /v1/agents 200
+  PASS read cap：POST /v1/ask 403
+  PASS read cap：POST /v1/reply 403
+  PASS orchestrate cap：POST /v1/ask 到达业务层（404）
+  PASS orchestrate 会话不能再签发会话（403）
+  PASS submit cap：POST /v1/reply 到达业务层（404）
+4) 过期与篡改
+  PASS 过期令牌 401
+  PASS 同 secret 签发的未过期令牌 200
+  PASS 篡改签名 401
+  PASS 会话令牌可读线程列表
+5) secret 文件权限
+  PASS session-secret 存在且权限 0600
+
+session-smoke: 全部通过
+1) 老库（无新列）打开不炸并自动迁移
+  PASS 老线程可读
+  PASS 老线程 sessionId 为 undefined（未写列）
+2) thread 新列可写可读
+  PASS sessionId 落库
+  PASS parentThreadId 落库
+  PASS updateThread 可改 sessionId
+3) delegations CRUD 与幂等
+  PASS getDelegation 命中
+  PASS getDelegationByRequestId 命中
+  PASS 不同发起方不串单
+  PASS updateDelegation 生效
+  PASS 同一 (fromAgent, clientRequestId) 唯一索引拒绝重复
+4) listDelegations
+  PASS 列表含 1 条
+
+store-smoke: 全部通过
+  PASS 注册 echo-worker 201
+  PASS 注册 slow-worker 201
+1) delegate wait 模式基本链路
+  PASS 返回 200
+  PASS 有 taskId/childThreadId
+  PASS answer 含 worker 回显
+  PASS status completed
+2) 幂等重放
+  PASS 同一 taskId
+  PASS receipt=true
+  PASS 没有重复建线程（仍 1 条）
+3) worktree 隔离
+  PASS worktree 委派成功
+  PASS 子进程 cwd 指向 worktree
+  PASS 任务单记录 worktree 路径
+  PASS git 视角 worktree 已登记
+  PASS 注册 ng-worker 201
+  PASS 非 git 目录 worktree 委派返回 400
+4) async 模式 + task_status 轮询
+  PASS async 立即返回 running
+  PASS 轮询时状态 running 且 next=wait_for_wakeup
+5) task_cancel
+  PASS 取消返回 killed=1
+  PASS 任务状态 canceled
+6) 权限天花板（只读发起方 + 写角色必须 worktree）
+  PASS 注册 reader 201
+  PASS 只读父 + implementation + shared → 403
+  PASS 只读父 + implementation + worktree → 放行
+7) 会话令牌只能以声明的 cap 调用
+  PASS read cap 调 delegate → 403
+
+delegate-smoke: 全部通过
+  PASS 注册 steer-worker 201
+  PASS 注册 fake-claude 201
+1) auto：空闲线程直接起一轮
+  PASS auto 返回 sending
+  PASS 第二轮答复含 AUTO-FOLLOW
+2) queue：运行中入队，首轮结束后自动执行
+  PASS queue 返回 queued
+  PASS 队列消息已被执行（出现 QUEUED-MSG）
+3) steer：运行中插话透传 stdin
+  PASS steer 返回 steered=true
+  PASS 同一回合答复同时含任务与插话内容
+4) restart：杀旧轮起新轮，迟到输出让位
+  PASS restart 返回 killed>=1
+  PASS 新轮答复含 RESTARTED-MSG
+  PASS 旧轮迟到输出没有污染线程（无 RESTART-TASK 答复）
+5) claude --resume 会话恢复
+  PASS 首轮拿到 session_id
+  PASS 续接轮注入了 --resume sess-fixed-1
+
+thread-send-smoke: 全部通过
+  PASS 注册 qa-worker 201
+  PASS 注册 schema-worker 201
+1) 子任务反向提问上浮与代答
+  PASS wait 提前返回 hasPendingQuestion
+  PASS 答复里剥掉了 QUESTION 标记
+  PASS 任务单挂着待决问题
+  PASS 选项已带回
+  PASS pending read 返回问题
+  PASS respond 返回 resumed
+  PASS 代答后任务完成
+  PASS 子线程含代答消息与最终结论
+2) outputSchema 校验（兜底提取 + submit_output）
+  PASS delegate 200
+  PASS 合规 json 代码块被提取并校验通过
+  PASS 缺必填字段 → 400 + 字段级错误
+  PASS 补齐后 submit_output 200
+  PASS output 已更新
+  PASS 不合规输出记 outputError 且含字段路径
+3) thread_read 游标分页
+  PASS 第一页 1 条且有 nextCursor
+  PASS 第二页不重复且推进
+  PASS 翻页收敛（末页无 nextCursor）
+  PASS 翻页无重复消息
+  PASS 翻页覆盖全部消息（5 条）
+
+output-smoke: 全部通过
+1) 默认预算（16000 token）
+  PASS threadRef 形如 <quorum-thread://thr_xxx>
+  PASS token 估算不超 16000 预算
+  PASS 原始需求取自首条 question
+  PASS 问答对最多 10 对且每条截断
+  PASS 关键结果行不超过 240 字符
+  PASS 关键结果抓到了 exit code / PASS 行
+  PASS 文件清单含上下文包与正文路径
+2) 小预算压限
+  PASS budget=200 时问答对收敛到 1 对
+  PASS 小预算的 token 估算显著小于默认
+3) 原文仍可按游标取回
+  PASS 20 条消息一条不少
+  PASS 被省略的长文仍在原文里（651 字符原文）
+
+handoff-smoke: 全部通过
+1) initialize / 通知
+  PASS initialize 200
+  PASS 返回 protocolVersion/serverInfo/capabilities
+  PASS 通知返回 202 空体
+2) tools/list
+  PASS 16 个工具全部在目录里
+  PASS delegate_task 带 inputSchema 与必填
+3) tools/call orchestrator_capabilities
+  PASS 返回可解析的 agents 清单
+  PASS 带 limits 与推荐角色
+4) tools/call delegate_task 全链路
+  PASS 注册 echo-mcp 201
+  PASS 委派成功且拿到 taskId
+  PASS answer 含 echo 回显
+  PASS task_status 一致
+5) 鉴权与错误码
+  PASS 无 token 401
+  PASS read cap 调 delegate_task → -32000
+  PASS read cap 调 capabilities → 正常
+  PASS 未知方法 -32601
+  PASS 未知工具 -32602
+
+mcp-http-smoke: 全部通过
+1) initialize
+  PASS 返回 serverInfo
+2) tools/list
+  PASS 工具数 >= 16
+  PASS 含编排 10 件套
+3) tools/call orchestrator_capabilities（经 stdio → Hub /mcp）
+  PASS 返回 agents 清单
+  PASS isError 未置位
+4) tools/call delegate_task（业务校验经垫片透传）
+  PASS 注册 manual Agent 201
+  PASS 委派给 manual 身份被拒并给出原因
+
+mcp-shim-smoke: 全部通过
+1) 文件与结构
+  PASS omb.html/css/js 均存在
+  PASS HTML 含 #sidebar
+  PASS HTML 含 #roster
+  PASS HTML 含 #quorumRow
+  PASS HTML 含 #agentRows
+  PASS HTML 含 #chatColumn
+  PASS HTML 含 #peerDrawer
+  PASS HTML 含 #composerInput
+  PASS HTML 含 #btnToggleSidebar
+  PASS HTML 含 #memberFaces
+  PASS omb.html 是唯一入口（无 index.html 引用）
+  PASS 旧工作台文件已移除
+  PASS omb.html 不再有返回工作台入口
+2) 令牌（与 OMB 源码一致）
+  PASS CSS 含 --app:#121212
+  PASS CSS 含 --panel:#0e0e0e
+  PASS CSS 含 --card:#1f1f1f
+  PASS CSS 含 --ink:#f5f5f5
+  PASS CSS 含 --bubble-user:#5a5a5a
+  PASS CSS 含 --accent:#1084fe
+  PASS CSS 含 Daylight app
+  PASS CSS 含 sidebar 280px
+  PASS CSS 含 rail 88px
+  PASS JS 语法可被 node --check 解析
+3) 组件与交互
+  PASS JS 含 drawHud
+  PASS JS 含 STATUS_COLOR
+  PASS JS 含 renderRoster
+  PASS JS 含 renderMessages
+  PASS JS 含 openDrawer
+  PASS JS 含 exchange
+  PASS JS 含 boot
+  PASS 含 18px 气泡与 22px composer
+  PASS 含 440px PeerExchange 抽屉
+  PASS 含 415 字重与 Geist 字体
+  PASS 含五态颜色
+  PASS 含 reduced-motion 降级
+4) 壳内真实数据接入
+  PASS omb.html 先加载 omb-data.js
+  PASS 适配器含 loadAgents
+  PASS 适配器含 loadMessages
+  PASS 适配器含 sendGroupMessage
+  PASS 适配器含 statusSnapshot
+  PASS 适配器含 window.shell
+  PASS 浏览器回落 mock（无 shell 时，浅拷贝防污染）
+  PASS omb.js 用适配器渲染 roster
+  PASS omb.js 发送走 shell.sendGroupMessage
+  PASS 壳只加载 omb.html（legacy 回退已下线）
+  PASS macOS 背景透明以透出 vibrancy
+  PASS 应用外壳透明
+  PASS 左侧栏半透明 + backdrop-filter
+  PASS 主体舞台保持实色
+  PASS 设置页与原生视图保持实色
+  PASS 消息气泡与输入框保持实色
+  PASS 输入框在正常流内（不再绝对浮层）
+  PASS 聊天区不再为浮层留 120px 底部 padding
+4.5) roster 数据契约（时间与等待）
+  PASS rosterMember 透传 state_since
+  PASS rosterMember 透传 last_event_age_s
+  PASS aggregateMembers 保留 members 原始数组
+  PASS omb-data.js 无 working 别名残留
+  PASS omb.js 无 working 别名残留
+  PASS omb.js 定义 STATE_META 五态
+  PASS omb.js 定义 relTime
+  PASS relTime 支持 刚刚/m/h/d 四档
+4.6) 设置页说明文字（T3 借鉴）
+  PASS 默认终端有说明文字
+  PASS 群主开关有说明文字
+  PASS 模型有说明文字
+  PASS 皮肤有说明文字
+  PASS 设置样式有 settings-hint
+  PASS 未安装终端显示原因且 radio 原生禁用
+  PASS roster 行使用 row-meta 槽位
+  PASS roster 行渲染等待徽标
+  PASS 等你状态合并进待你回复徽标
+  PASS 等待徽标带 data-kind="wait"
+  PASS 聚合行有展开箭头
+  PASS 聚合行可展开成员
+  PASS relTime 对 null 返回空串（不谎报刚刚）
+4.7) bug 修复回归
+  PASS peer 抽屉用 threadId 拉真实线程
+  PASS 子成员查找遍历聚合 members
+  PASS 群聊频道 SSE 事件主动重载
+4.8) 安全 Markdown 与 @Agent 提及
+  PASS markdown 模块存在
+  PASS markdown 无 innerHTML 注入
+  PASS markdown 用 textContent 建节点
+  PASS markdown 只是 http(s) 放行
+  PASS 代码块有复制按钮并走壳桥
+  PASS 外链走 openExternal
+  PASS 气泡接入 markdown 渲染
+  PASS 抽屉接入 markdown 渲染
+  PASS 用户气泡保持纯文本
+  PASS omb.html 引入 markdown 模块且在 omb.js 之前
+  PASS 提及菜单容器存在
+  PASS 提及按 isComposing 守卫
+  PASS 提及候选来自 rosterCache
+  PASS 提及候选按已输入内容过滤
+  PASS 光标横移会关闭提及菜单
+  PASS 提及只认行首/空格后的 @
+  PASS 提及支持上下键/回车/Tab/Esc
+  PASS 提及插入后恢复光标
+  PASS 提及菜单样式存在
+4.9) F2/F3 扫描与添加 Agent
+  PASS 候选列表支持 candidates
+  PASS 未添加候选渲染添加按钮
+  PASS 添加走壳桥 addAgent
+  PASS 已注册标记为已添加
+4.10) F4/F5 布局切换与图标
+  PASS 布局切换按钮存在
+  PASS probeList 带 data-layout
+  PASS 布局偏好持久化
+  PASS 图标库存在且为内联 SVG
+  PASS 合理图标名已引用
+  PASS 设置齿轮已换成 wrench 图标
+  PASS 网格布局样式存在
+4.11) F7/F10 首页精简与左下入口
+  PASS 未注册 Agent 不进主页 roster
+  PASS 左下只保留单一设置入口
+  PASS 设置入口文案为设置
+4.12) F11 运行限制设置
+  PASS 限制分区存在
+  PASS 限制项带 aria-describedby
+  PASS 保存走壳桥 setLimits
+  PASS 限制项回填自 getConfig
+  PASS 后端 PATCH 支持 limits
+4.13) F1 历史数据清理
+  PASS 数据维护分区存在
+  PASS 清理范围三项可选
+  PASS 清理走壳桥 purgeHistory
+  PASS 后端提供 purge 端点且不动 Agent
+4.14) F8 首次安装引导
+  PASS 引导容器存在
+  PASS 引导三步字段存在
+  PASS 引导为全屏向导（tab + 上一步）
+  PASS 完成后写向本地标记
+  PASS 完成走壳桥保存凭据与终端
+  PASS 引导样式存在
+5) sidebar linkage (phase 3)
+  PASS omb.js routes selection
+  PASS adapter has thread loading
+  PASS adapter has native routing
+  PASS routing covers terminal/web/desktop/detail
+  PASS CLI runtimes route to default terminal
+  PASS terminal bridge via openTerminalPane
+  PASS desktop check handles Record shape (desktoppane:apps returns object)
+  PASS desktop checked before web
+  PASS built-in xterm/pty removed
+  PASS terminal slot container present
+  PASS native view containers
+  PASS css has native view styles
+6) thread selection follow
+  PASS follow state declared
+  PASS thread follow functions
+  PASS thread row selected class
+  PASS event-driven refresh on followed thread
+  PASS thread chip in markup and css
+  PASS chip closes back to group
+7) T2 品牌与活体 HUD
+  PASS 品牌渲染模块存在
+  PASS 品牌素材齐全
+  PASS HUD 展开 40px / Rail 52px
+  PASS Bot 动态 import 且带 dispose
+  PASS Bot 滚出视口保留 observer 订阅（滚回可重挂）
+  PASS 探测含 qoder/DSH/codex 桌面应用
+  PASS 探测仅在有证据时标 installed
+  PASS 原厂 logo 与消息头像接入
+8) T5 设置视图与顶栏真操作
+  PASS 设置视图容器
+  PASS 终端单选与探测清单
+  PASS 默认终端持久化走 patchConfig
+  PASS 急停按钮与巡检接线
+  PASS 模型名来自 getConfig
+  PASS 审批卡真实提交 replyThread
+9) T7 检阅修复回归
+  PASS .speaker-avatar 有 overflow:hidden
+  PASS .speaker-avatar img 受容器约束
+  PASS .member-face 有 overflow:hidden
+  PASS .member-face img 受容器约束
+  PASS .quorum-mark 有 overflow:hidden
+  PASS .quorum-mark img 受容器约束
+  PASS renderFaces 不再 disposeAllHudBots
+  PASS observer 回调判重 botMarks.has
+  PASS releaseBot 支持 unobserve
+  PASS 群主开关走 setQuorumConfig
+  PASS 模型按 current 结构读取
+  PASS 模型下拉有候选列表
+  PASS 模型清单由后端 PI_PROVIDERS 提供
+  PASS showConsultation 先 hideSettings
+  PASS showAgentNative 先 hideSettings
+  PASS btnModel 打开设置页
+  PASS loadMessages 读 groupMessages
+  PASS 壳内隐藏手画交通灯 + 拖拽区
+  PASS appDirs 含系统 Utilities
+  PASS resolveTerminal 含系统 Utilities
+10) T4 模型凭据与偏好持久化
+  PASS HTML 含 #quorumBaseUrl
+  PASS HTML 含 #quorumApiKey
+  PASS HTML 含 #quorumSaveModel
+  PASS HTML 含 #quorumModelStatus
+  PASS BaseURL 为文本输入
+  PASS API Key 为密码输入（不回显明文）
+  PASS BaseURL 控件带 aria-describedby
+  PASS API Key 控件带 aria-describedby
+  PASS BaseURL 说明文字存在
+  PASS API Key 说明文字存在
+  PASS 保存按钮带 aria-describedby
+  PASS 保存按钮文案为「保存凭据」
+  PASS 说明文字不是挂在 label 上
+  PASS 凭据行有单句中文说明（settings-hint）
+  PASS 保存走 shell.saveQuorumModel
+  PASS 保存按钮已接线
+  PASS 成功反馈写到 status 节点
+  PASS 失败展示后端错误
+  PASS 保存后刷新 #btnModel
+  PASS 保存后刷新 apiKeyMask（走 refreshSettings）
+  PASS 留空 Key 走沿用分支（不发整包）
+  PASS API Key 永不写入 value（只写 placeholder 掩码）
+  PASS BaseURL 自动回填 current.baseUrl
+  PASS localStorage 键 quorum.omb.skin
+  PASS localStorage 键 quorum.omb.sidebarState
+  PASS localStorage 键 quorum.omb.sidebarWidth
+  PASS 偏好读写包在 try/catch 中
+  PASS 宽度钳制 200..420
+  PASS 非数字宽度回落到默认值
+  PASS 拖拽结束才落盘宽度
+  PASS 折叠态变更即持久化
+  PASS 切皮肤即持久化
+  PASS boot() 首次渲染前恢复偏好
+  PASS 皮肤说明不再写「仅本次会话」
+  PASS 皮肤说明改为自动记住
+11) F12/F13 输入框与附加菜单
+  PASS F12 composer 输入框带 .composer-input
+  PASS F12 鼠标 focus-within 不再加高亮环
+  PASS F12 键盘焦点由 :has + data-focus-modality="key" 画 2px 环
+  PASS F12 鼠标焦点收敛为无环（pointer 只留基础阴影）
+  PASS F12 输入方式在 bind() 里接线（mousedown=pointer / keydown=key）
+  PASS F12 不再把 composer 塞进旧的高亮 box-shadow 组合选择器
+  PASS F12 强制颜色模式保留 outline 兜底
+  PASS F12 不支持 :has 时退回 textarea 自身细环
+  PASS F13 #btnPlus 有 aria 菜单关联
+  PASS F13 bindPlusMenu 有真实 click handler 并切换 aria-expanded
+  PASS F13 附加菜单在 bind() 中调用（不是只有定义）
+  PASS F13 附加菜单含 @/代码块/清单三个动作
+  PASS F13 三个模板定义齐全
+  PASS F13 插入后聚焦 textarea 并校正光标
+  PASS F13 插入后补发 input 事件（@ 模板才唤起提及菜单）
+  PASS F13 菜单支持 Esc 关闭并把焦点还给按钮
+  PASS F12 只有 Tab 才切回键盘焦点（点完接着打字不炸出高亮）
+
+omb-smoke: 全部通过
+1) 四家 install --dry-run
+  PASS dsh dry-run 退出码 0
+  PASS dsh dry-run 日志/预览不含真实 token
+  PASS dsh dry-run 未写配置
+  PASS claude dry-run 退出码 0
+  PASS claude dry-run 日志/预览不含真实 token
+  PASS claude dry-run 未写配置
+  PASS codex dry-run 退出码 0
+  PASS codex dry-run 日志/预览不含真实 token
+  PASS codex dry-run 未写配置
+  PASS opencode dry-run 退出码 0
+  PASS opencode dry-run 日志/预览不含真实 token
+  PASS opencode dry-run 未写配置
+2) 四家写入 + 幂等重复
+  PASS dsh 写入退出码 0
+  PASS dsh 写入输出 日志/预览不含真实 token
+  PASS dsh 配置不含真实 token 之外的展示泄漏
+  PASS dsh managed block 完整
+  PASS dsh 重复写入退出码 0
+  PASS dsh 重复写入内容不变
+  PASS claude 写入退出码 0
+  PASS claude 写入输出 日志/预览不含真实 token
+  PASS claude 配置不含真实 token 之外的展示泄漏
+  PASS claude HTTP 条目为 quorum
+  PASS claude 重复写入退出码 0
+  PASS claude 重复写入内容不变
+  PASS codex 写入退出码 0
+  PASS codex 写入输出 日志/预览不含真实 token
+  PASS codex 配置不含真实 token 之外的展示泄漏
+  PASS codex 双入口 + profile + omit_tools_from
+  PASS codex 重复写入退出码 0
+  PASS codex 重复写入内容不变
+  PASS opencode 写入退出码 0
+  PASS opencode 写入输出 日志/预览不含真实 token
+  PASS opencode 配置不含真实 token 之外的展示泄漏
+  PASS opencode remote 条目为 quorum
+  PASS opencode 重复写入退出码 0
+  PASS opencode 重复写入内容不变
+3) opencode --session-key 隔离
+  PASS session-key alpha 写入成功
+  PASS session-key beta 写入成功
+  PASS 两会话键并存
+4) uninstall / rollback
+  PASS dsh uninstall 退出码 0
+  PASS dsh uninstall 清掉配置
+  PASS dsh rollback 退出码 0
+  PASS dsh rollback 恢复原内容
+  PASS dsh 生成备份文件
+  PASS claude uninstall 退出码 0
+  PASS claude uninstall 清掉配置
+  PASS claude rollback 退出码 0
+  PASS claude rollback 恢复原内容
+  PASS claude 生成备份文件
+  PASS codex uninstall 退出码 0
+  PASS codex uninstall 清掉配置
+  PASS codex rollback 退出码 0
+  PASS codex rollback 恢复原内容
+  PASS codex 生成备份文件
+  PASS opencode uninstall 退出码 0
+  PASS opencode uninstall 清掉配置
+  PASS opencode rollback 退出码 0
+  PASS opencode rollback 恢复原内容
+  PASS opencode 生成备份文件
+5) 老键清理
+  PASS claude 清理旧 agenthub 键
+  PASS opencode 清理旧 agenthub 键
+  PASS claude uninstall 同时删除 quorum/agenthub
+5) /mcp?profile=standard|direct 过滤
+  PASS 无 profile 返回全量 16 工具
+  PASS standard 排除 delegate_task/thread_wait
+  PASS direct 只含 delegate_task/thread_wait
+  PASS 未知 profile → -32602
+
+mcp-install-smoke: 全部通过
+  INFO TypeScript module imported directly by Node strip-types
+  PASS extension written to <home>/cache/quorum-pi-mcp-extension.ts
+  PASS generator has zero Quorum imports
+  PASS runtime crypto import node:crypto
+  PASS no hard 60s timeout
+  PASS idempotent rewrite skipped when hash unchanged
+  PASS generated extension syntax parses
+  PASS initialize + tools/list registered Hub tool as native Pi tool
+  PASS tools/call forwarded and isError/content accurate
+  PASS result with normal signal is not marked error
+  PASS AbortSignal cancellation propagates through fetch (no 60s wait)
+  PASS cancellation observed promptly
+  PASS revoked token is rejected before any tool registers
+  PASS revoked token path reports 401 when invoked
+
+pi-mcp-extension-smoke: 全部通过
+
+> agent-hub-shell@0.2.0 build
+> tsc -p tsconfig.json
+
+
+> agent-hub-shell@0.2.0 status-ipc-smoke
+> npm run build && node scripts/status-ipc-smoke.cjs
+
+
+> agent-hub-shell@0.2.0 build
+> tsc -p tsconfig.json
+
+  ok  status:snapshot 已注册
+  ok  status:state 已注册
+  ok  既有 shell:snapshot 未被破坏
+  ok  status:snapshot 透传快照
+  ok  status:state 透传服务状态
+  ok  StatusClient=null 不抛错
+  ok  StatusClient=null → snapshot null
+  ok  StatusClient=null → state null
+  ok  preload 暴露 window.shell
+  ok  preload 暴露 statusSnapshot
+  ok  preload 暴露 statusState
+  ok  preload 暴露 onStatusEvent
+  ok  preload 暴露 onStatusState
+  ok  preload.statusSnapshot 走 status:snapshot
+  ok  既有 preload.snapshot 仍在
+  ok  既有 preload.onEvent 仍在
+
+[status-ipc-smoke] 全部通过
+
+> agent-hub-shell@0.2.0 status-smoke
+> npm run build && node scripts/status-smoke.cjs
+
+
+> agent-hub-shell@0.2.0 build
+> tsc -p tsconfig.json
+
+  ok  二进制定位 + spawn + ready 门闩
+  ok  available=true
+  ok  online=true
+  ok  快照非空
+  ok  schema_version=1
+  ok  五态 · busy（working 线程）
+  ok  五态 · busy（quorum 巡检中）
+  ok  五态 · waiting（manual open）
+  ok  五态 · failed（24h 内）
+  ok  五态 · done（窗口内 completed）
+  ok  五态 · idle
+  ok  attention 队列非空
+  ok  attention 含 pending_manual
+  ok  attention 含 failed_thread
+  ok  attention 按 age 倒序
+  ok  版本一致 → 无 warning
+  ok  SSE 事件到达 renderer 侧
+  ok  事件含 agent.state_changed
+  ok  事件 seq 单调递增（去重）
+  ok  注入错误后 quorum → failed
+  ok  attention 增加 quorum_error
+  ok  listen 端口在 7677..7687
+  ok  stop() 后 Go 子进程已退出（无孤儿）
+  ok  版本不匹配 → warning
+  ok  版本不匹配不阻断（仍 available）
+  ok  warning 含期望与实际
+  ok  二进制缺失不抛错
+  ok  二进制缺失 → available=false
+  ok  二进制缺失 → 无 error（静默）
+  ok  二进制缺失 → snapshot 返回 null（供回落）
+
+[shell-status-smoke] 全部通过 exit=0 / 0 FAIL、 全过、 exit=0；实测 hub.db 全表清零（threads/messages/group_messages/delegations/events=0）。
 > - **外部检阅 P0/P1/P2 收口（`8826b61`）**：
 >   - **P0-1 代码块崩溃**：`1e7eb0a` 把 `omb-markdown.js` 的 `var head` 改名为 `const headEl` 时漏改三处引用，任何含围栏代码块的 Agent 消息都会抛 `ReferenceError: head is not defined` 并中断整轮渲染。已修，并在 `omb-accept.cjs` 新增「5b) Markdown 运行时渲染」真执行测试（代码块/表格/XSS 载荷/`javascript:` 链接 4 项），静态正则再也盖不住这类悬空引用。
 >   - **P0-2 旧产物**：`dist-app` 里是修复前的包。已 `rm -rf dist-electron dist-app` 后重建，确认包内含 `headEl` 与 `shell:copyText`，且清掉了 tsc 遗留的 `cli-pane.js`。
