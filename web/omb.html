@@ -66,44 +66,6 @@
       </div>
     </div>
 
-    <!-- F8: full-screen first-run wizard: model -> agents -> terminal. -->
-    <div class="onboard-view" id="onboardView" hidden role="dialog" aria-label="初始设置">
-      <div class="onboard-frame">
-        <header class="onboard-head">
-          <h1>配置 Quorum</h1>
-          <p>首次使用需要完成三项设置；凭据只保存在本机。完成后即可开始会诊。</p>
-          <div class="onboard-tabs" role="tablist">
-            <button class="onboard-tab active" role="tab" data-step="0" aria-selected="true">1 · 群主模型</button>
-            <button class="onboard-tab" role="tab" data-step="1" aria-selected="false">2 · 扫描本机 Agent</button>
-            <button class="onboard-tab" role="tab" data-step="2" aria-selected="false">3 · 选择终端</button>
-          </div>
-        </header>
-        <div class="onboard-body">
-          <section class="onboard-pane" data-pane="0">
-            <p class="settings-note">群主负责分诊与派发，需要一个 OpenAI 兼容模型。没有也可以先跳过，之后在设置页补。</p>
-            <div class="settings-row"><label for="obBaseUrl">BaseURL</label><input class="settings-input" id="obBaseUrl" type="text" autocomplete="off" placeholder="https://api.openai.com/v1"></div>
-            <div class="settings-row"><label for="obApiKey">API Key</label><input class="settings-input" id="obApiKey" type="password" autocomplete="off" placeholder="sk-..."></div>
-            <div class="settings-row"><label for="obModel">模型</label><select id="obModel"></select></div>
-            <label class="switch-row" for="obQuorum"><input type="checkbox" id="obQuorum" checked><span>启用 Quorum 群主</span></label>
-          </section>
-          <section class="onboard-pane" data-pane="1" hidden>
-            <p class="settings-note">扫描本机已安装的 CLI 与桌面应用，选择要加入会诊的 Agent；也可以以后在设置页添加。</p>
-            <div class="settings-row"><button class="ctl-pill" id="obScan" type="button">扫描本机 Agent</button><span class="settings-status" id="obScanStatus" role="status"></span></div>
-            <ul class="probe-list onboard-candidates" id="obCandidates"></ul>
-          </section>
-          <section class="onboard-pane" data-pane="2" hidden>
-            <p class="settings-note">CLI 类 Agent 会被唤起到这个终端；只列出本机已安装的。</p>
-            <fieldset class="terminal-list" id="obTerminals"><legend class="visually-hidden">默认终端</legend></fieldset>
-          </section>
-        </div>
-        <footer class="onboard-foot">
-          <span class="settings-status" id="obStatus" role="status" aria-live="polite"></span>
-          <button class="ctl-pill" id="obBack" type="button" hidden>上一步</button>
-          <button class="ctl-pill" id="obSkip" type="button">跳过引导</button>
-          <button class="ctl-pill primary" id="obNext" type="button">下一步</button>
-        </footer>
-      </div>
-    </div>
 
     <div class="settings-view" id="settingsView" hidden>
       <div class="settings-scroll">
@@ -223,9 +185,49 @@
   </aside>
 
 </div>
+    <!-- F8: full-screen first-run wizard: model -> agents -> terminal. -->
+    <div class="onboard-view" id="onboardView" hidden role="dialog" aria-label="初始设置">
+      <div class="onboard-frame">
+        <header class="onboard-head">
+          <h1>配置 Quorum</h1>
+          <p>首次使用需要完成三项设置；凭据只保存在本机。完成后即可开始会诊。</p>
+          <div class="onboard-tabs" role="tablist">
+            <button class="onboard-tab active" role="tab" data-step="0" aria-selected="true">1 · 群主模型</button>
+            <button class="onboard-tab" role="tab" data-step="1" aria-selected="false">2 · 扫描本机 Agent</button>
+            <button class="onboard-tab" role="tab" data-step="2" aria-selected="false">3 · 选择终端</button>
+          </div>
+        </header>
+        <div class="onboard-body">
+          <section class="onboard-pane" data-pane="0">
+            <p class="settings-note">群主负责分诊与派发，需要一个 OpenAI 兼容模型。没有也可以先跳过，之后在设置页补。</p>
+            <div class="settings-row"><label for="obBaseUrl">BaseURL</label><input class="settings-input" id="obBaseUrl" type="text" autocomplete="off" placeholder="https://api.openai.com/v1"></div>
+            <div class="settings-row"><label for="obApiKey">API Key</label><input class="settings-input" id="obApiKey" type="password" autocomplete="off" placeholder="sk-..."></div>
+            <div class="settings-row"><label for="obModel">模型</label><select id="obModel"></select></div>
+            <label class="switch-row" for="obQuorum"><input type="checkbox" id="obQuorum" checked><span>启用 Quorum 群主</span></label>
+          </section>
+          <section class="onboard-pane" data-pane="1" hidden>
+            <p class="settings-note">扫描本机已安装的 CLI 与桌面应用，选择要加入会诊的 Agent；也可以以后在设置页添加。</p>
+            <div class="settings-row"><button class="ctl-pill" id="obScan" type="button">扫描本机 Agent</button><span class="settings-status" id="obScanStatus" role="status"></span></div>
+            <ul class="probe-list onboard-candidates" id="obCandidates"></ul>
+          </section>
+          <section class="onboard-pane" data-pane="2" hidden>
+            <p class="settings-note">CLI 类 Agent 会被唤起到这个终端；只列出本机已安装的。</p>
+            <fieldset class="terminal-list" id="obTerminals"><legend class="visually-hidden">默认终端</legend></fieldset>
+          </section>
+        </div>
+        <footer class="onboard-foot">
+          <span class="settings-status" id="obStatus" role="status" aria-live="polite"></span>
+          <button class="ctl-pill" id="obBack" type="button" hidden>上一步</button>
+          <button class="ctl-pill" id="obSkip" type="button">跳过引导</button>
+          <button class="ctl-pill primary" id="obNext" type="button">下一步</button>
+        </footer>
+      </div>
+    </div>
+
 <script src="omb-brand.js"></script>
 <script src="omb-markdown.js"></script>
 <script src="omb-data.js"></script>
 <script src="omb.js"></script>
+
 </body>
 </html>
