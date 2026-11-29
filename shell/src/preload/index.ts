@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('shell', {
   setQuorumConfig: (patch: Record<string, unknown>) =>
     ipcRenderer.invoke('shell:setQuorumConfig', patch),
   quorumModels: () => ipcRenderer.invoke('shell:quorumModels'),
+  fetchUpstreamModels: (baseUrl: string, apiKey: string) => ipcRenderer.invoke('shell:fetchUpstreamModels', baseUrl, apiKey),
   getHosts: () => ipcRenderer.invoke('shell:getHosts'),
   addAgent: (spec: unknown) => ipcRenderer.invoke('shell:addAgent', spec),
   setLimits: (patch: unknown) => ipcRenderer.invoke('shell:setLimits', patch),

@@ -324,14 +324,24 @@ html[data-focus-modality="pointer"] .composer-shell:has(.composer-input:focus-vi
 .onboard-actions .settings-status{margin-inline-end:auto}
 .ctl-pill.primary{background:var(--accent);color:#fff;border-color:transparent}
 /* F8 fullscreen wizard (replaces the old card) */
-.onboard-frame{width:min(720px,100%);background:var(--card);border:.5px solid var(--hairline);border-radius:16px;padding:28px 32px;box-shadow:0 24px 64px rgba(0,0,0,.32)}
-.onboard-head h1{margin:0 0 6px;font-size:22px;font-weight:600}
+.onboard-frame{width:min(600px,100%);background:var(--panel);border:.5px solid var(--hairline);border-radius:14px;padding:24px 28px;box-shadow:0 24px 64px rgba(0,0,0,.28)}
+.onboard-head h1{margin:0 0 6px;font-size:18px;font-weight:600}
 .onboard-head p{margin:0 0 16px;font-size:12px;color:var(--ink-tertiary);line-height:1.6}
 .onboard-tabs{display:flex;gap:6px;margin-top:12px}
-.onboard-tab{flex:1;min-height:34px;border:.5px solid var(--hairline);border-radius:10px;background:var(--raised);color:var(--ink-secondary);font:inherit;font-size:12px;cursor:pointer}
+.onboard-tab{flex:1;min-height:30px;border:.5px solid var(--hairline);border-radius:10px;background:var(--raised);color:var(--ink-secondary);font:inherit;font-size:12px;cursor:pointer}
 .onboard-tab.active{background:var(--accent);color:#fff;border-color:transparent;font-weight:500}
 .onboard-body{margin-top:16px}
 .onboard-pane .settings-row{min-height:40px}
 .onboard-foot{display:flex;align-items:center;gap:10px;margin-top:20px}
 .onboard-foot .settings-status{margin-inline-end:auto}
 .onboard-candidates li{min-height:40px}
+/* F17 支持的 Agent 折叠 */
+.probe-fold{display:block;padding:0}
+.probe-fold-head{display:flex;align-items:center;gap:6px;width:100%;padding:8px 10px;background:transparent;border:0;color:var(--ink-secondary);font:inherit;font-size:12px;cursor:pointer;border-radius:8px}
+.probe-fold-head:hover{background:var(--raised-hover)}
+.probe-fold-head svg{width:14px;height:14px;transition:transform .15s ease}
+.probe-fold-count{font-size:11px;color:var(--ink-tertiary)}
+.probe-fold-body{margin:2px 0 4px;padding:0;list-style:none}
+.probe-fold-body li{border-top:.5px solid var(--hairline)}
+/* F18 向导 active tab 用主体 accent */
+.onboard-tab.active{background:var(--accent);color:#fff;border-color:transparent;font-weight:500}

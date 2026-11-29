@@ -178,6 +178,10 @@ function main() {
   check('引导容器存在', html.indexOf('onboardView') >= 0);
   check('引导三步字段存在', ['obBaseUrl','obApiKey','obModel','obTerminals','obQuorum'].every((id) => html.indexOf(id) >= 0));
   check('引导为全屏向导（tab + 上一步）', html.indexOf('onboard-tab') >= 0 && html.indexOf('obBack') >= 0 && html.indexOf('obScan') >= 0);
+  check('F8 可从设置页重跑引导', html.indexOf('settingsRerunOnboard') >= 0 && js.indexOf('__ombRerunOnboard') >= 0);
+  check('F16 模型自动检测接线', js.indexOf('fetchUpstreamModels') >= 0 && js.indexOf('__ombDetectModels') >= 0);
+  check('F17 未安装候选折叠为支持的 Agent', js.indexOf('支持的 Agent') >= 0 && js.indexOf('probe-fold') >= 0);
+  check('F18 皮肤跟随系统', html.indexOf('value="auto"') >= 0 && js.indexOf('prefers-color-scheme') >= 0);
   check('完成后写向本地标记', js.indexOf('quorum.omb.onboarded') >= 0);
   check('完成走壳桥保存凭据与终端', js.indexOf('sh.saveQuorumModel') >= 0 && js.indexOf('sh.setDefaultTerminal') >= 0);
   check('引导样式存在', css.indexOf('.onboard-card') >= 0);
@@ -244,7 +248,7 @@ function main() {
   // P0-4：接口契约
   check('群主开关走 setQuorumConfig', js.includes('setQuorumConfig({ enabled: qEnabled.checked })'));
   check('模型按 current 结构读取', js.includes('res.current') && !js.includes('(models || []).forEach'));
-  check('模型下拉有候选列表', js.includes('res.options') && js.includes('Array.isArray(res && res.options)'));
+  check('模型下拉走自动检测（不预置静态大列表）', js.includes('fetchUpstreamModels') && !js.includes('res.options'));
   check('模型清单由后端 PI_PROVIDERS 提供', readFileSync(join(ROOT, 'src', 'http.ts'), 'utf8').includes('PI_PROVIDERS.map'));
   // P1-5：视图切换
   check('showConsultation 先 hideSettings', /function showConsultation\(\)[\s\S]{0,200}hideSettings\(\)/.test(js));

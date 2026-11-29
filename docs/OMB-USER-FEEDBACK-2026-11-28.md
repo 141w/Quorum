@@ -121,3 +121,11 @@
 - 每条修复完成更新状态为 🟢，写改动文件、提交 hash、验证命令与结果。
 - 每轮至少跑 node scripts/omb-smoke.mjs、npm run verify，涉及 UI 时跑 omb-accept。
 - 按 F6：本轮不打包、不安装、不动 /Applications，除非用户另行确认。
+
+## 11-29 晚 二轮实测补充（F16-F18）
+
+| # | 反馈 | 修复 | 状态 |
+|---|---|---|---|
+| F16 | 模型下拉不需要静态大列表，填入 Base URL 后应自动检测上游模型 | 新增 `shell:fetchUpstreamModels`（主进程直连 `GET {base}/models`），向导与设置页的模型下拉均改为「当前值 + 自动检测」；无 Key 时不请求，提示填入 API Key 后自动检测 | 🟢 已闭环（实现 + smoke 断言 + 全量验证） |
+| F17 | 扫描本机 Agent 只展示已安装的；未安装的折叠在下方「支持的 Agent」 | 设置页与向导扫描均改为已安装优先，未安装的折叠进「支持的 Agent（N）」，chevron 展开 | 🟢 已闭环（实现 + smoke 断言 + 全量验证） |
+| F18 | 引导界面风格与主体不符；毛玻璃常有故障；白/深切换有故障；要支持跟随系统切换主题 | 引导卡片改用主体 token（--panel/hairline、18px 标题、accent tab）；`window.ts` 移除 `transparent:true`（毛玻璃闪烁与 AX 几何异常根源）；皮肤新增「跟随系统」，matchMedia 实时跟随，`color-scheme` 随皮肤切换 | 🟢 已闭环（实现 + smoke 断言 + 全量验证） |

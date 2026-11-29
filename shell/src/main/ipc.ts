@@ -65,6 +65,8 @@ export function registerIpc(
     hub.patchConfig((patch ?? {}) as Record<string, unknown>));
 
   ipcMain.handle('shell:quorumModels', () => hub.quorumModels());
+  ipcMain.handle('shell:fetchUpstreamModels', (_e, baseUrl: unknown, apiKey: unknown) =>
+    hub.fetchUpstreamModels(String(baseUrl || ''), String(apiKey || '')));
 
   ipcMain.handle('shell:saveQuorumModel', (_evt, input: unknown) =>
     hub.saveQuorumModel((input ?? {}) as Record<string, unknown>));

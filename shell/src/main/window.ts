@@ -20,7 +20,7 @@ export function createMainWindow(preloadPath: string): BrowserWindow {
     // 只有左侧栏透出 vibrancy，主体是实色。这里用 'sidebar' 材质：
     // 它比 under-window 通透、比 fullscreen-ui 稳重，最适合局部侧栏透景。
     ...(process.platform === 'darwin'
-      ? { vibrancy: 'sidebar' as const, visualEffectState: 'active' as const, transparent: true }
+      ? { vibrancy: 'sidebar' as const, visualEffectState: 'active' as const }
       : {}),
     webPreferences: {
       preload: preloadPath,

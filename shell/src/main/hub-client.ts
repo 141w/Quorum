@@ -298,6 +298,28 @@ export class HubClient {
     });
   }
 
+  /** F16: 拉上游 OpenAI 兼容接口的模型清单（GET {base}/models），Key 可空。 */
+  async fetchUpstreamModels(baseUrl: string, apiKey: string): Promise<string[]> {
+    let base = baseUrl.trim();
+    while (base.endsWith('/')) base = base.slice(0, -1);
+    if (!(base.startsWith('http://') || base.startsWith('https://'))) throw new Error('BaseURL 需以 http(s):// 开头');
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 12000);
+    try {
+      const res = await fetch(base + '/models', {
+        headers: apiKey ? { Authorization: 'Bearer ' + apiKey } : {},
+        signal: ac.signal,
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = (await res.json()) as { data?: Array<{ id?: string }> };
+      return (Array.isArray(data.data) ? data.data : [])
+        .map((m) => (m && typeof m.id === 'string' ? m.id : ''))
+        .filter(Boolean);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /** 设置页：群主模型（基本形态：BaseURL + API Key + 模型） */
   async quorumModels(): Promise<Record<string, unknown>> {
     return this.request('/v1/quorum/models');

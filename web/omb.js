@@ -108,11 +108,22 @@
     return w;
   }
   function applySkin(skin) {
-    const next = skin === 'daylight' ? 'daylight' : 'midnight';
+    // F18: auto=跟随系统；pref 存 dataset.skinPref，解析结果存 dataset.skin。
+    const pref = skin === 'auto' || skin === 'daylight' || skin === 'midnight' ? skin : 'auto';
+    const sysDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const next = pref === 'auto' ? (sysDark ? 'midnight' : 'daylight') : pref;
+    document.documentElement.dataset.skinPref = pref;
     document.documentElement.dataset.skin = next;
     const sel = document.querySelector('#skinChoice');
-    if (sel) sel.value = next;
+    if (sel) sel.value = pref;
     return next;
+  }
+  // F18: 系统主题变化时 auto 用户实时跟随。
+  const __sysSkinMq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  if (__sysSkinMq && typeof __sysSkinMq.addEventListener === 'function') {
+    __sysSkinMq.addEventListener('change', () => {
+      if (document.documentElement.dataset.skinPref === 'auto') applySkin('auto');
+    });
   }
   /** 首次渲染前恢复：先落 DOM 再画 roster/faces，避免闪一下默认皮肤与宽度。 */
   function restorePrefs() {
@@ -854,12 +865,15 @@
         const candidates = Array.isArray(hosts.candidates) && hosts.candidates.length
           ? hosts.candidates
           : (hosts.agents || []).map((a) => ({ id: a.id, name: a.id, kind: 'cli', installed: a.installed, version: a.version }));
-        candidates.forEach((c) => {
+        // F17: 已安装优先展示；未安装折叠进「支持的 Agent」。
+        const shown = [];
+        const missing = [];
+        candidates.forEach((c) => { (c.installed ? shown : missing).push(c); });
+        shown.forEach((c) => {
           const li = el('li');
           li.appendChild(el('span', 'p-name', c.name || c.id));
           const kind = c.kind === 'desktop' ? '桌面应用' : '命令行';
           li.appendChild(el('span', 'p-version', c.version || kind));
-          if (!c.installed) { li.appendChild(el('span', 'p-badge', '未检测到')); probes.appendChild(li); return; }
           if (registered.has(c.id)) { li.appendChild(el('span', 'p-badge', '已添加')); probes.appendChild(li); return; }
           const btn = el('button', 'p-add', '添加');
           btn.type = 'button';
@@ -868,6 +882,7 @@
           li.appendChild(btn);
           probes.appendChild(li);
         });
+        if (missing.length) probes.appendChild(buildAgentFold(missing));
       } catch { /* 探测清单不可用：老版本 Hub 无 /v1/hosts，静默留空 */}
     }
     // 群主开关与模型
@@ -884,27 +899,12 @@
           const res = await s.quorumModels();
           const current = (res && res.current) || {};
           const cur = (cfg && cfg.quorum && cfg.quorum.model) || current.model || '';
-          const options = Array.isArray(res && res.options) ? res.options : [];
+          // F16: 不预置静态大列表；只保留当前模型，其余靠 BaseURL 自动检测。
           sel.replaceChildren();
-          if (!cur) {
-            const opt = el('option', '', '未配置模型');
-            opt.value = '';
-            sel.appendChild(opt);
-          }
-          const values = new Set();
-          options.forEach((o) => {
-            if (!o || typeof o.value !== 'string' || values.has(o.value)) return;
-            values.add(o.value);
-            const opt = el('option', '', o.label || o.value);
-            opt.value = o.value;
-            sel.appendChild(opt);
-          });
-          if (cur && !values.has(cur)) {
-            const opt = el('option', '', cur + '（当前）');
-            opt.value = cur;
-            sel.appendChild(opt);
-          }
-          if (cur) { sel.value = cur; sel.dataset.current = cur; }
+          const curOpt = el('option', '', cur || '填入 BaseURL 后自动检测');
+          curOpt.value = cur || '';
+          sel.appendChild(curOpt);
+          if (cur) { sel.dataset.current = cur; }
           // 凭据行：BaseURL 回填真实值；API Key 只把掩码写进 placeholder，永不写 value。
           quorumSetup = current;
           const baseEl = $('#quorumBaseUrl');
@@ -915,11 +915,27 @@
             keyEl.placeholder = current.apiKeyMask || '输入 API Key';
             if (document.activeElement !== keyEl) keyEl.value = '';
           }
+          // F16: BaseURL/Key 输入后自动检测上游模型。
+          if (!window.__ombQuorumDetectWired) {
+            window.__ombQuorumDetectWired = true;
+            let qTimer = 0;
+            const qSched = () => {
+              clearTimeout(qTimer);
+              qTimer = setTimeout(() => {
+                if (window.__ombDetectModels) void window.__ombDetectModels(($('#quorumBaseUrl') || {}).value, ($('#quorumApiKey') || {}).value, $('#quorumModel'), $('#quorumModelHint'));
+              }, 600);
+            };
+            ['#quorumBaseUrl', '#quorumApiKey'].forEach((id2) => {
+              const inp = $(id2);
+              if (inp) inp.addEventListener('input', qSched);
+            });
+            if (baseEl && baseEl.value && window.__ombDetectModels) void window.__ombDetectModels(baseEl.value, ($('#quorumApiKey') || {}).value, $('#quorumModel'), $('#quorumModelHint'));
+          }
         }
       } catch (err) { console.error('[omb] 配置读取失败:', err); }
     }
     const skin = $('#skinChoice');
-    if (skin) skin.value = document.documentElement.dataset.skin || 'midnight';
+    if (skin) skin.value = document.documentElement.dataset.skinPref || document.documentElement.dataset.skin || 'auto';
   }
 
   /**
@@ -1214,6 +1230,88 @@
     return false;
   }
 
+  /** F16: 拉上游模型清单填 select（走壳 IPC，renderer 不持 Key）。 */
+  async function detectUpstreamModels(baseUrl, apiKey, sel, statusEl) {
+    if (!sel) return;
+    let base = String(baseUrl || '').trim();
+    while (base.endsWith('/')) base = base.slice(0, -1);
+    if (!base) {
+      sel.replaceChildren();
+      const opt0 = el('option', '', '填入 BaseURL 后自动检测');
+      opt0.value = '';
+      sel.appendChild(opt0);
+      if (statusEl) statusEl.textContent = '';
+      return;
+    }
+    if (!String(apiKey || '').trim()) {
+      sel.replaceChildren();
+      const optK = el('option', '', '填入 API Key 后自动检测');
+      optK.value = '';
+      sel.appendChild(optK);
+      if (statusEl) statusEl.textContent = '填入 API Key 后自动检测模型';
+      return;
+    }
+    if (statusEl) statusEl.textContent = '正在检测上游模型…';
+    const sh = window.shell;
+    try {
+      let ids = [];
+      if (sh && typeof sh.fetchUpstreamModels === 'function') {
+        ids = await sh.fetchUpstreamModels(base, String(apiKey || '').trim());
+      }
+      sel.replaceChildren();
+      if (!ids.length) {
+        const opt1 = el('option', '', '未检测到模型');
+        opt1.value = '';
+        sel.appendChild(opt1);
+        if (statusEl) statusEl.textContent = '未检测到模型';
+        return;
+      }
+      ids.forEach((id) => {
+        const opt2 = el('option', '', id);
+        opt2.value = id;
+        sel.appendChild(opt2);
+      });
+      if (statusEl) statusEl.textContent = '已检测到 ' + ids.length + ' 个模型';
+    } catch (err) {
+      sel.replaceChildren();
+      const opt3 = el('option', '', '检测失败，可手动输入');
+      opt3.value = '';
+      sel.appendChild(opt3);
+      if (statusEl) statusEl.textContent = '检测失败：' + String((err && err.message) || err);
+    }
+  }
+  window.__ombDetectModels = detectUpstreamModels;
+
+  /** F17: 未安装候选折叠成「支持的 Agent」。 */
+  function buildAgentFold(items) {
+    const wrap = el('li', 'probe-fold');
+    const head = el('button', 'probe-fold-head');
+    head.type = 'button';
+    head.setAttribute('aria-expanded', 'false');
+    head.appendChild(el('span', 'probe-fold-title', '支持的 Agent'));
+    head.appendChild(el('span', 'probe-fold-count', String(items.length)));
+    head.appendChild(icon('chevronRight', 14));
+    const body = el('ul', 'probe-list probe-fold-body');
+    body.hidden = true;
+    items.forEach((c) => {
+      const li = el('li');
+      li.appendChild(el('span', 'p-name', c.name || c.id));
+      li.appendChild(el('span', 'p-version', c.kind === 'desktop' ? '桌面应用' : (c.version || '命令行')));
+      li.appendChild(el('span', 'p-badge', '未安装'));
+      body.appendChild(li);
+    });
+    head.addEventListener('click', () => {
+      const willOpen = body.hidden;
+      body.hidden = !willOpen;
+      head.setAttribute('aria-expanded', String(willOpen));
+      const svg2 = head.querySelector('svg');
+      if (svg2) svg2.style.transform = willOpen ? 'rotate(90deg)' : '';
+    });
+    wrap.appendChild(head);
+    wrap.appendChild(body);
+    return wrap;
+  }
+
   function bind() {
     $('#btnToggleSidebar').addEventListener('click', () => {
       const sb = $('#sidebar');
@@ -1456,19 +1554,27 @@
           if (typeof sh.quorumModels === 'function') {
             const res = await sh.quorumModels();
             const sel = $('#obModel');
-            const opts = (res && res.options) || [];
+            const cur = (res && res.current && res.current.model) || '';
             if (sel) {
               sel.replaceChildren();
-              opts.forEach((o) => {
-                const opt = el('option', '', o.label || o.value);
-                opt.value = o.value;
-                sel.appendChild(opt);
-              });
-              const cur = (res && res.current && res.current.model) || '';
-              if (cur) sel.value = cur;
+              const curOpt = el('option', '', cur || '填入 BaseURL 后自动检测');
+              curOpt.value = cur || '';
+              sel.appendChild(curOpt);
             }
             const bu = $('#obBaseUrl');
             if (bu && res && res.current && res.current.baseUrl) bu.value = res.current.baseUrl;
+            // F16: BaseURL 已有值 → 立即检测；输入时防抖重测。
+            if (bu && bu.value && window.__ombDetectModels) void window.__ombDetectModels(bu.value, ($('#obApiKey') || {}).value, $('#obModel'), $('#obStatus'));
+            const obKeyInp = $('#obApiKey');
+            let obTimer = 0;
+            const obSched = () => {
+              clearTimeout(obTimer);
+              obTimer = setTimeout(() => {
+                if (window.__ombDetectModels) void window.__ombDetectModels((bu || {}).value, ($('#obApiKey') || {}).value, $('#obModel'), $('#obStatus'));
+              }, 600);
+            };
+            if (bu) bu.addEventListener('input', obSched);
+            if (obKeyInp) obKeyInp.addEventListener('input', obSched);
           }
           if (typeof sh.listTerminals === 'function') {
             const terms = await sh.listTerminals();
@@ -1525,11 +1631,14 @@
         const list = $('#obCandidates');
         if (list) {
           list.replaceChildren();
-          cands.forEach((c) => {
+          // F17: 已安装优先；未安装折叠为「支持的 Agent」。
+          const shown2 = [];
+          const missing2 = [];
+          cands.forEach((c) => { (c.installed ? shown2 : missing2).push(c); });
+          shown2.forEach((c) => {
             const li = el('li');
             li.appendChild(el('span', 'p-name', c.name || c.id));
             li.appendChild(el('span', 'p-version', c.kind === 'desktop' ? '桌面应用' : (c.version || '命令行')));
-            if (!c.installed) { li.appendChild(el('span', 'p-badge', '未检测到')); list.appendChild(li); return; }
             if (registered.has(c.id)) { li.appendChild(el('span', 'p-badge', '已添加')); list.appendChild(li); return; }
             const btn = el('button', 'p-add', '添加');
             btn.type = 'button';
@@ -1537,6 +1646,7 @@
             li.appendChild(btn);
             list.appendChild(li);
           });
+          if (missing2.length) list.appendChild(buildAgentFold(missing2));
         }
         if (status) status.textContent = '';
       } catch (err) { if (status) status.textContent = '扫描失败：' + String((err && err.message) || err); }
