@@ -1541,6 +1541,18 @@
         if (status) status.textContent = '';
       } catch (err) { if (status) status.textContent = '扫描失败：' + String((err && err.message) || err); }
     };
+    // F8 rerun：设置页可随时重新打开向导（清标记 + 回到第一步）。
+    const rerunOnboard = () => {
+      writePref(ONBOARD_KEY, '');
+      if (onboardView) {
+        onboardView.hidden = false;
+        gotoStep(0);
+        hideSettings();
+      }
+    };
+    window.__ombRerunOnboard = rerunOnboard;
+    const rerunBtn = $('#settingsRerunOnboard');
+    if (rerunBtn) rerunBtn.addEventListener('click', rerunOnboard);
     const obSkip = $('#obSkip');
     if (obSkip) obSkip.addEventListener('click', closeOnboard);
     if (obNext) {
