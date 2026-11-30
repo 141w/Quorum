@@ -81,6 +81,7 @@
   /* ---- T4：外观偏好持久化（隐私模式下 localStorage 会抛错，一律吞掉） ---- */
   const PREF_KEYS = {
     addedAgents: 'quorum.omb.addedAgents',
+    setupSkipped: 'quorum.omb.setupSkipped',
     skin: 'quorum.omb.skin',
     sidebarState: 'quorum.omb.sidebarState',
     sidebarWidth: 'quorum.omb.sidebarWidth',
@@ -842,24 +843,19 @@
           try { const h = await s.getHosts(); if (h && h.defaultTerminal) current = h.defaultTerminal; } catch { /* 探测不可用时保留默认 */ }
         }
         list.replaceChildren();
-        (terminals || []).forEach((t) => {
-          const label = el('label', 'terminal-opt' + (t.installed ? '' : ' is-off'));
+        // F21: 只列已安装终端，与下方提示一致。
+        (terminals || []).filter((t) => t && t.installed !== false).forEach((t) => {
+          const label = el('label', 'terminal-opt');
           const radio = el('input');
           radio.type = 'radio';
           radio.name = 'defaultTerminal';
           radio.value = t.id;
           radio.checked = t.id === current;
-          radio.disabled = !t.installed;
+          // F21: 未安装项已过滤，无需禁用。
           radio.addEventListener('change', () => { void setDefaultTerminal(t.id); });
           label.appendChild(radio);
           label.appendChild(el('span', 't-name', t.name));
-          if (!t.installed) {
-            // 只靠灰度表达不可用会让色觉/低视力用户无法判断原因；
-            // radio.disabled 已向读屏器传达原生禁用语义，这里只需补可见原因。
-            label.appendChild(el('span', 't-reason', '未安装'));
-          } else {
-            label.appendChild(el('span', 't-state', ''));
-          }
+          label.appendChild(el('span', 't-state', ''));
           list.appendChild(label);
         });
       } catch (err) { console.error('[omb] 终端清单加载失败:', err); }
@@ -913,12 +909,14 @@
           const res = await s.quorumModels();
           const current = (res && res.current) || {};
           const cur = (cfg && cfg.quorum && cfg.quorum.model) || current.model || '';
+          // F22: 跳过引导后不回填当前模型，显示空白起始态。
+          const effectiveCur = readPref(PREF_KEYS.setupSkipped) === '1' ? '' : cur;
           // F16: 不预置静态大列表；只保留当前模型，其余靠 BaseURL 自动检测。
           sel.replaceChildren();
-          const curOpt = el('option', '', cur || '填入 BaseURL 后自动检测');
-          curOpt.value = cur || '';
+          const curOpt = el('option', '', effectiveCur || '填入 BaseURL 后自动检测');
+          curOpt.value = effectiveCur || '';
           sel.appendChild(curOpt);
-          if (cur) { sel.dataset.current = cur; }
+          if (effectiveCur) { sel.dataset.current = effectiveCur; }
           // 凭据行：BaseURL 回填真实值；API Key 只把掩码写进 placeholder，永不写 value。
           quorumSetup = current;
           const baseEl = $('#quorumBaseUrl');
@@ -928,6 +926,11 @@
           if (keyEl) {
             keyEl.placeholder = current.apiKeyMask || '输入 API Key';
             if (document.activeElement !== keyEl) keyEl.value = '';
+          }
+          // F22: 跳过引导后不回填旧凭据，保持空白起始态。
+          if (readPref(PREF_KEYS.setupSkipped) === '1') {
+            if (baseEl) baseEl.value = '';
+            if (keyEl) { keyEl.value = ''; keyEl.placeholder = '输入 API Key'; }
           }
           // F16: BaseURL/Key 输入后自动检测上游模型。
           if (!window.__ombQuorumDetectWired) {
@@ -1576,7 +1579,7 @@
               sel.appendChild(curOpt);
             }
             const bu = $('#obBaseUrl');
-            if (bu && res && res.current && res.current.baseUrl) bu.value = res.current.baseUrl;
+            if (bu && res && res.current && res.current.baseUrl && readPref(PREF_KEYS.setupSkipped) !== '1') bu.value = res.current.baseUrl;
             // F16: BaseURL 已有值 → 立即检测；输入时防抖重测。
             if (bu && bu.value && window.__ombDetectModels) void window.__ombDetectModels(bu.value, ($('#obApiKey') || {}).value, $('#obModel'), $('#obStatus'));
             const obKeyInp = $('#obApiKey');
@@ -1595,13 +1598,12 @@
             const box = $('#obTerminals');
             if (box) {
               box.replaceChildren();
-              (terms || []).forEach((t) => {
-                const label = el('label', 'terminal-opt' + (t.installed ? '' : ' is-off'));
+              (terms || []).filter((t) => t && t.installed !== false).forEach((t) => {
+                const label = el('label', 'terminal-opt');
                 const radio = el('input');
                 radio.type = 'radio';
                 radio.name = 'obTerminal';
                 radio.value = t.id;
-                radio.disabled = !t.installed;
                 label.appendChild(radio);
                 label.appendChild(el('span', 't-name', t.name));
                 box.appendChild(label);
@@ -1678,7 +1680,7 @@
     const rerunBtn = $('#settingsRerunOnboard');
     if (rerunBtn) rerunBtn.addEventListener('click', rerunOnboard);
     const obSkip = $('#obSkip');
-    if (obSkip) obSkip.addEventListener('click', () => { writeAddedAgents([]); closeOnboard(); void renderRoster(($('#sidebarSearch') || {}).value || ''); });
+    if (obSkip) obSkip.addEventListener('click', () => { writeAddedAgents([]); writePref(PREF_KEYS.setupSkipped, '1'); closeOnboard(); void renderRoster(($('#sidebarSearch') || {}).value || ''); });
     if (obNext) {
       obNext.addEventListener('click', async () => {
         if (obStep < 2) { gotoStep(obStep + 1); return; }

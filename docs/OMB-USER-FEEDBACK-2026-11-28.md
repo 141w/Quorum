@@ -136,3 +136,10 @@
 |---|---|---|---|
 | F19 | 跳过引导后侧栏不该出现未添加的本机 Agent | 新增 `quorum.omb.addedAgents` 显式添加集合：设置页/向导点「添加」才写入；`renderRoster` 仅显示 Quorum 群主 + 集合内 Agent；跳过引导写空集合。实测跳过后侧栏为空 | 🟢 已闭环（实现 + 截图验证 + smoke） |
 | F20 | 设置页布局需优化、美化 | 分区卡片化：`.settings-sections` grid `repeat(auto-fit,minmax(min(100%,400px),1fr))` 宽屏两列窄屏单列，卡片描边圆角；标题区底分隔线；容器响应式 | 🟢 已闭环（实现 + 截图验证） |
+
+## 11-30 四轮实测补充（F21-F22）
+
+| # | 反馈 | 修复 | 状态 |
+|---|---|---|---|
+| F21 | 终端提示只列已安装，却列出了全部 | 设置页与向导终端清单均先 filter(installed !== false)，未安装项不再渲染 | 🟢 已闭环（实现 + smoke） |
+| F22 | 跳过引导后设置页仍回填旧模型/API Key | 新增 quorum.omb.setupSkipped：跳过后设置页 BaseURL/Key/模型均不回填（Hub 配置不动，仅 UI 空白） | 🟢 已闭环（实现 + smoke） |
