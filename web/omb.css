@@ -338,6 +338,10 @@ html[data-focus-modality="pointer"] .composer-shell:has(.composer-input:focus-vi
 .onboard-candidates li{min-height:40px}
 /* F17 支持的 Agent 折叠 */
 .probe-fold{display:block;padding:0}
+/* 网格布局下折叠条跨满整行，读作分组而不是又一个 Agent 卡 */
+.probe-list[data-layout="grid"] .probe-fold{grid-column:1/-1}
+.probe-list[data-layout="grid"] .probe-fold-body{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}
+.probe-list[data-layout="grid"] .probe-fold-body li{border-top:0;background:var(--inset)}
 .probe-fold-head{display:flex;align-items:center;gap:6px;width:100%;padding:8px 10px;background:transparent;border:0;color:var(--ink-secondary);font:inherit;font-size:12px;cursor:pointer;border-radius:8px}
 .probe-fold-head:hover{background:var(--raised-hover)}
 .probe-fold-head svg{width:14px;height:14px;transition:transform .15s ease}

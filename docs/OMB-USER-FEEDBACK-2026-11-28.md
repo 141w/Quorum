@@ -187,3 +187,13 @@ UI 功能图标（wrench/search/chevronRight/copy/viewColumns 等）取自 Astry
 - 键名：quorum-<agentId>，例如 quorum-claude-a。
 - 兼容：旧版共享键 quorum / agenthub 不主动删除（可能仍服务其他 Agent）；判断安装态时按 token 命中视为已接入。
 - 卸载：agent-hub uninstall --target claude --agent claude-a 只摘该 Agent；不带 --agent 时清理全部本项目键。
+
+### 实际迁移记录（2026-12-01）
+
+- claude：共享键 quorum 拆成 quorum-claude-main 与 quorum-claude-consult，旧共享键已清。
+- opencode：agenthub 改为 quorum-opencode-main；web-search 等非托管键保留。
+- dsh：agenthub 改为 quorum-dsh-main。
+
+### dsh 的坑：运行时会重写配置
+
+dsh 在运行或保存时会重写 cordis.patch.yml，我们写的 managed block 标记可能丢失，只按标记清理会留下重复项（实测同一 Agent 出现两份 insert）。现在按 id 前缀识别：任何 id 以 agent-hub 开头的 insert 都视为本项目所有，不依赖标记；安装时先摘除全部旧项，再按 serverName 归组重新写入一个 block。迁移只清理 token 属于本 Agent 的旧共享键（quorum/agenthub），其他 Agent 的与会话隔离键一律保留。

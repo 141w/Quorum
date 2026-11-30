@@ -136,6 +136,28 @@ check('dsh 去重后只剩一个 agent-hub 项', (d3.match(/- id: agent-hub/g) |
 check('dsh 保留非托管插件', d3.includes('- id: other-plugin'));
 check('dsh 去重后 serverName 正确', d3.includes('serverName: quorum-dsh-a'));
 
+console.log('9) dsh：同块用户插件不被误删 / 无归属项不丢');
+writeFileSync(dshPath, [
+  '- insert:',
+  '    - id: user-plugin',
+  '      name: user',
+  '    - id: agent-hub-dsh-a',
+  '      config:',
+  '        serverName: quorum-dsh-a',
+  '    - id: agent-hub-unknown',
+  '      config:',
+  '        transport: stdio',
+  '',
+].join('\n'));
+installMcp({ target: 'dsh', agent: mk('dsh-a', 'dsh'), hubUrl: HUB });
+const d4 = readFileSync(dshPath, 'utf8');
+check('同块用户插件保留', d4.includes('- id: user-plugin'));
+check('本 Agent 项已写入', d4.includes('serverName: quorum-dsh-a'));
+check('无 serverName 的项未被丢弃', d4.includes('- id: agent-hub-unknown'));
+const { buildMcpSnippet } = await import('../dist/mcp-info.js');
+const snip = buildMcpSnippet('dsh', 7676, 'http');
+check('无 agentId 的 dsh 片段 id 不为空', !/agent-hub-\s*$/m.test(snip) && !snip.includes('- id: agent-hub-\n'));
+
 rmSync(FAKE, { recursive: true, force: true });
 console.log('');
 console.log(failures === 0 ? 'mcp-per-agent-smoke: 全部通过' : 'mcp-per-agent-smoke: ' + failures + ' 项失败');

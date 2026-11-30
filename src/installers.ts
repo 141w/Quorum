@@ -24,6 +24,12 @@ export function agentMcpKey(agentId: string): string {
   return 'quorum-' + String(agentId || 'default').replace(/[^A-Za-z0-9_-]/g, '-');
 }
 
+/** dsh 插件 id：quorum-xxx → agent-hub-xxx；legacy quorum/agenthub 保留原名。 */
+export function dshPluginId(mcpKey: string): string {
+  const suffix = mcpKey === 'quorum' || mcpKey === 'agenthub' ? mcpKey : mcpKey.replace(/^quorum-/, '');
+  return 'agent-hub-' + (suffix || 'default');
+}
+
 /** 是否为本项目管理的 MCP 键（legacy quorum/agenthub 或 per-agent quorum-*）。 */
 export function isManagedMcpKey(key: string): boolean {
   return key === 'quorum' || key === 'agenthub' || key.startsWith('quorum-');
@@ -126,11 +132,9 @@ function dshPatchPath(profile: string): string {
 
 function dshItemLines(opts: InstallOptions): string[] {
   const key = agentMcpKey(opts.agent.id);
-  // 插件 id 用 agent 名而不是完整 key，避免 agent-hub-quorum-xxx 的重复前缀。
-  const pluginId = key.replace(/^quorum-/, '');
   return [
     '- insert:',
-    '    - id: agent-hub-' + pluginId,
+    '    - id: ' + dshPluginId(key),
     "      name: '@deepseek-ai/dsh-mcp-client'",
     '      config:',
     '        serverName: ' + key,
@@ -166,10 +170,26 @@ function dshPartition(text: string): { text: string; items: Map<string, string[]
       j++;
     }
     const chunk = lines.slice(i, j);
-    const owned = chunk.some((l) => /^\s*- id:\s*['"]?agent-hub/.test(l));
-    if (!owned) { out.push(...chunk); i = j; continue; }
-    const sm = chunk.map((l) => /^\s*serverName:\s*['"]?([^\s#'"]+)/.exec(l)).find(Boolean);
-    items.set(sm ? sm[1] : 'agenthub', chunk);
+    // 按 - id: 行切分：只摘属于本项目的项，同块里的用户插件必须原样留在原位。
+    const starts: number[] = [];
+    chunk.forEach((l, idx) => { if (/^\s*- id:/.test(l)) starts.push(idx); });
+    if (!starts.length) { out.push(...chunk); i = j; continue; }
+    const insertLine = chunk[starts[0] - 1] !== undefined && chunk[starts[0] - 1].trim() === '- insert:'
+      ? chunk[starts[0] - 1]
+      : '- insert:';
+    const kept: string[] = [];
+    let moved = false;
+    starts.forEach((start, idx) => {
+      const end = idx + 1 < starts.length ? starts[idx + 1] : chunk.length;
+      const item = chunk.slice(start, end);
+      if (!/^\s*- id:\s*['"]?agent-hub/.test(item[0])) { kept.push(...item); return; }
+      const sm = item.map((l) => /^\s*serverName:\s*['"]?([^\s#'"]+)/.exec(l)).find(Boolean);
+      if (!sm) { kept.push(...item); return; } // 解析不到归属就原地保留，绝不静默丢弃
+      items.set(sm[1], [insertLine, ...item]);
+      moved = true;
+    });
+    if (kept.length) out.push(insertLine, ...kept);
+    if (!moved && !kept.length) out.push(...chunk);
     i = j;
   }
   // 顺带清掉可能残留的孤立块标记（我们会在结尾重新写一份）。

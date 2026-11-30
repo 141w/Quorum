@@ -50,6 +50,8 @@ async function main(): Promise<number> {
       const ev = store.insertEvent(kind, threadId, agentId, detail);
       const payload = 'data: ' + JSON.stringify(ev) + '\n\n';
       for (const res of sseClients) {
+        // 已断开但 close 事件还没到的连接先摘掉，避免 Set 里累积死连接。
+        if (res.writableEnded || res.destroyed) { sseClients.delete(res); continue; }
         try { res.write(payload); } catch { sseClients.delete(res); }
       }
       quorum?.onEvent(kind, agentId, detail);

@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { BEGIN_MARK, agentMcpKey, shimPath, type InstallTransport } from './installers.js';
+import { BEGIN_MARK, agentMcpKey, dshPluginId, shimPath, type InstallTransport } from './installers.js';
 
 export type McpTarget = 'dsh' | 'claude' | 'codex' | 'opencode' | 'pi';
 
@@ -132,7 +132,7 @@ export function buildMcpSnippet(target: McpTarget, port: number, transport: Inst
   return [
     BEGIN_MARK,
     '- insert:',
-    '    - id: agent-hub-' + key.replace(/^quorum-/, ''),
+    '    - id: ' + dshPluginId(key),
     "      name: '@deepseek-ai/dsh-mcp-client'",
     '      config:',
     '        serverName: ' + key,
