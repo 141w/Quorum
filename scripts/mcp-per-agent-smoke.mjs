@@ -3,7 +3,7 @@
  * F27 per-agent key 冒烟：同一 runtime 的多个 Agent 各自独立接入、互不覆盖。
  * 用隔离 HOME，不碰真实配置。运行：node scripts/mcp-per-agent-smoke.mjs（需先 npm run build）
  */
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -92,6 +92,25 @@ check('dsh A token 未被子安装覆盖', d1.includes('tok-dsh-a'));
 uninstallMcp('dsh', 'desktop', undefined, 'dsh-a');
 const d2 = existsSync(dshPath) ? readFileSync(dshPath, 'utf8') : '';
 check('dsh 卸载 A 后 B 仍在', !d2.includes('serverName: ' + agentMcpKey('dsh-a')) && d2.includes('serverName: ' + agentMcpKey('dsh-b')));
+
+console.log('7) 迁移：旧版共享键按 token 归属清理');
+writeFileSync(claudePath, JSON.stringify({
+  mcpServers: {
+    quorum: { type: 'http', url: HUB + '/mcp', headers: { Authorization: 'Bearer tok-mig-a' } },
+    other: { type: 'stdio', command: 'other' },
+  },
+}, null, 2));
+installMcp({ target: 'claude', agent: mk('mig-a', 'claude'), hubUrl: HUB });
+const m1 = readJson(claudePath);
+check('迁移：属于本 Agent 的旧共享键被清掉', !m1.mcpServers.quorum);
+check('迁移：本 Agent 新键存在', !!m1.mcpServers[agentMcpKey('mig-a')]);
+check('迁移：不碰非托管键', !!m1.mcpServers.other);
+writeFileSync(claudePath, JSON.stringify({
+  mcpServers: { quorum: { type: 'http', headers: { Authorization: 'Bearer tok-someone-else' } } },
+}, null, 2));
+installMcp({ target: 'claude', agent: mk('mig-b', 'claude'), hubUrl: HUB });
+const m2 = readJson(claudePath);
+check('迁移：别人的共享键保留', !!m2.mcpServers.quorum);
 
 rmSync(FAKE, { recursive: true, force: true });
 console.log('');

@@ -29,6 +29,33 @@ export function isManagedMcpKey(key: string): boolean {
   return key === 'quorum' || key === 'agenthub' || key.startsWith('quorum-');
 }
 
+/**
+ * F27 迁移：旧版把 token 写在共享键里。重装同一 Agent 时，凡是 token 命中的
+ * 旧托管键（不是本次要写的 keepKey）都清掉，避免同一 token 占两个入口。
+ */
+const LEGACY_SHARED_KEYS = ['quorum', 'agenthub'];
+
+function dropLegacyOwner(root: Record<string, unknown>, token: string, keepKey: string): void {
+  if (!token) return;
+  for (const key of Object.keys(root)) {
+    // 只迁移旧版共享键；quorum-* 可能是其他 Agent 或 opencode 的会话隔离键，必须保留。
+    if (key === keepKey || !LEGACY_SHARED_KEYS.includes(key)) continue;
+    if (JSON.stringify(root[key] ?? {}).includes(token)) delete root[key];
+  }
+}
+
+/** Map 形态（codex/dsh 的文本段）同样按 token 迁移。 */
+/** codex 的旧段名是 quorum / quorum-direct，dsh 的是 agenthub。 */
+const LEGACY_SECTION_NAMES = ['quorum', 'quorum-direct', 'agenthub'];
+
+function dropLegacyOwnerFromMap(map: Map<string, string[]>, token: string, keepKeys: string[]): void {
+  if (!token) return;
+  for (const [key, lines] of Array.from(map.entries())) {
+    if (keepKeys.includes(key) || !LEGACY_SECTION_NAMES.includes(key)) continue;
+    if (lines.join('\n').includes(token)) map.delete(key);
+  }
+}
+
 export interface InstallOptions {
   target: InstallTarget;
   agent: Agent;
@@ -158,6 +185,7 @@ function installDsh(opts: InstallOptions): InstallResult {
   // F27: 合并而非覆盖——保留其他 Agent 的 insert 项，只替换本 Agent 的那一段。
   const items = dshExistingItems(before);
   const key = agentMcpKey(opts.agent.id);
+  dropLegacyOwnerFromMap(items, opts.agent.token, [key]);
   items.set(key, dshItemLines(opts));
   const stripped = stripManagedBlock(before);
   const block = dshRenderBlock(items);
@@ -198,6 +226,7 @@ function installClaude(opts: InstallOptions, transport: InstallTransport): Insta
     url: httpMcpUrl(opts),
     headers: { Authorization: 'Bearer ' + opts.agent.token },
   };
+  dropLegacyOwner(servers, opts.agent.token, key);
   json.mcpServers = servers;
   const after = JSON.stringify(json, null, 2) + '\n';
   if (opts.dryRun) {
@@ -283,7 +312,9 @@ function installCodex(opts: InstallOptions): InstallResult {
   const before = existsSync(file) ? readFileSync(file, 'utf8') : '';
   // F27: 合并——保留其他 Agent 的段，只替换本 Agent 的两段。
   const sections = codexExistingSections(before);
-  for (const [name, lines] of codexSections(opts)) sections.set(name, lines);
+  const own = codexSections(opts);
+  dropLegacyOwnerFromMap(sections, opts.agent.token, own.map(([name]) => name));
+  for (const [name, lines] of own) sections.set(name, lines);
   const stripped = stripManagedBlock(before);
   const block = codexRender(sections);
   const after = stripped.trimEnd() + '\n\n' + block;
@@ -337,6 +368,7 @@ function installOpencode(opts: InstallOptions, transport: InstallTransport): Ins
     headers: { Authorization: 'Bearer ' + opts.agent.token },
     oauth: false,
   };
+  dropLegacyOwner(mcp, opts.agent.token, key);
   json.mcp = mcp;
   const after = JSON.stringify(json, null, 2) + '\n';
   if (opts.dryRun) {
