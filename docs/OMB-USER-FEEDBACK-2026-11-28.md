@@ -129,3 +129,10 @@
 | F16 | 模型下拉不需要静态大列表，填入 Base URL 后应自动检测上游模型 | 新增 `shell:fetchUpstreamModels`（主进程直连 `GET {base}/models`），向导与设置页的模型下拉均改为「当前值 + 自动检测」；无 Key 时不请求，提示填入 API Key 后自动检测 | 🟢 已闭环（实现 + smoke 断言 + 全量验证） |
 | F17 | 扫描本机 Agent 只展示已安装的；未安装的折叠在下方「支持的 Agent」 | 设置页与向导扫描均改为已安装优先，未安装的折叠进「支持的 Agent（N）」，chevron 展开 | 🟢 已闭环（实现 + smoke 断言 + 全量验证） |
 | F18 | 引导界面风格与主体不符；毛玻璃常有故障；白/深切换有故障；要支持跟随系统切换主题 | 引导卡片改用主体 token（--panel/hairline、18px 标题、accent tab）；`window.ts` 移除 `transparent:true`（毛玻璃闪烁与 AX 几何异常根源）；皮肤新增「跟随系统」，matchMedia 实时跟随，`color-scheme` 随皮肤切换 | 🟢 已闭环（实现 + smoke 断言 + 全量验证） |
+
+## 11-30 早 三轮实测补充（F19-F20）
+
+| # | 反馈 | 修复 | 状态 |
+|---|---|---|---|
+| F19 | 跳过引导后侧栏不该出现未添加的本机 Agent | 新增 `quorum.omb.addedAgents` 显式添加集合：设置页/向导点「添加」才写入；`renderRoster` 仅显示 Quorum 群主 + 集合内 Agent；跳过引导写空集合。实测跳过后侧栏为空 | 🟢 已闭环（实现 + 截图验证 + smoke） |
+| F20 | 设置页布局需优化、美化 | 分区卡片化：`.settings-sections` grid `repeat(auto-fit,minmax(min(100%,400px),1fr))` 宽屏两列窄屏单列，卡片描边圆角；标题区底分隔线；容器响应式 | 🟢 已闭环（实现 + 截图验证） |

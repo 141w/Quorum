@@ -182,6 +182,8 @@ function main() {
   check('F16 模型自动检测接线', js.indexOf('fetchUpstreamModels') >= 0 && js.indexOf('__ombDetectModels') >= 0);
   check('F17 未安装候选折叠为支持的 Agent', js.indexOf('支持的 Agent') >= 0 && js.indexOf('probe-fold') >= 0);
   check('F18 皮肤跟随系统', html.indexOf('value="auto"') >= 0 && js.indexOf('prefers-color-scheme') >= 0);
+  check('F20 设置页卡片化两列布局', css.indexOf('.settings-sections') >= 0 && html.indexOf('class="settings-sections"') >= 0);
+  check('F19 跳过引导后侧栏无预置 Agent', js.indexOf('addedAgents') >= 0 && js.indexOf('readAddedAgents') >= 0 && js.indexOf('writeAddedAgents([])') >= 0);
   check('完成后写向本地标记', js.indexOf('quorum.omb.onboarded') >= 0);
   check('完成走壳桥保存凭据与终端', js.indexOf('sh.saveQuorumModel') >= 0 && js.indexOf('sh.setDefaultTerminal') >= 0);
   check('引导样式存在', css.indexOf('.onboard-card') >= 0);

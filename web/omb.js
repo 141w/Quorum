@@ -80,6 +80,7 @@
 
   /* ---- T4：外观偏好持久化（隐私模式下 localStorage 会抛错，一律吞掉） ---- */
   const PREF_KEYS = {
+    addedAgents: 'quorum.omb.addedAgents',
     skin: 'quorum.omb.skin',
     sidebarState: 'quorum.omb.sidebarState',
     sidebarWidth: 'quorum.omb.sidebarWidth',
@@ -93,6 +94,12 @@
   }
   function readPref(key) { try { return window.localStorage.getItem(key); } catch { return null; } }
   function writePref(key, value) { try { window.localStorage.setItem(key, value); } catch { /* 隐私模式忽略 */ } }
+  /** F19: 用户显式添加的 Agent id 集合；null 表示从未设置（兼容旧行为）。 */
+  function readAddedAgents() {
+    try { const raw = window.localStorage.getItem(PREF_KEYS.addedAgents); if (!raw) return null; const v = JSON.parse(raw); return Array.isArray(v) ? v : null; } catch { return null; }
+  }
+  function writeAddedAgents(ids) { try { window.localStorage.setItem(PREF_KEYS.addedAgents, JSON.stringify(Array.from(new Set(ids)))); } catch {} }
+  function markAgentAdded(id) { if (!id) return; const cur = readAddedAgents() || []; if (!cur.includes(id)) { cur.push(id); writeAddedAgents(cur); } }
   /** 侧栏折叠态 / 宽度落到 DOM：boot() 与拖拽、⌘B 共用同一条路径。 */
   function applySidebarState(state) {
     const sb = document.querySelector('#sidebar');
@@ -238,6 +245,12 @@
       // F7: main roster shows registered/active agents only; locally-detected but
       // unregistered ones stay as settings-page candidates (F2/F3).
       if (a.unregistered === true || a.registered === false) return false;
+      // F19: 侧栏只列用户显式添加的 Agent；Hub 预置但从未添加的保持隐藏。
+      const added = readAddedAgents();
+      if (added && !isPrimary(a)) {
+        const members = Array.isArray(a.members) ? a.members : [];
+        if (!added.includes(a.id) && !members.some((m) => m && added.includes(m.id))) return false;
+      }
       if (!q || name.toLowerCase().includes(q) || sub.toLowerCase().includes(q)) return true;
       return false;
     });
@@ -498,6 +511,7 @@
         spec.desktopPane = { appPath: candidate.appPath, bundleId: candidate.bundleId };
       }
       await s.addAgent(spec);
+      markAgentAdded(id);
       btn.textContent = '已添加';
       await renderRoster(($('#sidebarSearch') || {}).value || '');
       renderFaces();
@@ -1664,7 +1678,7 @@
     const rerunBtn = $('#settingsRerunOnboard');
     if (rerunBtn) rerunBtn.addEventListener('click', rerunOnboard);
     const obSkip = $('#obSkip');
-    if (obSkip) obSkip.addEventListener('click', closeOnboard);
+    if (obSkip) obSkip.addEventListener('click', () => { writeAddedAgents([]); closeOnboard(); void renderRoster(($('#sidebarSearch') || {}).value || ''); });
     if (obNext) {
       obNext.addEventListener('click', async () => {
         if (obStep < 2) { gotoStep(obStep + 1); return; }
