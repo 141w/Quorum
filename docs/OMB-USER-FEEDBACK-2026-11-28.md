@@ -155,3 +155,17 @@
 | # | 反馈 | 修复 | 状态 |
 |---|---|---|---|
 | F24 | 图标布局应显示扫描到 Agent 的官方图标 | 候选卡新增图标位，复用 OMBBrand.renderBrand 渲染官方素材；claude/opencode/pi/codex 用已有官方 png；Qoder/DSH Desktop 从本机 app bundle 的 icns 提取为 web/assets/qoder-app.png、dsh-app.png；qwen 因本机无官方素材暂用近似图标 | 🟢 已闭环（实现 + 截图 + omb-accept + smoke 全前端 JS 语法断言） |
+
+## 11-30 下午 布局收尾（F25）
+
+| # | 反馈 | 修复 | 状态 |
+|---|---|---|---|
+| F25 | 设置页不需要「重新运行引导」「完成」按钮；布局只要单栏 | 删除两个按钮及其绑定，标题区改为标题+一行说明；grid 改单列 max-width 680；补 Escape 关闭设置 | 🟢 已闭环（实现 + 截图 + smoke + omb-accept） |
+
+### 「添加」按钮行为说明
+
+点击候选卡的「添加」会调用 `shell.addAgent(spec)` → Hub `POST /v1/agents` 注册为会诊 Agent（写入 hub.json），桌面应用额外带 appPath/bundleId；同时写入 `quorum.omb.addedAgents` 标记、刷新侧栏与候选列表。不安装软件、不改系统。
+
+### 图标来源说明
+
+UI 功能图标（wrench/search/chevronRight/copy/viewColumns 等）取自 Astryx 语义图标库；Agent 品牌图标（claude/opencode/pi/codex/qwen）是项目自带的官方 logo 素材，Qoder/DSH Desktop 的图标从本机 app bundle 的 icns 提取——Astryx 不含品牌 logo，两者用途不同。

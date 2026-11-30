@@ -1359,6 +1359,7 @@
         e.preventDefault(); $('#btnToggleSidebar').click();
       }
       if (e.key === 'Escape' && !$('#peerDrawer').hidden) closeDrawer();
+      if (e.key === 'Escape' && !$('#settingsView').hidden) hideSettings();
     });
     let rosterTimer = null;
     $('#sidebarSearch').addEventListener('input', (e) => {
@@ -1370,8 +1371,7 @@
     const settingsBtn = $('#btnSettings'), terminalsBtn = $('#btnTerminals');
     if (settingsBtn) settingsBtn.addEventListener('click', () => showSettings());
     if (terminalsBtn) terminalsBtn.addEventListener('click', () => showSettings());
-    const settingsClose = $('#settingsClose');
-    if (settingsClose) settingsClose.addEventListener('click', hideSettings);
+
     const rescan = $('#rescanHosts');
     if (rescan) rescan.addEventListener('click', () => {
       const st = $('#hostScanStatus');
@@ -1696,8 +1696,7 @@
       }
     };
     window.__ombRerunOnboard = rerunOnboard;
-    const rerunBtn = $('#settingsRerunOnboard');
-    if (rerunBtn) rerunBtn.addEventListener('click', rerunOnboard);
+
     const obSkip = $('#obSkip');
     if (obSkip) obSkip.addEventListener('click', () => { writeAddedAgents([]); writePref(PREF_KEYS.setupSkipped, '1'); closeOnboard(); void renderRoster(($('#sidebarSearch') || {}).value || ''); });
     if (obNext) {
