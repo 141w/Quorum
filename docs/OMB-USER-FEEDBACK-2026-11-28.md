@@ -175,3 +175,15 @@ UI 功能图标（wrench/search/chevronRight/copy/viewColumns 等）取自 Astry
 | # | 反馈 | 修复 | 状态 |
 |---|---|---|---|
 | F26 | 添加 Agent 时应同时注册 MCP | `POST /v1/agents` 注册后自动调 `installMcp`（claude/codex/opencode/dsh；pi 走独立通道、桌面类不需要），返回 mcp 安装结果；同一 runtime 的 MCP key 是共享的，已装则复用不覆盖；按钮显示「MCP 已装 / 复用 / 失败」。实测：新注册 claude agent 时复用现有 MCP，token 前后一致 | 🟢 已闭环（实现 + 实测 + smoke） |
+
+## 11-30 晚 per-agent MCP key（F27）
+
+| # | 反馈 | 修复 | 状态 |
+|---|---|---|---|
+| F27 | 同一 runtime 的多个 Agent 应各自独立接入，而不是共享一个 key 互相覆盖 | 接入键改为 per-agent：quorum-<agentId>（id 里的点换连字符）。claude/opencode 写各自 JSON 键；codex 写各自 [mcp_servers.<key>] 与 -direct 两段；dsh 在同一 managed block 内按 serverName 合并多项，保留其他 Agent 的项。isMcpInstalled 支持按 agentId 判断（并对旧版共享 key 做 token 命中兼容）；uninstallMcp 新增 agentId 参数，可精确摘除单个 Agent，不传时整体清理。CLI install/uninstall 支持 --agent 透传 | 🟢 已闭环（新增 mcp-per-agent-smoke + 全量 verify） |
+
+### per-agent key 说明
+
+- 键名：quorum-<agentId>，例如 quorum-claude-a。
+- 兼容：旧版共享键 quorum / agenthub 不主动删除（可能仍服务其他 Agent）；判断安装态时按 token 命中视为已接入。
+- 卸载：agent-hub uninstall --target claude --agent claude-a 只摘该 Agent；不带 --agent 时清理全部本项目键。

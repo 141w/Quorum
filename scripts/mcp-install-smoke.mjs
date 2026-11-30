@@ -119,6 +119,8 @@ async function main() {
   // 都会在进入原始 try 之前抛错，Hub 子进程会泄漏并占住端口，下一次运行直接失败。
   let token = '';
   const cliArgs = ['--home', HOME, '--url', URL_BASE, '--agent', 'human'];
+  // F27: 接入键按 Agent 隔离，CLI 默认 Agent 是 human。
+  const KEY = 'quorum-human';
 
   try {
     await waitForHealth(serve);
@@ -143,22 +145,22 @@ async function main() {
       const text = readConfig(target);
       check(target + ' 配置不含真实 token 之外的展示泄漏', text.includes(token), 'token 应仅写入目标配置文件');
       if (target === 'dsh') {
-        check('dsh managed block 完整', text.includes('# >>> agent-hub') && text.includes('serverName: agenthub'), text.slice(0, 200));
+        check('dsh managed block 完整', text.includes('# >>> agent-hub') && text.includes('serverName: ' + KEY), text.slice(0, 200));
       } else if (target === 'codex') {
         check('codex 双入口 + profile + omit_tools_from',
-          text.includes('[mcp_servers.quorum]') && text.includes('profile=standard') &&
-          text.includes('[mcp_servers.quorum-direct]') && text.includes('profile=direct') &&
+          text.includes('[mcp_servers.' + KEY + ']') && text.includes('profile=standard') &&
+          text.includes('[mcp_servers.' + KEY + '-direct]') && text.includes('profile=direct') &&
           text.includes('omit_tools_from = ["code_mode", "deferred"]'), text.slice(0, 500));
       } else if (target === 'claude') {
         const json = JSON.parse(text);
-        check('claude HTTP 条目为 quorum',
-          json.mcpServers?.quorum?.type === 'http' && json.mcpServers.quorum.url === URL_BASE + '/mcp' &&
-          json.mcpServers.quorum.headers?.Authorization === 'Bearer ' + token && !('agenthub' in json.mcpServers), json.mcpServers);
+        check('claude HTTP 条目按 Agent 隔离',
+          json.mcpServers?.[KEY]?.type === 'http' && json.mcpServers[KEY].url === URL_BASE + '/mcp' &&
+          json.mcpServers[KEY].headers?.Authorization === 'Bearer ' + token && !('agenthub' in json.mcpServers), json.mcpServers);
       } else {
         const json = JSON.parse(text);
-        check('opencode remote 条目为 quorum',
-          json.mcp?.quorum?.type === 'remote' && json.mcp.quorum.url === URL_BASE + '/mcp' &&
-          json.mcp.quorum.headers?.Authorization === 'Bearer ' + token && !('agenthub' in json.mcp), json.mcp);
+        check('opencode remote 条目按 Agent 隔离',
+          json.mcp?.[KEY]?.type === 'remote' && json.mcp[KEY].url === URL_BASE + '/mcp' &&
+          json.mcp[KEY].headers?.Authorization === 'Bearer ' + token && !('agenthub' in json.mcp), json.mcp);
       }
       const second = run(['install', ...cliArgs, '--target', target], env);
       check(target + ' 重复写入退出码 0', second.status === 0, second.stderr);

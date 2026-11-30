@@ -590,7 +590,8 @@ export async function runCli(argv: string[]): Promise<number> {
         console.error((err as Error).message);
         return 2;
       }
-      const r = uninstallMcp(target, flagStr(flags, 'profile'), flagStr(flags, 'session-key'));
+      // F27: --agent 指定时只摘除该 Agent 的接入，保留同运行时其他 Agent 的配置。
+      const r = uninstallMcp(target, flagStr(flags, 'profile'), flagStr(flags, 'session-key'), flagStr(flags, 'agent'));
       console.log(r.changed ? '已从 ' + r.file + ' 移除 agent-hub 配置（原文件已备份）' : r.file + ' 中没有 agent-hub 配置');
       return 0;
     }

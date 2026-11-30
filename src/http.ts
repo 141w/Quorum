@@ -518,7 +518,8 @@ async function handle(
       try {
         // 关键：同一 runtime 的 MCP key 是共享的（如 ~/.claude.json 的 quorum）。
         // 已装则复用，绝不覆盖现有 agent 的 token。
-        const already = isMcpInstalled(target);
+        // F27: 按 Agent 自身 key 判断；别的 Agent 装过不影响本 Agent 新建自己的接入。
+        const already = isMcpInstalled(target, 'desktop', a.id);
         if (already) {
           mcpResult = { installed: false, reused: true, reason: '该运行时已装 MCP，复用现有接入（不覆盖）' };
         } else {

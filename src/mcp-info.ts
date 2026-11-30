@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { BEGIN_MARK, shimPath, type InstallTransport } from './installers.js';
+import { BEGIN_MARK, agentMcpKey, shimPath, type InstallTransport } from './installers.js';
 
 export type McpTarget = 'dsh' | 'claude' | 'codex' | 'opencode' | 'pi';
 
@@ -50,22 +50,36 @@ function hasJsonKey(text: string, root: string, keys: string[]): boolean {
   }
 }
 
-export function isMcpInstalled(target: McpTarget, profile = 'desktop'): boolean {
+export function isMcpInstalled(target: McpTarget, profile = 'desktop', agentId?: string, token?: string): boolean {
   const file = mcpConfigPath(target, profile);
   if (!existsSync(file)) return false;
   try {
     const text = readFileSync(file, 'utf8');
-    if (target === 'dsh' || target === 'codex') return text.includes(BEGIN_MARK);
-    if (target === 'pi') return hasJsonKey(text, 'mcpServers', ['quorum']);
-    if (target === 'claude') return hasJsonKey(text, 'mcpServers', ['quorum', 'agenthub']);
-    return hasJsonKey(text, 'mcp', ['quorum', 'agenthub']) || hasJsonKey(text, 'mcpServers', ['quorum', 'agenthub']);
+    // F27: 传 agentId 时优先看该 Agent 自己的 key，避免「别人装了就算我装了」。
+    const key = agentId ? agentMcpKey(agentId) : '';
+    // 兼容：旧版把 token 写在共享 key（quorum/agenthub）里，token 命中同样算已接入。
+    const legacyHit = !!token && text.includes(token);
+    if (target === 'pi') return hasJsonKey(text, 'mcpServers', key ? [key] : ['quorum']) || (key ? legacyHit : false);
+    if (target === 'claude') {
+      return hasJsonKey(text, 'mcpServers', key ? [key] : ['quorum', 'agenthub']) || (key ? legacyHit : false);
+    }
+    if (target === 'opencode') {
+      return hasJsonKey(text, 'mcp', key ? [key] : ['quorum', 'agenthub']) ||
+        hasJsonKey(text, 'mcpServers', key ? [key] : ['quorum', 'agenthub']) ||
+        (key ? legacyHit : false);
+    }
+    // dsh / codex 用文本标记：按 Agent key 精确匹配段名 / serverName / token。
+    if (key) return text.includes(key) || legacyHit;
+    return text.includes(BEGIN_MARK);
   } catch {
     return false;
   }
 }
 
-export function buildMcpSnippet(target: McpTarget, port: number, transport: InstallTransport = 'http'): string {
+export function buildMcpSnippet(target: McpTarget, port: number, transport: InstallTransport = 'http', agentId?: string): string {
   const shim = shimPath();
+  // F27: 示例片段也按 Agent 的 key 展示，和实际写入保持一致。
+  const key = agentId ? agentMcpKey(agentId) : 'quorum';
   const url = 'http://127.0.0.1:' + port;
   const token = '<由 agent-hub install 写入，不在此展示>';
   if (target === 'claude') {
@@ -79,7 +93,7 @@ export function buildMcpSnippet(target: McpTarget, port: number, transport: Inst
       url: url + '/mcp',
       headers: { Authorization: 'Bearer ' + token },
     };
-    return JSON.stringify({ mcpServers: { quorum: entry } }, null, 2);
+    return JSON.stringify({ mcpServers: { [key]: entry } }, null, 2);
   }
   if (target === 'opencode') {
     const entry = transport === 'stdio' ? {
@@ -94,15 +108,15 @@ export function buildMcpSnippet(target: McpTarget, port: number, transport: Inst
       headers: { Authorization: 'Bearer ' + token },
       oauth: false,
     };
-    return JSON.stringify({ mcp: { quorum: entry } }, null, 2);
+    return JSON.stringify({ mcp: { [key]: entry } }, null, 2);
   }
   if (target === 'codex') {
     return [
-      '[mcp_servers.quorum]',
+      '[mcp_servers.' + key + ']',
       'url = "' + url + '/mcp?profile=standard"',
       'headers = { Authorization = "Bearer ' + token + '" }',
       '',
-      '[mcp_servers.quorum-direct]',
+      '[mcp_servers.' + key + '-direct]',
       'url = "' + url + '/mcp?profile=direct"',
       'headers = { Authorization = "Bearer ' + token + '" }',
       'omit_tools_from = ["code_mode", "deferred"]',
@@ -111,17 +125,17 @@ export function buildMcpSnippet(target: McpTarget, port: number, transport: Inst
   if (target === 'pi') {
     return JSON.stringify({
       mcpServers: {
-        quorum: { type: 'http', url: url + '/mcp', headers: { Authorization: 'Bearer ' + token } },
+        [key]: { type: 'http', url: url + '/mcp', headers: { Authorization: 'Bearer ' + token } },
       },
     }, null, 2);
   }
   return [
     BEGIN_MARK,
     '- insert:',
-    '    - id: agent-hub',
+    '    - id: agent-hub-' + key,
     "      name: '@deepseek-ai/dsh-mcp-client'",
     '      config:',
-    '        serverName: agenthub',
+    '        serverName: ' + key,
     '        transport: stdio',
     "        command: '" + process.execPath + "'",
     "        args: ['" + shim + "']",
@@ -133,15 +147,16 @@ export function buildMcpSnippet(target: McpTarget, port: number, transport: Inst
 }
 
 /** port 必传：片段里的 URL 必须指向真实监听端口，不能默认 7676。 */
-export function mcpInfoForAgent(agent: { runtime: string }, port: number, transport: InstallTransport = 'http'): McpInfo | null {
+export function mcpInfoForAgent(agent: { runtime: string; id?: string; token?: string }, port: number, transport: InstallTransport = 'http'): McpInfo | null {
   const target = mcpTargetForRuntime(agent.runtime);
   if (!target) return null;
+  const agentId = agent.id;
   return {
     target,
     configFile: mcpConfigPath(target),
-    installed: isMcpInstalled(target),
+    installed: isMcpInstalled(target, 'desktop', agentId, agent.token),
     shim: shimPath(),
-    snippet: buildMcpSnippet(target, port, transport),
+    snippet: buildMcpSnippet(target, port, transport, agentId),
     tokenNote: '实际 token 由 agent-hub install 写入目标配置；控制台不读取也不展示 token。',
   };
 }

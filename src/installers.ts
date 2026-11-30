@@ -19,6 +19,16 @@ const CLAUDE_KEYS = ['quorum', ...CLAUDE_LEGACY_KEYS];
 const OPENCODE_LEGACY_KEYS = ['agenthub'];
 const REDACTED = '<由 agent-hub install 写入，不在此展示>';
 
+/** F27: 每个 Agent 独立的 MCP key；agent id 已限制为 [A-Za-z0-9._-]，点号换成连字符更通用。 */
+export function agentMcpKey(agentId: string): string {
+  return 'quorum-' + String(agentId || 'default').replace(/[^A-Za-z0-9_-]/g, '-');
+}
+
+/** 是否为本项目管理的 MCP 键（legacy quorum/agenthub 或 per-agent quorum-*）。 */
+export function isManagedMcpKey(key: string): boolean {
+  return key === 'quorum' || key === 'agenthub' || key.startsWith('quorum-');
+}
+
 export interface InstallOptions {
   target: InstallTarget;
   agent: Agent;
@@ -87,38 +97,78 @@ function dshPatchPath(profile: string): string {
   return join(homedir(), '.dsh', 'profiles', profile, 'cordis.patch.yml');
 }
 
-function dshBlock(opts: InstallOptions): string {
+function dshItemLines(opts: InstallOptions): string[] {
+  const key = agentMcpKey(opts.agent.id);
   return [
-    BEGIN_MARK,
     '- insert:',
-    '    - id: agent-hub',
+    '    - id: agent-hub-' + key,
     "      name: '@deepseek-ai/dsh-mcp-client'",
     '      config:',
-    '        serverName: agenthub',
+    '        serverName: ' + key,
     '        transport: stdio',
     "        command: '" + process.execPath + "'",
     "        args: ['" + shimPath() + "']",
     '        env:',
     "          AGENT_HUB_URL: '" + opts.hubUrl + "'",
     "          AGENT_HUB_TOKEN: '" + opts.agent.token + "'",
-    END_MARK,
-    '',
-  ].join('\n');
+  ];
+}
+
+/** 从既有 managed block 里提取各 Agent 的 insert 项（按 serverName 归组）。 */
+function dshExistingItems(text: string): Map<string, string[]> {
+  const items = new Map<string, string[]>();
+  const lines = text.split('\n');
+  let inBlock = false;
+  let bucket: string[] | null = null;
+  let bucketKey = '';
+  const flush = (): void => {
+    if (bucket && bucket.length) { items.set(bucketKey, bucket); }
+    bucket = null;
+  };
+  for (const line of lines) {
+    const t = line.trim();
+    if (t === BEGIN_MARK) { inBlock = true; continue; }
+    if (t === END_MARK) { flush(); inBlock = false; continue; }
+    if (!inBlock) continue;
+    if (t.startsWith('- insert:')) {
+      flush();
+      bucket = [line];
+      bucketKey = '';
+      continue;
+    }
+    if (!bucket) continue;
+    bucket.push(line);
+    const m = /^\s*serverName:\s*(\S+)\s*$/.exec(line);
+    if (m) bucketKey = m[1];
+  }
+  flush();
+  return items;
+}
+
+function dshRenderBlock(items: Map<string, string[]>): string {
+  if (!items.size) return '';
+  const body: string[] = [];
+  for (const lines of items.values()) body.push(...lines);
+  return [BEGIN_MARK, ...body, END_MARK, ''].join('\n');
 }
 
 function installDsh(opts: InstallOptions): InstallResult {
   const file = dshPatchPath(opts.profile ?? 'desktop');
-  const block = dshBlock(opts);
   const before = existsSync(file) ? readFileSync(file, 'utf8') : '[]\n';
+  // F27: 合并而非覆盖——保留其他 Agent 的 insert 项，只替换本 Agent 的那一段。
+  const items = dshExistingItems(before);
+  const key = agentMcpKey(opts.agent.id);
+  items.set(key, dshItemLines(opts));
   const stripped = stripManagedBlock(before);
+  const block = dshRenderBlock(items);
   const after = stripped.trimEnd() + '\n\n' + block;
   if (opts.dryRun) {
-    return { file, changed: before !== after, preview: previewJson(before, after, opts.agent.token) };
+    return { file, changed: before !== after, preview: previewJson(before, after, opts.agent.token), key };
   }
   mkdirSync(dirname(file), { recursive: true });
   const backup = existsSync(file) ? backupFile(file) : undefined;
   writeFileSync(file, after);
-  return { file, backup, changed: true, preview: previewJson(before, after, opts.agent.token) };
+  return { file, backup, changed: true, preview: previewJson(before, after, opts.agent.token), key };
 }
 
 // ---------------------------------------------------------------- claude
@@ -133,8 +183,12 @@ function installClaude(opts: InstallOptions, transport: InstallTransport): Insta
   let json: Record<string, unknown> = {};
   try { json = JSON.parse(before) as Record<string, unknown>; } catch { json = {}; }
   const servers = (json.mcpServers ?? {}) as Record<string, unknown>;
-  for (const key of CLAUDE_KEYS) delete servers[key];
-  servers.quorum = transport === 'stdio' ? {
+  // F27: 只写本 Agent 自己的 key；legacy quorum/agenthub 保留，避免破坏其他 Agent。
+  const key = agentMcpKey(opts.agent.id);
+  delete servers[key];
+  // 旧版本的 agenthub 别名直接清掉；quorum 可能是其他 Agent 的共享接入，保留。
+  for (const legacy of CLAUDE_LEGACY_KEYS) delete servers[legacy];
+  servers[key] = transport === 'stdio' ? {
     type: 'stdio',
     command: process.execPath,
     args: [shimPath()],
@@ -147,12 +201,12 @@ function installClaude(opts: InstallOptions, transport: InstallTransport): Insta
   json.mcpServers = servers;
   const after = JSON.stringify(json, null, 2) + '\n';
   if (opts.dryRun) {
-    return { file, changed: before !== after, preview: previewJson(before, after, opts.agent.token), key: 'quorum' };
+    return { file, changed: before !== after, preview: previewJson(before, after, opts.agent.token), key };
   }
   mkdirSync(dirname(file), { recursive: true });
   const backup = existsSync(file) ? backupFile(file) : undefined;
   writeFileSync(file, after);
-  return { file, backup, changed: true, preview: previewJson(before, after, opts.agent.token), key: 'quorum' };
+  return { file, backup, changed: true, preview: previewJson(before, after, opts.agent.token), key };
 }
 
 // ---------------------------------------------------------------- codex
@@ -165,37 +219,81 @@ function tomlValue(value: string): string {
   return JSON.stringify(value);
 }
 
-function codexBlock(opts: InstallOptions): string {
+function codexSections(opts: InstallOptions): Array<[string, string[]]> {
   const url = httpMcpUrl(opts);
   const authorization = tomlValue('Bearer ' + opts.agent.token);
+  const key = agentMcpKey(opts.agent.id);
   return [
-    BEGIN_MARK,
-    '[mcp_servers.quorum]',
-    'url = ' + tomlValue(url + '?profile=standard'),
-    'headers = { Authorization = ' + authorization + ' }',
-    '',
-    '[mcp_servers.quorum-direct]',
-    'url = ' + tomlValue(url + '?profile=direct'),
-    'headers = { Authorization = ' + authorization + ' }',
-    'omit_tools_from = ["code_mode", "deferred"]',
-    END_MARK,
-    '',
-  ].join('\n');
+    [key, [
+      '[mcp_servers.' + key + ']',
+      'url = ' + tomlValue(url + '?profile=standard'),
+      'headers = { Authorization = ' + authorization + ' }',
+    ]],
+    [key + '-direct', [
+      '[mcp_servers.' + key + '-direct]',
+      'url = ' + tomlValue(url + '?profile=direct'),
+      'headers = { Authorization = ' + authorization + ' }',
+      'omit_tools_from = ["code_mode", "deferred"]',
+    ]],
+  ];
+}
+
+/** 从既有 managed block 里按 [mcp_servers.<name>] 提取各段。 */
+function codexExistingSections(text: string): Map<string, string[]> {
+  const sections = new Map<string, string[]>();
+  const lines = text.split('\n');
+  let inBlock = false;
+  let bucket: string[] | null = null;
+  let bucketKey = '';
+  const flush = (): void => {
+    if (bucket) {
+      while (bucket.length && bucket[bucket.length - 1].trim() === '') bucket.pop();
+      if (bucket.length) sections.set(bucketKey, bucket);
+    }
+    bucket = null;
+  };
+  for (const line of lines) {
+    const t = line.trim();
+    if (t === BEGIN_MARK) { inBlock = true; continue; }
+    if (t === END_MARK) { flush(); inBlock = false; continue; }
+    if (!inBlock) continue;
+    const m = /^\[mcp_servers\.([^\]]+)\]$/.exec(t);
+    if (m) { flush(); bucket = [line]; bucketKey = m[1]; continue; }
+    if (bucket) bucket.push(line);
+  }
+  flush();
+  return sections;
+}
+
+function codexRender(sections: Map<string, string[]>): string {
+  if (!sections.size) return '';
+  const body: string[] = [];
+  let first = true;
+  for (const lines of sections.values()) {
+    if (!first) body.push('');
+    first = false;
+    body.push(...lines);
+  }
+  return [BEGIN_MARK, ...body, END_MARK, ''].join('\n');
 }
 
 function installCodex(opts: InstallOptions): InstallResult {
   const file = codexConfigPath();
+  const key = agentMcpKey(opts.agent.id);
   const before = existsSync(file) ? readFileSync(file, 'utf8') : '';
-  const block = codexBlock(opts);
+  // F27: 合并——保留其他 Agent 的段，只替换本 Agent 的两段。
+  const sections = codexExistingSections(before);
+  for (const [name, lines] of codexSections(opts)) sections.set(name, lines);
   const stripped = stripManagedBlock(before);
+  const block = codexRender(sections);
   const after = stripped.trimEnd() + '\n\n' + block;
   if (opts.dryRun) {
-    return { file, changed: before !== after, preview: previewJson(before, after, opts.agent.token), keys: ['quorum', 'quorum-direct'] };
+    return { file, changed: before !== after, preview: previewJson(before, after, opts.agent.token), keys: [key, key + '-direct'] };
   }
   mkdirSync(dirname(file), { recursive: true });
   const backup = existsSync(file) ? backupFile(file) : undefined;
   writeFileSync(file, after);
-  return { file, backup, changed: true, preview: previewJson(before, after, opts.agent.token), keys: ['quorum', 'quorum-direct'] };
+  return { file, backup, changed: true, preview: previewJson(before, after, opts.agent.token), keys: [key, key + '-direct'] };
 }
 
 // ---------------------------------------------------------------- opencode
@@ -205,7 +303,8 @@ function opencodeConfigPath(): string {
 }
 
 function opencodeKey(opts: InstallOptions): string {
-  return opts.sessionKey ? 'quorum-' + opts.sessionKey : 'quorum';
+  // F27: 默认按 Agent 隔离；--session-key 显式指定时按会话隔离（向后兼容）。
+  return opts.sessionKey ? 'quorum-' + opts.sessionKey : agentMcpKey(opts.agent.id);
 }
 
 function installOpencode(opts: InstallOptions, transport: InstallTransport): InstallResult {
@@ -220,12 +319,9 @@ function installOpencode(opts: InstallOptions, transport: InstallTransport): Ins
     delete mcp[legacy];
     delete servers[legacy];
   }
+  // F27: 只删本 Agent 的 key，其他 Agent 的 quorum-* 保留。
   if (!opts.sessionKey) {
-    for (const root of [mcp, servers]) {
-      for (const stale of Object.keys(root)) {
-        if (stale === 'quorum' || stale.startsWith('quorum-')) delete root[stale];
-      }
-    }
+    for (const root of [mcp, servers]) delete root[key];
   }
   delete servers[key];
   if (Object.keys(servers).length) json.mcpServers = servers; else delete json.mcpServers;
@@ -254,12 +350,21 @@ function installOpencode(opts: InstallOptions, transport: InstallTransport): Ins
 
 // ---------------------------------------------------------------- 卸载 / 回滚
 
-export function uninstallMcp(target: InstallTarget, profile?: string, sessionKey?: string): { file: string; changed: boolean } {
+export function uninstallMcp(target: InstallTarget, profile?: string, sessionKey?: string, agentId?: string): { file: string; changed: boolean } {
   if (target === 'dsh') {
     const file = dshPatchPath(profile ?? 'desktop');
     if (!existsSync(file)) return { file, changed: false };
     const before = readFileSync(file, 'utf8');
-    const after = stripManagedBlock(before);
+    // F27: 传 agentId 只摘除该 Agent 的项；不传则整块移除以保持旧行为。
+    let after: string;
+    if (agentId) {
+      const items = dshExistingItems(before);
+      items.delete(agentMcpKey(agentId));
+      const block = dshRenderBlock(items);
+      after = stripManagedBlock(before).trimEnd() + (block ? '\n\n' + block : '');
+    } else {
+      after = stripManagedBlock(before);
+    }
     if (before === after) return { file, changed: false };
     backupFile(file);
     writeFileSync(file, after);
@@ -269,7 +374,18 @@ export function uninstallMcp(target: InstallTarget, profile?: string, sessionKey
     const file = codexConfigPath();
     if (!existsSync(file)) return { file, changed: false };
     const before = readFileSync(file, 'utf8');
-    const after = stripManagedBlock(before);
+    // F27: 只摘除本 Agent 的两段，其他 Agent 的 [mcp_servers.*] 原样保留。
+    let after: string;
+    if (agentId) {
+      const key = agentMcpKey(agentId);
+      const sections = codexExistingSections(before);
+      sections.delete(key);
+      sections.delete(key + '-direct');
+      const block = codexRender(sections);
+      after = stripManagedBlock(before).trimEnd() + (block ? '\n\n' + block : '');
+    } else {
+      after = stripManagedBlock(before);
+    }
     if (before === after) return { file, changed: false };
     backupFile(file);
     writeFileSync(file, after);
@@ -283,11 +399,19 @@ export function uninstallMcp(target: InstallTarget, profile?: string, sessionKey
   let changed = false;
   if (target === 'claude') {
     const servers = (json.mcpServers ?? {}) as Record<string, unknown>;
-    for (const key of CLAUDE_KEYS) if (key in servers) { delete servers[key]; changed = true; }
+    if (agentId) {
+      const key = agentMcpKey(agentId);
+      if (key in servers) { delete servers[key]; changed = true; }
+    } else {
+      // 未指定 Agent：清掉全部本项目键（含 per-agent），等价于整体卸载。
+      for (const key of Object.keys(servers)) {
+        if (isManagedMcpKey(key)) { delete servers[key]; changed = true; }
+      }
+    }
   } else {
     const mcp = (json.mcp ?? {}) as Record<string, unknown>;
-    if (sessionKey) {
-      const key = opencodeKey({ sessionKey } as InstallOptions);
+    if (sessionKey || agentId) {
+      const key = agentId && !sessionKey ? agentMcpKey(agentId) : opencodeKey({ sessionKey } as InstallOptions);
       if (key in mcp) { delete mcp[key]; changed = true; }
     } else {
       // install 写 mcp.*；历史版本可能写在 mcpServers.*，两处都要清，否则 uninstall 后仍残留。

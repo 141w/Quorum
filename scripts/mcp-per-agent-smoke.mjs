@@ -1,0 +1,99 @@
+#!/usr/bin/env node
+/**
+ * F27 per-agent key 冒烟：同一 runtime 的多个 Agent 各自独立接入、互不覆盖。
+ * 用隔离 HOME，不碰真实配置。运行：node scripts/mcp-per-agent-smoke.mjs（需先 npm run build）
+ */
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
+const FAKE = join(ROOT, '.mcp-per-agent-home');
+rmSync(FAKE, { recursive: true, force: true });
+mkdirSync(FAKE, { recursive: true });
+process.env.HOME = FAKE;
+
+const { installMcp, uninstallMcp, agentMcpKey } = await import('../dist/installers.js');
+const { isMcpInstalled } = await import('../dist/mcp-info.js');
+
+let failures = 0;
+function check(name, cond, extra) {
+  console.log((cond ? '  PASS ' : '  FAIL ') + name);
+  if (!cond) { failures++; if (extra !== undefined) console.log('        -> ' + JSON.stringify(extra).slice(0, 400)); }
+}
+const HUB = 'http://127.0.0.1:7676';
+const mk = (id, runtime) => ({
+  id, runtime, token: 'tok-' + id, cwd: ROOT, skills: [],
+  wakeMode: 'consult', wake: { command: '', args: [], stdinPrompt: true, parse: 'raw' },
+  role: 'member', dispatchable: true, createdAt: '',
+});
+const readJson = (p) => JSON.parse(readFileSync(p, 'utf8'));
+const claudePath = join(FAKE, '.claude.json');
+const opencodePath = join(FAKE, '.config', 'opencode', 'opencode.json');
+const codexPath = join(FAKE, '.codex', 'config.toml');
+const dshPath = join(FAKE, '.dsh', 'profiles', 'desktop', 'cordis.patch.yml');
+
+console.log('1) claude：同 runtime 两个 Agent 独立 key');
+installMcp({ target: 'claude', agent: mk('claude-a', 'claude'), hubUrl: HUB });
+installMcp({ target: 'claude', agent: mk('claude-b', 'claude'), hubUrl: HUB });
+const c1 = readJson(claudePath);
+check('A 写入自己的 key', !!c1.mcpServers[agentMcpKey('claude-a')]);
+check('B 写入自己的 key', !!c1.mcpServers[agentMcpKey('claude-b')]);
+check('A/B token 各自正确',
+  c1.mcpServers[agentMcpKey('claude-a')].headers.Authorization === 'Bearer tok-claude-a' &&
+  c1.mcpServers[agentMcpKey('claude-b')].headers.Authorization === 'Bearer tok-claude-b');
+check('装 B 未覆盖 A', c1.mcpServers[agentMcpKey('claude-a')].headers.Authorization === 'Bearer tok-claude-a');
+
+console.log('2) claude：重装幂等 + 按 Agent 判断安装态');
+installMcp({ target: 'claude', agent: mk('claude-a', 'claude'), hubUrl: HUB });
+const c2 = readJson(claudePath);
+const keys2 = Object.keys(c2.mcpServers).filter((k) => k.startsWith('quorum-'));
+check('重装后仍是两个 key', keys2.length === 2, keys2);
+check('isMcpInstalled 按 Agent：B 已装', isMcpInstalled('claude', 'desktop', 'claude-b') === true);
+check('isMcpInstalled 按 Agent：C 未装', isMcpInstalled('claude', 'desktop', 'claude-c') === false);
+
+console.log('3) claude：按 Agent 精确卸载');
+uninstallMcp('claude', undefined, undefined, 'claude-a');
+const c3 = readJson(claudePath);
+check('卸载 A 后 A 消失', !c3.mcpServers[agentMcpKey('claude-a')]);
+check('卸载 A 后 B 仍在', !!c3.mcpServers[agentMcpKey('claude-b')]);
+
+console.log('4) opencode：两个 Agent 共存');
+installMcp({ target: 'opencode', agent: mk('oc-a', 'opencode'), hubUrl: HUB });
+installMcp({ target: 'opencode', agent: mk('oc-b', 'opencode'), hubUrl: HUB });
+const o1 = readJson(opencodePath);
+check('opencode A key 存在', !!o1.mcp[agentMcpKey('oc-a')]);
+check('opencode B key 存在', !!o1.mcp[agentMcpKey('oc-b')]);
+check('opencode token 各自正确',
+  o1.mcp[agentMcpKey('oc-a')].headers.Authorization === 'Bearer tok-oc-a' &&
+  o1.mcp[agentMcpKey('oc-b')].headers.Authorization === 'Bearer tok-oc-b');
+uninstallMcp('opencode', undefined, undefined, 'oc-a');
+const o2 = readJson(opencodePath);
+check('opencode 卸载 A 后 B 仍在', !o2.mcp[agentMcpKey('oc-a')] && !!o2.mcp[agentMcpKey('oc-b')]);
+
+console.log('5) codex：两个 Agent 共存');
+installMcp({ target: 'codex', agent: mk('cx-a', 'codex'), hubUrl: HUB });
+installMcp({ target: 'codex', agent: mk('cx-b', 'codex'), hubUrl: HUB });
+const x1 = existsSync(codexPath) ? readFileSync(codexPath, 'utf8') : '';
+check('codex A table 存在', x1.includes('[mcp_servers.' + agentMcpKey('cx-a') + ']'));
+check('codex B table 存在', x1.includes('[mcp_servers.' + agentMcpKey('cx-b') + ']'));
+uninstallMcp('codex', undefined, undefined, 'cx-a');
+const x2 = existsSync(codexPath) ? readFileSync(codexPath, 'utf8') : '';
+check('codex 卸载 A 后 A 消失', !x2.includes('[mcp_servers.' + agentMcpKey('cx-a') + ']'));
+check('codex 卸载 A 后 B 仍在', x2.includes('[mcp_servers.' + agentMcpKey('cx-b') + ']'));
+
+console.log('6) dsh：两个 Agent 共存（merge 而非覆盖）');
+installMcp({ target: 'dsh', agent: mk('dsh-a', 'dsh'), hubUrl: HUB });
+installMcp({ target: 'dsh', agent: mk('dsh-b', 'dsh'), hubUrl: HUB });
+const d1 = existsSync(dshPath) ? readFileSync(dshPath, 'utf8') : '';
+check('dsh A serverName 存在', d1.includes('serverName: ' + agentMcpKey('dsh-a')));
+check('dsh B serverName 存在', d1.includes('serverName: ' + agentMcpKey('dsh-b')));
+check('dsh A token 未被子安装覆盖', d1.includes('tok-dsh-a'));
+uninstallMcp('dsh', 'desktop', undefined, 'dsh-a');
+const d2 = existsSync(dshPath) ? readFileSync(dshPath, 'utf8') : '';
+check('dsh 卸载 A 后 B 仍在', !d2.includes('serverName: ' + agentMcpKey('dsh-a')) && d2.includes('serverName: ' + agentMcpKey('dsh-b')));
+
+rmSync(FAKE, { recursive: true, force: true });
+console.log('');
+console.log(failures === 0 ? 'mcp-per-agent-smoke: 全部通过' : 'mcp-per-agent-smoke: ' + failures + ' 项失败');
+process.exit(failures === 0 ? 0 : 1);
