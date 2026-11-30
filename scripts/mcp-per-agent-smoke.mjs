@@ -112,6 +112,30 @@ installMcp({ target: 'claude', agent: mk('mig-b', 'claude'), hubUrl: HUB });
 const m2 = readJson(claudePath);
 check('迁移：别人的共享键保留', !!m2.mcpServers.quorum);
 
+console.log('8) dsh：丢标记 / 重复项自动去重');
+writeFileSync(dshPath, [
+  '- id: other-plugin',
+  '- insert:',
+  '    - id: agent-hub-dsh-a',
+  '      name: dsh-mcp',
+  '      config:',
+  '        serverName: quorum-dsh-a',
+  '',
+  '# >>> agent-hub — managed block, do not edit >>>',
+  '- insert:',
+  '    - id: agent-hub-quorum-dsh-a',
+  '      name: dsh-mcp',
+  '      config:',
+  '        serverName: quorum-dsh-a',
+  '# <<< agent-hub — managed block <<<',
+  '',
+].join('\n'));
+installMcp({ target: 'dsh', agent: mk('dsh-a', 'dsh'), hubUrl: HUB });
+const d3 = readFileSync(dshPath, 'utf8');
+check('dsh 去重后只剩一个 agent-hub 项', (d3.match(/- id: agent-hub/g) || []).length === 1);
+check('dsh 保留非托管插件', d3.includes('- id: other-plugin'));
+check('dsh 去重后 serverName 正确', d3.includes('serverName: quorum-dsh-a'));
+
 rmSync(FAKE, { recursive: true, force: true });
 console.log('');
 console.log(failures === 0 ? 'mcp-per-agent-smoke: 全部通过' : 'mcp-per-agent-smoke: ' + failures + ' 项失败');

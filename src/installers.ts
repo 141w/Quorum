@@ -126,9 +126,11 @@ function dshPatchPath(profile: string): string {
 
 function dshItemLines(opts: InstallOptions): string[] {
   const key = agentMcpKey(opts.agent.id);
+  // 插件 id 用 agent 名而不是完整 key，避免 agent-hub-quorum-xxx 的重复前缀。
+  const pluginId = key.replace(/^quorum-/, '');
   return [
     '- insert:',
-    '    - id: agent-hub-' + key,
+    '    - id: agent-hub-' + pluginId,
     "      name: '@deepseek-ai/dsh-mcp-client'",
     '      config:',
     '        serverName: ' + key,
@@ -141,41 +143,50 @@ function dshItemLines(opts: InstallOptions): string[] {
   ];
 }
 
-/** 从既有 managed block 里提取各 Agent 的 insert 项（按 serverName 归组）。 */
-function dshExistingItems(text: string): Map<string, string[]> {
-  const items = new Map<string, string[]>();
+/**
+ * 扫描并摘除本项目拥有的 insert 项（按 serverName 归组）。
+ * 不能只认 managed block 标记：dsh 运行时会重写 cordis.patch.yml 并丢掉标记，
+ * 只按标记清理会留下重复项。任何 id 以 agent-hub 开头的 insert 都算本项目的。
+ */
+function dshPartition(text: string): { text: string; items: Map<string, string[]> } {
   const lines = text.split('\n');
-  let inBlock = false;
-  let bucket: string[] | null = null;
-  let bucketKey = '';
-  const flush = (): void => {
-    if (bucket && bucket.length) { items.set(bucketKey, bucket); }
-    bucket = null;
-  };
-  for (const line of lines) {
-    const t = line.trim();
-    if (t === BEGIN_MARK) { inBlock = true; continue; }
-    if (t === END_MARK) { flush(); inBlock = false; continue; }
-    if (!inBlock) continue;
-    if (t.startsWith('- insert:')) {
-      flush();
-      bucket = [line];
-      bucketKey = '';
-      continue;
+  const items = new Map<string, string[]>();
+  const out: string[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    if (lines[i].trim() !== '- insert:') { out.push(lines[i]); i++; continue; }
+    let j = i + 1;
+    while (j < lines.length) {
+      const cur = lines[j];
+      if (cur.trim() === '') {
+        if (j + 1 < lines.length && /^\s/.test(lines[j + 1])) { j++; continue; }
+        break;
+      }
+      if (!/^\s/.test(cur)) break;
+      j++;
     }
-    if (!bucket) continue;
-    bucket.push(line);
-    const m = /^\s*serverName:\s*(\S+)\s*$/.exec(line);
-    if (m) bucketKey = m[1];
+    const chunk = lines.slice(i, j);
+    const owned = chunk.some((l) => /^\s*- id:\s*['"]?agent-hub/.test(l));
+    if (!owned) { out.push(...chunk); i = j; continue; }
+    const sm = chunk.map((l) => /^\s*serverName:\s*['"]?([^\s#'"]+)/.exec(l)).find(Boolean);
+    items.set(sm ? sm[1] : 'agenthub', chunk);
+    i = j;
   }
-  flush();
-  return items;
+  // 顺带清掉可能残留的孤立块标记（我们会在结尾重新写一份）。
+  const cleaned = out.filter((l) => l.trim() !== BEGIN_MARK && l.trim() !== END_MARK);
+  return { text: cleaned.join('\n'), items };
 }
 
 function dshRenderBlock(items: Map<string, string[]>): string {
   if (!items.size) return '';
   const body: string[] = [];
-  for (const lines of items.values()) body.push(...lines);
+  let first = true;
+  for (const lines of items.values()) {
+    // 多个 Agent 的 insert 项之间留空行，YAML 仍合法但更易读。
+    if (!first) body.push('');
+    first = false;
+    body.push(...lines);
+  }
   return [BEGIN_MARK, ...body, END_MARK, ''].join('\n');
 }
 
@@ -183,11 +194,11 @@ function installDsh(opts: InstallOptions): InstallResult {
   const file = dshPatchPath(opts.profile ?? 'desktop');
   const before = existsSync(file) ? readFileSync(file, 'utf8') : '[]\n';
   // F27: 合并而非覆盖——保留其他 Agent 的 insert 项，只替换本 Agent 的那一段。
-  const items = dshExistingItems(before);
+  // 同时摘除旧版无标记 / 被 dsh 重写后丢标记的历史项，避免同一 Agent 出现两份。
+  const { text: stripped, items } = dshPartition(before);
   const key = agentMcpKey(opts.agent.id);
   dropLegacyOwnerFromMap(items, opts.agent.token, [key]);
   items.set(key, dshItemLines(opts));
-  const stripped = stripManagedBlock(before);
   const block = dshRenderBlock(items);
   const after = stripped.trimEnd() + '\n\n' + block;
   if (opts.dryRun) {
@@ -387,16 +398,12 @@ export function uninstallMcp(target: InstallTarget, profile?: string, sessionKey
     const file = dshPatchPath(profile ?? 'desktop');
     if (!existsSync(file)) return { file, changed: false };
     const before = readFileSync(file, 'utf8');
-    // F27: 传 agentId 只摘除该 Agent 的项；不传则整块移除以保持旧行为。
-    let after: string;
-    if (agentId) {
-      const items = dshExistingItems(before);
-      items.delete(agentMcpKey(agentId));
-      const block = dshRenderBlock(items);
-      after = stripManagedBlock(before).trimEnd() + (block ? '\n\n' + block : '');
-    } else {
-      after = stripManagedBlock(before);
-    }
+    // F27: 传 agentId 只摘除该 Agent 的项；不传则移除全部本项目项。
+    const { text: stripped, items } = dshPartition(before);
+    if (agentId) items.delete(agentMcpKey(agentId));
+    else items.clear();
+    const block = dshRenderBlock(items);
+    const after = stripped.trimEnd() + (block ? '\n\n' + block : '');
     if (before === after) return { file, changed: false };
     backupFile(file);
     writeFileSync(file, after);

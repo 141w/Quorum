@@ -515,11 +515,20 @@
       markAgentAdded(id);
       // F26: 展示 MCP 自动安装结果（CLI 类会写入运行时配置；桌面类无需）。
       const m = r && r.mcp;
-      if (m && m.installed) btn.textContent = '已添加 · MCP 已装';
-      else if (m && m.reused) btn.textContent = '已添加 · MCP 复用';
-      else if (m && m.error) btn.textContent = '已添加 · MCP 失败';
-      else btn.textContent = '已添加';
-      if (m && m.error) console.error('[omb] MCP 自动安装失败:', m.error);
+      if (m && m.installed) {
+        btn.textContent = '已添加 · MCP 已装';
+        btn.title = m.file ? 'MCP 已写入 ' + m.file : 'MCP 接入已写入运行时配置';
+      } else if (m && m.reused) {
+        btn.textContent = '已添加 · MCP 复用';
+        btn.title = m.reason || '沿用已有 MCP 接入';
+      } else if (m && m.error) {
+        btn.textContent = '已添加 · MCP 失败';
+        btn.title = 'MCP 写入失败：' + m.error;
+        console.error('[omb] MCP 自动安装失败:', m.error);
+      } else {
+        btn.textContent = '已添加';
+        btn.title = (m && m.reason) || '该运行时无需 MCP 接入';
+      }
       await renderRoster(($('#sidebarSearch') || {}).value || '');
       renderFaces();
       const scan = $('#rescanHosts');

@@ -132,7 +132,7 @@ export function buildMcpSnippet(target: McpTarget, port: number, transport: Inst
   return [
     BEGIN_MARK,
     '- insert:',
-    '    - id: agent-hub-' + key,
+    '    - id: agent-hub-' + key.replace(/^quorum-/, ''),
     "      name: '@deepseek-ai/dsh-mcp-client'",
     '      config:',
     '        serverName: ' + key,
