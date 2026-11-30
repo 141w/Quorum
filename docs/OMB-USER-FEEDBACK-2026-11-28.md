@@ -149,3 +149,9 @@
 | # | 反馈 | 修复 | 状态 |
 |---|---|---|---|
 | F23 | 重启服务与桌面端后点击无任何反应 | F19 的 roster filter 提前引用了 const isPrimary（定义在其后），触发 TDZ ReferenceError，boot() 中断导致 bind() 从未执行。改内联判断 (a.primary || a.role === 'quorum')；实测跳过引导按钮恢复 | 🟢 已闭环（实现 + smoke + omb-accept 运行时断言） |
+
+## 11-30 下午 图标补充（F24）
+
+| # | 反馈 | 修复 | 状态 |
+|---|---|---|---|
+| F24 | 图标布局应显示扫描到 Agent 的官方图标 | 候选卡新增图标位，复用 OMBBrand.renderBrand 渲染官方素材；claude/opencode/pi/codex 用已有官方 png；Qoder/DSH Desktop 从本机 app bundle 的 icns 提取为 web/assets/qoder-app.png、dsh-app.png；qwen 因本机无官方素材暂用近似图标 | 🟢 已闭环（实现 + 截图 + omb-accept + smoke 全前端 JS 语法断言） |

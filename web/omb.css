@@ -345,3 +345,7 @@ html[data-focus-modality="pointer"] .composer-shell:has(.composer-input:focus-vi
 .probe-fold-body li{border-top:.5px solid var(--hairline)}
 /* F18 向导 active tab 用主体 accent */
 .onboard-tab.active{background:var(--accent);color:#fff;border-color:transparent;font-weight:500}
+.probe-list .p-icon{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;flex:none;border-radius:8px;overflow:hidden;background:var(--inset)}
+.probe-list .p-icon img,.probe-list .p-icon canvas{width:100%;height:100%;object-fit:contain;display:block}
+.probe-list[data-layout=grid] li .p-icon{width:40px;height:40px;margin-bottom:4px}
+.probe-list[data-layout=grid] li{flex-direction:column;align-items:flex-start}

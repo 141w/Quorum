@@ -881,6 +881,10 @@
         candidates.forEach((c) => { (c.installed ? shown : missing).push(c); });
         shown.forEach((c) => {
           const li = el('li');
+          const ico = el('span', 'p-icon');
+          ico.setAttribute('aria-hidden', 'true');
+          agentBrand(ico, c.id);
+          li.appendChild(ico);
           li.appendChild(el('span', 'p-name', c.name || c.id));
           const kind = c.kind === 'desktop' ? '桌面应用' : '命令行';
           li.appendChild(el('span', 'p-version', c.version || kind));
@@ -1247,6 +1251,13 @@
     return false;
   }
 
+  /** F24: 在候选卡左侧渲染官方品牌 Logo（异步，失败保留文字兜底）。 */
+  function agentBrand(host, id) {
+    if (!host) return;
+    const key = (window.OMBBrand && window.OMBBrand.sourceKey) ? window.OMBBrand.sourceKey(id) : id;
+    if (window.OMBBrand && typeof window.OMBBrand.renderBrand === 'function') void window.OMBBrand.renderBrand(host, key, id);
+  }
+
   /** F16: 拉上游模型清单填 select（走壳 IPC，renderer 不持 Key）。 */
   async function detectUpstreamModels(baseUrl, apiKey, sel, statusEl) {
     if (!sel) return;
@@ -1312,6 +1323,10 @@
     body.hidden = true;
     items.forEach((c) => {
       const li = el('li');
+      const ico3 = el('span', 'p-icon');
+      ico3.setAttribute('aria-hidden', 'true');
+      agentBrand(ico3, c.id);
+      li.appendChild(ico3);
       li.appendChild(el('span', 'p-name', c.name || c.id));
       li.appendChild(el('span', 'p-version', c.kind === 'desktop' ? '桌面应用' : (c.version || '命令行')));
       li.appendChild(el('span', 'p-badge', '未安装'));
@@ -1653,6 +1668,10 @@
           cands.forEach((c) => { (c.installed ? shown2 : missing2).push(c); });
           shown2.forEach((c) => {
             const li = el('li');
+            const ico2 = el('span', 'p-icon');
+            ico2.setAttribute('aria-hidden', 'true');
+            agentBrand(ico2, c.id);
+            li.appendChild(ico2);
             li.appendChild(el('span', 'p-name', c.name || c.id));
             li.appendChild(el('span', 'p-version', c.kind === 'desktop' ? '桌面应用' : (c.version || '命令行')));
             if (registered.has(c.id)) { li.appendChild(el('span', 'p-badge', '已添加')); list.appendChild(li); return; }

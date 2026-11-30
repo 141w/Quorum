@@ -51,6 +51,8 @@ function main() {
   let syntaxOk = false;
   try { execFileSync(process.execPath, ['--check', join(WEB, 'omb.js')], { encoding: 'utf8' }); syntaxOk = true; } catch { /* 解析失败 */ }
   check('JS 语法可被 node --check 解析', syntaxOk);
+  // F24: 所有前端 JS 都要过语法检查（brand.js 带连字符 key 曾漏检）。
+  const jsFiles = ['omb-brand.js', 'omb-data.js', 'omb-markdown.js'];  const badJs = jsFiles.filter((f) => { try { execFileSync(process.execPath, ['--check', join(WEB, f)], { encoding: 'utf8' }); return false; } catch { return true; } });  check('全部前端 JS 语法正确', badJs.length === 0, badJs);
 
   console.log('3) 组件与交互');
   for (const kw of ['drawHud','STATUS_COLOR','renderRoster','renderMessages','openDrawer','exchange','boot']) {

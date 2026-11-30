@@ -18,6 +18,10 @@
     chatgpt: 'assets/chatgpt.png',
     openai: 'assets/chatgpt.png',
     codex: 'assets/chatgpt.png',
+    qwen: 'assets/deepseek.png',
+    qoder: 'assets/qoder-app.png',
+    'dsh-desktop': 'assets/dsh-app.png',
+    'codex-desktop': 'assets/chatgpt.png',
     quorum: 'assets/quorum-logo.svg',
     generic: 'assets/quorum-logo.svg',
   };
