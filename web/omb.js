@@ -248,7 +248,7 @@
       if (a.unregistered === true || a.registered === false) return false;
       // F19: 侧栏只列用户显式添加的 Agent；Hub 预置但从未添加的保持隐藏。
       const added = readAddedAgents();
-      if (added && !isPrimary(a)) {
+      if (added && !(a.primary || a.role === 'quorum')) {
         const members = Array.isArray(a.members) ? a.members : [];
         if (!added.includes(a.id) && !members.some((m) => m && added.includes(m.id))) return false;
       }

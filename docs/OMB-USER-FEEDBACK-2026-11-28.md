@@ -143,3 +143,9 @@
 |---|---|---|---|
 | F21 | 终端提示只列已安装，却列出了全部 | 设置页与向导终端清单均先 filter(installed !== false)，未安装项不再渲染 | 🟢 已闭环（实现 + smoke） |
 | F22 | 跳过引导后设置页仍回填旧模型/API Key | 新增 quorum.omb.setupSkipped：跳过后设置页 BaseURL/Key/模型均不回填（Hub 配置不动，仅 UI 空白） | 🟢 已闭环（实现 + smoke） |
+
+## 11-30 午间 回归修复（F23）
+
+| # | 反馈 | 修复 | 状态 |
+|---|---|---|---|
+| F23 | 重启服务与桌面端后点击无任何反应 | F19 的 roster filter 提前引用了 const isPrimary（定义在其后），触发 TDZ ReferenceError，boot() 中断导致 bind() 从未执行。改内联判断 (a.primary || a.role === 'quorum')；实测跳过引导按钮恢复 | 🟢 已闭环（实现 + smoke + omb-accept 运行时断言） |
