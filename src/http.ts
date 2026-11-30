@@ -14,7 +14,8 @@ import type { Quorum } from './quorum.js';
 import { HUB_VERSION, loadConfig, saveConfig, makeAgent, resolveAgent } from './config.js';
 import { applyQuorumConfig, PI_HUB_PROVIDER, PI_PROVIDERS, readQuorumModelSetup, syncBrowseOff, writeQuorumModelSetup } from './quorum.js';
 import { HubError } from './router.js';
-import { mcpInfoForAgent } from './mcp-info.js';
+import { mcpInfoForAgent, mcpTargetForRuntime, isMcpInstalled } from './mcp-info.js';
+import { installMcp } from './installers.js';
 import { isTerminalId, scanHosts, scanHostsBase, type AgentCandidate } from './host-discovery.js';
 import { normalizeShell } from './config.js';
 import { isCap, issueSession, looksLikeSessionToken, verifySession, type Cap } from './session.js';
@@ -508,7 +509,27 @@ async function handle(
     svc.cfg.agents.push(a);
     saveConfig(svc.cfg);
     svc.router.setConfig(svc.cfg);
-    sendJson(res, 201, { agent: publicAgent(a, true, svc.cfg.port) });
+    // F26: 注册后自动把 Hub 的 MCP 接入写进该 Agent 的运行时配置。
+    // 只有 CLI 类 runtime 有对应 MCP target；桌面应用走 desk-pane，不走 MCP shim。
+    let mcpResult: Record<string, unknown> = { installed: false, reason: 'runtime 无需 MCP 接入' };
+    const target = mcpTargetForRuntime(runtime);
+    // pi 无 installMcp 通道；桌面 runtime 无 MCP target。
+    if (target && target !== 'pi') {
+      try {
+        // 关键：同一 runtime 的 MCP key 是共享的（如 ~/.claude.json 的 quorum）。
+        // 已装则复用，绝不覆盖现有 agent 的 token。
+        const already = isMcpInstalled(target);
+        if (already) {
+          mcpResult = { installed: false, reused: true, reason: '该运行时已装 MCP，复用现有接入（不覆盖）' };
+        } else {
+          const r = installMcp({ target, agent: a, hubUrl: 'http://127.0.0.1:' + svc.cfg.port });
+          mcpResult = { installed: r.changed, file: r.file, key: r.key || (r.keys && r.keys[0]) || 'quorum', backup: r.backup, preview: r.preview };
+        }
+      } catch (err) {
+        mcpResult = { installed: false, error: String((err as Error) && (err as Error).message || err) };
+      }
+    }
+    sendJson(res, 201, { agent: publicAgent(a, true, svc.cfg.port), mcp: mcpResult });
     return;
   }
 

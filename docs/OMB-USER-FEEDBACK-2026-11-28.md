@@ -169,3 +169,9 @@
 ### 图标来源说明
 
 UI 功能图标（wrench/search/chevronRight/copy/viewColumns 等）取自 Astryx 语义图标库；Agent 品牌图标（claude/opencode/pi/codex/qwen）是项目自带的官方 logo 素材，Qoder/DSH Desktop 的图标从本机 app bundle 的 icns 提取——Astryx 不含品牌 logo，两者用途不同。
+
+## 11-30 下午 MCP 注册补全（F26）
+
+| # | 反馈 | 修复 | 状态 |
+|---|---|---|---|
+| F26 | 添加 Agent 时应同时注册 MCP | `POST /v1/agents` 注册后自动调 `installMcp`（claude/codex/opencode/dsh；pi 走独立通道、桌面类不需要），返回 mcp 安装结果；同一 runtime 的 MCP key 是共享的，已装则复用不覆盖；按钮显示「MCP 已装 / 复用 / 失败」。实测：新注册 claude agent 时复用现有 MCP，token 前后一致 | 🟢 已闭环（实现 + 实测 + smoke） |
