@@ -160,7 +160,9 @@
 
     <div class="chat-scroll" id="chatScroll">
       <!-- ChatLayout 契约：消息容器是 log 语义，新增内容礼貌朗读 -->
-      <div class="chat-column" id="chatColumn" role="log" aria-live="polite" aria-relevant="additions"></div>
+      <div class="chat-column" id="chatColumn" role="log"></div>
+      <!-- 朗读交给专用节点：消息区每次重建，直接加 aria-live 会把整段历史重读一遍。 -->
+      <div class="sr-only" id="chatAnnouncer" role="status" aria-live="polite" aria-atomic="true"></div>
     </div>
     <button class="scroll-bottom" id="scrollBottom" type="button" aria-label="回到最新消息" hidden>
       <span class="scroll-bottom-label">回到最新</span>

@@ -239,8 +239,6 @@ app.whenReady().then(async () => {
   check('XSS 载荷只作纯文本', mdRun.script === 0 && mdRun.xss === false, mdRun);
   check('javascript: 链接降级为纯文本', mdRun.badLinks === 0 && mdRun.okLinks === 1, mdRun);
 
-  // 6) 桌面 pane 路径（dsh-main 有桌面 spec → 走 openDesktopPane 而非网页版）
-  const deskCheck = await win.webContents.executeJavaScript("(async () => {\n    const row = document.querySelector('[data-id=dsh-main]');\n    if (!row) return { skipped: 'no-dsh-row' };\n    row.click();\n    await new Promise(r => setTimeout(r, 2500));\n    const st = await window.shell.desktopPaneState();\n    return {\n      badge: (document.querySelector('#nativeBadge') || {}).textContent,\n      deskHidden: document.querySelector('#desktopPaneSlot').hidden,\n      webHidden: document.querySelector('#webPaneSlot').hidden,\n      state: st ? { agentId: st.agentId, appName: st.appName, active: st.active, needsAccessibility: st.needsAccessibility, error: st.error ? String(st.error).slice(0, 60) : null } : null,\n    };\n  })()", true).catch((e) => ({ error: e.message }));
   console.log('5c) ChatLayout 契约（对齐 Astryx anatomy）');
   const chatLayout = await win.webContents.executeJavaScript(`(async () => {
     const col = document.querySelector('#chatColumn');
@@ -249,6 +247,8 @@ app.whenReady().then(async () => {
     const dockBefore = dock ? getComputedStyle(dock, '::before') : null;
     const app = document.querySelector('.omb-app');
     const empty = document.querySelector('.chat-empty');
+    const emptyTitle = document.querySelector('.chat-empty-title');
+    const announcer = document.querySelector('#chatAnnouncer');
     return {
       role: col ? col.getAttribute('role') : '',
       live: col ? col.getAttribute('aria-live') : '',
@@ -258,14 +258,22 @@ app.whenReady().then(async () => {
       appHeightCss: app ? getComputedStyle(app).height : '',
       viewport: window.innerHeight,
       hasEmpty: !!empty,
+      emptyText: emptyTitle ? emptyTitle.textContent : '',
+      announcerLive: announcer ? announcer.getAttribute('aria-live') : '',
+      colLive: col ? col.getAttribute('aria-live') : '',
       hasMessages: !!document.querySelector('#chatColumn .bubble, #chatColumn .speaker, #chatColumn .peer-row'),
     };
   })()`, true);
-  check('消息容器是 role=log + aria-live=polite', chatLayout.role === 'log' && chatLayout.live === 'polite', chatLayout);
+  check('消息容器是 role=log，朗读走专用 announcer', chatLayout.role === 'log' && !chatLayout.colLive && chatLayout.announcerLive === 'polite', chatLayout);
   check('存在「回到最新」按钮', chatLayout.hasScrollBtn === true);
   check('composer dock 有毛玻璃层', /blur\(/.test(String(chatLayout.dockBlur)), chatLayout.dockBlur);
   check('容器按 dvh 填满视口', Math.abs(parseFloat(chatLayout.appHeightCss) - chatLayout.viewport) <= 2, { h: chatLayout.appHeightCss, vp: chatLayout.viewport });
-  check('空会话有空状态，有消息则正常渲染', chatLayout.hasEmpty || chatLayout.hasMessages, chatLayout);
+  // 有历史消息时不该出现空状态；真为空时必须给引导文案，否则这条断言没有意义。
+  if (chatLayout.hasEmpty) check('空会话显示引导文案', chatLayout.emptyText === '还没有消息', chatLayout);
+  else check('有消息时不渲染空状态', chatLayout.hasMessages === true, chatLayout);
+
+  // 6) 桌面 pane 路径（dsh-main 有桌面 spec → 走 openDesktopPane 而非网页版）
+  const deskCheck = await win.webContents.executeJavaScript("(async () => {\n    const row = document.querySelector('[data-id=dsh-main]');\n    if (!row) return { skipped: 'no-dsh-row' };\n    row.click();\n    await new Promise(r => setTimeout(r, 2500));\n    const st = await window.shell.desktopPaneState();\n    return {\n      badge: (document.querySelector('#nativeBadge') || {}).textContent,\n      deskHidden: document.querySelector('#desktopPaneSlot').hidden,\n      webHidden: document.querySelector('#webPaneSlot').hidden,\n      state: st ? { agentId: st.agentId, appName: st.appName, active: st.active, needsAccessibility: st.needsAccessibility, error: st.error ? String(st.error).slice(0, 60) : null } : null,\n    };\n  })()", true).catch((e) => ({ error: e.message }));
 
   console.log('6) 桌面 pane 路径');
   if (deskCheck.skipped) {

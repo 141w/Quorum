@@ -68,8 +68,12 @@ export class WebPaneHost {
       onWin(name, () => {
         this.resyncBounds();
         // macOS 进出全屏会换窗口层级，重新挂一次确保原生层仍在最上。
+        // addChildView 对已在列表里的 view 不是幂等操作，先判断再挂，并兜一层异常。
         if ((name === 'enter-full-screen' || name === 'leave-full-screen') && this.view) {
-          this.win.contentView.addChildView(this.view);
+          try {
+            const kids = this.win.contentView.children as unknown[];
+            if (!kids.includes(this.view)) this.win.contentView.addChildView(this.view);
+          } catch { /* 平台不支持 children 枚举时忽略，视图仍在并会被重算位置 */ }
         }
       });
     }

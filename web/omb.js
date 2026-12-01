@@ -556,13 +556,23 @@
     chevronDown: 'M6 9l6 6 6-6',
   };
 
+  /** 描边型图标（开放路径）：只给 fill 会闭合成零面积形状，必须 stroke。 */
+  const STROKE_ICONS = new Set(['close', 'arrowUp', 'chevronDown']);
+
   /** 生成内联 SVG 图标；currentColor 跟随文字色，双皮肤自动适配。 */
   function icon(name, size) {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('viewBox', '0 0 24 24');
     svg.setAttribute('width', String(size || 16));
     svg.setAttribute('height', String(size || 16));
-    svg.setAttribute('fill', 'currentColor');
+    const stroke = STROKE_ICONS.has(name);
+    svg.setAttribute('fill', stroke ? 'none' : 'currentColor');
+    if (stroke) {
+      svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', '2');
+      svg.setAttribute('stroke-linecap', 'round');
+      svg.setAttribute('stroke-linejoin', 'round');
+    }
     svg.setAttribute('aria-hidden', 'true');
     const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     p.setAttribute('d', ICON_PATHS[name] || ICON_PATHS.menu);
@@ -589,12 +599,21 @@
     if (mark && window.OMBBrand) void window.OMBBrand.renderBrand(mark, 'quorum', 'Quorum');
   }
 
+  /** 判定「贴近底部」的统一阈值：按钮显隐与自动跟随共用，避免两套数打架。 */
+  const NEAR_BOTTOM_PX = 96;
+
+  /** 上次朗读过的消息条数：只在确实新增时更新 announcer，避免整段历史重读。 */
+  let announcedCount = -1;
+
   /** ChatLayout：离开底部一定距离时显示「回到最新」。 */
   function syncScrollButton() {
     const scroller = $('#chatScroll');
     const btn = $('#scrollBottom');
     if (!scroller || !btn) return;
-    const far = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 80;
+    // 输入框可长高（最多 120px），按钮贴着 dock 的实际高度走，别写死 96px 压住输入。
+    const dock = $('#composerDock');
+    if (dock) btn.style.bottom = Math.round(dock.getBoundingClientRect().height + 12) + 'px';
+    const far = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > NEAR_BOTTOM_PX;
     btn.hidden = !far;
   }
 
@@ -613,13 +632,15 @@
 
   function renderMessages(list) {
     const scroller = $('#chatScroll');
-    // 渲染前记住是否贴近底部：贴近才自动跟随，用户翻上去时不打断阅读。
-    const wasNear = scroller ? scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120 : true;
+    // 重建 DOM 会把 scrollTop 归 0，所以先存下来；贴近底部才跟随，否则原样恢复。
+    const savedTop = scroller ? scroller.scrollTop : 0;
+    const wasNear = scroller ? scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < NEAR_BOTTOM_PX : true;
     const col = must('#chatColumn'); col.innerHTML = '';
     const real = (list || []).filter((m) => m && m.type !== 'day');
     if (!real.length) {
       col.appendChild(buildChatEmpty());
       if (scroller) scroller.scrollTop = 0;
+      announcedCount = 0;
       syncScrollButton();
       return;
     }
@@ -702,9 +723,16 @@
         col.appendChild(c); continue;
       }
     }
-    // ChatLayout：渲染后同步按钮；原本贴近底部才自动跟随，用户翻上去时不打断。
-    if (scroller && wasNear) scroller.scrollTop = scroller.scrollHeight;
+    // ChatLayout：贴近底部就跟随，否则恢复原位置——翻历史时不会被新消息拽走。
+    if (scroller) scroller.scrollTop = wasNear ? scroller.scrollHeight : savedTop;
     syncScrollButton();
+    if (real.length !== announcedCount) {
+      announcedCount = real.length;
+      const ann = $('#chatAnnouncer');
+      const last = real[real.length - 1];
+      const text = last ? String(last.text || '').trim() : '';
+      if (ann && text) ann.textContent = text.slice(0, 240);
+    }
   }
 
   async function openDrawer(m) {
@@ -786,6 +814,9 @@
     hideSettings();
     const native = $('#agentNativeView');
     const scroll = $('#chatScroll'), dock = $('#composerDock');
+    // 「回到最新」是并排的兄弟节点，不跟着聊天区隐藏就会浮在原生视图上。
+    const jump = $('#scrollBottom');
+    if (jump) jump.hidden = true;
     if (!native) return;
     // 必须 await：否则上一个视图的关闭 IPC 会和新视图的打开 IPC 竞争，
     // 把刚打开的 pane 状态擦掉（实测出现过 agentId=null / active=true 的竞态）
@@ -873,6 +904,8 @@
     const scroll = $('#chatScroll'), dock = $('#composerDock');
     if (scroll) scroll.style.display = 'none';
     if (dock) dock.style.display = 'none';
+    const jump = $('#scrollBottom');
+    if (jump) jump.hidden = true;
     view.hidden = false;
     void refreshSettings();
   }
@@ -883,6 +916,8 @@
     const scroll = $('#chatScroll'), dock = $('#composerDock');
     if (scroll) scroll.style.display = '';
     if (dock) dock.style.display = '';
+    // 聊天区回来了，按真实滚动位置恢复按钮显隐。
+    syncScrollButton();
   }
 
   async function refreshSettings() {
@@ -1442,9 +1477,16 @@
       report('#desktopPaneSlot', 'setDesktopPaneBounds');
       report('#terminalPaneSlot', 'setDesktopPaneBounds');
     };
-    window.addEventListener('resize', resyncPaneBounds);
+    // 两个来源（窗口 resize 与槽位尺寸变化）合并到一帧，避免拖拽时每次事件都发 IPC。
+    let resyncQueued = false;
+    const scheduleResync = () => {
+      if (resyncQueued) return;
+      resyncQueued = true;
+      requestAnimationFrame(() => { resyncQueued = false; resyncPaneBounds(); });
+    };
+    window.addEventListener('resize', scheduleResync);
     if (typeof ResizeObserver === 'function') {
-      const ro = new ResizeObserver(() => resyncPaneBounds());
+      const ro = new ResizeObserver(scheduleResync);
       ['#webPaneSlot', '#desktopPaneSlot', '#terminalPaneSlot'].forEach((sel) => {
         const slot = $(sel);
         if (slot) ro.observe(slot);
