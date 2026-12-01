@@ -197,3 +197,15 @@ UI 功能图标（wrench/search/chevronRight/copy/viewColumns 等）取自 Astry
 ### dsh 的坑：运行时会重写配置
 
 dsh 在运行或保存时会重写 cordis.patch.yml，我们写的 managed block 标记可能丢失，只按标记清理会留下重复项（实测同一 Agent 出现两份 insert）。现在按 id 前缀识别：任何 id 以 agent-hub 开头的 insert 都视为本项目所有，不依赖标记；安装时先摘除全部旧项，再按 serverName 归组重新写入一个 block。迁移只清理 token 属于本 Agent 的旧共享键（quorum/agenthub），其他 Agent 的与会话隔离键一律保留。
+
+## 12-01 会话验证补充（F28）
+
+| # | 反馈 | 修复 | 状态 |
+|---|---|---|---|
+| F28 | 删除 Agent 后其 MCP 键残留在客户端配置里（增删不对称） | DELETE /v1/agents/:id 后按 runtime 调 uninstallMcp(target, agentId)，只摘该 Agent 的 per-agent 键；返回体带 mcp.removed。实测通过「注册再删除」生命周期清掉 5 个历史孤儿键 | 🟢 已闭环（实现 + 实测 + verify） |
+
+### 会话重启与新键验证
+
+- 四个 Agent（claude-main / claude-consult / opencode-main / dsh-main）的新键均通过 Hub MCP 鉴权，各可见 16 个工具。
+- claude mcp list 显示 quorum-claude-main 与 quorum-claude-consult 均 Connected。
+- 启动全新 claude 会话并授权 list_agents，输出 stop_reason=tool_use，确认 MCP 工具被真实调用。
