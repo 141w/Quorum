@@ -15,7 +15,7 @@ import { HUB_VERSION, loadConfig, saveConfig, makeAgent, resolveAgent } from './
 import { applyQuorumConfig, PI_HUB_PROVIDER, PI_PROVIDERS, readQuorumModelSetup, syncBrowseOff, writeQuorumModelSetup } from './quorum.js';
 import { HubError } from './router.js';
 import { mcpInfoForAgent, mcpTargetForRuntime, isMcpInstalled } from './mcp-info.js';
-import { installMcp } from './installers.js';
+import { installMcp, uninstallMcp } from './installers.js';
 import { isTerminalId, scanHosts, scanHostsBase, type AgentCandidate } from './host-discovery.js';
 import { normalizeShell } from './config.js';
 import { isCap, issueSession, looksLikeSessionToken, verifySession, type Cap } from './session.js';
@@ -540,10 +540,22 @@ async function handle(
     const id = decodeURIComponent(path.slice('/v1/agents/'.length));
     const idx = svc.cfg.agents.findIndex((a) => a.id === id);
     if (idx < 0) return sendJson(res, 404, { error: 'Agent 不存在: ' + id });
+    const removed = svc.cfg.agents[idx];
     svc.cfg.agents.splice(idx, 1);
     saveConfig(svc.cfg);
     svc.router.setConfig(svc.cfg);
-    sendJson(res, 200, { ok: true });
+    // F28: 删 Agent 时一并摘掉它的 MCP 接入，否则删掉后客户端配置里会留孤儿键。
+    let mcpRemoved: Record<string, unknown> = { removed: false };
+    const target = mcpTargetForRuntime(removed.runtime);
+    if (target && target !== 'pi') {
+      try {
+        const r = uninstallMcp(target, undefined, undefined, removed.id);
+        mcpRemoved = { removed: r.changed, file: r.file };
+      } catch (err) {
+        mcpRemoved = { removed: false, error: String((err as Error) && (err as Error).message || err) };
+      }
+    }
+    sendJson(res, 200, { ok: true, mcp: mcpRemoved });
     return;
   }
 
