@@ -241,6 +241,32 @@ app.whenReady().then(async () => {
 
   // 6) 桌面 pane 路径（dsh-main 有桌面 spec → 走 openDesktopPane 而非网页版）
   const deskCheck = await win.webContents.executeJavaScript("(async () => {\n    const row = document.querySelector('[data-id=dsh-main]');\n    if (!row) return { skipped: 'no-dsh-row' };\n    row.click();\n    await new Promise(r => setTimeout(r, 2500));\n    const st = await window.shell.desktopPaneState();\n    return {\n      badge: (document.querySelector('#nativeBadge') || {}).textContent,\n      deskHidden: document.querySelector('#desktopPaneSlot').hidden,\n      webHidden: document.querySelector('#webPaneSlot').hidden,\n      state: st ? { agentId: st.agentId, appName: st.appName, active: st.active, needsAccessibility: st.needsAccessibility, error: st.error ? String(st.error).slice(0, 60) : null } : null,\n    };\n  })()", true).catch((e) => ({ error: e.message }));
+  console.log('5c) ChatLayout 契约（对齐 Astryx anatomy）');
+  const chatLayout = await win.webContents.executeJavaScript(`(async () => {
+    const col = document.querySelector('#chatColumn');
+    const btn = document.querySelector('#scrollBottom');
+    const dock = document.querySelector('#composerDock');
+    const dockBefore = dock ? getComputedStyle(dock, '::before') : null;
+    const app = document.querySelector('.omb-app');
+    const empty = document.querySelector('.chat-empty');
+    return {
+      role: col ? col.getAttribute('role') : '',
+      live: col ? col.getAttribute('aria-live') : '',
+      hasScrollBtn: !!btn,
+      scrollBtnHidden: btn ? btn.hidden : null,
+      dockBlur: dockBefore ? (dockBefore.backdropFilter || dockBefore.webkitBackdropFilter || 'none') : 'none',
+      appHeightCss: app ? getComputedStyle(app).height : '',
+      viewport: window.innerHeight,
+      hasEmpty: !!empty,
+      hasMessages: !!document.querySelector('#chatColumn .bubble, #chatColumn .speaker, #chatColumn .peer-row'),
+    };
+  })()`, true);
+  check('消息容器是 role=log + aria-live=polite', chatLayout.role === 'log' && chatLayout.live === 'polite', chatLayout);
+  check('存在「回到最新」按钮', chatLayout.hasScrollBtn === true);
+  check('composer dock 有毛玻璃层', /blur\(/.test(String(chatLayout.dockBlur)), chatLayout.dockBlur);
+  check('容器按 dvh 填满视口', Math.abs(parseFloat(chatLayout.appHeightCss) - chatLayout.viewport) <= 2, { h: chatLayout.appHeightCss, vp: chatLayout.viewport });
+  check('空会话有空状态，有消息则正常渲染', chatLayout.hasEmpty || chatLayout.hasMessages, chatLayout);
+
   console.log('6) 桌面 pane 路径');
   if (deskCheck.skipped) {
     console.log('  SKIP 桌面路径（roster 无 dsh-main，状态服务可能不可用）');

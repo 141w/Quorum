@@ -589,8 +589,40 @@
     if (mark && window.OMBBrand) void window.OMBBrand.renderBrand(mark, 'quorum', 'Quorum');
   }
 
+  /** ChatLayout：离开底部一定距离时显示「回到最新」。 */
+  function syncScrollButton() {
+    const scroller = $('#chatScroll');
+    const btn = $('#scrollBottom');
+    if (!scroller || !btn) return;
+    const far = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 80;
+    btn.hidden = !far;
+  }
+
+  /** ChatLayout：空会话给引导，而不是留一片空白。 */
+  function buildChatEmpty() {
+    const box = el('div', 'chat-empty');
+    box.appendChild(el('p', 'chat-empty-title', '还没有消息'));
+    box.appendChild(el('p', 'chat-empty-note', '这里是多 Agent 联合会诊频道：@ 某个 Agent 单独问，或直接描述任务让群主分诊派发。'));
+    const hint = el('div', 'chat-empty-hint');
+    const a = el('code', '', '@Agent');
+    const b = el('code', '', '描述任务');
+    hint.appendChild(a); hint.appendChild(b);
+    box.appendChild(hint);
+    return box;
+  }
+
   function renderMessages(list) {
+    const scroller = $('#chatScroll');
+    // 渲染前记住是否贴近底部：贴近才自动跟随，用户翻上去时不打断阅读。
+    const wasNear = scroller ? scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120 : true;
     const col = must('#chatColumn'); col.innerHTML = '';
+    const real = (list || []).filter((m) => m && m.type !== 'day');
+    if (!real.length) {
+      col.appendChild(buildChatEmpty());
+      if (scroller) scroller.scrollTop = 0;
+      syncScrollButton();
+      return;
+    }
     for (const m of list) {
       if (m.type === 'day') { col.appendChild(el('div', 'day-separator', m.text)); continue; }
       if (m.type === 'speaker' || m.type === 'peer-label') {
@@ -670,6 +702,9 @@
         col.appendChild(c); continue;
       }
     }
+    // ChatLayout：渲染后同步按钮；原本贴近底部才自动跟随，用户翻上去时不打断。
+    if (scroller && wasNear) scroller.scrollTop = scroller.scrollHeight;
+    syncScrollButton();
   }
 
   async function openDrawer(m) {
@@ -1392,6 +1427,18 @@
     if (settingsBtn) settingsBtn.addEventListener('click', () => showSettings());
     if (terminalsBtn) terminalsBtn.addEventListener('click', () => showSettings());
 
+    // ChatLayout：滚动位置驱动「回到最新」，点击平滑回到底部。
+    const chatScrollEl = $('#chatScroll');
+    const scrollBottomBtn = $('#scrollBottom');
+    if (chatScrollEl) {
+      chatScrollEl.addEventListener('scroll', syncScrollButton, { passive: true });
+      window.addEventListener('resize', syncScrollButton);
+    }
+    if (scrollBottomBtn && chatScrollEl) {
+      scrollBottomBtn.addEventListener('click', () => {
+        chatScrollEl.scrollTo({ top: chatScrollEl.scrollHeight, behavior: 'smooth' });
+      });
+    }
     const rescan = $('#rescanHosts');
     if (rescan) rescan.addEventListener('click', () => {
       const st = $('#hostScanStatus');

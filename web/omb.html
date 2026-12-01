@@ -159,8 +159,12 @@
     </div>
 
     <div class="chat-scroll" id="chatScroll">
-      <div class="chat-column" id="chatColumn"></div>
+      <!-- ChatLayout 契约：消息容器是 log 语义，新增内容礼貌朗读 -->
+      <div class="chat-column" id="chatColumn" role="log" aria-live="polite" aria-relevant="additions"></div>
     </div>
+    <button class="scroll-bottom" id="scrollBottom" type="button" aria-label="回到最新消息" hidden>
+      <span class="scroll-bottom-label">回到最新</span>
+    </button>
 
     <div class="composer-dock" id="composerDock">
       <div class="composer-shell" id="composerShell">
