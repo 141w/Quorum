@@ -81,7 +81,7 @@ html[data-shell="1"] .traffic-row{padding-inline-start:72px}
 /* 聚合行展开：箭头是可展开的唯一视觉线索，挂在 .row-meta 之后（不能放进 .row-meta，
    否则会混进 showRailHover 拼的折叠态 tooltip）。 */
 .roster-row[data-expandable="1"]{cursor:pointer}
-.row-chevron{flex:none;font-size:12px;line-height:1;color:var(--ink-tertiary);transition:transform .16s}
+.row-chevron{flex:none;font-size:12px;line-height:1;color:var(--ink-tertiary);transition:transform .16s;display:inline-flex;align-items:center}.row-chevron svg{width:12px;height:12px;display:block}
 .roster-row.expanded .row-chevron{transform:rotate(90deg)}
 .roster-submember{padding:2px 8px 8px 46px;display:flex;flex-direction:column;gap:4px}
 .roster-sub-line{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink-secondary);cursor:pointer;border-radius:6px;padding:2px 4px;margin-inline:-4px}
@@ -120,7 +120,7 @@ html[data-shell="1"] .traffic-row{padding-inline-start:72px}
 .head-pill:hover{background:var(--raised)}
 .quorum-mark{width:24px;height:24px;border-radius:50%;background:var(--card);display:inline-flex;align-items:center;justify-content:center;color:var(--accent);font-size:14px;overflow:hidden}
 .quorum-mark img{width:100%;height:100%;object-fit:contain;display:block}
-.head-chev{color:var(--ink-tertiary);opacity:0;transition:opacity .12s}.head-pill:hover .head-chev{opacity:1}
+.head-chev{color:var(--ink-tertiary);opacity:0;transition:opacity .12s;display:inline-flex;align-items:center}.head-pill:hover .head-chev{opacity:1}.head-chev svg{width:12px;height:12px;display:block}
 .head-controls{display:flex;align-items:center;gap:8px}
 .ctl-pill{font-size:13px;font-weight:415;color:var(--ink-secondary);border:.5px solid var(--hairline)}
 .ctl-pill:hover{color:var(--ink);background:var(--raised)}
@@ -178,7 +178,7 @@ html[data-focus-modality="pointer"] .composer-shell:has(.composer-input:focus-vi
 .plus-menu[hidden]{display:none}
 .plus-item{min-height:32px;padding:5px 10px;border-radius:7px;color:var(--ink);font-size:12px;text-align:start;white-space:nowrap}
 .plus-item:hover,.plus-item:focus-visible{background:var(--raised-hover)}
-.composer-send{width:28px;height:28px;border-radius:50%;background:var(--ink);color:var(--app);font-size:15px;font-weight:600}
+.composer-send{width:28px;height:28px;border-radius:50%;background:var(--ink);color:var(--app);font-size:15px;font-weight:600;display:inline-flex;align-items:center;justify-content:center}
 .composer-send:hover{opacity:.9}
 
 /* ===== drawer ===== */

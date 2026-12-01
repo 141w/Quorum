@@ -327,7 +327,8 @@
       // 且吞掉事件，否则会冒泡成父行的「进会话」。
       let chevron = null;
       if (expandable) {
-        chevron = el('span', 'row-chevron', '›');
+        chevron = el('span', 'row-chevron');
+        chevron.appendChild(icon('chevronRight', 12));
         chevron.setAttribute('role', 'button');
         chevron.setAttribute('aria-label', '展开成员');
         chevron.tabIndex = 0;
@@ -549,6 +550,10 @@
     viewColumns: 'M3 5h18v14H3V5zm2 2v10h4V7H5zm6 0v10h4V7h-4z',
     menu: 'M4 6h16v2H4V6zm0 5h16v2H4v-2zm0 5h16v2H4v-2z',
     chevronRight: 'M9 6l6 6-6 6-1.4-1.4L12.2 12 7.6 7.4 9 6z',
+    // Astryx 语义名：close（关闭）、arrowUp（发送）、chevronDown（下拉）。
+    close: 'M18 6L6 18M6 6l12 12',
+    arrowUp: 'M12 19V5M5 12l7-7 7 7',
+    chevronDown: 'M6 9l6 6 6-6',
   };
 
   /** 生成内联 SVG 图标；currentColor 跟随文字色，双皮肤自动适配。 */
@@ -1739,6 +1744,11 @@
     // F5：把左下角设置齿轮从 emoji 换成 Astryx 语义图标（currentColor 跟随主题）。
     const gear = document.querySelector('.foot-gear');
     if (gear) { gear.replaceChildren(icon('wrench', 14)); }
+    // Astryx 语义图标：关闭/发送/展开，替换原先的文本符号 ✕ ↑ ›。
+    [['#nativeClose', 'close', 14], ['#drawerClose', 'close', 14], ['#btnSend', 'arrowUp', 16], ['.head-chev', 'chevronRight', 12]].forEach(([sel, name, size]) => {
+      const host = $(sel);
+      if (host) host.replaceChildren(icon(name, size));
+    });
 
     // 顶栏模型名是「当前群主模型」，点击应打开设置页定位到群主模型；
     // 切皮肤统一在设置页外观区，不再由这里切换。
