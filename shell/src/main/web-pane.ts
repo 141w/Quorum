@@ -46,6 +46,8 @@ export class WebPaneHost {
   private target: WebPaneTarget | null = null;
   private visible = false;
   private bounds: Rectangle | null = null;
+  /** renderer 上报的原始矩形（未 clamp）；窗口尺寸变化后按它重算。 */
+  private lastRect: Rectangle | null = null;
   private status: WebPaneStatus = 'idle';
   private title = '';
   private error: string | null = null;
@@ -58,6 +60,19 @@ export class WebPaneHost {
     win.webContents.on('did-start-loading', () => {
       if (this.view) this.close();
     });
+    // 窗口尺寸/全屏切换后必须重算：bounds 是相对 content 的，不重算会停在旧坐标被遮挡。
+    const events = ['resize', 'maximize', 'unmaximize', 'restore', 'enter-full-screen', 'leave-full-screen'] as const;
+    // Electron 的 on() 重载不接受联合类型，按 desktop-pane 的做法走一次窄化调用。
+    const onWin = win.on.bind(win) as unknown as (e: string, cb: () => void) => void;
+    for (const name of events) {
+      onWin(name, () => {
+        this.resyncBounds();
+        // macOS 进出全屏会换窗口层级，重新挂一次确保原生层仍在最上。
+        if ((name === 'enter-full-screen' || name === 'leave-full-screen') && this.view) {
+          this.win.contentView.addChildView(this.view);
+        }
+      });
+    }
   }
 
   getState(): WebPaneState {
@@ -193,6 +208,18 @@ export class WebPaneHost {
   }
 
   setBounds(rect: Rectangle): void {
+    if (!this.view) return;
+    this.lastRect = { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+    this.applyBounds(rect);
+  }
+
+  /** 按上次上报的矩形重新贴合当前 content 尺寸。 */
+  private resyncBounds(): void {
+    if (!this.view || !this.lastRect) return;
+    this.applyBounds(this.lastRect);
+  }
+
+  private applyBounds(rect: Rectangle): void {
     if (!this.view) return;
     const [cw, ch] = this.win.getContentSize();
     const x = clamp(Math.round(rect.x), 0, Math.max(0, cw - 1));

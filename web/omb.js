@@ -1427,6 +1427,30 @@
     if (settingsBtn) settingsBtn.addEventListener('click', () => showSettings());
     if (terminalsBtn) terminalsBtn.addEventListener('click', () => showSettings());
 
+    // 原生槽位的矩形是 renderer 算的：窗口尺寸/全屏/侧栏折叠后必须重报，
+    // 否则 WebContentsView 会停在旧坐标，被主页面盖住看起来像「点了没反应」。
+    const resyncPaneBounds = () => {
+      const sh = window.shell;
+      if (!sh) return;
+      const report = (sel, fn) => {
+        const slot = $(sel);
+        if (!slot || slot.hidden || typeof sh[fn] !== 'function') return;
+        const r = slot.getBoundingClientRect();
+        void sh[fn]({ x: r.x, y: r.y, width: r.width, height: r.height }).catch(() => {});
+      };
+      report('#webPaneSlot', 'setWebPaneBounds');
+      report('#desktopPaneSlot', 'setDesktopPaneBounds');
+      report('#terminalPaneSlot', 'setDesktopPaneBounds');
+    };
+    window.addEventListener('resize', resyncPaneBounds);
+    if (typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(() => resyncPaneBounds());
+      ['#webPaneSlot', '#desktopPaneSlot', '#terminalPaneSlot'].forEach((sel) => {
+        const slot = $(sel);
+        if (slot) ro.observe(slot);
+      });
+    }
+
     // ChatLayout：滚动位置驱动「回到最新」，点击平滑回到底部。
     const chatScrollEl = $('#chatScroll');
     const scrollBottomBtn = $('#scrollBottom');

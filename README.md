@@ -136,6 +136,65 @@ agent-hub quorum status        # 最近一次巡检、执行/跳过数、派发�
 
 群主相关事件：`quorum.review_started`、`quorum.review_finished`、`quorum.action`、`quorum.skipped`、`quorum.dispatch`、`quorum.dispatch_finished`、`quorum.dispatch_failed`、`quorum.suggested`、`quorum.escalate`、`quorum.error`（旧名 `steward.*` 仅存在于历史事件里）。
 
+## 桌面壳（OMB 会诊页）
+
+OMB 是唯一入口：壳只做视图层，数据全走 Hub 的 HTTP / SSE；renderer 不持 Hub token，所有写操作经 preload 桥。
+
+### 启动与打包
+
+```bash
+cd shell && npm run build && npm run start   # 开发态直跑（壳连本机 Hub）
+cd shell && npm run package:app               # 打包 Quorum.app（hub 随包，可脱离仓库运行）
+```
+
+### 首次引导
+
+首启弹出全屏三步向导：
+
+1. **群主模型** — BaseURL / API Key / 模型。填好 BaseURL + Key 后自动探测上游 `GET {base}/models`；没有 Key 不发请求（避免无意义的 401）。
+2. **扫描本机 Agent** — 已安装的排前面，未安装的折叠进「支持的 Agent」。
+3. **选择终端** — 只列本机已安装的终端。
+
+点「跳过引导」会写入空集合：侧栏「本机 Agent」保持空白，直到你在设置页手动添加。设置页可随时重新运行引导。
+
+### 侧栏
+
+- **会诊群**：恒定在顶部。
+- **本机 Agent**：只列你显式添加过的（记在 `quorum.omb.addedAgents`）。Hub 预置但你没添加的不会出现在这里。
+
+### 设置页分区
+
+| 分区 | 内容 |
+| --- | --- |
+| 终端与 Agents | 默认终端（只列已安装）、扫描并添加 Agent、列表 / 图标布局切换 |
+| 群主 Quorum 与模型 | 启用开关、模型下拉、BaseURL、API Key、保存凭据 |
+| 数据维护 | 清空群聊消息 / 会诊线程 / 委派任务单 / 事件日志 |
+| 运行限制 | 线程跳数、会诊超时、派发速率、token 预算 |
+| 外观 | 皮肤：跟随系统 / Midnight / Daylight |
+
+### 巡检
+
+顶栏「巡检」= 手动触发群主复盘一次（机制见上文「群主 Quorum」）。自动巡检按 `intervalS` + 事件防抖运行；手动触发不受 `maxReviewsPerHour` 限制，即使没有待处理线程也会跑。
+
+### 图标体系
+
+- UI 功能图标用 Astryx 语义名：`close` `arrowUp` `chevronRight` `search` `wrench` `copy` `externalLink` `viewColumns` `menu`。
+- Agent 品牌图标用 `web/assets/` 的官方素材；Qoder / DSH Desktop 从本机 app bundle 的 icns 提取。
+- 加号与品牌标识不在 Astryx 语义表内，按 `custom-icons` 自行提供 SVG。
+
+### 多实例接入（per-agent MCP key）
+
+每个 Agent 的接入键是 `quorum-<agentId>`，写进各自的运行时配置（`~/.claude.json`、`~/.codex/config.toml`、`~/.config/opencode/opencode.json`、`~/.dsh/profiles/<profile>/cordis.patch.yml`）：
+
+- 同一 runtime 的多个 Agent 各写各的键，互不覆盖；codex / dsh 用合并策略保留其他 Agent 的段。
+- 旧版共享键（`quorum` / `agenthub`）按 token 归属迁移，其他 Agent 的键与会话隔离键一律保留。
+- 删除 Agent 时同步摘除它的键，不留孤儿。
+- 写入后需要重启该 Agent 的会话才生效。
+
+### 原生 pane 贴合
+
+网页 / 桌面 / 终端三类原生视图按 renderer 上报的矩形贴合。窗口缩放、进出全屏、侧栏折叠都会重算，避免全屏后仍按旧坐标被主页面遮住。
+
 ## 测试
 
 ```bash
