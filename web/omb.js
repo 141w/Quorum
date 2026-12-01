@@ -1745,7 +1745,7 @@
     const gear = document.querySelector('.foot-gear');
     if (gear) { gear.replaceChildren(icon('wrench', 14)); }
     // Astryx 语义图标：关闭/发送/展开，替换原先的文本符号 ✕ ↑ ›。
-    [['#nativeClose', 'close', 14], ['#drawerClose', 'close', 14], ['#btnSend', 'arrowUp', 16], ['.head-chev', 'chevronRight', 12]].forEach(([sel, name, size]) => {
+    [['#nativeClose', 'close', 14], ['#drawerClose', 'close', 14], ['#btnSend', 'arrowUp', 16], ['.head-chev', 'chevronRight', 12], ['.search-icon', 'search', 12]].forEach(([sel, name, size]) => {
       const host = $(sel);
       if (host) host.replaceChildren(icon(name, size));
     });

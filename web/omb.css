@@ -58,8 +58,7 @@ html[data-shell="1"] .traffic-row{padding-inline-start:72px}
 .icon-btn{width:18px;height:18px;display:inline-flex;align-items:center;justify-content:center;color:var(--ink-secondary);border-radius:6px}.icon-btn:hover{background:var(--raised-hover);color:var(--ink)}
 .sidebar-toggle{margin-inline-start:auto;font-size:10px;letter-spacing:0}.sidebar-toggle::before{content:"⌘B"}
 .sidebar-search{margin:0 12px 8px;height:32px;display:flex;align-items:center;gap:8px;padding-inline:10px;border-radius:9999px;background:var(--inset)}
-.search-icon{width:12px;height:12px;border:1.6px solid var(--ink-tertiary);border-radius:50%;position:relative;flex:none}
-.search-icon::after{content:"";position:absolute;width:5px;height:1.6px;background:var(--ink-tertiary);transform:rotate(45deg);right:-4px;bottom:-2px}
+.search-icon{width:12px;height:12px;flex:none;color:var(--ink-tertiary);display:inline-flex;align-items:center;justify-content:center}.search-icon svg{width:12px;height:12px;display:block}
 .sidebar-search input{flex:1;min-width:0;border:0;background:transparent;outline:none;font-size:13px}.sidebar-search input::placeholder{color:var(--ink-tertiary)}
 .roster{flex:1;overflow-y:auto;padding:0 8px}
 .roster-group-label{font-size:12px;color:var(--ink-secondary);padding:12px 8px 4px}
