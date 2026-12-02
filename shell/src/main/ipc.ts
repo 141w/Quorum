@@ -112,8 +112,17 @@ export function registerIpc(
 
   ipcMain.handle('webpane:state', () => webPane().getState());
 
-  ipcMain.handle('desktoppane:apps', () => desktopPane().getApps());
-  ipcMain.handle('desktoppane:terminals', () => desktopPane().listTerminals());
+  // 这两个是纯只读探测，不依赖窗口。壳启动早期 renderer 就会来问，
+  // 此时 host 还没建好；抛「窗口尚未就绪」会让设置页预填与终端清单直接报错。
+  // 空态返回即可：窗口就绪后 renderer 会再次扫描。
+  ipcMain.handle('desktoppane:apps', () => {
+    const host = getDesktopPane();
+    return host ? host.getApps() : {};
+  });
+  ipcMain.handle('desktoppane:terminals', () => {
+    const host = getDesktopPane();
+    return host ? host.listTerminals() : [];
+  });
   ipcMain.handle('desktoppane:openTerminal', (_evt, payload: unknown) => {
     const p = (payload ?? {}) as { terminalId?: unknown; rect?: Record<string, unknown> | null };
     const terminalId = typeof p.terminalId === 'string' ? p.terminalId : '';
