@@ -84,6 +84,25 @@ const minimal = {
 };
 writeFileSync(join(stage, 'package.json'), JSON.stringify(minimal, null, 2) + '\n');
 
+/**
+ * 生成 DMG。macOS 26 起 `hdiutil create` 已弃用，优先用 `diskutil image create from`
+ * （folder → UDZO，--volumeName 指定挂载卷名）；失败再回退 hdiutil，兼容旧系统。
+ * 两者都失败就抛错退出，不产出「看起来成功」的半成品。
+ */
+function createDmg(sourceFolder, dest) {
+  const attempts = [
+    ['diskutil', ['image', 'create', 'from', '--format', 'UDZO', '--volumeName', PRODUCT_NAME, sourceFolder, dest]],
+    ['hdiutil', ['create', '-volname', PRODUCT_NAME, '-srcfolder', sourceFolder, '-ov', '-format', 'UDZO', dest]],
+  ];
+  const failures = [];
+  for (const [cmd, args] of attempts) {
+    const r = spawnSync(cmd, args, { encoding: 'utf8' });
+    if (r.status === 0 && existsSync(dest)) return;
+    failures.push(cmd + ': ' + String(r.stderr || r.stdout || 'unknown').trim().slice(-300));
+  }
+  throw new Error('dmg 生成失败（diskutil 与 hdiutil 均不可用）：\n' + failures.join('\n'));
+}
+
 async function main() {
   const appPaths = await packager({
     dir: stage,
@@ -151,11 +170,12 @@ async function main() {
       '启动：双击 ' + PRODUCT_NAME + '.app。',
     ].join('\n'));
     const dmg = dmgPath;
-    const r = spawnSync('hdiutil', ['create', '-volname', PRODUCT_NAME, '-srcfolder', appPath, '-ov', '-format', 'UDZO', dmg], { encoding: 'utf8' });
-    if (r.status !== 0 || !existsSync(dmg)) {
-      throw new Error('dmg 生成失败：' + String(r.stderr || r.stdout || 'unknown').slice(-500));
+    if (process.env.SKIP_DMG === '1') {
+      console.log('DMG SKIPPED（SKIP_DMG=1，只产出 .app）');
+    } else {
+      createDmg(appPath, dmg);
+      console.log('DMG ' + dmg);
     }
-    console.log('DMG ' + dmg);
   }
 }
 main().catch((err) => {
