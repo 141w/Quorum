@@ -11,7 +11,7 @@
 /** Quorum 的 vendor key → 原厂多色 PNG（C7 已复制进 web/assets/）。
  *  深/浅处理照参考源码 agent-artwork.ts:145-147：opencode 深色栏用 dark 版。 */
 const QUIORUM_ART = {
-    quorum: 'assets/quorum-logo.png', // 群主专属：六人会诊图（走 quorum-mark.js 分层动画，不走通用 bot form）
+    quorum: 'assets/quorum-logo-256.png', // 群主专属：六人会诊图（走 quorum-mark.js 分层动画，不走通用 bot form）
     claude: 'assets/claude.png',
     opencode: 'assets/opencode-dark.png',
     pi: 'assets/pi.png',

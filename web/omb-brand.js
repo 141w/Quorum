@@ -22,8 +22,9 @@
     qoder: 'assets/qoder-app.png',
     'dsh-desktop': 'assets/dsh-app.png',
     'codex-desktop': 'assets/chatgpt.png',
-    quorum: 'assets/quorum-logo.png',
-    generic: 'assets/quorum-logo.png',
+    // HUD / 头像最大 28px，用 256px 版本即可（42KB vs 原图 916KB）。
+    quorum: 'assets/quorum-logo-256.png',
+    generic: 'assets/quorum-logo-256.png',
   };
 
   function sourceKey(source) {

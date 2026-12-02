@@ -213,7 +213,7 @@ function main() {
 
   console.log('7) T2 品牌与活体 HUD');
   check('品牌渲染模块存在', existsSync(join(WEB, 'omb-brand.js')));
-  check('品牌素材齐全', ['claude.png','deepseek.png','chatgpt.png','opencode.png','opencode-dark.png','pi.png','quorum-logo.png'].every(f => existsSync(join(WEB,'assets',f))));
+  check('品牌素材齐全', ['claude.png','deepseek.png','chatgpt.png','opencode.png','opencode-dark.png','pi.png','quorum-logo-256.png'].every(f => existsSync(join(WEB,'assets',f))));
   check('HUD 展开 40px / Rail 52px', css.includes('--hud-size:40px') && css.includes('--hud-size:52px'));
   let brand = '';
   try { brand = readFileSync(join(WEB, 'omb-brand.js'), 'utf8'); } catch { /* 模块不存在 */ }
