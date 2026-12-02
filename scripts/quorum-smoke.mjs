@@ -78,6 +78,7 @@ async function main() {
       cwd: ROOT,
       env: {
         ...process.env,
+        HOME: join(HOME, 'fake-home'),
         AGENT_HUB_HOME: HOME,
         FAKE_PI_DECISION: DECISION,
         FAKE_PI_PROMPT_OUT: PROMPT_OUT,

@@ -50,7 +50,7 @@ async function startHub(home) {
   mkdirSync(home, { recursive: true });
   const proc = spawn(process.execPath, [join(ROOT, 'dist', 'main.js'), 'serve', '--port', String(PORT)], {
     cwd: ROOT,
-    env: { ...process.env, AGENT_HUB_HOME: home },
+    env: { ...process.env, HOME: join(home, 'fake-home'), AGENT_HUB_HOME: home },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let stderrTail = '';

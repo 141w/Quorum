@@ -43,7 +43,7 @@ async function main() {
   writeFileSync(join(HOME, 'fake-claude.mjs'), FAKE_CLAUDE);
 
   const serve = spawn(process.execPath, [join(ROOT, 'dist', 'main.js'), 'serve', '--port', String(PORT)],
-    { cwd: ROOT, env: { ...process.env, AGENT_HUB_HOME: HOME }, stdio: ['ignore', 'pipe', 'pipe'] });
+    { cwd: ROOT, env: { ...process.env, HOME: join(HOME, 'fake-home'), AGENT_HUB_HOME: HOME }, stdio: ['ignore', 'pipe', 'pipe'] });
   serve.stderr.on('data', () => {});
   const t0 = Date.now();
   for (;;) {
