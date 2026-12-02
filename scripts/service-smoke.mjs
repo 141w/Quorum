@@ -87,7 +87,11 @@ try {
     assert.ok(s.includes('electronVersion: electronVersionPin,'), 'packager 必须显式收到去壳后的版本号');
     assert.ok(s.includes("if (process.platform !== 'darwin')"), '缺少 macOS 平台守卫');
     assert.ok(/throw new Error\('codesign 失败/.test(s), 'codesign 失败必须抛错，不能只打印');
-    assert.ok(/throw new Error\('dmg 生成失败/.test(s), 'hdiutil 失败必须抛错，不能只打印');
+    // 出盘实现搬到了 dmg-lib.cjs（diskutil → hdiutil → makehybrid 三段兜底），
+    // 断言跟着实现走：package-app 必须复用它，且 lib 里三条都失败时仍要抛错。
+    const dmgLib = readFileSync(join(ROOT, 'shell', 'scripts', 'dmg-lib.cjs'), 'utf8');
+    assert.ok(s.includes("require('./dmg-lib.cjs')"), 'package-app 应复用 dmg-lib 的出盘实现');
+    assert.ok(/throw new Error\('dmg 生成失败/.test(dmgLib), '三条出盘路径都失败时必须抛错，不能只打印');
     // T7 剥离原生模块后不再有 unpacked 目录：产物自检只认入口二进制与 asar。
     assert.ok(s.includes("'app.asar'"), '打包后应自检 app.asar 存在');
     // 只否定代码用法，不否定注释里「已剥离 node-pty」这类说明。
