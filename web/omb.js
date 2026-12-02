@@ -895,6 +895,13 @@
   function showSettings() {
     const view = $('#settingsView');
     if (!view) return;
+    // 首次引导层是 z-index:40 的全屏覆盖层：不收起它会压在设置页上方吃掉所有点击
+    // （表现为「点添加没反应」）。进设置页即视为跳过引导，并写标记不再打扰。
+    const onboard = $('#onboardView');
+    if (onboard && !onboard.hidden) {
+      onboard.hidden = true;
+      writePref('quorum.omb.onboarded', '1');
+    }
     // 与切换 Agent 一致：先真正关掉原生视图，否则终端/桌面窗口会留在后台运行
     if (window.__ombData && window.__ombData.closeNative) {
       void window.__ombData.closeNative().catch((err) => console.error('[omb] 关闭原生视图失败:', err));

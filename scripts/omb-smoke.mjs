@@ -249,6 +249,9 @@ function main() {
 
   console.log('8) T5 设置视图与顶栏真操作');
   check('设置视图容器', html.includes('id="settingsView"') && html.includes('id="terminalList"'));
+  // 首次引导层是 z-index:40 的全屏覆盖层，进设置页必须先收起，否则会吃掉「添加」等点击。
+  check('进设置页会收起首次引导层', /const onboard = \$\('#onboardView'\);[\s\S]{0,220}onboard\.hidden = true/.test(js)
+    && js.includes("writePref('quorum.omb.onboarded', '1')"));
   // 恢复出厂：按钮 / 保留 Agent 开关 / 二次确认 / 走壳桥四处都要在。
   check('恢复出厂设置入口与确认流程', html.includes('id="factoryResetRun"')
     && html.includes('id="factoryKeepAgents"') && html.includes('id="factoryResetStatus"')
