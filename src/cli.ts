@@ -565,17 +565,21 @@ export async function runCli(argv: string[]): Promise<number> {
         console.error('--session-key 仅用于 opencode 多会话隔离');
         return 2;
       }
+      // --print 与 --dry-run 一样只预览不写：此前 print 没传 dryRun，会真的改目标文件。
+      const dryRun = flagBool(flags, 'dry-run');
+      const print = flagBool(flags, 'print');
+      const previewOnly = dryRun || print;
       let r;
       try {
-        r = installMcp({ target, agent, hubUrl: url, profile: flagStr(flags, 'profile'), transport, sessionKey, dryRun: flagBool(flags, 'dry-run') });
+        r = installMcp({ target, agent, hubUrl: url, profile: flagStr(flags, 'profile'), transport, sessionKey, dryRun: previewOnly });
       } catch (err) {
         console.error((err as Error).message);
         return 2;
       }
       console.log('目标文件: ' + r.file);
       if (r.backup) console.log('备份:     ' + r.backup);
-      if (flagBool(flags, 'dry-run')) {
-        console.log('（dry-run，未写入）');
+      if (previewOnly) {
+        console.log(print && !dryRun ? '（仅预览，未写入）' : '（dry-run，未写入）');
         console.log(r.preview);
         return 0;
       }
@@ -738,7 +742,7 @@ function printHelp(): void {
   agent-hub quorum browse on|off                  开/关浏览器中继（写入 Hub 配置并热生效）
                    （steward 是旧名，以上命令写成 steward 同样有效）
   agent-hub install --agent ID --target dsh|claude|codex|opencode [--transport http|stdio]
-                   [--profile desktop] [--session-key ID] [--dry-run]
+                   [--profile desktop] [--session-key ID] [--dry-run|--print]
   agent-hub uninstall --target dsh|claude|codex|opencode [--profile desktop] [--session-key ID]
   agent-hub rollback --target dsh|claude|codex|opencode [--profile desktop]
   agent-hub stop                                  急停：杀掉所有会诊实例

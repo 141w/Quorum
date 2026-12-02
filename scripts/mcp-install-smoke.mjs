@@ -199,6 +199,16 @@ async function main() {
     check('claude uninstall 同时删除 quorum/agenthub',
       Object.keys(JSON.parse(readConfig('claude')).mcpServers ?? {}).length === 0, readConfig('claude').slice(0, 200));
 
+    console.log('6) install --print 只预览不写');
+    const printBefore = readConfig('claude');
+    const printBackupBefore = latestBackup('claude');
+    const printRun = run(['install', ...cliArgs, '--target', 'claude', '--print'], env);
+    check('--print 退出码 0', printRun.status === 0, printRun.stderr);
+    check('--print 提示仅预览未写入', printRun.stdout.includes('仅预览，未写入'), printRun.stdout.slice(0, 220));
+    check('--print 不改动目标文件', readConfig('claude') === printBefore, readConfig('claude').slice(0, 200));
+    check('--print 不产生新备份', latestBackup('claude') === printBackupBefore);
+    assertNoToken('claude --print', printRun.stdout + printRun.stderr, token);
+
     await checkProfiles(token);
   } finally {
     serve.kill('SIGTERM');
