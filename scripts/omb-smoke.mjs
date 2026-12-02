@@ -222,6 +222,13 @@ function main() {
   let hostSrc = '';
   try { hostSrc = readFileSync(join(ROOT, 'src', 'host-discovery.ts'), 'utf8'); } catch { /* x */ }
   check('探测含 qoder/DSH/codex 桌面应用', ['qoder','dsh-desktop','codex-desktop'].every((id) => hostSrc.indexOf(id) >= 0));
+  // 台前调度：检测开关存在、开启时跳过「目标窗口位置纠偏」、壳自身几何仍跟随。
+  let deskPane = '';
+  try { deskPane = readFileSync(join(ROOT,'shell','src','main','desktop-pane.ts'), 'utf8'); } catch { /* 文件不存在 */ }
+  check('台前调度开启时不再强行拉回窗口', deskPane.includes('readStageManager')
+    && deskPane.includes("GloballyEnabled")
+    && /if \(this\.stageManager\) return;/.test(deskPane)
+    && deskPane.includes('壳自身几何变化必须跟随'));
   check('探测仅在有证据时标 installed', hostSrc.indexOf('installed:') >= 0 && hostSrc.indexOf('existsSync') >= 0);
   check('原厂 logo 与消息头像接入', js.includes('renderBrand') && js.includes('speaker-avatar'));
   // 群主专属分层动画（六人会诊）：素材 / 绘制器 / 分流 / CSS 降级四处都要在。

@@ -5,7 +5,7 @@
  * （System Events / Accessibility）定位和前置；需要「辅助功能」权限。
  */
 import { BrowserWindow, screen, systemPreferences, type Rectangle } from 'electron';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -44,6 +44,25 @@ const TERMINAL_CATALOG: Array<{ id: string; name: string; apps: string[]; bundle
 
 export const TERMINAL_KEY_PREFIX = 'terminal:';
 
+/**
+ * 读取台前调度（Stage Manager）开关。
+ * 这是 macOS 的 per-user 偏好，只在 darwin 上有意义；任何读取失败都按「关闭」处理，
+ * 保证非 macOS 与异常环境下仍走原有的强制贴合逻辑。
+ */
+function readStageManager(): boolean {
+  if (process.platform !== 'darwin') return false;
+  try {
+    const out = execFileSync('defaults', ['read', 'com.apple.WindowManager', 'GloballyEnabled'], {
+      encoding: 'utf8',
+      timeout: 1500,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    return out.trim() === '1';
+  } catch {
+    return false;
+  }
+}
+
 const DEFAULT_APPS: Record<string, DesktopAppSpec> = {
   'dsh-main': {
     appName: 'DeepSeek Harness',
@@ -68,6 +87,13 @@ export class DesktopPaneHost {
   private lastContent: Rectangle | null = null;
   private positioning = false;
   private positionQueued = false;
+  /**
+   * 台前调度（Stage Manager）是否开启。开启时系统会主动把非当前舞台的窗口
+   * 挪到侧边缩略图位，此时不能因为「目标窗口位置不对」就强行拉回——
+   * 那样会和系统互相打架，表现为窗口来回跳动。
+   */
+  private stageManager = false;
+  private stageTimer: NodeJS.Timeout | null = null;
 
   constructor(
     private readonly win: BrowserWindow,
@@ -346,6 +372,11 @@ export class DesktopPaneHost {
   private startWatch(): void {
     if (this.watchTimer) return;
     this.lastContent = this.win.getContentBounds();
+    this.stageManager = readStageManager();
+    // 台前调度是系统开关，用户可能在壳运行期间切换：低频重读，别每次 tick 都起子进程。
+    if (!this.stageTimer) {
+      this.stageTimer = setInterval(() => { this.stageManager = readStageManager(); }, 15000);
+    }
     // 事件在 macOS 拖动中不一定连续；用 600ms 轮询兜底，同时检测目标窗口是否被用户拖走。
     this.watchTimer = setInterval(() => { void this.watchTick(); }, 600);
   }
@@ -353,17 +384,23 @@ export class DesktopPaneHost {
   private stopWatch(): void {
     if (this.watchTimer) clearInterval(this.watchTimer);
     this.watchTimer = null;
+    if (this.stageTimer) clearInterval(this.stageTimer);
+    this.stageTimer = null;
     this.lastContent = null;
   }
 
   private async watchTick(): Promise<void> {
     if (!this.active || !this.target || this.win.isDestroyed()) return;
     const content = this.win.getContentBounds();
+    // 壳自身几何变化必须跟随——这是「吸附」的语义，任何窗口模式下都要做。
     if (!this.lastContent || rectDiff(content, this.lastContent) > 1) {
       this.lastContent = content;
       this.schedulePosition();
       return;
     }
+    // 台前调度会主动挪走非当前舞台的窗口：此时目标窗口「位置不对」是系统行为，
+    // 强行拉回会和系统互相打架。只跟随壳自身几何，不再按目标窗口位置纠偏。
+    if (this.stageManager) return;
     const actual = await this.readWindowBounds(this.target.processName);
     if (actual && this.bounds && rectDiff(actual, this.bounds) > 3) {
       this.schedulePosition();
