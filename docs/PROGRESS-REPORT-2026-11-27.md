@@ -1,6 +1,8 @@
 # Quorum 当前进度总结（2026-11-27）
 
-> 本文是截至 2026-11-27 的阶段总结；交付事实以 [DELIVERY.md](DELIVERY.md) 为准，产品方向以仓库根的 [NEXT_PLAN.md](../NEXT_PLAN.md) 为准，找文档从 [README.md](README.md) 进入。
+> **⚠️ 历史快照**：本文定稿于 2026-11-27（HEAD `3f02970`），此后 11-28 至 12-02 的 F1–F28 反馈修复、ChatLayout 对齐、全屏 pane 修复、OCR 评审修复、群主 logo 分层动画与 DMG 三段兜底**均未收录**。要看当前状态请读 [DELIVERY.md](DELIVERY.md)（权威交付记录，按时间倒序）。
+>
+> 交付事实以 [DELIVERY.md](DELIVERY.md) 为准，产品方向以仓库根的 [NEXT_PLAN.md](../NEXT_PLAN.md) 为准，找文档从 [README.md](README.md) 进入。
 
 ## 一、结论
 

@@ -3,7 +3,7 @@
 > 方向决策（2026-10-26，用户确认）：**转向壳/工作台——真实嵌入各厂商应用**。
 > 本文件是 Phase 1 详细设计 + Phase 2–4 路线图。评审通过后才开工。
 >
-> 实施状态（2026-10-31）：**M1–M4 已落地**。真实 Hub REST/SSE、线程/频道/Agent、群主状态、急停、离线降级；网页版 WebContentsView（DeepSeek/Claude 实测，dsh 本地 UI 未接）；桌面 App 浮窗覆盖（DSH 实测）；CLI 面板（node-pty + xterm，claude 实测）；线程 Agent 链接、侧栏 busy 状态；打包 `.app` + `.dmg`（ad-hoc 签名）。实现与验收见 [README.md](./README.md)，交付步骤见 [../docs/DELIVERY.md](../docs/DELIVERY.md)。
+> 实施状态（2026-12-02 更新）：**M1–M4 已落地**。真实 Hub REST/SSE、线程/频道/Agent、群主状态、急停、离线降级；网页版 WebContentsView（DeepSeek/Claude 实测，dsh 本地 UI 未接）；桌面 App 浮窗覆盖（DSH 实测）；**CLI 类改唤起系统默认终端原生贴合（T7 已剥离 node-pty / xterm，本文下方 CLI 面板章节仅存设计史价值）**；线程 Agent 链接、侧栏 busy 状态；打包 `.app` + `.dmg`（ad-hoc 签名，三段兜底出盘）。实现与验收见 [README.md](./README.md)，交付步骤见 [../docs/DELIVERY.md](../docs/DELIVERY.md)。
 
 ## 0. 目标与边界
 

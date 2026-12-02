@@ -1,6 +1,6 @@
 # 文档索引
 
-> 最后整理：2026-11-27（v5 M1-M3） · 本索引是找文档的唯一入口。
+> 最后整理：2026-12-02（v0.2.0 收尾 + OCR 评审修复） · 本索引是找文档的唯一入口。
 > 项目状态以 [DELIVERY.md](DELIVERY.md) 为准；产品演进方向以仓库根的 [NEXT_PLAN.md](../NEXT_PLAN.md) 为准。
 
 ## 一、先看这些
@@ -15,7 +15,9 @@
 
 | 文档 | 对应目标 | 状态 |
 | :--- | :--- | :--- |
-| [superpowers/plans/2026-11-27-quorum-v5-daily-driver.md](superpowers/plans/2026-11-27-quorum-v5-daily-driver.md) | 下一阶段计划：跨 Agent 互联实战、OMB 日常化与 `Quorum.app` 瘦身封装（M1–M4 / T1–T10） | 📋 待执行 |
+| [superpowers/plans/2026-11-28-omb-feedback-fixes.md](superpowers/plans/2026-11-28-omb-feedback-fixes.md) | 用户实测反馈修复（F1–F28）：侧栏过滤、设置页卡片化、per-agent MCP key、删除 Agent 级联摘除 MCP | ✅ 已完成 |
+| [OMB-USER-FEEDBACK-2026-11-28.md](OMB-USER-FEEDBACK-2026-11-28.md) | 用户反馈逐条处置记录（F1–F28 状态与验收） | ✅ 活文档 |
+| [superpowers/plans/2026-11-27-quorum-v5-daily-driver.md](superpowers/plans/2026-11-27-quorum-v5-daily-driver.md) | 下一阶段计划：跨 Agent 互联实战、OMB 日常化与 `Quorum.app` 瘦身封装（M1–M4 / T1–T10） | ✅ M1–M3 已完成 |
 | [PROGRESS-REPORT-2026-11-27.md](PROGRESS-REPORT-2026-11-27.md) | 当前进度总结（五阶段完成 + 本轮三轮工作 + OCR 修复） | ✅ 活文档 |
 | [superpowers/plans/2026-11-25-settings-t3-inspired.md](superpowers/plans/2026-11-25-settings-t3-inspired.md) | 设置页借鉴 T3（行级说明 + 不可用原因可见） | ✅ 2/2 Task 完成 |
 | [superpowers/plans/2026-11-25-omb-sidebar-agent-info.md](superpowers/plans/2026-11-25-omb-sidebar-agent-info.md) | 侧栏 Agent 信息增强（状态徽标/相对时间/待你回复/聚合展开） | ✅ 5/5 Task 完成 |
@@ -24,7 +26,18 @@
 | [superpowers/plans/2026-11-22-quorum-orchestration-v2.md](superpowers/plans/2026-11-22-quorum-orchestration-v2.md) | 编排内核 v2（HTTP MCP / delegate_task / 会话级鉴权） | ✅ 已完成 |
 | [next-plan-analysis.md](next-plan-analysis.md) | NEXT_PLAN 落地前分析与阶段拆分 | 参考（写于 Phase 1 前） |
 
-## 三、早期方案与决策记录
+## 三、评审记录（OCR）
+
+代码评审报告写在仓库之外（`~/Documents/Qoder/ocr-reviews/`），避免污染评审输入；下表只记**范围与结论**，全文按会话 id 可查。
+
+| 日期 | 范围 | 结论 | 处置 |
+| :--- | :--- | :--- | :--- |
+| 2026-12-02 | 工作区（logo / 六人会诊动画） | 0 / 0 / 0 | 报告 `Quorum-20261202-153107-30e9b42e`；`quorum-mark.js` 等被 OCR 按 default_path 排除，人工补核通过 |
+| 2026-12-02 | `110707c..HEAD` | 0 critical / 1 high / 0 medium | 报告 `Quorum-20261202-154337-30e9b42e`；high 为 e2e 隔离 HOME 致真实 CLI 读不到凭据，已在 `f9a0f8f` 修复 |
+| 2026-12-02 | 工作区（首轮视觉） | 0 / 1 high / 4 medium | 报告 `Quorum-20261202-141932-d39b5daa`；high 为误报（相位链路正常），medium 已修 3 条 |
+| 2026-12-01 | `a4be64c..HEAD` | 0 critical / 2 high / 11 medium | 报告 `Quorum-20261201-171035-d5c51f38`；全部处置于 `110707c` |
+
+## 四、早期方案与决策记录
 
 这些文档记录**已经落地**的设计决策，保留作为决策依据，不再更新。
 
@@ -33,12 +46,12 @@
 | [../Agent Hub 方案：跨厂商 AI Agent 协作总线.md](../Agent%20Hub%20方案：跨厂商%20AI%20Agent%20协作总线.md) | v0.1 原始方案（2026-10-25） |
 | [../方案C-群主直连浏览器中继.md](../方案C-群主直连浏览器中继.md) | 群主直连 chrome-devtools-mcp 的决策与验收（2026-10-26，已落地） |
 
-## 四、归档
+## 五、归档
 
 - [archive/](archive/) —— 已被 OMB 方案取代的 status-bar 旧工作流文档（设计稿、视觉原型、交接记录）。
   这些文档描述的是 `index.html` 工作台侧栏的改造路径；默认入口已切到 `omb.html`，故不再维护。
 
-## 五、素材与设计参考
+## 六、素材与设计参考
 
 | 文件 | 用途 |
 | :--- | :--- |

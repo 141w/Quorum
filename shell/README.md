@@ -1,7 +1,7 @@
 # Agent Hub Shell
 
-Phase 1 **M1–M4 + CLI 面板 + 打包**：Electron 窗口 + Hub 真实数据（线程、频道、Agent、群主状态、急停）。
-网页版 Agent 用 `WebContentsView`，桌面 App 用 macOS 浮窗覆盖，claude/opencode/codex 用 node-pty + xterm 的 CLI 面板；打包脚本生成 ad-hoc 签名的 `.app` / `.dmg`。设计与路线见 [DESIGN.md](./DESIGN.md)，交付步骤见 [../docs/DELIVERY.md](../docs/DELIVERY.md)。
+Phase 1 **M1–M4 + 原生贴合 + 打包**：Electron 窗口 + Hub 真实数据（线程、频道、Agent、群主状态、急停）。
+网页版 Agent 用 `WebContentsView`（全屏/缩放后会重算 bounds，见 `src/main/web-pane.ts`），桌面 App 用 macOS 浮窗覆盖；CLI 类 Agent 唤起系统默认终端原生贴合（**T7 已剥离 node-pty / xterm**，不再内置终端）。打包脚本生成 ad-hoc 签名的 `.app` / `.dmg`，出盘逻辑在 `scripts/dmg-lib.cjs`（diskutil → hdiutil → makehybrid 三段兜底）。设计与路线见 [DESIGN.md](./DESIGN.md)，交付步骤见 [../docs/DELIVERY.md](../docs/DELIVERY.md)。
 
 壳不存业务事实：消息/线程/事件都来自 Hub；壳只保留 UI 状态。renderer 直接复用仓库根目录的
 `web/`（不复制），浏览器打开时仍是 mock 模式，Electron 里检测到 `window.shell` 才切到真实数据。

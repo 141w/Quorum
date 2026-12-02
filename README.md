@@ -2,7 +2,7 @@
 
 跨厂商 AI Agent 协作总线 + 群主 Quorum + OpenMausBot 风格会诊界面 + Electron 壳。Hub 是事实源，壳只做展示与交互；群主由从源码构建的 **pi** 驱动，负责分诊、派发、贴条、升级给人，并可在受控条件下直连浏览器中继。
 
-> **2026-11-27 当前状态（v0.2 Quorum）**：NEXT_PLAN v4 五阶段与 v5 日常化计划 M1-M3 均已落地——OMB 会诊页是**唯一入口**，CLI 类 Agent 走系统默认终端原生贴合，内置 xterm/pty 与旧工作台已彻底下线，产物为 `Quorum.app` / `Quorum-<ver>-arm64.dmg`（纯 JS，无原生模块，ad-hoc 签名）。跨厂商互联支持 `POST /mcp`（HTTP JSON-RPC，含 `?profile=standard|direct` 工具集过滤）、会话级 Bearer、`delegate_task`（worktree 隔离）、`thread_send` 四态、`thread_read` 分页、`outputSchema` 与交接包。完整安装、验证矩阵与已知限制见 [docs/DELIVERY.md](docs/DELIVERY.md)，文档导航见 [docs/README.md](docs/README.md)。
+> **2026-12-02 当前状态（v0.2.0 Quorum）**：NEXT_PLAN v4 五阶段与 v5 日常化计划 M1-M3 均已落地——OMB 会诊页是**唯一入口**，CLI 类 Agent 走系统默认终端原生贴合，内置 xterm/pty 与旧工作台已彻底下线，产物为 `Quorum.app` / `Quorum-<ver>-arm64.dmg`（纯 JS，无原生模块，ad-hoc 签名）。跨厂商互联支持 `POST /mcp`（HTTP JSON-RPC，含 `?profile=standard|direct` 工具集过滤）、会话级 Bearer、`delegate_task`（worktree 隔离）、`thread_send` 四态、`thread_read` 分页、`outputSchema` 与交接包。完整安装、验证矩阵与已知限制见 [docs/DELIVERY.md](docs/DELIVERY.md)，文档导航见 [docs/README.md](docs/README.md)。
 
 本目录在方案之上实现了：MCP stdio 垫片（任何支持 MCP 的 Agent 都能接入）、三个运行时的配置安装/卸载/回滚、群聊式 CLI 日志与 SSE 事件流、急停、LaunchAgent 服务化与 `doctor` 自检。
 
@@ -198,7 +198,7 @@ cd shell && npm run package:app               # 打包 Quorum.app（hub 随包�
 ## 测试
 
 ```bash
-npm run smoke          # 13 套件全绿（基础/群主/服务/守卫/状态/探测/会话/存储/委派/续接/输出/接力/MCP），全部不消耗模型额度
+npm run smoke          # 18 套件全绿（基础/群主/服务/守卫/状态/探测/会话/存储/委派/续接/输出/接力/MCP-HTTP/MCP-shim/OMB/MCP-安装/MCP-per-agent/Pi 扩展），全部不消耗模型额度
 npm run smoke:quorum   # 只跑群主测试（假 pi + 假 worker，含旧名兼容层）
 npm run e2e            # 端到端：真实 claude 会话经 MCP 调用 ask_agent，Hub 拉起无头会诊实例作答
 ```
@@ -223,7 +223,7 @@ e2e 实测（2026-10-25，本机）：求助方 46s 内拿到答复，会诊实�
 
 实测中暴露并已修复的问题：求助方被「会诊中」429 拒绝后连续重试，曾留下 3 条没有下文的 `submitted` 线程（并发检查已提到建线程之前）；cwd 配置写错只报一句 `spawn ENOENT`（已加起飞前检查）；会诊失败曾被记成 `completed`（已改 `failed`）。
 
-**当前运行状态**（2026-10-31 更新）：Hub 通过 LaunchAgent `com.agenthub.hub.a9352017ad` 常驻于 `127.0.0.1:7676`（home `~/.agent-hub`；`agent-hub service status` 查看），已注册 8 个 Agent。数据库已清空为 0 线程 / 0 群消息 / 0 事件；浏览器中继默认关闭；DeepSeek 专用 profile 的登录态保留。壳的 CLI 面板、打包 app 与 M3/M4 联动已在 2026-10-31 实测。
+**当前运行状态**（2026-12-02 更新）：Hub 通过 LaunchAgent `com.agenthub.hub.a9352017ad` 常驻于 `127.0.0.1:7676`（home `~/.agent-hub`；`agent-hub service status` 查看），已注册 9 个 Agent。数据库已清空为 0 线程 / 0 群消息 / 0 事件；浏览器中继默认关闭；DeepSeek 专用 profile 的登录态保留。打包产物 `Quorum-0.2.0-arm64.dmg` 已实测可挂载、可启动（2026-12-02）。
 
 | id | 角色 | 唤醒模式 |
 | --- | --- | --- |
