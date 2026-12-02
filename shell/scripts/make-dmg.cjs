@@ -7,12 +7,12 @@
  *   appDir = dist-app/Quorum-darwin-arm64（含 Quorum.app 的目录）
  *   out    = dist-app/Quorum-<version>-<arch>.dmg
  *
- * macOS 26 起 hdiutil create 已弃用，优先 diskutil image create from，
- * 失败回退 hdiutil；两者都失败则非零退出。
+ * 生成策略见 scripts/dmg-lib.cjs：diskutil 优先，hdiutil 回退，
+ * 最后用 makehybrid(HFS+) → convert(UDZO) 两步法兜底。
  */
-const { spawnSync } = require('node:child_process');
 const { existsSync, readFileSync } = require('node:fs');
 const { join, resolve: rp } = require('node:path');
+const { createDmg } = require('./dmg-lib.cjs');
 
 const shellRoot = rp(__dirname, '..');
 const pkg = JSON.parse(readFileSync(join(shellRoot, 'package.json'), 'utf8'));
@@ -31,19 +31,10 @@ if (!existsSync(join(appDir, PRODUCT_NAME + '.app'))) {
   process.exit(1);
 }
 
-const attempts = [
-  ['diskutil', ['image', 'create', 'from', '--format', 'UDZO', '--volumeName', PRODUCT_NAME, appDir, out]],
-  ['hdiutil', ['create', '-volname', PRODUCT_NAME, '-srcfolder', appDir, '-ov', '-format', 'UDZO', out]],
-];
-const failures = [];
-for (const [cmd, args] of attempts) {
-  console.log('→ ' + cmd + ' ' + args.join(' '));
-  const r = spawnSync(cmd, args, { encoding: 'utf8' });
-  if (r.status === 0 && existsSync(out)) {
-    console.log('DMG ' + out);
-    process.exit(0);
-  }
-  failures.push(cmd + ': ' + String(r.stderr || r.stdout || 'unknown').trim().slice(-400));
+try {
+  createDmg(appDir, out, PRODUCT_NAME);
+  console.log('DMG ' + out);
+} catch (err) {
+  console.error(String((err && err.message) || err));
+  process.exit(1);
 }
-console.error('DMG 生成失败（diskutil 与 hdiutil 均不可用）：\n' + failures.join('\n'));
-process.exit(1);

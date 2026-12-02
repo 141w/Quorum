@@ -8,6 +8,7 @@ const { packager } = require('@electron/packager');
 const { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { join, resolve } = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { createDmg } = require('./dmg-lib.cjs');
 
 const shellRoot = resolve(__dirname, '..');
 const repoRoot = resolve(shellRoot, '..');
@@ -84,25 +85,6 @@ const minimal = {
 };
 writeFileSync(join(stage, 'package.json'), JSON.stringify(minimal, null, 2) + '\n');
 
-/**
- * 生成 DMG。macOS 26 起 `hdiutil create` 已弃用，优先用 `diskutil image create from`
- * （folder → UDZO，--volumeName 指定挂载卷名）；失败再回退 hdiutil，兼容旧系统。
- * 两者都失败就抛错退出，不产出「看起来成功」的半成品。
- */
-function createDmg(sourceFolder, dest) {
-  const attempts = [
-    ['diskutil', ['image', 'create', 'from', '--format', 'UDZO', '--volumeName', PRODUCT_NAME, sourceFolder, dest]],
-    ['hdiutil', ['create', '-volname', PRODUCT_NAME, '-srcfolder', sourceFolder, '-ov', '-format', 'UDZO', dest]],
-  ];
-  const failures = [];
-  for (const [cmd, args] of attempts) {
-    const r = spawnSync(cmd, args, { encoding: 'utf8' });
-    if (r.status === 0 && existsSync(dest)) return;
-    failures.push(cmd + ': ' + String(r.stderr || r.stdout || 'unknown').trim().slice(-300));
-  }
-  throw new Error('dmg 生成失败（diskutil 与 hdiutil 均不可用）：\n' + failures.join('\n'));
-}
-
 async function main() {
   const appPaths = await packager({
     dir: stage,
@@ -164,6 +146,7 @@ async function main() {
       '已知限制：',
       '- 未签名/未公证（ad-hoc 签名）。首次打开如被 Gatekeeper 拦截，请右键 → 打开；',
       '- 对外分发前请用自己的 Developer ID 重新 codesign 并 notarize；',
+      '- 若 DMG 由 makehybrid 兜底生成，镜像内文件可能带 FinderInfo，`codesign --verify --strict` 会告警，但不影响启动；拖出后重新签名即可消除；',
       '- 桌面浮窗需要 macOS「辅助功能」权限；',
       '- CLI 类 Agent 会唤起系统默认终端；网页版依赖各站点自己的登录。',
       '',
@@ -173,7 +156,7 @@ async function main() {
     if (process.env.SKIP_DMG === '1') {
       console.log('DMG SKIPPED（SKIP_DMG=1，只产出 .app）');
     } else {
-      createDmg(appPath, dmg);
+      createDmg(appPath, dmg, PRODUCT_NAME);
       console.log('DMG ' + dmg);
     }
   }
