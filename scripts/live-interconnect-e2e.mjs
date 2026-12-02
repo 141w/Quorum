@@ -241,7 +241,9 @@ async function runRealPath({ home, workRoot, token, rpc, installed, step }) {
     runtime: targetCli,
     wake_mode: 'consult',
     cwd: repo,
-    wake: wakeFor(targetCli),
+    // 隔离 HOME 只给 Hub 子进程用（防止 F26 把 MCP 写进真实 ~/.claude.json）；
+    // 真实 CLI 必须从真实 HOME 读登录凭据，否则真实回合必然 INCONCLUSIVE。
+    wake: { ...wakeFor(targetCli), env: { HOME: process.env.HOME ?? '/tmp' } },
   };
 
   await step('注册目标 Agent（' + targetCli + '）', async () => {
