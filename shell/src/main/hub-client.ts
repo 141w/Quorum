@@ -227,6 +227,11 @@ export class HubClient {
     return this.request('/v1/maintenance/purge', { method: 'POST', body: JSON.stringify({ scope }) });
   }
 
+  /** 恢复出厂：清数据 + 配置段回默认，保留 Agent 注册与凭据。 */
+  async factoryReset(options: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+    return this.request('/v1/maintenance/factory-reset', { method: 'POST', body: JSON.stringify(options) });
+  }
+
   async setLimits(patch: Record<string, unknown>): Promise<Record<string, unknown>> {
     return this.request('/v1/config', { method: 'PATCH', body: JSON.stringify({ limits: patch }) });
   }

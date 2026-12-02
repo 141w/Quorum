@@ -11,7 +11,7 @@ import type { Store } from './store.js';
 import type { Router, EventSink } from './router.js';
 import type { Waker } from './waker.js';
 import type { Quorum } from './quorum.js';
-import { HUB_VERSION, loadConfig, saveConfig, makeAgent, resolveAgent } from './config.js';
+import { HUB_VERSION, loadConfig, saveConfig, makeAgent, resolveAgent, defaultQuorumConfig } from './config.js';
 import { applyQuorumConfig, PI_HUB_PROVIDER, PI_PROVIDERS, readQuorumModelSetup, syncBrowseOff, writeQuorumModelSetup } from './quorum.js';
 import { HubError } from './router.js';
 import { mcpInfoForAgent, mcpTargetForRuntime, isMcpInstalled } from './mcp-info.js';
@@ -586,6 +586,38 @@ async function handle(
     if (scope.delegations === true) done.delegations = svc.store.clearDelegations();
     if (scope.events === true) done.events = svc.store.clearEvents();
     sendJson(res, 200, { ok: true, scope, done });
+    return;
+  }
+
+  // 恢复出厂设置：清空全部数据 + 重置 quorum / limits / shell 段，
+  // 但**保留 Agent 注册与模型凭据**——那是用户的接入资产，删了要重新配一遍。
+  if (req.method === 'POST' && path === '/v1/maintenance/factory-reset') {
+    requireCap(auth, 'orchestrate');
+    requireHuman(agent);
+    const body = await readJson(req);
+    const keepAgents = body.keepAgents !== false;
+    const done: Record<string, number> = {};
+    const m = svc.router.clearGroupMessages(agent);
+    done.messages = (m && typeof m.cleared === 'number') ? m.cleared : 0;
+    let threads = 0;
+    for (const t of svc.store.listThreads(1000)) { if (svc.store.deleteThread(t.id)) threads++; }
+    done.threads = threads;
+    done.delegations = svc.store.clearDelegations();
+    done.events = svc.store.clearEvents();
+    // 配置段回默认值；home 相关路径跟着当前 home 走。
+    svc.cfg.quorum = defaultQuorumConfig(svc.cfg.home);
+    svc.cfg.shell = normalizeShell({ defaultTerminal: 'warp' });
+    svc.cfg.limits = {
+      maxHops: 4,
+      budgetTokens: 200000,
+      ratePerMin: 10,
+      consultTimeoutS: 120,
+      maxConcurrentPerAgent: 1,
+      maxReplyChars: 20000,
+    } as typeof svc.cfg.limits;
+    if (!keepAgents) svc.cfg.agents = [];
+    saveConfig(svc.cfg);
+    sendJson(res, 200, { ok: true, done, keptAgents: keepAgents ? svc.cfg.agents.length : 0 });
     return;
   }
 

@@ -128,6 +128,13 @@
           <div class="settings-row"><button class="ctl-pill" id="purgeRun" type="button" aria-describedby="purgeHint">清理所选数据</button><span class="settings-status" id="purgeStatus" role="status" aria-live="polite"></span></div>
           <p class="settings-hint" id="purgeHint">勾选后点击按钮执行；线程删除不可恢复，建议先确认没有正在跑的委派。</p>
         </section>
+        <section class="settings-section settings-danger">
+          <h2>恢复出厂设置</h2>
+          <p class="settings-note">清空全部数据（消息 / 线程 / 委派 / 事件），并把群主、运行限制、外观偏好恢复到默认值。<strong>Agent 注册与模型凭据会保留</strong>，不用重新接入。</p>
+          <div class="settings-row"><label class="switch-row" for="factoryKeepAgents"><input type="checkbox" id="factoryKeepAgents" checked><span>保留已接入的 Agent（推荐）</span></label></div>
+          <div class="settings-row"><button class="ctl-pill ctl-danger" id="factoryResetRun" type="button" aria-describedby="factoryResetHint">恢复出厂设置</button><span class="settings-status" id="factoryResetStatus" role="status" aria-live="polite"></span></div>
+          <p class="settings-hint" id="factoryResetHint">执行前会二次确认。此操作不可撤销，建议先导出需要保留的线程内容。</p>
+        </section>
         <section class="settings-section">
           <h2>运行限制</h2>
           <p class="settings-note">群主与委派的运行时上限；保存后立即生效（不重启 Hub）。</p>

@@ -54,6 +54,7 @@ export function registerIpc(
   ipcMain.handle('shell:addAgent', (_evt, spec: unknown) => hub.addAgent((spec ?? {}) as Record<string, unknown>));
   ipcMain.handle('shell:setLimits', (_evt, patch: unknown) => hub.setLimits((patch ?? {}) as Record<string, unknown>));
   ipcMain.handle('shell:purgeHistory', (_evt, scope: unknown) => hub.purgeHistory((scope ?? {}) as Record<string, unknown>));
+  ipcMain.handle('shell:factoryReset', (_evt, options: unknown) => hub.factoryReset((options ?? {}) as Record<string, unknown>));
   ipcMain.handle('shell:getConfig', () => hub.getConfig());
 
   ipcMain.handle('shell:setQuorumConfig', (_evt, patch: unknown) =>

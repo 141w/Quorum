@@ -242,6 +242,10 @@ function main() {
 
   console.log('8) T5 设置视图与顶栏真操作');
   check('设置视图容器', html.includes('id="settingsView"') && html.includes('id="terminalList"'));
+  // 恢复出厂：按钮 / 保留 Agent 开关 / 二次确认 / 走壳桥四处都要在。
+  check('恢复出厂设置入口与确认流程', html.includes('id="factoryResetRun"')
+    && html.includes('id="factoryKeepAgents"') && html.includes('id="factoryResetStatus"')
+    && js.includes('factoryReset({ keepAgents })') && js.includes('window.confirm('));
   check('终端单选与探测清单', html.includes('id="probeList"') && html.includes('id="rescanHosts"'));
   check('默认终端持久化走 patchConfig', js.includes('patchConfig({ shell: { defaultTerminal'));
   check('急停按钮与巡检接线', html.includes('id="btnStop"') && js.includes('emergencyStop') && js.includes('quorumReview'));

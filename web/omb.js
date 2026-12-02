@@ -1702,6 +1702,45 @@
       });
     }
 
+    // 恢复出厂：破坏性操作，先二次确认；确认文案说明保留什么、清什么。
+    const factoryBtn = $('#factoryResetRun');
+    if (factoryBtn) {
+      factoryBtn.addEventListener('click', async () => {
+        const status = $('#factoryResetStatus');
+        const keepAgents = !!($('#factoryKeepAgents') || {}).checked;
+        const sh = window.shell;
+        if (!sh || typeof sh.factoryReset !== 'function') {
+          if (status) status.textContent = '需在壳内使用';
+          return;
+        }
+        const ok = window.confirm(
+          '确定恢复出厂设置？\n\n将清空：消息、线程、委派任务单、事件日志\n将重置：群主配置、运行限制、外观偏好\n' +
+          (keepAgents ? '将保留：已接入的 Agent 与模型凭据' : '将清空：已接入的 Agent（需重新接入）') +
+          '\n\n此操作不可撤销。'
+        );
+        if (!ok) {
+          if (status) status.textContent = '已取消';
+          return;
+        }
+        if (status) status.textContent = '恢复中…';
+        try {
+          const r = await sh.factoryReset({ keepAgents });
+          const d = (r && r.done) || {};
+          if (status) {
+            status.textContent = '已恢复出厂：消息 ' + (d.messages || 0) + ' · 线程 ' + (d.threads || 0) +
+              ' · 委派 ' + (d.delegations || 0) + ' · 事件 ' + (d.events || 0) +
+              ' · 保留 Agent ' + (r && typeof r.keptAgents === 'number' ? r.keptAgents : 0) + ' 个';
+          }
+          // 配置段已被重置：重拉设置与名册，界面不能留着旧值。
+          await refreshSettings();
+          await renderRoster(($('#sidebarSearch') || {}).value || '');
+          renderFaces();
+        } catch (err) {
+          if (status) status.textContent = '恢复失败：' + String((err && err.message) || err);
+        }
+      });
+    }
+
     // F8：首次启动引导。完成或跳过写 localStorage 标记，后续不再打扰。
     const ONBOARD_KEY = 'quorum.omb.onboarded';
     const onboardView = $('#onboardView');

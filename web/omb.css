@@ -190,6 +190,9 @@ html[data-focus-modality="pointer"] .composer-shell:has(.composer-input:focus-vi
 /* ===== drawer ===== */
 .drawer-scrim{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:40}
 .peer-drawer{position:fixed;top:0;right:0;width:min(440px,100vw);height:100%;background:var(--panel);border-inline-start:.5px solid var(--hairline);box-shadow:0 16px 40px -16px rgba(0,0,0,.3);z-index:41;display:flex;flex-direction:column}
+/* 破坏性操作分区：与常规设置拉开视觉距离 */
+.settings-danger{border-color:color-mix(in srgb,var(--danger) 32%,transparent)}
+.settings-danger h2{color:var(--danger)}
 /* 只给读屏器看的文本 */
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 /* ChatLayout：滚上去后出现「回到最新」按钮 */
