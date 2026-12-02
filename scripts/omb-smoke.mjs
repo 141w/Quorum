@@ -250,6 +250,11 @@ function main() {
   console.log('8) T5 设置视图与顶栏真操作');
   check('设置视图容器', html.includes('id="settingsView"') && html.includes('id="terminalList"'));
   // 首次引导层是 z-index:40 的全屏覆盖层，进设置页必须先收起，否则会吃掉「添加」等点击。
+  // 「已添加」必须查 Hub 真实注册表，且同时按 id 与 runtime 匹配
+  // （候选是运行时名 claude，注册的是实例 id claude-main）。
+  check('已添加状态按真实注册表 + runtime 判定', js.includes('async function fetchRegisteredIds')
+    && js.includes('ids.add(a.runtime)') && js.includes("typeof s.snapshot === 'function'")
+    && !js.includes('const registered = new Set((rosterCache || [])'));
   check('进设置页会收起首次引导层', /const onboard = \$\('#onboardView'\);[\s\S]{0,220}onboard\.hidden = true/.test(js)
     && js.includes("writePref('quorum.omb.onboarded', '1')"));
   // 恢复出厂：按钮 / 保留 Agent 开关 / 二次确认 / 走壳桥四处都要在。

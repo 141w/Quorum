@@ -494,6 +494,31 @@
     chip.hidden = false;
   }
 
+  /**
+   * 取 Hub 里真正注册过的 Agent id 集合（含分组下的成员）。
+   * 用 statusSnapshot 而不是 rosterCache：后者被侧栏的 F7/F19 过滤过，
+   * 不能代表「已注册」。失败时回退到空集合，候选仍可点击。
+   */
+  async function fetchRegisteredIds(s) {
+    const ids = new Set();
+    try {
+      // 注意用 shell.snapshot（Hub REST 快照），不是 statusSnapshot（那是状态服务专用，未注册 handler）
+      const snap = typeof s.snapshot === 'function' ? await s.snapshot() : null;
+      const list = snap && Array.isArray(snap.agents) ? snap.agents : [];
+      list.forEach((a) => {
+        if (!a) return;
+        // 候选是运行时名（claude / opencode / pi），注册的是实例 id（claude-main / pi-consult）。
+        // 两个都收进集合，才能判断「这个运行时是否已经有 Agent 接入」。
+        if (a.id) ids.add(a.id);
+        if (a.runtime) ids.add(a.runtime);
+        if (Array.isArray(a.members)) {
+          a.members.forEach((m) => { if (m && m.id) ids.add(m.id); if (m && m.runtime) ids.add(m.runtime); });
+        }
+      });
+    } catch { /* 快照不可用时按「都未注册」处理，点击会走 addAgent 的真实校验 */ }
+    return ids;
+  }
+
   /** 把设置页候选注册成 Hub Agent；成功后就地刷新 roster 与候选列表。 */
   async function addCandidateAgent(candidate, btn) {
     const s = window.shell;
@@ -963,12 +988,10 @@
       try {
         const hosts = await s.getHosts();
         probes.replaceChildren();
-        const registered = new Set();
-        (rosterCache || []).forEach((a) => {
-          if (!a || !a.id || a.kind === 'thread') return;
-          registered.add(a.id);
-          (Array.isArray(a.members) ? a.members : []).forEach((m) => { if (m && m.id) registered.add(m.id); });
-        });
+        // 「已添加」必须查 Hub 的真实注册表：rosterCache 是侧栏过滤后的结果
+        // （unregistered 已剔除、F19 未显式添加的也被剔除），拿它判断会把
+        // 已注册的 Agent 误显示成「添加」，点了才报「Agent 已存在」。
+        const registered = await fetchRegisteredIds(s);
         const candidates = Array.isArray(hosts.candidates) && hosts.candidates.length
           ? hosts.candidates
           : (hosts.agents || []).map((a) => ({ id: a.id, name: a.id, kind: 'cli', installed: a.installed, version: a.version }));
@@ -1836,7 +1859,7 @@
       if (status) status.textContent = '扫描中…';
       try {
         const hosts = await sh.getHosts();
-        const registered = new Set((rosterCache || []).filter((a) => a && a.id && a.unregistered !== true).map((a) => a.id));
+        const registered = await fetchRegisteredIds(s);
         const cands = (Array.isArray(hosts.candidates) && hosts.candidates.length) ? hosts.candidates : (hosts.agents || []).map((a) => ({ id: a.id, name: a.id, kind: 'cli', installed: a.installed, version: a.version }));
         const list = $('#obCandidates');
         if (list) {
