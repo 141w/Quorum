@@ -33,3 +33,6 @@ shell/dist-app/
 
 # 用户粘贴的临时片段（不入库）
 pastes/
+
+# logo 源素材的 1600px 整幅版（仅本地保留，用于重新生成 512px 分层；不入库）
+logo/elements/*_full.png

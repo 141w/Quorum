@@ -21,6 +21,9 @@ Apache-2.0 允许在另一项目中再分发与修改，条件是：
   文件头已标注与原版的差别；
 - `index.ts` 是新增的入口（原项目用 React 组件 `BotMark.tsx`，这里改成普通 DOM）；
 - `clawd-sheet.ts` 改了一行 JSON 路径（`../assets/` → `./assets/`）；
+- `quorum-mark.js` 是**新增的 Quorum 专属绘制器**（非移植）：群主的六人会诊分层动画，
+  与 `createBotMark` 接口同构；素材来自 `web/assets/quorum/*`，不依赖通用 bot 的透明轮廓推导；
+- `agent-artwork.js` / `index.js` 增加 quorum 映射与导出；
 - 其余 30 个文件由 `tsc` 机械转译为 `.js`，**业务逻辑一行未改**（只擦类型、
   并按 ES module 规范补 `.js` 扩展名）。
 

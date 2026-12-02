@@ -17,7 +17,8 @@ import { resolveVendorKey } from './agent-artwork.js';
 import { botPhaseState } from './bot-state.js';
 import { loadClawd } from './clawd-sheet.js';
 import { releaseCanvas } from './release-canvas.js';
-export { BotActor, paintMark, makeForm, loadArtwork, botKey, botPhaseState, loadClawd, releaseCanvas, clock, resolveVendorKey };
+import { createQuorumMark } from './quorum-mark.js';
+export { BotActor, paintMark, makeForm, loadArtwork, botKey, botPhaseState, loadClawd, releaseCanvas, clock, resolveVendorKey, createQuorumMark };
 /**
  * 一个活的 bot 标记：装配顺序与 BotMark.tsx 的 useEffect 一致。
  *   loadArtwork → makeForm → actor.fit → (claude 才) loadClawd → paintMark

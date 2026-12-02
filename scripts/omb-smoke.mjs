@@ -213,7 +213,7 @@ function main() {
 
   console.log('7) T2 品牌与活体 HUD');
   check('品牌渲染模块存在', existsSync(join(WEB, 'omb-brand.js')));
-  check('品牌素材齐全', ['claude.png','deepseek.png','chatgpt.png','opencode.png','opencode-dark.png','pi.png','quorum-logo.svg'].every(f => existsSync(join(WEB,'assets',f))));
+  check('品牌素材齐全', ['claude.png','deepseek.png','chatgpt.png','opencode.png','opencode-dark.png','pi.png','quorum-logo.png'].every(f => existsSync(join(WEB,'assets',f))));
   check('HUD 展开 40px / Rail 52px', css.includes('--hud-size:40px') && css.includes('--hud-size:52px'));
   let brand = '';
   try { brand = readFileSync(join(WEB, 'omb-brand.js'), 'utf8'); } catch { /* 模块不存在 */ }
@@ -224,6 +224,21 @@ function main() {
   check('探测含 qoder/DSH/codex 桌面应用', ['qoder','dsh-desktop','codex-desktop'].every((id) => hostSrc.indexOf(id) >= 0));
   check('探测仅在有证据时标 installed', hostSrc.indexOf('installed:') >= 0 && hostSrc.indexOf('existsSync') >= 0);
   check('原厂 logo 与消息头像接入', js.includes('renderBrand') && js.includes('speaker-avatar'));
+  // 群主专属分层动画（六人会诊）：素材 / 绘制器 / 分流 / CSS 降级四处都要在。
+  check('群主分层素材齐全', ['01_peach_circle.png','02_yellow_square.png','03_green_triangle.png','04_blue_cloud.png','05_flower_petal.png','06_gray_diamond.png','mark-256.png']
+    .every(f => existsSync(join(WEB,'assets','quorum',f))));
+  // 与周围的品牌/宿主读取一致：文件缺失只记一条 FAIL，不中断整轮 smoke。
+  let qmark = '', botIndex = '', art = '';
+  try { qmark = readFileSync(join(WEB,'vendor','bots','quorum-mark.js'), 'utf8'); } catch { check('读取 quorum-mark.js', false); }
+  try { botIndex = readFileSync(join(WEB,'vendor','bots','index.js'), 'utf8'); } catch { check('读取 bots/index.js', false); }
+  try { art = readFileSync(join(WEB,'vendor','bots','agent-artwork.js'), 'utf8'); } catch { check('读取 agent-artwork.js', false); }
+  check('群主绘制器导出且接口同构', botIndex.includes('createQuorumMark') && qmark.includes('onNoArtwork') && qmark.includes('dispose()'));
+  check('群主不再借 pi 的 bot', art.includes("'quorum': 'quorum'") && !art.includes("'quorum': 'pi'"));
+  check('mountBot 对 quorum 走专属绘制器', brand.includes("key === 'quorum' && typeof bots.createQuorumMark"));
+  // 断言要落到新动画真正所在的 HUD 选择器与其降级规则上（.hud * 在 reduced-motion 下关动画）。
+  check('idle 呼吸 CSS + reduced-motion 降级', css.includes('q-idle-breathe')
+    && css.includes('.hud-logo[data-bot-source="quorum"][data-bot-state="idle"] img')
+    && css.includes('.hud *{animation:none!important}'));
 
   console.log('8) T5 设置视图与顶栏真操作');
   check('设置视图容器', html.includes('id="settingsView"') && html.includes('id="terminalList"'));

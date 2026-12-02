@@ -22,8 +22,8 @@
     qoder: 'assets/qoder-app.png',
     'dsh-desktop': 'assets/dsh-app.png',
     'codex-desktop': 'assets/chatgpt.png',
-    quorum: 'assets/quorum-logo.svg',
-    generic: 'assets/quorum-logo.svg',
+    quorum: 'assets/quorum-logo.png',
+    generic: 'assets/quorum-logo.png',
   };
 
   function sourceKey(source) {
@@ -156,12 +156,27 @@
     // 宿主负责定位与裁剪：canvas 自身尺寸/偏移由 paintMark 按 extent 设置，
     // 不预设 width/height 100%（会与 paintMark 的 cssExtent 打架导致溢出）。
     host.replaceChildren(canvas);
-    const mark = bots.createBotMark(canvas, key, lightTheme(), {
-      size: size || 22,
-      state: bots.botPhaseState(phase),
-    }, () => {
-      if (host.__ombBotToken === token) void renderBrand(host, key, label);
-    }, true);
+    // 群主走专属「六人会诊」分层动画；其余 vendor 维持原版活体 Bot。
+    // 两条路径接口同构（set/dispose），共用下面 token / botMarks / observer 生命周期。
+    let mark;
+    if (key === 'quorum' && typeof bots.createQuorumMark === 'function') {
+      mark = bots.createQuorumMark(canvas, { size: size || 22, phase });
+      mark?.onNoArtwork?.(() => {
+        if (host.__ombBotToken !== token) return;
+        // 素材失败会回落成 img：先把 mark 和 token 一起清掉，
+        // 否则 botMarks / IntersectionObserver 会继续把已变 img 的宿主当活体 canvas 管。
+        botMarks.delete(host);
+        host.__ombBotToken = null;
+        void renderBrand(host, key, label);
+      });
+    } else {
+      mark = bots.createBotMark(canvas, key, lightTheme(), {
+        size: size || 22,
+        state: bots.botPhaseState(phase),
+      }, () => {
+        if (host.__ombBotToken === token) void renderBrand(host, key, label);
+      }, true);
+    }
     if (!mark || host.__ombBotToken !== token) {
       if (mark) mark.dispose();
       await renderBrand(host, key, label);

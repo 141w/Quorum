@@ -11,6 +11,7 @@
 /** Quorum 的 vendor key → 原厂多色 PNG（C7 已复制进 web/assets/）。
  *  深/浅处理照参考源码 agent-artwork.ts:145-147：opencode 深色栏用 dark 版。 */
 const QUIORUM_ART = {
+    quorum: 'assets/quorum-logo.png', // 群主专属：六人会诊图（走 quorum-mark.js 分层动画，不走通用 bot form）
     claude: 'assets/claude.png',
     opencode: 'assets/opencode-dark.png',
     pi: 'assets/pi.png',
@@ -62,8 +63,8 @@ const QUIORUM_IDS = {
     'pi-consult': 'pi',
     'chatgpt-web': 'openai',
     'deepseek-web': 'deepseek',
-    'quorum': 'pi', // Quorum 群主跑在 pi runtime 上
-    'steward': 'pi', // 旧名
+    'quorum': 'quorum', // 群主用自己的 logo（专属分层动画，不再借 pi 的 bot）
+    'steward': 'quorum', // 旧名
     'grok-main': 'grok',
     'qwen-main': 'qwen',
     'kimi-main': 'kimi',
