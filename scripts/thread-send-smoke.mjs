@@ -96,6 +96,15 @@ async function main() {
     const d = await (await fetch(URL_BASE + '/v1/threads/' + threadId, { headers: H })).json();
     return d.messages.filter((m) => m.type === 'answer').map((m) => m.text);
   }
+  async function answersUntil(threadId, needle, timeoutMs = 12000) {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const a = await answers(threadId);
+      if (a.some((t) => t.includes(needle))) return a;
+      if (Date.now() >= deadline) return a;
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  }
 
   console.log('1) auto：空闲线程直接起一轮');
   const d1 = await delegateAsync('steer-worker', 'AUTO-TASK');
@@ -114,6 +123,14 @@ async function main() {
   const st2 = await waitDone(d2.taskId);
   const a2 = await answers(d2.childThreadId);
   check('队列消息已被执行（出现 QUEUED-MSG）', a2.some((t) => t.includes('QUEUED-MSG')), a2);
+
+  console.log('2b) queue：回合已结束后入队也必须被执行（不能静默丢失）');
+  const d2b = await delegateAsync('steer-worker', 'QUEUE-TASK-2B');
+  await waitDone(d2b.taskId); // 首轮已彻底结束，没有 runTurn 的 finally 会来排水
+  const s2b = await send(d2b.childThreadId, 'QUEUED-AFTER-DONE', 'queue');
+  check('结束后 queue 返回 queued', s2b.body.status === 'queued' && s2b.body.steered === false, s2b.body);
+  const a2b = await answersUntil(d2b.childThreadId, 'QUEUED-AFTER-DONE');
+  check('结束后入队的消息仍被执行', a2b.some((t) => t.includes('QUEUED-AFTER-DONE')), a2b);
 
   console.log('3) steer：运行中插话透传 stdin');
   const d3 = await delegateAsync('steer-worker', 'STEER-TASK');

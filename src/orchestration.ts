@@ -318,6 +318,9 @@ export class Orchestrator {
     const running = this.activeThreads.has(threadId);
     if (sendMode === 'queue' || (sendMode === 'auto' && running)) {
       this.enqueue(threadId, body, fromAgentId);
+      // 回合已经结束（没有在跑的 runTurn）时，入队后没有任何东西会触发排水——
+      // 排水只挂在 runTurn 的 finally 上，于是消息会静默卡死。这里显式补一次。
+      if (!running) void this.drainQueue(threadId);
       return { status: 'queued', steered: false };
     }
     void this.startTurn(thread, target, body, fromAgentId).catch(() => { /* 已落库 */ });
