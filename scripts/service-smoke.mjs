@@ -128,6 +128,13 @@ try {
     assert.ok(text.includes('/custom/bun/bin'), 'plist 应包含安装时的 PATH 目录');
   });
 
+  test('同 home 并发建库有重试，不因 database is locked 直接失败', () => {
+    const src = readFileSync(join(ROOT, 'src', 'store.ts'), 'utf8');
+    assert.ok(src.includes('busy_timeout'), '必须先设 busy_timeout');
+    assert.ok(/database is locked\|SQLITE_BUSY/.test(src), '只对锁错误重试');
+    assert.ok(src.includes('Atomics.wait'), '重试之间要有退避');
+  });
+
   test('假 Hub 的 200 响应不会被当成在线', () => {
     const src = readFileSync(join(ROOT, 'src', 'service.ts'), 'utf8');
     assert.ok(/if \(body\.ok !== true\) return null;/.test(src), 'fetchHealth 必须校验 ok:true，不能只看 HTTP 200');

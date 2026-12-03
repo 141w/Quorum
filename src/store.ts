@@ -13,7 +13,12 @@ export class Store {
     // 两个 Hub 同 home 同时启动时，建表 PRAGMA 会撞 database is locked；
     // 给 SQLite 一个等待窗口，让后到的那个在前者建完表后继续。
     this.db.exec('PRAGMA busy_timeout = 5000;');
-    this.db.exec(`
+    // busy_timeout 对 journal_mode=WAL 的头写不一定生效；同 home 双实例同时
+    // 建库时这里仍可能 database is locked。启动阶段允许短重试（最多 2s）。
+    let schemaErr: unknown = null;
+    for (let attempt = 0; attempt < 20; attempt++) {
+      try {
+        this.db.exec(`
       PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS threads (
         id TEXT PRIMARY KEY,
@@ -76,7 +81,16 @@ export class Store {
         created_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_group_messages_created ON group_messages(created_at);
-    `);
+        `);
+        schemaErr = null;
+        break;
+      } catch (err) {
+        if (!/database is locked|SQLITE_BUSY/i.test(String(err))) throw err;
+        schemaErr = err;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+      }
+    }
+    if (schemaErr) throw schemaErr;
   }
 
   // ---- threads ----
