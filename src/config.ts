@@ -2,7 +2,7 @@
  * Hub 配置：<home>/hub.json 是唯一事实源（Agent 注册表 + 限额）。
  * home 默认 ~/.agent-hub，可用 --home 或 AGENT_HUB_HOME 覆盖。
  */
-import { mkdirSync, readFileSync, writeFileSync, existsSync, statSync, chmodSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, existsSync, statSync, chmodSync, renameSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -229,7 +229,16 @@ export function loadConfig(home: string): HubConfig {
     writeFileSync(p, JSON.stringify(cfg, null, 2) + '\n');
     return cfg;
   }
-  const raw = JSON.parse(readFileSync(p, 'utf8')) as Partial<HubConfig> & { steward?: Partial<QuorumConfig> };
+  let text = '';
+  try { text = readFileSync(p, 'utf8'); } catch { text = ''; }
+  if (!text.trim()) return defaultConfig(home);
+  let raw: Partial<HubConfig> & { steward?: Partial<QuorumConfig> };
+  try { raw = JSON.parse(text) as Partial<HubConfig> & { steward?: Partial<QuorumConfig> }; } catch (err) {
+    // 配置损坏时不要把 Hub 打死：退到默认配置，把损坏文件留成 .corrupt 供人工排查。
+    try { renameSync(p, p + '.corrupt-' + Date.now()); } catch { /* 尽力而为 */ }
+    console.error('[agent-hub] hub.json 损坏，已备份并回退默认配置: ' + String(err instanceof Error ? err.message : err));
+    return defaultConfig(home);
+  }
   const cfg = defaultConfig(home);
   cfg.port = raw.port ?? cfg.port;
   cfg.host = raw.host ?? cfg.host;
@@ -246,8 +255,17 @@ export function loadConfig(home: string): HubConfig {
 
 export function saveConfig(cfg: HubConfig): void {
   mkdirSync(cfg.home, { recursive: true });
-  writeFileSync(configPath(cfg.home), JSON.stringify(cfg, null, 2) + '\n');
-  try { chmodSync(configPath(cfg.home), 0o600); } catch { /* 忽略：文件系统不支持 */ }
+  const p = configPath(cfg.home);
+  // 先写同目录临时文件再 rename：rename 在同一文件系统上是原子的。
+  // 直接 writeFileSync 会让并发保存互相截断，写出非法 JSON（实测 20 轮里 5 轮损坏）。
+  const tmp = p + '.tmp-' + process.pid + '-' + Date.now();
+  writeFileSync(tmp, JSON.stringify(cfg, null, 2) + '\n');
+  try { renameSync(tmp, p); } catch (err) {
+    try { unlinkSync(tmp); } catch { /* 清理失败不阻塞 */ }
+    writeFileSync(p, JSON.stringify(cfg, null, 2) + '\n');
+    throw err;
+  }
+  try { chmodSync(p, 0o600); } catch { /* 忽略：文件系统不支持 */ }
 }
 
 /** 按 id / 运行时 / 显示名解析目标 Agent */

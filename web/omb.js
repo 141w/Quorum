@@ -60,7 +60,7 @@
   ];
 
   const MOCK_MESSAGES = [
-    { type: 'day', text: 'Today 3:02 PM' },
+    { type: 'day', text: '今天' },
     { type: 'peer-label', name: 'Claude Code', color: 'claude', meta: '· 发起了会诊', mark: 'C' },
     { type: 'peer', text: '▸ Claude Code 向 DeepSeek 发起会诊：关于异步轮询断联防御…', exchange: [
       { from: 'peer', name: 'Claude Code', text: '向 DeepSeek 请求会诊：检查 canvas 偏移补偿在 3x Retina 下的表现，附完整上下文包与复现步骤。' },
@@ -1545,7 +1545,10 @@
     });
     const skinSel = $('#skinChoice');
     if (skinSel) skinSel.addEventListener('change', () => {
-      writePref(PREF_KEYS.skin, applySkin(skinSel.value));
+      applySkin(skinSel.value);
+      // 存原始偏好（auto/daylight/midnight），不能存解析后的固定皮肤：
+      // 否则选「跟随系统」会被固化成当前明暗，系统切换后不再跟随。
+      writePref(PREF_KEYS.skin, skinSel.value);
       void renderRoster(($('#sidebarSearch') || {}).value || '');
       renderFaces();
     });

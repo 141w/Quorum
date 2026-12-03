@@ -70,7 +70,23 @@ async function main(): Promise<number> {
     services.quorum = quorum;
     const { server } = createHttpServer(services, broadcast, sseClients);
 
-    await new Promise<void>((resolve) => server.listen(cfg.port, cfg.host, resolve));
+    // listen 的 error 是事件，不挂监听会变成未捕获异常直接抛 stack；
+    // 转成 Promise reject 后交给 main() 的 try/catch，输出一行可读错误并返回 1。
+    try {
+      await new Promise<void>((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(cfg.port, cfg.host, () => {
+          server.off('error', reject);
+          resolve();
+        });
+      });
+    } catch (err) {
+      // serve 分支不在 main() 末尾的 try/catch 里，必须自己收口：
+      // 否则 listen 的 error 会变成未处理拒绝，用户看到一大段 stack。
+      console.error('[agent-hub] 监听 ' + cfg.host + ':' + cfg.port + ' 失败: ' + String(err instanceof Error ? err.message : err));
+      try { store.close(); } catch { /* 尽力而为 */ }
+      process.exit(1);
+    }
     quorum.start();
     console.log('[agent-hub] v' + HUB_VERSION + ' Hub 已启动: http://' + cfg.host + ':' + cfg.port);
     console.log('[agent-hub] home=' + home + '  agents=' + cfg.agents.length);

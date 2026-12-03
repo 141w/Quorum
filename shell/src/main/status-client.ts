@@ -222,6 +222,10 @@ export class StatusClient {
     this.child = child;
     child.stderr?.on('data', (chunk: Buffer) => {
       stderrTail = (stderrTail + chunk.toString()).slice(-500);
+      // Go 在传入端口被占时会静默回落到 7677..7687；日志里的 listen= 是唯一真相。
+      // 不采纳它，壳会去探一个不是自己子进程的端口（多实例时直接串台）。
+      const m = /listen=127\.0\.0\.1:(\d+)/.exec(stderrTail);
+      if (m) this.port = Number(m[1]);
     });
 
     const exitPromise = new Promise<string>((resolve) => {
@@ -268,9 +272,13 @@ export class StatusClient {
       try {
         const res = await fetch(this.base() + '/v1/status/health', { signal });
         if (res.ok) {
-          const health = (await res.json()) as { ok?: boolean; ready?: boolean; version?: string };
+          const health = (await res.json()) as { ok?: boolean; ready?: boolean; version?: string; listen?: string };
           if (health.ok && health.ready) {
-            this.setState({ version: health.version ?? null, listen: '127.0.0.1:' + this.port });
+            if (typeof health.listen === 'string') {
+              const m = /:([0-9]+)$/.exec(health.listen);
+              if (m) this.port = Number(m[1]);
+            }
+            this.setState({ version: health.version ?? null, listen: health.listen ?? ('127.0.0.1:' + this.port) });
             this.checkVersion(health.version ?? null);
             return true;
           }

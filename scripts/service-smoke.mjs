@@ -103,6 +103,27 @@ try {
     assert.ok(/fwVersion\s*!==\s*electronVersionPin/.test(s), '必须把产物里的 Electron 版本与锁定版本比对，不一致即抛错');
   });
 
+  test('plist 合并安装时 PATH，版本管理器装的 CLI 也能被 Hub 看见', () => {
+    const { spec } = buildServiceSpec(join(tmp, 'path-home'), { port: 7999, plistDir: join(tmp, 'LaunchAgents'), mainPath: join(ROOT, 'dist', 'main.js'), nodePath: process.execPath, cwd: ROOT });
+    spec.extraPath = ['/custom/nvm/bin', '/custom/bun/bin'];
+    const text = buildLaunchAgentPlist(spec);
+    assert.ok(text.includes('/custom/nvm/bin'), 'plist 应包含安装时的 PATH 目录');
+    assert.ok(text.includes('/custom/bun/bin'), 'plist 应包含安装时的 PATH 目录');
+  });
+
+  test('假 Hub 的 200 响应不会被当成在线', () => {
+    const src = readFileSync(join(ROOT, 'src', 'service.ts'), 'utf8');
+    assert.ok(/if \(body\.ok !== true\) return null;/.test(src), 'fetchHealth 必须校验 ok:true，不能只看 HTTP 200');
+  });
+
+  test('Hub 端口占用走可读错误而不是未捕获 stack', () => {
+    const src = readFileSync(join(ROOT, 'src', 'main.ts'), 'utf8');
+    assert.ok(/server\.once\('error', reject\)/.test(src), 'listen 必须挂 error 监听并 reject');
+    assert.ok(!/server\.listen\(cfg\.port, cfg\.host, resolve\)/.test(src), '不能把 listen error 留在未捕获事件里');
+    // serve 分支不在末尾 try/catch 里，必须自己 catch 并 exit(1)，否则 reject 会变成未处理拒绝。
+    assert.ok(/catch \(err\)[\s\S]{0,400}监听[\s\S]{0,200}process\.exit\(1\)/.test(src), 'listen 失败必须可读报错并 exit(1)');
+  });
+
   test('结构化契约不要求被安全闸门禁用的工具，且禁止为找工具派生子任务', () => {
     const owner = makeAgent({ id: 'owner', runtime: 'generic' });
     const target = makeAgent({ id: 'worker', runtime: 'claude' });

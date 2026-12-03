@@ -8,6 +8,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { configPath, HUB_VERSION, loadConfig, piCliPath, resolveAgent } from './config.js';
 import { fetchHealth, isPortOpen, isServiceLoaded, servicePaths } from './service.js';
+import { readQuorumModelSetup } from './quorum.js';
 
 export type DoctorLevel = 'ok' | 'warn' | 'fail';
 
@@ -163,6 +164,15 @@ export async function runDoctor(home: string, _opts: { json?: boolean } = {}): P
         add('agent-' + a.id + '-key', 'warn', 'Agent ' + a.id + ' 使用 openrouter，但 env 文件没有 OPENROUTER_API_KEY；launchd 下会失败');
       }
     }
+  }
+
+  // 9b. Quorum 启用但模型未配置：只查 openrouter 环境变量会漏掉 pi/models.json 这条路。
+  if (cfg?.quorum.enabled) {
+    const setup = readQuorumModelSetup(cfg);
+    add('quorum-model', setup.configured ? 'ok' : 'warn',
+      setup.configured
+        ? 'Quorum 模型已配置：' + setup.model
+        : 'Quorum 已启用但模型未配置（model=' + (setup.model || '(空)') + '，agentDir=' + setup.agentDir + '）');
   }
 
   // 10. shell / 平台

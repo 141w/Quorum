@@ -34,9 +34,10 @@ const WIN_EVENTS = ['move', 'resize', 'maximize', 'unmaximize', 'restore', 'ente
 
 type WinEvent = typeof WIN_EVENTS[number];
 
-const TERMINAL_CATALOG: Array<{ id: string; name: string; apps: string[]; bundleIds: string[] }> = [
-  { id: 'warp', name: 'Warp', apps: ['Warp.app', 'WarpOss.app'], bundleIds: ['dev.warp.Warp-Stable', 'dev.warp.WarpOss'] },
-  { id: 'iterm2', name: 'iTerm2', apps: ['iTerm.app'], bundleIds: ['com.googlecode.iterm2'] },
+const TERMINAL_CATALOG: Array<{ id: string; name: string; apps: string[]; bundleIds: string[]; processNames?: string[] }> = [
+  // System Events 的进程名不一定等于 .app 文件名：WarpOss 实际是 warp-oss。
+  { id: 'warp', name: 'Warp', apps: ['Warp.app', 'WarpOss.app'], processNames: ['Warp', 'warp-oss'], bundleIds: ['dev.warp.Warp-Stable', 'dev.warp.WarpOss'] },
+  { id: 'iterm2', name: 'iTerm2', apps: ['iTerm.app'], processNames: ['iTerm2'], bundleIds: ['com.googlecode.iterm2'] },
   { id: 'ghostty', name: 'Ghostty', apps: ['Ghostty.app'], bundleIds: ['com.mitchellh.ghostty'] },
   { id: 'wave', name: 'Wave', apps: ['Wave.app'], bundleIds: ['dev.commandline.waveterm'] },
   { id: 'terminal', name: 'Terminal', apps: ['Terminal.app'], bundleIds: ['com.apple.Terminal'] },
@@ -148,7 +149,9 @@ export class DesktopPaneHost {
     const index = entry.apps.findIndex((app) => found.endsWith('/' + app));
     const bundleId = entry.bundleIds[index] ?? entry.bundleIds[0];
     const appName = entry.apps[index].replace(/\.app$/, '');
-    return { appName, processName: appName, bundleId, terminalId: entry.id };
+    // 进程名以 catalog 的 processNames 为准；没登记时才回退到 .app 文件名。
+    const processName = entry.processNames?.[index] ?? appName;
+    return { appName, processName, bundleId, terminalId: entry.id };
   }
 
   /**
@@ -172,6 +175,12 @@ export class DesktopPaneHost {
     this.active = false;
     this.error = null;
     try {
+      // 与桌面 App 路径一致：目标终端可能在别的 Space，壳必须跟随可见，
+      // 否则激活终端后用户只看到终端窗口，侧栏/工具栏消失了。
+      if (!this.win.isDestroyed()) {
+        this.win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+      }
+      await sleep(150);
       await execFileAsync('/usr/bin/open', ['-b', spec.bundleId], { timeout: 8000 }).catch(async () => {
         await execFileAsync('/usr/bin/open', ['-a', spec.appName], { timeout: 8000 });
       });

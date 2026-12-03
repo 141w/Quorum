@@ -31,6 +31,8 @@ export interface LaunchAgentSpec {
   cwd: string;
   outLog: string;
   errLog: string;
+  /** 安装时用户 PATH 里的额外目录（nvm/bun/volta 等），启动守护进程时也要能看见。 */
+  extraPath?: string[];
 }
 
 export interface ServiceStatus {
@@ -90,6 +92,9 @@ export function buildServiceSpec(home: string, opts: { port?: number; plistDir?:
       cwd: resolve(opts.cwd ?? repoRoot),
       outLog: paths.outLog,
       errLog: paths.errLog,
+      // 从登录 shell 安装时把真实 PATH 带上；否则 LaunchAgent 的固定 PATH 看不到
+      // nvm/bun/volta 装的 claude/codex，探测报未安装、委派报找不到可执行文件。
+      extraPath: (process.env.PATH ?? '').split(':').filter(Boolean),
     },
     paths,
   };
@@ -118,7 +123,8 @@ export function buildLaunchAgentPlist(spec: LaunchAgentSpec): string {
     '/bin',
     '/usr/sbin',
     '/sbin',
-  ].filter((v, i, arr) => arr.indexOf(v) === i).join(':');
+    ...(spec.extraPath ?? []),
+  ].filter((v, i, arr) => v && arr.indexOf(v) === i).join(':');
   const env: Record<string, string> = {
     AGENT_HUB_HOME: spec.home,
     AGENT_HUB_SERVICE: '1',
@@ -231,7 +237,10 @@ export async function fetchHealth(port: number, host = '127.0.0.1'): Promise<Ser
     const res = await fetch('http://' + host + ':' + port + '/v1/health', { signal: AbortSignal.timeout(1500) });
     if (!res.ok) return null;
     const body = await res.json() as { ok?: boolean; version?: string; agents?: number };
-    return { ok: body.ok === true, version: String(body.version ?? '?'), agents: Number(body.agents ?? 0) };
+    // 200 不等于 Hub：任何服务都能返回 200。没有 ok:true 就不是我们的 Hub，
+    // 否则假服务会让 service status / doctor 误判「在线」。
+    if (body.ok !== true) return null;
+    return { ok: true, version: String(body.version ?? '?'), agents: Number(body.agents ?? 0) };
   } catch {
     return null;
   }

@@ -141,6 +141,26 @@
     return [quorum, ...Array.from(grouped, ([key, members]) => aggregateMembers(key, members))];
   }
 
+  /**
+   * 按消息自己的 createdAt 生成日期分隔条。
+   * 原来硬编码 'Today ' + 当前时间：跨天、跨时区、历史消息全都会显示成今天，
+   * 而且英文标签与中文界面不一致。这里按本地日历日分组，时区交给浏览器。
+   */
+  function dayLabel(iso) {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    const now = new Date();
+    const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+    if (sameDay(d, now)) return '今天';
+    const yesterday = new Date(now);
+    yesterday.setDate(now.getDate() - 1);
+    if (sameDay(d, yesterday)) return '昨天';
+    const opts = d.getFullYear() === now.getFullYear()
+      ? { month: 'long', day: 'numeric' }
+      : { year: 'numeric', month: 'long', day: 'numeric' };
+    return d.toLocaleDateString('zh-CN', opts);
+  }
+
   /** 把 Hub 线程+消息转成 omb.js 的消息流（day / speaker / bubble / bubble-user / peer / approval）。 */
   async function loadMessages() {
     const agents = await loadAgents();
@@ -157,8 +177,11 @@
       try {
         const snap = await s.snapshot();
         const gm = (snap && snap.groupMessages) || [];
-        const out = [{ type: 'day', text: 'Today ' + new Date().toLocaleTimeString([], { hour:'numeric', minute:'2-digit' }) }];
+        const out = [];
+        let lastDay = '';
         for (const m of gm) {
+          const label = dayLabel(m.createdAt);
+          if (label && label !== lastDay) { out.push({ type: 'day', text: label }); lastDay = label; }
           const isUser = m.from === 'human' || m.from === 'claude-main' || m.from === 'dsh-main';
           if (isUser) {
             out.push({ type: 'speaker', name: '你', color: '', meta: '', mark: '●' });
@@ -198,8 +221,11 @@
       if (!t || !t.id) return null;
       const detail = await s.getThread(t.id);
       const msgs = (detail && detail.messages) || [];
-      const out = [{ type: 'day', text: 'Today ' + new Date().toLocaleTimeString([], { hour:'numeric', minute:'2-digit' }) }];
+      const out = [];
+      let lastDay = '';
       for (const m of msgs) {
+        const label = dayLabel(m.createdAt);
+        if (label && label !== lastDay) { out.push({ type: 'day', text: label }); lastDay = label; }
         const isUser = m.from === 'human' || m.from === 'claude-main' || m.from === 'dsh-main';
         if (isUser) {
           out.push({ type:'speaker', name:'你', color:'', meta:'', mark:'●' });

@@ -181,6 +181,12 @@ function main() {
   check('引导容器存在', html.indexOf('onboardView') >= 0);
   check('引导三步字段存在', ['obBaseUrl','obApiKey','obModel','obTerminals','obQuorum'].every((id) => html.indexOf(id) >= 0));
   check('引导为全屏向导（tab + 上一步）', html.indexOf('onboard-tab') >= 0 && html.indexOf('obBack') >= 0 && html.indexOf('obScan') >= 0);
+  // 日期分隔条必须按消息 createdAt 本地化，不能再硬编码 Today + 当前时间。
+  let ombData = '';
+  try { ombData = readFileSync(join(ROOT, 'web', 'omb-data.js'), 'utf8'); } catch { /* 文件缺失 */ }
+  check('消息日期按 createdAt 本地化分组', ombData.includes('function dayLabel')
+    && ombData.includes("return '今天'") && ombData.includes("return '昨天'")
+    && !/text:\s*'Today '/.test(ombData));
   check('引导扫描用作用域内的 sh，且扫描按钮有监听', js.includes('fetchRegisteredIds(sh)')
     && /\$\('#obScan'\)[\s\S]{0,80}addEventListener\('click'/.test(js));
   check('F8 设置页无冗余按钮且支持 Esc 关闭', html.indexOf('settingsClose') < 0 && html.indexOf('settingsRerunOnboard') < 0 && js.indexOf("if (e.key === 'Escape' && !$('#settingsView').hidden) hideSettings()") >= 0 && js.indexOf('Escape') >= 0);
@@ -232,6 +238,12 @@ function main() {
     && /if \(this\.stageManager\) return;/.test(deskPane)
     && deskPane.includes('壳自身几何变化必须跟随'));
   // 主进程同步 execFileSync 一旦卡住会冻住所有 IPC；必须走异步 + 在途复用。
+  // 状态服务：Go 端口被占会静默回落，壳必须采纳日志/health 里的 listen。
+  let statusSrc = '';
+  try { statusSrc = readFileSync(join(ROOT,'shell','src','main','status-client.ts'), 'utf8'); } catch { /* 缺失 */ }
+  check('状态服务采纳 Go 回落的真实端口', statusSrc.includes('listen=127') && statusSrc.includes('this.port = Number(m[1])'));
+  check('终端进程名以 catalog 为准（WarpOss/iTerm2 不再推导错）', deskPane.includes("processNames: ['Warp', 'warp-oss']")
+    && deskPane.includes("processNames: ['iTerm2']"));
   check('多显示器增删与排列变化都会重算外窗位置', deskPane.includes("screen.on('display-metrics-changed'")
     && deskPane.includes("screen.on('display-added'") && deskPane.includes("screen.on('display-removed'")
     && deskPane.includes("content.x + rect.x"));
@@ -255,7 +267,7 @@ function main() {
   // 断言要落到新动画真正所在的 HUD 选择器与其降级规则上（.hud * 在 reduced-motion 下关动画）。
   check('idle 呼吸 CSS + reduced-motion 降级', css.includes('q-idle-breathe')
     && css.includes('.hud-logo[data-bot-source="quorum"][data-bot-state="idle"] img')
-    && css.includes('.hud *{animation:none!important}'));
+    && css.includes('animation:none!important;transition:none!important'));
 
   console.log('8) T5 设置视图与顶栏真操作');
   check('设置视图容器', html.includes('id="settingsView"') && html.includes('id="terminalList"'));
@@ -357,7 +369,11 @@ function main() {
   check('非数字宽度回落到默认值', /clampSidebarWidth[\s\S]{0,200}Number\.isFinite[\s\S]{0,80}SIDEBAR_W_DEFAULT/.test(js));
   check('拖拽结束才落盘宽度', /addEventListener\('mouseup'[\s\S]{0,200}PREF_KEYS\.sidebarWidth/.test(js));
   check('折叠态变更即持久化', /applySidebarState\(next\)[\s\S]{0,120}PREF_KEYS\.sidebarState/.test(js));
-  check('切皮肤即持久化', /writePref\(PREF_KEYS\.skin, applySkin\(skinSel\.value\)\)/.test(js));
+  check('reduced-motion 关掉侧栏过渡与平滑滚动', css.includes('.sidebar{transition:none}')
+    && css.includes('.chat-scroll{scroll-behavior:auto}'));
+  check('切皮肤即持久化（存原始偏好，不固化 auto）', /applySkin\(skinSel\.value\);/.test(js)
+    && /writePref\(PREF_KEYS\.skin, skinSel\.value\)/.test(js)
+    && !/writePref\(PREF_KEYS\.skin, applySkin\(/.test(js));
   // 恢复必须在首次 renderRoster 之前：晚一步就会先闪一帧默认皮肤/宽度。
   const bootAt = js.indexOf('async function boot');
   const bootBody = bootAt >= 0 ? js.slice(bootAt, bootAt + 600) : '';

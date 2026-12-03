@@ -78,6 +78,13 @@ function parseInstallTransport(value?: string): InstallTransport {
   return transport;
 }
 
+/** CLI 时间一律按本地时区显示：直接截 ISO 的 UTC 会差出时区偏移（上海差 8 小时）。 */
+function localClock(iso: unknown): string {
+  const d = new Date(String(iso ?? ''));
+  if (Number.isNaN(d.getTime())) return String(iso ?? '').slice(11, 19);
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+}
+
 function maskToken(token: string): string {
   if (token.length <= 12) return '****';
   return token.slice(0, 8) + '…' + token.slice(-4);
@@ -359,7 +366,7 @@ export async function runCli(argv: string[]): Promise<number> {
         console.log('线程 ' + r.thread.id + ' [' + r.thread.status + '] ' + r.thread.fromAgent + ' -> ' + r.thread.toAgent);
         for (const m of r.messages) {
           console.log('');
-          console.log('[' + String(m.createdAt).slice(11, 19) + '] ' + m.from + ' (' + m.type + '/' + m.status + '):');
+          console.log('[' + localClock(m.createdAt) + '] ' + m.from + ' (' + m.type + '/' + m.status + '):');
           console.log(String(m.text));
         }
         return 0;
@@ -383,14 +390,14 @@ export async function runCli(argv: string[]): Promise<number> {
             const line = frame.split('\n').find((l) => l.startsWith('data: '));
             if (!line) continue;
             const ev = JSON.parse(line.slice(6)) as { ts: string; kind: string; threadId: string | null; agentId: string | null; detail: Record<string, unknown> };
-            console.log(ev.ts.slice(11, 19) + '  ' + ev.kind.padEnd(18) + (ev.threadId ?? '-') + '  ' + JSON.stringify(ev.detail));
+            console.log(localClock(ev.ts) + '  ' + ev.kind.padEnd(18) + (ev.threadId ?? '-') + '  ' + JSON.stringify(ev.detail));
           }
         }
         return 0;
       }
       const r = (await hub(url, token, '/v1/events/history?since=' + (flagNum(flags, 'since') ?? 0))) as { events: Array<Record<string, unknown>> };
       for (const ev of r.events) {
-        console.log(String(ev.ts).slice(11, 19) + '  ' + String(ev.kind).padEnd(18) + String(ev.threadId ?? '-') + '  ' + JSON.stringify(ev.detail));
+        console.log(localClock(ev.ts) + '  ' + String(ev.kind).padEnd(18) + String(ev.threadId ?? '-') + '  ' + JSON.stringify(ev.detail));
       }
       return 0;
     }
@@ -415,7 +422,7 @@ export async function runCli(argv: string[]): Promise<number> {
       ].sort((a, b) => a.at.localeCompare(b.at));
       for (const row of rows) {
         const where = row.thread ? ' [' + row.thread + ']' : ' [群聊]';
-        console.log('[' + row.at.slice(11, 19) + ']' + where + ' ' + label(row.from) + ' (' + row.kind + '):');
+        console.log('[' + localClock(row.at) + ']' + where + ' ' + label(row.from) + ' (' + row.kind + '):');
         console.log(row.text.split('\n').slice(0, 8).join('\n'));
         console.log('');
       }

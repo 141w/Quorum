@@ -10,6 +10,9 @@ export class Store {
 
   constructor(path: string) {
     this.db = new DatabaseSync(path);
+    // 两个 Hub 同 home 同时启动时，建表 PRAGMA 会撞 database is locked；
+    // 给 SQLite 一个等待窗口，让后到的那个在前者建完表后继续。
+    this.db.exec('PRAGMA busy_timeout = 5000;');
     this.db.exec(`
       PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS threads (
