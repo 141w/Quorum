@@ -18,6 +18,7 @@
     "package:app": "npm run build && node scripts/package-app.cjs",
     "package:app:no-dmg": "npm run build && SKIP_DMG=1 node scripts/package-app.cjs",
     "make:dmg": "node scripts/make-dmg.cjs",
+    "make:icon": "node scripts/make-icon.cjs",
     "hosts-bridge-test": "node scripts/hosts-bridge-test.cjs",
     "omb-hosts-e2e": "node scripts/omb-hosts-e2e.cjs"
   },
