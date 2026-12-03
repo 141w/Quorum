@@ -109,9 +109,16 @@ export function renderDelegatePrompt(opts: {
   lines.push('【你的工作目录】' + (worktreePath ?? target.cwd) + (worktreePath ? '（独立 Git Worktree，可放心修改）' : ''));
   if (outputSchema) {
     lines.push('');
-    lines.push('【结构化输出契约】结束前必须用 submit_output 工具提交符合以下 JSON Schema 的结果：');
+    lines.push('【结构化输出契约】结束前必须提交符合以下 JSON Schema 的结果：');
     lines.push(JSON.stringify(outputSchema));
-    lines.push('校验不通过时会收到字段级错误，修正后重交；不要用自然语言代替结构化结果。');
+    // 会诊实例用 --strict-mcp-config 刻意不挂 MCP（防递归求助），因此 submit_output
+    // 对它们并不可用。契约不能要求一个被安全闸门禁止的工具，否则 Agent 会卡在
+    // 「工具不存在」的反向提问上。Hub 侧已有 fenced JSON 兜底解析，这里把两条
+    // 合法交付路径都讲清楚：有工具优先用，没工具就用 ```json 代码块。
+    lines.push('若环境提供 submit_output 工具，用它提交；校验不通过会收到字段级错误，修正后重交。');
+    lines.push('若环境没有 submit_output（例如只读会诊实例不挂 MCP），在最终回复末尾输出一个 ```json 代码块，Hub 会提取并按上述 Schema 校验为正式结果。');
+    lines.push('不要用自然语言代替结构化结果；也无需追问工具是否可用——两条路径任选其一即可。');
+    lines.push('不要为了寻找 submit_output 而调用工具检索、派生子任务或轮询；直接走可用路径。');
   }
   lines.push('');
   lines.push('【执行中遇到需要人类或发起方拍板的问题】不要静默卡死，也不要自己猜。');
@@ -121,6 +128,6 @@ export function renderDelegatePrompt(opts: {
   lines.push('[[/QUESTION]]');
   lines.push('');
   lines.push('【禁止轮询】不要用 sleep 或循环查询任务状态；任务结束 Hub 会通知发起方。');
-  lines.push('直接输出结论；如使用了结构化输出契约，以提交的结构化结果为准。');
+  lines.push('直接输出结论；如使用了结构化输出契约，以 submit_output 提交结果或回复末尾的 ```json 代码块为准。');
   return lines.join('\n');
 }

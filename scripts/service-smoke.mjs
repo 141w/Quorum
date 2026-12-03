@@ -10,6 +10,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildLaunchAgentPlist, buildServiceSpec, serviceLabel, servicePaths, waitForPortRelease } from '../dist/service.js';
+import { defaultWakeSpec, makeAgent } from '../dist/config.js';
+import { renderDelegatePrompt } from '../dist/prompt.js';
 import { loadHomeEnv } from '../dist/env.js';
 import { runDoctor } from '../dist/doctor.js';
 
@@ -98,6 +100,43 @@ try {
     assert.ok(!/require\(['"]node-pty|dependencies\[['"]node-pty/.test(s), '打包脚本不应再依赖 node-pty');
     assert.ok(s.includes('if (!existsSync(fwPlist))'), '回读版本前先确认 Electron Framework 的 plist 在位');
     assert.ok(/fwVersion\s*!==\s*electronVersionPin/.test(s), '必须把产物里的 Electron 版本与锁定版本比对，不一致即抛错');
+  });
+
+  test('结构化契约不要求被安全闸门禁用的工具，且禁止为找工具派生子任务', () => {
+    const owner = makeAgent({ id: 'owner', runtime: 'generic' });
+    const target = makeAgent({ id: 'worker', runtime: 'claude' });
+    const prompt = renderDelegatePrompt({
+      from: owner, target, task: 't', role: 'general', childThreadId: 'thr_x',
+      outputSchema: { type: 'object', properties: { ok: { type: 'boolean' } } },
+    });
+    // 会诊实例 --strict-mcp-config 不挂 MCP，submit_output 必然不可用：
+    // 契约必须同时给出 ```json 兜底路径，否则 Agent 会卡在「工具不存在」。
+    assert.ok(prompt.includes('```json'), '契约必须说明 ```json 兜底路径');
+    assert.ok(prompt.includes('submit_output'), '有工具时仍应优先用 submit_output');
+    assert.ok(!/必须用 submit_output 工具提交/.test(prompt), '不能把被禁用的工具写成唯一路径');
+    assert.ok(prompt.includes('不要为了寻找 submit_output'), '必须禁止为找工具而派生子任务');
+  });
+
+  test('会诊实例结构性禁用 Task / ToolSearch（防止为找工具派生 Explore 烧穿预算）', () => {
+    const blockedOf = (args) => {
+      const i = args.indexOf('--disallowedTools');
+      return i >= 0 ? String(args[i + 1]).split(',') : [];
+    };
+    assert.ok(blockedOf(defaultWakeSpec('claude').args).includes('Task'), '默认 spec 必须禁用 Task');
+    assert.ok(blockedOf(defaultWakeSpec('claude').args).includes('ToolSearch'), '默认 spec 必须禁用 ToolSearch');
+    // 老 hub.json 不会自己变：读时迁移必须把这两个补进已有的 --disallowedTools。
+    const legacy = makeAgent({
+      id: 'legacy', runtime: 'claude',
+      wake: { command: 'claude', args: ['-p', '--strict-mcp-config', '--disallowedTools', 'Edit,Write'], stdinPrompt: true, parse: 'claude-json' },
+    });
+    assert.ok(blockedOf(legacy.wake.args).includes('Task'), '旧配置迁移后必须禁用 Task');
+    assert.ok(blockedOf(legacy.wake.args).includes('ToolSearch'), '旧配置迁移后必须禁用 ToolSearch');
+    // 非 --strict-mcp-config 的自定义 wake 不该被动：那是用户显式配置的实例。
+    const custom = makeAgent({
+      id: 'custom', runtime: 'claude',
+      wake: { command: 'claude', args: ['-p', '--disallowedTools', 'Bash'], stdinPrompt: true, parse: 'claude-json' },
+    });
+    assert.ok(!blockedOf(custom.wake.args).includes('Task'), '自定义实例不应被强制加固');
   });
 
   test('CLI service install --dry-run 输出 plist 且不写 plist', () => {

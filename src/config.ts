@@ -96,7 +96,10 @@ export function defaultWakeSpec(runtime: Runtime): WakeSpec {
       // 这是防失控的结构性闸门——否则会诊实例自己也会拿到 agenthub 工具，可能递归求助。
       return {
         command: 'claude',
-        args: ['-p', '--output-format', 'json', '--strict-mcp-config', '--disallowedTools', 'Edit,Write,NotebookEdit,Bash,WebFetch,WebSearch', '--max-budget-usd', '0.5'],
+        // Task / ToolSearch 必须禁用：会诊实例拿不到 submit_output 时会去「找工具」
+        // 或派生 Explore 子任务，实测能把 0.5 美元预算烧穿并让任务 failed。
+        // 禁用后它只能走提示词里的 ```json 兜底路径。
+        args: ['-p', '--output-format', 'json', '--strict-mcp-config', '--disallowedTools', 'Edit,Write,NotebookEdit,Bash,WebFetch,WebSearch,Task,ToolSearch', '--max-budget-usd', '0.5'],
         stdinPrompt: true,
         parse: 'claude-json',
       };
@@ -135,6 +138,27 @@ function normalizeRole(role: string | undefined): AgentRole | undefined {
   return undefined;
 }
 
+/** 会诊实例必须结构性禁用的工具：写/执行/联网 + 派生子任务 + 工具检索。 */
+const CONSULT_BLOCKED_TOOLS = ['Task', 'ToolSearch'];
+
+/**
+ * 读时迁移：老 hub.json 里的 claude wake 没有 Task/ToolSearch 禁用项。
+ * 只要带了 --strict-mcp-config（= 只读会诊实例），就把这两个补进 --disallowedTools，
+ * 防止 Agent 为了找 submit_output 而派生 Explore 子任务把预算烧穿。
+ * 不写回文件；下次 saveConfig 时自然持久化。
+ */
+function hardenConsultWake(wake: WakeSpec): WakeSpec {
+  const args = Array.isArray(wake.args) ? [...wake.args] : [];
+  if (!args.includes('--strict-mcp-config')) return wake;
+  const i = args.indexOf('--disallowedTools');
+  if (i < 0 || i + 1 >= args.length) return wake;
+  const current = String(args[i + 1]).split(',').map((s) => s.trim()).filter(Boolean);
+  const merged = Array.from(new Set([...current, ...CONSULT_BLOCKED_TOOLS]));
+  if (merged.length === current.length) return wake;
+  args[i + 1] = merged.join(',');
+  return { ...wake, args };
+}
+
 export function makeAgent(partial: Partial<Agent> & { id: string; runtime: Runtime }): Agent {
   const wakeMode = partial.wakeMode ?? 'consult';
   // 旧配置里的 role: 'steward' 在这里归一成 'quorum'（读时迁移，写回即新名）
@@ -148,7 +172,7 @@ export function makeAgent(partial: Partial<Agent> & { id: string; runtime: Runti
     cwd: partial.cwd ?? process.cwd(),
     skills: partial.skills ?? [],
     wakeMode,
-    wake: partial.wake ?? (wakeMode === 'consult' ? defaultWakeSpec(partial.runtime) : { command: '', args: [], stdinPrompt: true, parse: 'raw' }),
+    wake: hardenConsultWake(partial.wake ?? (wakeMode === 'consult' ? defaultWakeSpec(partial.runtime) : { command: '', args: [], stdinPrompt: true, parse: 'raw' })),
     role,
     dispatchable: partial.dispatchable ?? (role === 'member'),
     token: partial.token ?? newToken(),
