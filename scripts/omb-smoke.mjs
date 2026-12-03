@@ -231,6 +231,11 @@ function main() {
     && deskPane.includes("GloballyEnabled")
     && /if \(this\.stageManager\) return;/.test(deskPane)
     && deskPane.includes('壳自身几何变化必须跟随'));
+  // 主进程同步 execFileSync 一旦卡住会冻住所有 IPC；必须走异步 + 在途复用。
+  check('台前调度探测不阻塞主进程', deskPane.includes('execFileAsync')
+    && !/execFileSync\s*\(/.test(deskPane)
+    && /refreshStageManager/.test(deskPane)
+    && /if \(this\.stageProbe\) return this\.stageProbe;/.test(deskPane));
   check('探测仅在有证据时标 installed', hostSrc.indexOf('installed:') >= 0 && hostSrc.indexOf('existsSync') >= 0);
   check('原厂 logo 与消息头像接入', js.includes('renderBrand') && js.includes('speaker-avatar'));
   // 群主专属分层动画（六人会诊）：素材 / 绘制器 / 分流 / CSS 降级四处都要在。

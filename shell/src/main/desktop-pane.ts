@@ -5,7 +5,7 @@
  * （System Events / Accessibility）定位和前置；需要「辅助功能」权限。
  */
 import { BrowserWindow, screen, systemPreferences, type Rectangle } from 'electron';
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -49,15 +49,16 @@ export const TERMINAL_KEY_PREFIX = 'terminal:';
  * 这是 macOS 的 per-user 偏好，只在 darwin 上有意义；任何读取失败都按「关闭」处理，
  * 保证非 macOS 与异常环境下仍走原有的强制贴合逻辑。
  */
-function readStageManager(): boolean {
+async function readStageManager(): Promise<boolean> {
   if (process.platform !== 'darwin') return false;
   try {
-    const out = execFileSync('defaults', ['read', 'com.apple.WindowManager', 'GloballyEnabled'], {
+    // 必须是异步：主进程同步 execFileSync 一旦卡住会冻住所有 IPC 与窗口事件。
+    const { stdout } = await execFileAsync('defaults', ['read', 'com.apple.WindowManager', 'GloballyEnabled'], {
       encoding: 'utf8',
       timeout: 1500,
-      stdio: ['ignore', 'pipe', 'ignore'],
+      maxBuffer: 64 * 1024,
     });
-    return out.trim() === '1';
+    return String(stdout ?? '').trim() === '1';
   } catch {
     return false;
   }
@@ -94,6 +95,8 @@ export class DesktopPaneHost {
    */
   private stageManager = false;
   private stageTimer: NodeJS.Timeout | null = null;
+  /** 台前调度探测在途标记：15s 轮询 + 手动触发可能重叠，只需一次在跑。 */
+  private stageProbe: Promise<void> | null = null;
 
   constructor(
     private readonly win: BrowserWindow,
@@ -372,13 +375,26 @@ export class DesktopPaneHost {
   private startWatch(): void {
     if (this.watchTimer) return;
     this.lastContent = this.win.getContentBounds();
-    this.stageManager = readStageManager();
+    void this.refreshStageManager();
     // 台前调度是系统开关，用户可能在壳运行期间切换：低频重读，别每次 tick 都起子进程。
     if (!this.stageTimer) {
-      this.stageTimer = setInterval(() => { this.stageManager = readStageManager(); }, 15000);
+      this.stageTimer = setInterval(() => { void this.refreshStageManager(); }, 15000);
     }
     // 事件在 macOS 拖动中不一定连续；用 600ms 轮询兜底，同时检测目标窗口是否被用户拖走。
     this.watchTimer = setInterval(() => { void this.watchTick(); }, 600);
+  }
+
+  /** 异步刷新台前调度开关；在途时复用同一个 Promise，避免并发起多个 defaults 进程。 */
+  private refreshStageManager(): Promise<void> {
+    if (this.stageProbe) return this.stageProbe;
+    this.stageProbe = (async () => {
+      try {
+        this.stageManager = await readStageManager();
+      } finally {
+        this.stageProbe = null;
+      }
+    })();
+    return this.stageProbe;
   }
 
   private stopWatch(): void {
