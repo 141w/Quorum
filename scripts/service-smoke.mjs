@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { buildLaunchAgentPlist, buildServiceSpec, serviceLabel, servicePaths, waitForPortRelease } from '../dist/service.js';
 import { defaultWakeSpec, makeAgent } from '../dist/config.js';
 import { renderDelegatePrompt } from '../dist/prompt.js';
+import { extractFencedJsonBlocks, validateJsonSchema } from '../dist/orchestration.js';
 import { loadHomeEnv } from '../dist/env.js';
 import { runDoctor } from '../dist/doctor.js';
 
@@ -115,6 +116,15 @@ try {
     assert.ok(prompt.includes('submit_output'), '有工具时仍应优先用 submit_output');
     assert.ok(!/必须用 submit_output 工具提交/.test(prompt), '不能把被禁用的工具写成唯一路径');
     assert.ok(prompt.includes('不要为了寻找 submit_output'), '必须禁止为找工具而派生子任务');
+  });
+
+  test('回复含多个 json 代码块时按 schema 选合规块，不被先回显的 schema 骗到', () => {
+    const text = ['说明', '```json', '{"type":"object","properties":{}}', '```', '结果', '```json', '{"verdict":"ok","score":7}', '```'].join('\n');
+    const schema = { type: 'object', required: ['verdict', 'score'], properties: { verdict: { type: 'string' }, score: { type: 'number' } } };
+    const blocks = extractFencedJsonBlocks(text);
+    assert.equal(blocks.length, 2);
+    assert.equal(validateJsonSchema(schema, blocks[0]).ok, false, '先回显的 schema 不应被当成结果');
+    assert.equal(validateJsonSchema(schema, blocks[1]).ok, true, '后出现的真实结果应被采纳');
   });
 
   test('会诊实例结构性禁用 Task / ToolSearch（防止为找工具派生 Explore 烧穿预算）', () => {

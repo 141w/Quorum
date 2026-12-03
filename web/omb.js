@@ -1859,7 +1859,7 @@
       if (status) status.textContent = '扫描中…';
       try {
         const hosts = await sh.getHosts();
-        const registered = await fetchRegisteredIds(s);
+        const registered = await fetchRegisteredIds(sh);
         const cands = (Array.isArray(hosts.candidates) && hosts.candidates.length) ? hosts.candidates : (hosts.agents || []).map((a) => ({ id: a.id, name: a.id, kind: 'cli', installed: a.installed, version: a.version }));
         const list = $('#obCandidates');
         if (list) {
@@ -1888,6 +1888,9 @@
         if (status) status.textContent = '';
       } catch (err) { if (status) status.textContent = '扫描失败：' + String((err && err.message) || err); }
     };
+    // 「扫描本机 Agent」按钮之前没有绑定：进入第 2 步会自动扫一次，但用户手动点它没反应。
+    const obScanBtn = $('#obScan');
+    if (obScanBtn) obScanBtn.addEventListener('click', () => { void runObScan(); });
     // F8 rerun：设置页可随时重新打开向导（清标记 + 回到第一步）。
     const rerunOnboard = () => {
       writePref(ONBOARD_KEY, '');

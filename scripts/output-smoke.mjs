@@ -103,6 +103,8 @@ async function main() {
   check('delegate 200', d2.status === 200, r2);
   const st2 = await (await fetch(URL_BASE + '/v1/tasks/' + r2.taskId, { headers: H })).json();
   check('合规 json 代码块被提取并校验通过', !!st2.output && Array.isArray(st2.output.findings) && st2.output.findings[0].summary === '修好了', st2);
+  const evHist = await (await fetch(URL_BASE + '/v1/events/history?since=0', { headers: H })).json();
+  check('兜底输出也发 task.output 事件', (evHist.events || []).some((e) => e.kind === 'task.output' && e.detail && e.detail.taskId === r2.taskId), (evHist.events || []).map((e) => e.kind).slice(-8));
   const bad = await fetch(URL_BASE + '/v1/tasks/' + r2.taskId + '/output', {
     method: 'POST', headers: H, body: JSON.stringify({ output: { findings: [{ severity: 'low' }] } }),
   });

@@ -132,6 +132,14 @@ async function main() {
   const a2b = await answersUntil(d2b.childThreadId, 'QUEUED-AFTER-DONE');
   check('结束后入队的消息仍被执行', a2b.some((t) => t.includes('QUEUED-AFTER-DONE')), a2b);
 
+  console.log('2c) steer：线程已结束时回落 queue 也必须被执行');
+  const d2c = await delegateAsync('steer-worker', 'STEER-TASK-2C');
+  await waitDone(d2c.taskId);
+  const s2c = await send(d2c.childThreadId, 'STEER-AFTER-DONE', 'steer');
+  check('结束后 steer 回落 queue', s2c.body.status === 'queued' && s2c.body.fellBack === 'queue', s2c.body);
+  const a2c = await answersUntil(d2c.childThreadId, 'STEER-AFTER-DONE');
+  check('结束后 steer 回落的消息仍被执行', a2c.some((t) => t.includes('STEER-AFTER-DONE')), a2c);
+
   console.log('3) steer：运行中插话透传 stdin');
   const d3 = await delegateAsync('steer-worker', 'STEER-TASK');
   await new Promise((r) => setTimeout(r, 300));

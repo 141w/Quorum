@@ -596,7 +596,9 @@ async function handle(
     requireHuman(agent);
     const body = await readJson(req);
     const keepAgents = body.keepAgents !== false;
-    const done: Record<string, number> = {};
+    // 先杀掉运行中的实例并让旧回合过期，否则它们会在数据清空后继续写回。
+    const aborted = svc.orchestrator.abortAll();
+    const done: Record<string, number> = { killed: aborted.killed };
     const m = svc.router.clearGroupMessages(agent);
     done.messages = (m && typeof m.cleared === 'number') ? m.cleared : 0;
     let threads = 0;
@@ -605,7 +607,17 @@ async function handle(
     done.delegations = svc.store.clearDelegations();
     done.events = svc.store.clearEvents();
     // 配置段回默认值；home 相关路径跟着当前 home 走。
-    svc.cfg.quorum = defaultQuorumConfig(svc.cfg.home);
+    // 但模型接入三件套必须原样保留：凭据文件 models.json 还在原 agentDir 下，
+    // 清掉 model/provider/agentDir 会让 readQuorumModelSetup 的 configured 变 false、
+    // 群主变成「未配置」，与界面承诺的「凭据保留」相反。
+    const prevQuorum = svc.cfg.quorum;
+    const fresh = defaultQuorumConfig(svc.cfg.home);
+    svc.cfg.quorum = {
+      ...fresh,
+      ...(prevQuorum.model ? { model: prevQuorum.model } : {}),
+      ...(prevQuorum.provider ? { provider: prevQuorum.provider } : {}),
+      ...(prevQuorum.agentDir ? { agentDir: prevQuorum.agentDir } : {}),
+    };
     svc.cfg.shell = normalizeShell({ defaultTerminal: 'warp' });
     svc.cfg.limits = {
       maxHops: 4,
@@ -616,6 +628,12 @@ async function handle(
       maxReplyChars: 20000,
     } as typeof svc.cfg.limits;
     if (!keepAgents) svc.cfg.agents = [];
+    // browse 中继的 mcp.json 条目必须显式断开：只把 cfg 改回 false 会留下
+    // 「开关显示关闭、只读闸门实际还开着」的不一致（见 quorum.ts 的 syncBrowseOff 不变量）。
+    // 用重置前的 agentDir，否则路径已被改回默认值就写不到原目录。
+    // 此时 svc.cfg.quorum 已是「默认运行参数 + 保留的 agentDir」，browse 默认关闭；
+    // 直接按这份配置断开 mcp.json 条目，路径仍是用户原来的 agentDir。
+    try { syncBrowseOff(svc.cfg); } catch { /* 尽力而为 */ }
     saveConfig(svc.cfg);
     sendJson(res, 200, { ok: true, done, keptAgents: keepAgents ? svc.cfg.agents.length : 0 });
     return;

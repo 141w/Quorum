@@ -254,6 +254,23 @@ export class Orchestrator {
     };
   }
 
+  /**
+   * 恢复出厂前调用：杀掉所有运行中的实例，清空队列，并让在跑的回合世代过期，
+   * 避免它们在数据清空后又把答案/状态写回来。
+   */
+  abortAll(): { killed: number; threads: number; queues: number } {
+    const killed = this.deps.waker.stopAll();
+    const queues = this.queues.size;
+    const threads = this.activeThreads.size;
+    for (const id of this.activeThreads) {
+      this.generations.set(id, (this.generations.get(id) ?? 0) + 1);
+    }
+    this.queues.clear();
+    this.draining.clear();
+    this.activeThreads.clear();
+    return { killed, threads, queues };
+  }
+
   /** 取消任务：杀进程、清队列、回收 worktree。线程置 canceled。 */
   taskCancel(taskId: string): { ok: boolean; killed: number; worktreeRemoved: boolean } {
     const d = this.deps.store.getDelegation(taskId);
@@ -301,8 +318,10 @@ export class Orchestrator {
         this.deps.emit('thread.steered', threadId, fromAgentId, { to: thread.toAgent });
         return { status: 'steered', steered: true };
       }
-      // 运行时不支持中途插话：按契约回落 queue，并如实告知
+      // 运行时不支持中途插话：按契约回落 queue，并如实告知。
+      // 线程本来就没在跑时，入队后同样没有 runTurn.finally 会来排水，必须显式补一次。
       this.enqueue(threadId, body, fromAgentId);
+      if (!this.activeThreads.has(threadId)) void this.drainQueue(threadId);
       return { status: 'queued', steered: false, fellBack: 'queue', reason: r.reason };
     }
 
@@ -491,9 +510,10 @@ export class Orchestrator {
       return { taskId: opts.taskId ?? '', childThreadId: opts.childThreadId, status: 'failed', sessionId: null, answer: null };
     }
     const sessionId = opts.target.wake.parse === 'claude-json' ? extractClaudeSessionId(res.rawStdout ?? '') : null;
-    if (sessionId) store.updateThread(opts.childThreadId, { sessionId });
 
-    // 世代过期（被 restart 杀掉的旧回合）：让位，不写状态不插答复
+    // 世代过期（被 restart 杀掉的旧回合）：让位，不写状态不插答复。
+    // sessionId 也必须在这道门之后写——否则旧回合被杀后迟到的输出仍会覆盖
+    // 新回合的会话 id，后续 --resume 会接着一个已经作废的会话。
     if ((this.generations.get(opts.childThreadId) ?? 0) !== (opts.generation ?? 0)) {
       return { taskId: opts.taskId ?? '', childThreadId: opts.childThreadId, status: 'superseded', sessionId, answer: null };
     }
@@ -503,6 +523,8 @@ export class Orchestrator {
       this.deps.emit('consult.finished', opts.childThreadId, opts.target.id, { taskId: opts.taskId, ok: res.ok, canceled: true });
       return { taskId: opts.taskId, childThreadId: opts.childThreadId, status: 'canceled', sessionId, answer: null };
     }
+
+    if (sessionId) store.updateThread(opts.childThreadId, { sessionId });
 
     if (res.timedOut) {
       store.updateThread(opts.childThreadId, { status: 'failed', resolution: '会诊超时', updatedAt: nowIso() });
@@ -550,11 +572,25 @@ export class Orchestrator {
     if (opts.outputSchema && opts.taskId) {
       const d = store.getDelegation(opts.taskId);
       if (d && !d.outputJson) {
-        const fenced = extractFencedJson(answer);
-        if (fenced) {
-          const v = validateJsonSchema(opts.outputSchema, fenced);
-          if (v.ok) store.updateDelegation(opts.taskId, { outputJson: JSON.stringify(fenced), outputError: null, updatedAt: nowIso() });
-          else store.updateDelegation(opts.taskId, { outputError: v.errors.join('; '), updatedAt: nowIso() });
+        // 回复里可能有多个 ```json 块（例如先回显 schema、再给结果）。
+        // 逐个按 schema 校验，取第一个真正合规的；不能把先出现的 schema 样本当结果。
+        const blocks = extractFencedJsonBlocks(answer);
+        let accepted = false;
+        let firstError = '';
+        for (const candidate of blocks) {
+          const v = validateJsonSchema(opts.outputSchema, candidate);
+          if (v.ok) {
+            store.updateDelegation(opts.taskId, { outputJson: JSON.stringify(candidate), outputError: null, updatedAt: nowIso() });
+            // 与 submitOutput 保持一致：兜底路径也必须发 task.output，
+            // 否则订阅方收不到完成通知，只能轮询 task_status。
+            this.deps.emit('task.output', opts.childThreadId, thread.fromAgent, { taskId: opts.taskId });
+            accepted = true;
+            break;
+          }
+          if (!firstError) firstError = v.errors.join('; ');
+        }
+        if (!accepted && blocks.length) {
+          store.updateDelegation(opts.taskId, { outputError: firstError, updatedAt: nowIso() });
         }
       }
     }
@@ -656,14 +692,19 @@ export function extractQuestion(text: string): { question: string; options?: str
 }
 
 /** 从答复里提取第一个可解析的 json 代码块（outputSchema 兜底路径）。 */
-export function extractFencedJson(text: string): unknown | null {
+export function extractFencedJsonBlocks(text: string): unknown[] {
   const re = /\u0060\u0060\u0060(?:json)?\s*([\s\S]*?)\u0060\u0060\u0060/g;
+  const out: unknown[] = [];
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
     const v = safeParse(m[1].trim());
-    if (v !== null) return v;
+    if (v !== null) out.push(v);
   }
-  return null;
+  return out;
+}
+
+export function extractFencedJson(text: string): unknown | null {
+  return extractFencedJsonBlocks(text)[0] ?? null;
 }
 
 /**

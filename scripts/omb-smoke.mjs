@@ -181,6 +181,8 @@ function main() {
   check('引导容器存在', html.indexOf('onboardView') >= 0);
   check('引导三步字段存在', ['obBaseUrl','obApiKey','obModel','obTerminals','obQuorum'].every((id) => html.indexOf(id) >= 0));
   check('引导为全屏向导（tab + 上一步）', html.indexOf('onboard-tab') >= 0 && html.indexOf('obBack') >= 0 && html.indexOf('obScan') >= 0);
+  check('引导扫描用作用域内的 sh，且扫描按钮有监听', js.includes('fetchRegisteredIds(sh)')
+    && /\$\('#obScan'\)[\s\S]{0,80}addEventListener\('click'/.test(js));
   check('F8 设置页无冗余按钮且支持 Esc 关闭', html.indexOf('settingsClose') < 0 && html.indexOf('settingsRerunOnboard') < 0 && js.indexOf("if (e.key === 'Escape' && !$('#settingsView').hidden) hideSettings()") >= 0 && js.indexOf('Escape') >= 0);
   check('F16 模型自动检测接线', js.indexOf('fetchUpstreamModels') >= 0 && js.indexOf('__ombDetectModels') >= 0);
   check('F17 未安装候选折叠为支持的 Agent', js.indexOf('支持的 Agent') >= 0 && js.indexOf('probe-fold') >= 0);
