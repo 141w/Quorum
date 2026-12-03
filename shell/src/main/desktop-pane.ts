@@ -110,7 +110,10 @@ export class DesktopPaneHost {
       this.listeners.push([event, schedule]);
     }
     this.displayListener = schedule;
-    screen.on('display-metrics-changed', schedule);
+    screen.on('display-metrics-changed', schedule); // 分辨率 / 排列变化
+    // 插拔显示器走的是 added/removed，不是 metrics-changed；漏掉会让外窗留在旧坐标。
+    screen.on('display-added', schedule);
+    screen.on('display-removed', schedule);
   }
 
   /** 窗口销毁时调用：停表、退监听、放回目标窗口。幂等。 */
@@ -125,6 +128,8 @@ export class DesktopPaneHost {
     this.listeners = [];
     if (this.displayListener) {
       try { screen.off('display-metrics-changed', this.displayListener); } catch { /* ignore */ }
+      try { screen.off('display-added', this.displayListener); } catch { /* ignore */ }
+      try { screen.off('display-removed', this.displayListener); } catch { /* ignore */ }
       this.displayListener = null;
     }
     this.close();

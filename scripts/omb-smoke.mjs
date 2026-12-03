@@ -232,6 +232,9 @@ function main() {
     && /if \(this\.stageManager\) return;/.test(deskPane)
     && deskPane.includes('壳自身几何变化必须跟随'));
   // 主进程同步 execFileSync 一旦卡住会冻住所有 IPC；必须走异步 + 在途复用。
+  check('多显示器增删与排列变化都会重算外窗位置', deskPane.includes("screen.on('display-metrics-changed'")
+    && deskPane.includes("screen.on('display-added'") && deskPane.includes("screen.on('display-removed'")
+    && deskPane.includes("content.x + rect.x"));
   check('台前调度探测不阻塞主进程', deskPane.includes('execFileAsync')
     && !/execFileSync\s*\(/.test(deskPane)
     && /refreshStageManager/.test(deskPane)
