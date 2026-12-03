@@ -33,9 +33,9 @@ export function createMainWindow(preloadPath: string): BrowserWindow {
 
   // __dirname = shell/dist-electron/main。
   // 开发时 web/ 在仓库根；打包时 package-app 把 web/ 放进 app 根，路径要同时兼容。
-  // 壳级路由：只加载 OpenMausBot 风格会诊页 omb.html（旧工作台已下线）。
-  const packaged = join(__dirname, '../../web/omb.html');
-  const dev = join(__dirname, '../../../web/omb.html');
+  // 壳级路由：只加载 React/Astryx 入口 app.html（旧 OMB 已迁移，legacy 文件仅留作 smoke 夹具）。
+  const packaged = join(__dirname, '../../web/app.html');
+  const dev = join(__dirname, '../../../web/app.html');
   const target = existsSync(packaged) ? packaged : dev;
   void win.loadFile(target);
   return win;

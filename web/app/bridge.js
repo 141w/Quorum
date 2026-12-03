@@ -1,0 +1,72 @@
+export const data = () => window.__ombData;
+export const shell = () => window.shell;
+
+export async function loadAgents() {
+  try { return (await data()?.loadAgents()) || []; } catch { return []; }
+}
+
+export async function loadGroup() {
+  try { return (await data()?.loadMessages()) || []; } catch { return []; }
+}
+
+export async function loadThread(id) {
+  try { return (await data()?.loadThreadMessages(id)) || []; } catch { return []; }
+}
+
+export async function loadThreads() {
+  try { return (await data()?.loadThreads()) || []; } catch { return []; }
+}
+
+export async function sendGroup(text) {
+  try { return await data()?.send(text); } catch { return false; }
+}
+
+export async function replyThread(id, text) {
+  try {
+    const s = shell();
+    if (!s?.replyThread) return false;
+    await s.replyThread(id, text);
+    return true;
+  } catch { return false; }
+}
+
+export async function openNative(agent) {
+  try { return await data()?.openAgentNative(agent); } catch (err) { return {mode:'detail', reason:String(err?.message || err)}; }
+}
+
+export async function closeNative() {
+  try { await data()?.closeNative(); } catch { /* ignore */ }
+}
+
+export function subscribe(cb) {
+  try { return data()?.subscribe(cb) || (() => {}); } catch { return () => {}; }
+}
+
+export function brandSrc(runtime) {
+  const key = String(runtime || 'generic').replace(/-(consult|main|web|cli|agent)$/, '');
+  const map = {
+    claude: 'assets/claude.png',
+    deepseek: 'assets/deepseek.png',
+    dsh: 'assets/deepseek.png',
+    opencode: 'assets/opencode.png',
+    pi: 'assets/pi.png',
+    chatgpt: 'assets/chatgpt.png',
+    codex: 'assets/chatgpt.png',
+    qwen: 'assets/deepseek.png',
+    qoder: 'assets/qoder-app.png',
+    quorum: 'assets/quorum-logo-256.png',
+  };
+  return map[key] || 'assets/quorum-logo-256.png';
+}
+
+export function stateLabel(state) {
+  return ({ busy: '忙碌', waiting: '等待你', done: '完成', failed: '失败', idle: '空闲' })[state] || '空闲';
+}
+
+export function relTime(seconds) {
+  if (seconds == null) return '';
+  if (seconds < 60) return seconds + ' 秒前';
+  if (seconds < 3600) return Math.floor(seconds / 60) + ' 分钟前';
+  if (seconds < 86400) return Math.floor(seconds / 3600) + ' 小时前';
+  return Math.floor(seconds / 86400) + ' 天前';
+}

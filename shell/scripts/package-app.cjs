@@ -1,6 +1,6 @@
 /** 生成未签名 macOS .app（electron-packager）。
  * - 纯 JS 应用：不再携带 node-pty / @xterm 等原生模块，app.asar 完整自包含；
- * - web/ 复制到 app 根，window.ts 在打包后读 app 根下的 web/omb.html；
+ * - web/ 复制到 app 根，window.ts 在打包后读 app 根下的 web/app.html；
  * - 只做 ad-hoc 签名（本机/受控分发能启动），不做公证：对外分发仍需自己的 Developer ID 重新签名 + notarize；
  * - codesign / hdiutil 任一步失败即非零退出，不产出「看起来成功」的半成品。
  */
@@ -59,6 +59,12 @@ mkdirSync(join(stage, 'node_modules'), { recursive: true });
 
 // 1. 入口与 UI
 cpSync(join(shellRoot, 'dist-electron'), join(stage, 'dist-electron'), { recursive: true });
+// React/Astryx 前端必须先构建出 web/dist，否则打包出来的 app.html 没有 bundle。
+const webBuild = spawnSync(process.execPath, [join(repoRoot, 'scripts', 'build-web.mjs')], { cwd: repoRoot, stdio: 'inherit' });
+if (webBuild.status !== 0) {
+  console.error('web 前端构建失败，停止打包');
+  process.exit(1);
+}
 cpSync(join(repoRoot, 'web'), join(stage, 'web'), { recursive: true });
 for (const name of required) {
   const from = join(shellRoot, 'node_modules', name);

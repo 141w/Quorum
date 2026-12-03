@@ -74,8 +74,8 @@ function main() {
   check('omb.js 发送走 shell.sendGroupMessage', js.includes('window.__ombData.send'));
   let win = '';
   try { win = readFileSync(join(ROOT, 'shell/src/main/window.ts'), 'utf8'); } catch { check('读取 window.ts', false); }
-  // 旧工作台已下线：壳只加载 omb.html，不再保留 --view=legacy 回退。
-  check('壳只加载 omb.html（legacy 回退已下线）', win.includes("web/omb.html") && !win.includes('--view=legacy') && !win.includes("QUORUM_VIEW"));
+  // OMB 前端已迁到 React/Astryx：壳只加载 app.html，不再保留 --view=legacy 回退。
+  check('壳只加载 app.html（React 入口，legacy 回退已下线）', win.includes("web/app.html") && !win.includes('--view=legacy') && !win.includes("QUORUM_VIEW"));
   check('macOS 背景透明以透出 vibrancy', win.includes("process.platform === 'darwin' ? '#00000000'"));
   // 只有左侧栏走毛玻璃；主体（舞台/设置页/原生视图/气泡/输入框）一律实色。
   check('应用外壳透明', css.includes('background:transparent'));

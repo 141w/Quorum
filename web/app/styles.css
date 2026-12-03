@@ -1,0 +1,92 @@
+@import "@astryxdesign/core/reset.css";
+@import "@astryxdesign/core/astryx.css";
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--color-background-body, Canvas);
+  color: var(--color-text-primary, CanvasText);
+  font-family: var(--font-family-body);
+}
+
+html,
+body,
+#root {
+  background: var(--color-background-body, Canvas);
+  color: var(--color-text-primary, CanvasText);
+}
+
+.omb-sidebar {
+  container-type: inline-size;
+  container-name: omb-sidebar;
+  height: 100%;
+  overflow: hidden;
+}
+
+.omb-sidebar-scroll {
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.omb-brand-lockup {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+}
+
+.omb-brand-mark {
+  width: clamp(14px, 12%, 30px);
+  height: auto;
+  display: block;
+}
+
+.omb-sidebar-copy {
+  min-width: 0;
+}
+
+@container omb-sidebar (max-width: 168px) {
+  .omb-sidebar-copy,
+  .omb-sidebar-section-label,
+  .omb-sidebar-footer-label {
+    display: none;
+  }
+  .omb-sidebar-row {
+    justify-content: center;
+  }
+}
+
+@container omb-sidebar (max-width: 120px) {
+  .omb-brand-mark {
+    width: clamp(12px, 14%, 22px);
+  }
+}
+
+.omb-chat-scroll {
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.omb-main {
+  min-width: 0;
+  height: 100%;
+}
+
+.omb-settings-scroll {
+  overflow-y: auto;
+  height: 100%;
+}
+
+/* Theme ships a Google Fonts @import; keep CSP style-src 'self' by using the
+   platform UI font instead of fetching a webfont. */
+:root,
+[data-astryx-theme] {
+  --font-family-body: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-family-heading: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+}
