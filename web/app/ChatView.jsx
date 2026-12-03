@@ -1,57 +1,61 @@
-import React, {useMemo, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {VStack, HStack, StackItem} from '@astryxdesign/core/Layout';
-import {Heading, Text} from '@astryxdesign/core/Text';
-import {Badge} from '@astryxdesign/core/Badge';
-import {Avatar} from '@astryxdesign/core/Avatar';
+import {Text} from '@astryxdesign/core/Text';
 import {DropdownMenu} from '@astryxdesign/core/DropdownMenu';
-import {IconButton} from '@astryxdesign/core/IconButton';
-import {Icon} from '@astryxdesign/core/Icon';
-import {ChatLayout, ChatMessageList, ChatMessage, ChatMessageBubble, ChatSystemMessage, ChatComposer} from '@astryxdesign/core/Chat';
-import {Markdown} from '@astryxdesign/core/Markdown';
-import {ArrowPathIcon, StopIcon, Cog6ToothIcon} from '@heroicons/react/24/outline';
-import {brandSrc, stateLabel} from './bridge';
+import {brandSrc} from './bridge';
 
-function tokensToNodes(tokens) {
-  const nodes = [];
-  let speaker = null;
-  for (let i = 0; i < tokens.length; i++) {
-    const t = tokens[i];
-    if (!t) continue;
-    if (t.type === 'day') {
-      nodes.push(<ChatSystemMessage key={'day-' + i} variant="divider">{t.text}</ChatSystemMessage>);
-      continue;
+function Bubble({token}) {
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!ref.current) return;
+    if (token.type === 'bubble' && window.OmbMarkdown) {
+      window.OmbMarkdown.render(ref.current, token.text);
+    } else {
+      ref.current.textContent = String(token.text ?? '');
     }
-    if (t.type === 'speaker') { speaker = t; continue; }
-    if (t.type === 'bubble-user') {
-      nodes.push(
-        <ChatMessage key={'u-' + i} sender="user">
-          <ChatMessageBubble><Markdown density="compact">{t.text}</Markdown></ChatMessageBubble>
-        </ChatMessage>
-      );
-      continue;
-    }
-    if (t.type === 'bubble') {
-      nodes.push(
-        <ChatMessage key={'a-' + i} sender="assistant" avatar={<Avatar src={brandSrc(speaker?.color || 'generic')} name={speaker?.name || 'Agent'} size="sm" tooltip={false} />}>
-          <ChatMessageBubble><Markdown density="compact">{t.text}</Markdown></ChatMessageBubble>
-        </ChatMessage>
-      );
-      continue;
-    }
-    if (t.type === 'peer') {
-      nodes.push(<ChatSystemMessage key={'p-' + i}>{t.text}</ChatSystemMessage>);
-    }
-  }
-  return nodes;
+  }, [token]);
+  return <div ref={ref} className={'bubble ' + (token.type === 'bubble-user' ? 'user' : 'agent') + (token.joined ? ' joined' : '')} />;
 }
 
-export default function ChatView({view, messages, quorum, members, threads, send, onRefresh, onGroup, onOpenThread, onSettings, loading, error}) {
+function Approval({token, onAnswer}) {
+  return (
+    <div className="approval-card">
+      <h3>{token.title}</h3>
+      <p>{token.desc}</p>
+      {(token.options || []).map((option, index) => (
+        <button key={option} type="button" className="approval-opt" onClick={() => onAnswer(option)}>
+          <span className="approval-key">{String.fromCharCode(65 + index)}</span>
+          <span>{option}</span>
+        </button>
+      ))}
+      <input
+        className="approval-input"
+        placeholder="输入你自己的决定"
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.isComposing && !e.shiftKey) {
+            const value = e.currentTarget.value.trim();
+            if (value) onAnswer(value);
+          }
+        }}
+      />
+    </div>
+  );
+}
+
+export default function ChatView({view, messages, quorum, members, threads, send, onRefresh, onGroup, onOpenThread, onOpenSettings, loading, error, model}) {
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
-  const nodes = useMemo(() => tokensToNodes(messages || []), [messages]);
+  const [plusOpen, setPlusOpen] = useState(false);
+  const scrollRef = useRef(null);
+  const inputRef = useRef(null);
   const thread = view.kind === 'thread' ? threads.find((t) => t.id === view.id) : null;
-  const title = thread ? (thread.display_name || thread.id) : (quorum?.display_name || 'Quorum 会诊群');
-  const subtitle = thread ? (thread.last_thread_title || '线程') : (quorum?.last_thread_title || '所有 Agent 的会诊现场');
+  const title = thread ? (thread.display_name || thread.id) : 'Quorum 联合会诊';
+  const subtitle = thread ? (thread.last_thread_title || '线程') : '联合会诊 · 0 个进行中';
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [messages]);
 
   async function submit() {
     const text = draft.trim();
@@ -60,55 +64,123 @@ export default function ChatView({view, messages, quorum, members, threads, send
     const ok = await send(text);
     if (ok) setDraft('');
     setSending(false);
+    inputRef.current?.focus();
   }
 
+  function insertTemplate(kind) {
+    const fence = String.fromCharCode(96).repeat(3);
+    const map = {mention: '@', code: fence + '\n\n' + fence, checklist: '- [ ] '};
+    setDraft((d) => d + (map[kind] || ''));
+    setPlusOpen(false);
+    inputRef.current?.focus();
+  }
+
+  const nodes = [];
+  (messages || []).forEach((token, index) => {
+    if (!token) return;
+    if (token.type === 'day') { nodes.push(<div className="day-separator" key={'d' + index}>{token.text}</div>); return; }
+    if (token.type === 'speaker' || token.type === 'peer-label') {
+      nodes.push(
+        <div className="speaker" key={'s' + index}>
+          <span className="speaker-avatar" aria-hidden="true">
+            <img src={brandSrc(token.vendor || token.runtime || token.color || 'generic')} alt="" />
+          </span>
+          <span className={'speaker-name ' + (token.color || '')}>{token.name}</span>
+          <span className="speaker-meta">{token.meta || ''}</span>
+        </div>
+      );
+      return;
+    }
+    if (token.type === 'peer') {
+      nodes.push(<button type="button" className="peer-row" key={'p' + index}><span>›</span><span>{token.text}</span></button>);
+      return;
+    }
+    if (token.type === 'bubble' || token.type === 'bubble-user') {
+      nodes.push(<Bubble key={'b' + index} token={token} />);
+      return;
+    }
+    if (token.type === 'approval') {
+      nodes.push(<Approval key={'a' + index} token={token} onAnswer={(answer) => send(answer)} />);
+    }
+  });
+
   return (
-    <VStack height="100%" className="omb-main" gap={0}>
-      <HStack gap={2} padding={3} vAlign="center">
-        <StackItem size="fill">
-          <VStack gap={0.5}>
-            <HStack gap={1} vAlign="center">
-              <Heading level={1}>{title}</Heading>
-              {view.kind === 'thread' ? <Badge text="线程" tone="info" /> : null}
-              {quorum?.state ? <Badge text={stateLabel(quorum.state)} tone={quorum.state === 'waiting' ? 'warning' : 'neutral'} /> : null}
+    <VStack className="stage" gap={0}>
+      <div className="glass-top" data-glass-bar="top">
+        <div className="stage-head">
+          <button className="head-pill" type="button">
+            <span className="quorum-mark"><img src="./assets/quorum-logo-256.png" alt="" /></span>
+            <span className="head-title">{title}</span>
+            <span className="head-chev">›</span>
+          </button>
+          <div className="head-controls">
+            {thread ? (
+              <span className="thread-chip">
+                <span className="thread-chip-dot" />
+                <span>{thread.display_name || thread.id}</span>
+                <button type="button" onClick={onGroup} title="返回群聊频道" aria-label="返回群聊频道">×</button>
+              </span>
+            ) : null}
+            <span className="ctl-pill">{model || '模型未配置'}</span>
+            <HStack className="member-faces" gap={0}>
+              {(members || []).slice(0, 3).map((m) => (
+                <span className="member-face" key={m.id}><img src={brandSrc(m.runtime || m.id)} alt={m.display_name || m.id} /></span>
+              ))}
             </HStack>
-            <Text type="supporting" color="secondary" maxLines={1}>{subtitle}</Text>
-          </VStack>
-        </StackItem>
-        <DropdownMenu
-          button={{label: '线程', variant: 'ghost', size: 'sm'}}
-          items={[
-            {label: 'Quorum 会诊群', onClick: onGroup},
-            ...(threads || []).map((t) => ({label: t.display_name || t.id, onClick: () => onOpenThread?.(t.id)})),
-          ]}
-        />
-        <IconButton label="刷新" tooltip="刷新" variant="ghost" icon={<Icon icon={ArrowPathIcon} />} onClick={() => onRefresh?.()} />
-        <IconButton label="停止" tooltip="紧急停止" variant="ghost" icon={<Icon icon={StopIcon} />} onClick={() => window.shell?.emergencyStop?.()} />
-        <IconButton label="设置" tooltip="设置" variant="ghost" icon={<Icon icon={Cog6ToothIcon} />} onClick={onSettings} />
-      </HStack>
+            <DropdownMenu
+              button={{label: '线程', variant: 'ghost', size: 'sm'}}
+              items={[
+                {label: 'Quorum 会诊群', onClick: onGroup},
+                ...(threads || []).map((t) => ({label: t.display_name || t.id, onClick: () => onOpenThread?.(t.id)})),
+              ]}
+            />
+            <button className="ctl-pill" type="button" onClick={() => window.shell?.quorumReview?.()}>巡检</button>
+            <button className="ctl-pill ctl-danger" type="button" onClick={() => window.shell?.emergencyStop?.()}>■ 急停</button>
+          </div>
+        </div>
+      </div>
 
-      {error ? <HStack paddingInline={3}><Text color="critical">{error}</Text></HStack> : null}
+      {error ? <div className="settings-status" style={{padding: '8px 24px'}}>{error}</div> : null}
 
-      <ChatLayout
-        density="balanced"
-        style={{flex: 1, minHeight: 0}}
-        composer={
-          <ChatComposer
-            value={draft}
-            onChange={setDraft}
-            onSubmit={submit}
-            placeholder={view.kind === 'thread' ? '回复这个线程…' : '发消息给会诊群…'}
-            isDisabled={sending}
-          />
-        }>
-        <ChatMessageList>
-          {loading && nodes.length === 0 ? <ChatSystemMessage>正在加载…</ChatSystemMessage> : null}
-          {!loading && nodes.length === 0 ? (
-            <ChatSystemMessage>还没有消息。在下面输入内容，开始第一次会诊。</ChatSystemMessage>
-          ) : null}
+      <div className="chat-scroll" ref={scrollRef} id="chatScroll">
+        <div className="chat-column" role="log">
+          {loading && nodes.length === 0 ? <div className="day-separator">正在加载…</div> : null}
+          {!loading && nodes.length === 0 ? <div className="day-separator">还没有消息。在下面输入内容，开始第一次会诊。</div> : null}
           {nodes}
-        </ChatMessageList>
-      </ChatLayout>
+        </div>
+      </div>
+
+      <div className="composer-dock">
+        <div className="composer-shell">
+          {plusOpen ? (
+            <div className="plus-menu" role="menu" aria-label="附加到消息">
+              <button className="plus-item" type="button" onClick={() => insertTemplate('mention')}>@ 提及 Agent</button>
+              <button className="plus-item" type="button" onClick={() => insertTemplate('code')}>代码块模板</button>
+              <button className="plus-item" type="button" onClick={() => insertTemplate('checklist')}>任务清单模板</button>
+            </div>
+          ) : null}
+          <textarea
+            ref={inputRef}
+            id="composerInput"
+            className="composer-input"
+            rows={1}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.isComposing && !e.shiftKey) {
+                e.preventDefault();
+                void submit();
+              }
+            }}
+            placeholder="Message Quorum…（支持 @Agent）"
+            aria-label="发消息"
+          />
+          <div className="composer-actions">
+            <button className="composer-plus" type="button" title="附加" aria-label="附加" aria-expanded={plusOpen} onClick={() => setPlusOpen((v) => !v)}>+</button>
+            <button className="composer-send" type="button" title="发送" aria-label="发送" onClick={() => void submit()} disabled={sending}>↑</button>
+          </div>
+        </div>
+      </div>
     </VStack>
   );
 }

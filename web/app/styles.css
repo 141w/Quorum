@@ -1,5 +1,6 @@
 @import "@astryxdesign/core/reset.css";
 @import "@astryxdesign/core/astryx.css";
+@import "../omb.css";
 
 html,
 body,
@@ -89,4 +90,57 @@ body,
     "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --font-family-heading: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
     "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+}
+
+/* React shell parity with the legacy OMB layout. */
+.omb-main {
+  position: relative;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.roster-row {
+  width: 100%;
+  text-align: left;
+}
+
+.row-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.row-title,
+.row-sub {
+  display: block;
+}
+
+.foot-row .astryx-button,
+.foot-row button {
+  -webkit-app-region: no-drag;
+}
+
+.sidebar .resize-handle {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.onboard-view {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--app);
+}
+
+.onboard-frame {
+  width: min(100%, 560px);
+  padding: 24px;
+  border-radius: 16px;
+  background: var(--raised);
+  box-shadow: 0 0 0 0.5px var(--edge);
 }

@@ -26,8 +26,9 @@ check('app.html 加载 bundle 与数据桥', appHtml.includes('./dist/app.js') &
 check('app.html 不再加载 legacy omb.js', !appHtml.includes('./omb.js'));
 check('设置按钮是 Astryx IconButton', sidebar.includes("from '@astryxdesign/core/IconButton'") && sidebar.includes('label="设置"'));
 check('设置页使用 Astryx Grid', settings.includes("from '@astryxdesign/core/Grid'") && (settings.match(/<Grid/g) || []).length >= 2);
-check('侧栏用 useResizable 且最小宽度放开到 96', app.includes('useResizable') && app.includes('minSize: 96'));
-check('窄侧栏隐藏文字、logo 继续缩小', css.includes('@container omb-sidebar (max-width: 168px)') && css.includes('width: clamp('));
+check('侧栏可拖拽且最小宽度放开到 96', app.includes('Math.max(96') && app.includes('startResize'));
+check('窄侧栏进入 rail 只留头像', sidebar.includes('size < 168') && sidebar.includes("data-state={rail ? 'rail' : 'expanded'}"));
+check('复用旧 OMB 视觉基座', css.includes('@import "../omb.css"'));
 check('主题 mode 跟随皮肤设置', main.includes('mode={mode}') && main.includes("skin === 'auto' ? 'system'"));
 check('构建脚本存在并接入 verify', pkg.scripts['build:web'] && pkg.scripts.verify.includes('build:web'));
 

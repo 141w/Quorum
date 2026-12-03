@@ -1,93 +1,108 @@
 import React from 'react';
 import {HStack, VStack, StackItem} from '@astryxdesign/core/Layout';
-import {Text, Heading} from '@astryxdesign/core/Text';
-import {TextInput} from '@astryxdesign/core/TextInput';
-import {ClickableCard} from '@astryxdesign/core/ClickableCard';
-import {Badge} from '@astryxdesign/core/Badge';
+import {Text} from '@astryxdesign/core/Text';
 import {Avatar} from '@astryxdesign/core/Avatar';
 import {IconButton} from '@astryxdesign/core/IconButton';
 import {Icon} from '@astryxdesign/core/Icon';
-import {Divider} from '@astryxdesign/core/Divider';
 import {Cog6ToothIcon, MagnifyingGlassIcon} from '@heroicons/react/24/outline';
 import {brandSrc, stateLabel} from './bridge';
 
-function AgentRow({agent, selected, onSelect}) {
+const STATE_META = {
+  busy: ['进行中', 'st-busy'],
+  waiting: ['等你', 'st-waiting'],
+  done: ['完成', 'st-done'],
+  failed: ['失败', 'st-failed'],
+  idle: ['空闲', 'st-idle'],
+};
+
+function relTime(seconds) {
+  if (seconds == null) return '';
+  if (seconds < 60) return seconds + ' 秒前';
+  if (seconds < 3600) return Math.floor(seconds / 60) + ' 分钟前';
+  if (seconds < 86400) return Math.floor(seconds / 3600) + ' 小时前';
+  return Math.floor(seconds / 86400) + ' 天前';
+}
+
+function AgentRow({agent, selected, onSelect, primary}) {
+  const [label, cls] = STATE_META[agent.state] || STATE_META.idle;
+  const meta = primary ? '' : relTime(agent.last_event_age_s);
   return (
-    <ClickableCard
-      label={agent.display_name || agent.id}
+    <button
+      type="button"
+      className={'roster-row' + (selected ? ' selected' : '')}
       onClick={() => onSelect?.(agent)}
-      padding={1}
-      variant={selected ? 'muted' : 'transparent'}>
-      <HStack gap={1.5} vAlign="center" className="omb-sidebar-row">
-        <Avatar src={brandSrc(agent.runtime || agent.id)} name={agent.display_name || agent.id} size="sm" tooltip={false} />
-        <VStack gap={0} className="omb-sidebar-copy">
-          <Text weight="medium" maxLines={1}>{agent.display_name || agent.id}</Text>
-          <Text type="supporting" color="secondary" maxLines={1}>
-            {agent.last_thread_title || stateLabel(agent.state)}
-          </Text>
-        </VStack>
-        {agent.waiting_on_you ? <Badge text="待你" tone="warning" /> : null}
-      </HStack>
-    </ClickableCard>
+      aria-pressed={selected}>
+      <Avatar src={brandSrc(agent.runtime || agent.id)} name={agent.display_name || agent.id} size="md" tooltip={false} />
+      <span className="row-text">
+        <span className="row-title">{agent.display_name || agent.id}</span>
+        <span className="row-sub">{agent.last_thread_title || (primary ? '联合会诊 · 0 个进行中' : '')}</span>
+        {agent.waiting_on_you ? <span className="row-badge">待你回复</span> : null}
+      </span>
+      <span className="row-meta">
+        {!(label === '等你' && agent.waiting_on_you) ? <span className={'row-state ' + cls}>{label}</span> : null}
+        {meta ? <span className="row-age">{meta}</span> : null}
+      </span>
+    </button>
   );
 }
 
-export default function Sidebar({quorum, members, selected, onSelect, onQuorum, onSettings, filter, setFilter, size}) {
-  const visible = members.filter((a) => {
-    const q = filter.trim().toLowerCase();
-    if (!q) return true;
-    return String(a.display_name || a.id).toLowerCase().includes(q) || String(a.id).toLowerCase().includes(q);
-  });
-
+export default function Sidebar({quorum, members, selected, onSelect, onQuorum, onSettings, filter, setFilter, size, onResizeStart}) {
+  const q = filter.trim().toLowerCase();
+  const visible = members.filter((a) => !q || String(a.display_name || a.id).toLowerCase().includes(q) || String(a.id).toLowerCase().includes(q));
+  const rail = size < 168;
   return (
-    <VStack height="100%" className="omb-sidebar" gap={1} style={{'--omb-sidebar-size': size}}>
-      <HStack gap={1.5} padding={2} vAlign="center">
-        <img className="omb-brand-mark" src="./assets/quorum-logo-256.png" alt="Quorum" />
-        <VStack gap={0} className="omb-sidebar-copy">
-          <Heading level={2}>Quorum</Heading>
-          <Text type="supporting" color="secondary">会诊总线</Text>
-        </VStack>
+    <VStack
+      className="sidebar"
+      data-state={rail ? 'rail' : 'expanded'}
+      gap={0}
+      style={{width: size, flexBasis: size}}>
+      <HStack className="traffic-row" gap={2}>
+        <span className="dot red" /><span className="dot yellow" /><span className="dot green" />
       </HStack>
 
-      <VStack paddingInline={2} className="omb-sidebar-copy">
-        <TextInput
-          label="搜索"
-          isLabelHidden
-          placeholder="搜索"
+      <HStack className="sidebar-search" gap={2}>
+        <Icon icon={MagnifyingGlassIcon} size="sm" className="search-icon" />
+        <input
+          id="sidebarSearch"
           value={filter}
-          onChange={setFilter}
-          startIcon={MagnifyingGlassIcon}
+          onChange={(e) => setFilter(e.target.value)}
+          placeholder="搜索"
+          aria-label="搜索会话与 Agent"
         />
-      </VStack>
+      </HStack>
 
-      <VStack paddingInline={2} paddingBlock={1} gap={0.5}>
-        <Text className="omb-sidebar-section-label" type="supporting" color="secondary">会诊</Text>
-        <AgentRow agent={quorum || {id: 'quorum', display_name: 'Quorum 会诊群', runtime: 'quorum', state: 'idle'}} selected={selected === 'quorum'} onSelect={() => onQuorum?.()} />
-      </VStack>
-
-      <Divider />
-
-      <VStack paddingInline={2} paddingBlock={1} gap={0.5} className="omb-sidebar-scroll">
-        <Text className="omb-sidebar-section-label" type="supporting" color="secondary">本机 Agent</Text>
+      <VStack className="roster" gap={0}>
+        <Text className="roster-group-label">会诊</Text>
+        <AgentRow
+          agent={quorum || {id: 'quorum', display_name: 'Quorum 会诊群', runtime: 'quorum', state: 'idle'}}
+          selected={selected === 'quorum'}
+          onSelect={() => onQuorum?.()}
+          primary
+        />
+        <Text className="roster-group-label">本机 Agent</Text>
         {visible.map((agent) => (
           <AgentRow key={agent.id} agent={agent} selected={selected === agent.id} onSelect={onSelect} />
         ))}
-        {visible.length === 0 ? <Text type="supporting" color="secondary">没有匹配的 Agent</Text> : null}
+        {visible.length === 0 ? <Text className="row-sub" style={{padding: '8px'}}>没有匹配的 Agent</Text> : null}
       </VStack>
 
-      <StackItem size="fill" />
+      <button className="resize-handle" type="button" aria-label="调整侧边栏宽度" onPointerDown={onResizeStart} />
 
-      <Divider />
-
-      <HStack gap={1} padding={2} vAlign="center">
-        <IconButton
-          label="设置"
-          tooltip="设置：终端、Agent、群主与外观"
-          variant="ghost"
-          icon={<Icon icon={Cog6ToothIcon} />}
-          onClick={onSettings}
-        />
-      </HStack>
+      <VStack className="sidebar-foot" gap={0}>
+        <HStack className="foot-row" gap={2} vAlign="center">
+          <span className="status-dot online" />
+          <Text className="foot-label">设置</Text>
+          <StackItem size="fill" />
+          <IconButton
+            label="设置"
+            tooltip="设置：终端、Agent、群主与外观"
+            variant="ghost"
+            size="sm"
+            icon={<Icon icon={Cog6ToothIcon} />}
+            onClick={onSettings}
+          />
+        </HStack>
+      </VStack>
     </VStack>
   );
 }
