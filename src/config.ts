@@ -2,7 +2,7 @@
  * Hub 配置：<home>/hub.json 是唯一事实源（Agent 注册表 + 限额）。
  * home 默认 ~/.agent-hub，可用 --home 或 AGENT_HUB_HOME 覆盖。
  */
-import { mkdirSync, readFileSync, writeFileSync, existsSync, statSync, chmodSync, renameSync, unlinkSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, existsSync, statSync, chmodSync, renameSync, unlinkSync, openSync, closeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -227,17 +227,17 @@ export function loadConfig(home: string): HubConfig {
     const cfg = defaultConfig(home);
     mkdirSync(home, { recursive: true });
     writeFileSync(p, JSON.stringify(cfg, null, 2) + '\n');
-    return cfg;
+    return withBaseline(cfg);
   }
   let text = '';
   try { text = readFileSync(p, 'utf8'); } catch { text = ''; }
-  if (!text.trim()) return defaultConfig(home);
+  if (!text.trim()) return withBaseline(defaultConfig(home));
   let raw: Partial<HubConfig> & { steward?: Partial<QuorumConfig> };
   try { raw = JSON.parse(text) as Partial<HubConfig> & { steward?: Partial<QuorumConfig> }; } catch (err) {
     // 配置损坏时不要把 Hub 打死：退到默认配置，把损坏文件留成 .corrupt 供人工排查。
     try { renameSync(p, p + '.corrupt-' + Date.now()); } catch { /* 尽力而为 */ }
     console.error('[agent-hub] hub.json 损坏，已备份并回退默认配置: ' + String(err instanceof Error ? err.message : err));
-    return defaultConfig(home);
+    return withBaseline(defaultConfig(home));
   }
   const cfg = defaultConfig(home);
   cfg.port = raw.port ?? cfg.port;
@@ -250,22 +250,144 @@ export function loadConfig(home: string): HubConfig {
   cfg.quorum.browse = normalizeBrowse(defaultQuorumConfig(home).browse!, quorumRaw?.browse);
   cfg.agents = (raw.agents ?? []).map((a) => makeAgent(a as Agent));
   try { cfg.__mtime = statSync(p).mtimeMs; } catch { /* 忽略 */ }
+  return withBaseline(cfg);
+}
+
+const INTERNAL_CONFIG_KEYS = new Set(['__mtime', '__baseline']);
+
+function stripInternal(cfg: HubConfig): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(cfg)) {
+    if (!INTERNAL_CONFIG_KEYS.has(k)) out[k] = v;
+  }
+  return out;
+}
+
+function withBaseline(cfg: HubConfig): HubConfig {
+  cfg.__baseline = JSON.stringify(stripInternal(cfg));
   return cfg;
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
+/** agents 是数组，按 id 做三方合并，避免两个进程各加一个 Agent 时互相覆盖。 */
+function mergeAgentList(base: Agent[], latest: Agent[], next: Agent[]): Agent[] {
+  const out = [...latest];
+  const index = new Map(out.map((a, i) => [a.id, i]));
+  const nextById = new Map(next.map((a) => [a.id, a]));
+  for (const b of base) {
+    const n = nextById.get(b.id);
+    const at = index.get(b.id);
+    if (!n) {
+      if (at !== undefined) {
+        out.splice(at, 1);
+        index.clear();
+        out.forEach((a, i) => index.set(a.id, i));
+      }
+      continue;
+    }
+    if (JSON.stringify(b) !== JSON.stringify(n) && at !== undefined) out[at] = n;
+  }
+  const baseIds = new Set(base.map((a) => a.id));
+  for (const n of next) {
+    if (!baseIds.has(n.id) && !index.has(n.id)) {
+      index.set(n.id, out.length);
+      out.push(n);
+    }
+  }
+  return out;
+}
+
+/** 三方合并：以 latest 为底，只把本进程相对 baseline 改过的字段覆盖上去。 */
+function mergePlain(
+  base: Record<string, unknown>,
+  latest: Record<string, unknown>,
+  next: Record<string, unknown>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...latest };
+  const keys = new Set([...Object.keys(base), ...Object.keys(next)]);
+  for (const key of keys) {
+    if (INTERNAL_CONFIG_KEYS.has(key)) continue;
+    const b = base[key];
+    const l = latest[key];
+    const n = next[key];
+    if (JSON.stringify(b) === JSON.stringify(n)) continue; // 本进程没改这个字段
+    if (key === 'agents' && Array.isArray(b) && Array.isArray(n) && Array.isArray(l)) {
+      out[key] = mergeAgentList(b as Agent[], l as Agent[], n as Agent[]);
+      continue;
+    }
+    if (isPlainObject(b) && isPlainObject(n) && isPlainObject(l)) {
+      out[key] = mergePlain(b, l, n);
+      continue;
+    }
+    out[key] = n;
+  }
+  return out;
+}
+
+function writeConfigFile(p: string, plain: Record<string, unknown>): void {
+  // 先写同目录临时文件再 rename：rename 在同一文件系统上是原子的。
+  const tmp = p + '.tmp-' + process.pid + '-' + Date.now();
+  writeFileSync(tmp, JSON.stringify(plain, null, 2) + '\n');
+  try { renameSync(tmp, p); } catch (err) {
+    try { unlinkSync(tmp); } catch { /* 清理失败不阻塞 */ }
+    writeFileSync(p, JSON.stringify(plain, null, 2) + '\n');
+    throw err;
+  }
+  try { chmodSync(p, 0o600); } catch { /* 忽略：文件系统不支持 */ }
+}
+
+/** cross-process 写锁：mkdir/open wx 都是原子的；超过 10s 的锁视为陈旧。 */
+function withConfigLock<T>(p: string, fn: () => T): T {
+  const lock = p + '.lock';
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    try {
+      const fd = openSync(lock, 'wx');
+      try { writeFileSync(fd, String(process.pid)); } finally { closeSync(fd); }
+      break;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== 'EEXIST') throw err;
+      try {
+        const st = statSync(lock);
+        if (Date.now() - st.mtimeMs > 10_000) { unlinkSync(lock); continue; }
+      } catch { /* 锁刚被释放 */ }
+      if (Date.now() > deadline) throw new Error('hub.json 配置锁超时: ' + lock);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+  try { return fn(); } finally { try { unlinkSync(lock); } catch { /* 已释放 */ } }
 }
 
 export function saveConfig(cfg: HubConfig): void {
   mkdirSync(cfg.home, { recursive: true });
   const p = configPath(cfg.home);
-  // 先写同目录临时文件再 rename：rename 在同一文件系统上是原子的。
-  // 直接 writeFileSync 会让并发保存互相截断，写出非法 JSON（实测 20 轮里 5 轮损坏）。
-  const tmp = p + '.tmp-' + process.pid + '-' + Date.now();
-  writeFileSync(tmp, JSON.stringify(cfg, null, 2) + '\n');
-  try { renameSync(tmp, p); } catch (err) {
-    try { unlinkSync(tmp); } catch { /* 清理失败不阻塞 */ }
-    writeFileSync(p, JSON.stringify(cfg, null, 2) + '\n');
-    throw err;
-  }
-  try { chmodSync(p, 0o600); } catch { /* 忽略：文件系统不支持 */ }
+  withConfigLock(p, () => {
+    // 锁内重新读最新文件，以它为底做三方合并：
+    // 别的进程改过的字段保留，只覆盖本进程相对 baseline 改过的字段。
+    let latest: HubConfig | null = null;
+    try {
+      const text = readFileSync(p, 'utf8');
+      if (text.trim()) latest = JSON.parse(text) as HubConfig;
+    } catch { latest = null; }
+    let merged = cfg;
+    if (latest && cfg.__baseline) {
+      try {
+        const base = JSON.parse(cfg.__baseline) as HubConfig;
+        merged = mergePlain(
+          base as unknown as Record<string, unknown>,
+          latest as unknown as Record<string, unknown>,
+          cfg as unknown as Record<string, unknown>,
+        ) as unknown as HubConfig;
+      } catch { merged = cfg; }
+    }
+    writeConfigFile(p, stripInternal(merged));
+    Object.assign(cfg, merged);
+    cfg.__baseline = JSON.stringify(stripInternal(cfg));
+  });
 }
 
 /** 按 id / 运行时 / 显示名解析目标 Agent */

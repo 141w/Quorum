@@ -232,6 +232,8 @@ export interface HubConfig {
   shell: ShellConfig;
   /** 内部字段：hub.json 的 mtime，用于热重载判断 */
   __mtime?: number;
+  /** 内部字段：上次 load 时的配置快照，saveConfig 用它做三方合并，避免并发丢更新 */
+  __baseline?: string;
   quorum: QuorumConfig;
   limits: {
     /** 线程跳数上限，默认 4（方案 5） */

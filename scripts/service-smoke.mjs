@@ -128,6 +128,14 @@ try {
     assert.ok(text.includes('/custom/bun/bin'), 'plist 应包含安装时的 PATH 目录');
   });
 
+  test('并发写 hub.json 用锁 + 基线三方合并，保住不同字段', () => {
+    const src = readFileSync(join(ROOT, 'src', 'config.ts'), 'utf8');
+    assert.ok(src.includes('withConfigLock'), '写配置必须持跨进程锁');
+    assert.ok(src.includes('mergePlain') && src.includes('mergeAgentList'), '必须有基线三方合并');
+    assert.ok(src.includes('__baseline'), 'load 时记录基线，save 时才能判断本进程改了什么');
+    assert.ok(src.includes('renameSync'), '写入仍需临时文件 + 原子 rename');
+  });
+
   test('同 home 并发建库有重试，不因 database is locked 直接失败', () => {
     const src = readFileSync(join(ROOT, 'src', 'store.ts'), 'utf8');
     assert.ok(src.includes('busy_timeout'), '必须先设 busy_timeout');
