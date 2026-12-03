@@ -103,6 +103,23 @@ try {
     assert.ok(/fwVersion\s*!==\s*electronVersionPin/.test(s), '必须把产物里的 Electron 版本与锁定版本比对，不一致即抛错');
   });
 
+  test('Finder 启动能从 LaunchAgent 反查自定义 home', () => {
+    const homeSrc = readFileSync(join(ROOT, 'shell', 'src', 'main', 'hub-home.ts'), 'utf8');
+    assert.ok(homeSrc.includes('AGENT_HUB_HOME') && homeSrc.includes("'--home'"), '应同时支持环境变量与 --home');
+    assert.ok(homeSrc.includes('hub.json'), '只认真正有 hub.json 的目录');
+    for (const f of ['hub-client.ts', 'status-client.ts', 'desktop-pane.ts']) {
+      const s = readFileSync(join(ROOT, 'shell', 'src', 'main', f), 'utf8');
+      assert.ok(s.includes('resolveHubHome'), f + ' 必须走统一 home 发现，不能固定读 ~/.agent-hub');
+    }
+  });
+
+  test('MCP 复用前校验 Hub 地址，跨 home 不再静默串线', () => {
+    const info = readFileSync(join(ROOT, 'src', 'mcp-info.ts'), 'utf8');
+    const http = readFileSync(join(ROOT, 'src', 'http.ts'), 'utf8');
+    assert.ok(info.includes('mcpEntryUrlConflict'), '必须有 URL 冲突检测');
+    assert.ok(http.includes('mcpEntryUrlConflict(target') && http.includes('已被另一个 Hub 占用'), '注册复用时必须拒绝冲突并报错');
+  });
+
   test('plist 合并安装时 PATH，版本管理器装的 CLI 也能被 Hub 看见', () => {
     const { spec } = buildServiceSpec(join(tmp, 'path-home'), { port: 7999, plistDir: join(tmp, 'LaunchAgents'), mainPath: join(ROOT, 'dist', 'main.js'), nodePath: process.execPath, cwd: ROOT });
     spec.extraPath = ['/custom/nvm/bin', '/custom/bun/bin'];

@@ -76,6 +76,53 @@ export function isMcpInstalled(target: McpTarget, profile = 'desktop', agentId?:
   }
 }
 
+/** 取 URL 的 host:port，用于判断两个 Hub 地址是否指向同一实例。 */
+function hostPort(raw: string): string | null {
+  try { const u = new URL(raw); return u.host; } catch { return null; }
+}
+
+/** 在 JSON 配置里按 key 找 server 条目。 */
+function jsonServerEntry(text: string, roots: string[], key: string): Record<string, unknown> | null {
+  try {
+    const json = JSON.parse(text) as Record<string, unknown>;
+    for (const root of roots) {
+      const servers = json[root];
+      if (servers && typeof servers === 'object' && key in (servers as Record<string, unknown>)) {
+        return (servers as Record<string, unknown>)[key] as Record<string, unknown>;
+      }
+    }
+  } catch { /* 配置不是合法 JSON，交给 isMcpInstalled 的文本兜底 */ }
+  return null;
+}
+
+/**
+ * 复用 MCP 接入前的冲突检查：同一个 key 可能被另一个 Hub home 占用。
+ * 命中时返回现有地址（调用方拒绝复用并报错），否则返回 null。
+ */
+export function mcpEntryUrlConflict(target: McpTarget, profile: string, agentId: string, hubUrl: string): string | null {
+  const file = mcpConfigPath(target, profile);
+  if (!existsSync(file)) return null;
+  const key = agentMcpKey(agentId);
+  let text = '';
+  try { text = readFileSync(file, 'utf8'); } catch { return null; }
+
+  if (target === 'claude' || target === 'opencode' || target === 'pi') {
+    const roots = target === 'opencode' ? ['mcp', 'mcpServers'] : ['mcpServers'];
+    const entry = jsonServerEntry(text, roots, key);
+    if (!entry) return null;
+    const env = (entry.env && typeof entry.env === 'object') ? entry.env as Record<string, unknown> : {};
+    const url = String(entry.url ?? env.AGENT_HUB_URL ?? '');
+    if (!url) return null;
+    const want = hostPort(hubUrl);
+    const got = hostPort(url);
+    return want && got && want !== got ? url : null;
+  }
+
+  // dsh / codex 是文本配置：key 存在但全文没有当前 Hub 地址，视为疑似冲突。
+  if (text.includes(key) && !text.includes(hubUrl)) return '配置中没有当前 Hub 地址';
+  return null;
+}
+
 export function buildMcpSnippet(target: McpTarget, port: number, transport: InstallTransport = 'http', agentId?: string): string {
   const shim = shimPath();
   // F27: 示例片段也按 Agent 的 key 展示，和实际写入保持一致。

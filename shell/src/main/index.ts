@@ -8,6 +8,11 @@ import { registerIpc } from './ipc';
 import { WebPaneHost } from './web-pane';
 import { DesktopPaneHost } from './desktop-pane';
 import { StatusClient } from './status-client';
+import { resolveHubHome } from './hub-home';
+
+// Finder / Dock 启动不继承 shell 环境：先把 home 解析出来写进进程环境，
+// 后续 HubClient / StatusClient / DesktopPane 都读同一份。
+process.env.AGENT_HUB_HOME = resolveHubHome();
 
 let mainWindow: BrowserWindow | null = null;
 let hub: HubClient | null = null;

@@ -15,6 +15,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:net';
+import { resolveHubHome } from './hub-home';
 
 /** 与 cmd/quorum-status/status/model.go 一一对应（schema_version = 1）。 */
 export interface StatusAgent {
@@ -214,7 +215,8 @@ export class StatusClient {
       if (typeof v === 'string') env[k] = v;
     }
     // 只兜底 HOME 与端口；URL/token 一律由 Go 自读 hub.json（单一来源）。
-    if (!env.AGENT_HUB_HOME) env.AGENT_HUB_HOME = join(homedir(), '.agent-hub');
+    // Finder 启动没有 AGENT_HUB_HOME：与 HubClient 用同一套发现逻辑。
+    if (!env.AGENT_HUB_HOME) env.AGENT_HUB_HOME = resolveHubHome();
     env.QUORUM_STATUS_PORT = String(this.port);
 
     let stderrTail = '';

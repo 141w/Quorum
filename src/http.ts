@@ -14,8 +14,8 @@ import type { Quorum } from './quorum.js';
 import { HUB_VERSION, loadConfig, saveConfig, makeAgent, resolveAgent, defaultQuorumConfig } from './config.js';
 import { applyQuorumConfig, PI_HUB_PROVIDER, PI_PROVIDERS, readQuorumModelSetup, syncBrowseOff, writeQuorumModelSetup } from './quorum.js';
 import { HubError } from './router.js';
-import { mcpInfoForAgent, mcpTargetForRuntime, isMcpInstalled } from './mcp-info.js';
-import { installMcp, uninstallMcp } from './installers.js';
+import { mcpInfoForAgent, mcpTargetForRuntime, isMcpInstalled, mcpEntryUrlConflict } from './mcp-info.js';
+import { installMcp, uninstallMcp, agentMcpKey } from './installers.js';
 import { isTerminalId, scanHosts, scanHostsBase, type AgentCandidate } from './host-discovery.js';
 import { normalizeShell } from './config.js';
 import { isCap, issueSession, looksLikeSessionToken, verifySession, type Cap } from './session.js';
@@ -519,9 +519,20 @@ async function handle(
         // 关键：同一 runtime 的 MCP key 是共享的（如 ~/.claude.json 的 quorum）。
         // 已装则复用，绝不覆盖现有 agent 的 token。
         // F27: 按 Agent 自身 key 判断；别的 Agent 装过不影响本 Agent 新建自己的接入。
+        const hubUrl = 'http://127.0.0.1:' + svc.cfg.port;
         const already = isMcpInstalled(target, 'desktop', a.id);
         if (already) {
-          mcpResult = { installed: false, reused: true, reason: '该运行时已装 MCP，复用现有接入（不覆盖）' };
+          // 同一个 key 可能属于另一个 Hub home：静默复用会把这个 Agent 的 MCP
+          // 工具调用打到别的实例（或直接 401）。地址不一致就拒绝复用并说清楚。
+          const conflict = mcpEntryUrlConflict(target, 'desktop', a.id, hubUrl);
+          if (conflict) {
+            mcpResult = {
+              installed: false, reused: false,
+              error: 'MCP 键 ' + agentMcpKey(a.id) + ' 已被另一个 Hub 占用（现有地址 ' + conflict + '）。请先在目标配置里清理该条目再重试。',
+            };
+          } else {
+            mcpResult = { installed: false, reused: true, reason: '该运行时已装 MCP，复用现有接入（不覆盖）' };
+          }
         } else {
           const r = installMcp({ target, agent: a, hubUrl: 'http://127.0.0.1:' + svc.cfg.port });
           mcpResult = { installed: r.changed, file: r.file, key: r.key || (r.keys && r.keys[0]) || 'quorum', backup: r.backup, preview: r.preview };

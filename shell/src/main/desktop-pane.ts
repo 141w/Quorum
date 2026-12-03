@@ -10,6 +10,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { resolveHubHome } from './hub-home';
 
 const execFileAsync = promisify(execFile);
 
@@ -219,7 +220,7 @@ export class DesktopPaneHost {
   getApps(): Record<string, DesktopAppSpec> {
     const apps: Record<string, DesktopAppSpec> = { ...DEFAULT_APPS };
     try {
-      const home = process.env.AGENT_HUB_HOME?.trim() || join(homedir(), '.agent-hub');
+      const home = resolveHubHome();
       const raw = JSON.parse(readFileSync(join(home, 'shell-apps.json'), 'utf8')) as Record<string, unknown>;
       for (const [agentId, value] of Object.entries(raw)) {
         if (!/^[a-zA-Z0-9._-]+$/.test(agentId)) continue;

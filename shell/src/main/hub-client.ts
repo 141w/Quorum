@@ -6,6 +6,7 @@
  * 不写死 7676 或某个固定 home。
  */
 import { readFileSync } from 'node:fs';
+import { resolveHubHome } from './hub-home';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -447,7 +448,8 @@ export class HubClient {
   }
 
   private refreshConfig(): ResolvedConfig {
-    const home = process.env.AGENT_HUB_HOME?.trim() || join(homedir(), '.agent-hub');
+    // Finder 启动没有 AGENT_HUB_HOME：从 LaunchAgent plist 反查，别固定读 ~/.agent-hub。
+    const home = resolveHubHome();
     let port = 7676;
     let host = '127.0.0.1';
     let fileToken = '';
