@@ -1,6 +1,7 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {HStack, VStack, StackItem} from '@astryxdesign/core/Layout';
 import {Grid} from '@astryxdesign/core/Grid';
+import {Collapsible} from '@astryxdesign/core/Collapsible';
 import {Card} from '@astryxdesign/core/Card';
 import {Avatar} from '@astryxdesign/core/Avatar';
 import {Button} from '@astryxdesign/core/Button';
@@ -184,8 +185,10 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
             </Grid>
           </Section>
 
-          <Section title="支持的 Agent" note="本机已安装但尚未加入会诊的能力。使用响应式 Grid 排列。">
-            <Grid columns={{minWidth: 240, max: 4}} gap={2}>
+          <section className="settings-section">
+            <Collapsible defaultIsOpen={false} trigger={<h2>支持的 Agent</h2>}>
+              <p className="settings-note">本机已安装但尚未加入会诊的能力。使用响应式 Grid 排列。</p>
+              <Grid columns={{minWidth: 240, max: 4}} gap={2}>
               {SUPPORTED.map((candidate) => {
                 const added = addedIds.has(candidate.id) || addedIds.has(candidate.runtime);
                 return (
@@ -200,8 +203,9 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                   </Card>
                 );
               })}
-            </Grid>
-          </Section>
+              </Grid>
+            </Collapsible>
+          </section>
 
           <Section title="群主 Quorum 与模型" note="群主需要一个 OpenAI 兼容模型；修改后对新线程生效。">
             <div className="settings-row">
