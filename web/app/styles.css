@@ -175,12 +175,24 @@ html[data-skin="daylight"] [data-astryx-theme] {
   color: var(--ink);
 }
 
-.settings-section .astryx-collapsible-trigger h2 {
+.settings-section .astryx-collapsible-trigger h2,
+.settings-section .astryx-collapsible-trigger h3 {
   margin: 0;
+}
+
+.settings-section .astryx-collapsible-trigger h3 {
+  font-size: 14px;
+  font-weight: 600;
 }
 
 .settings-section .astryx-collapsible-content {
   padding-top: 12px;
+}
+
+.settings-section .settings-subcollapsible {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 0.5px solid var(--hairline);
 }
 
 .settings-section h2,

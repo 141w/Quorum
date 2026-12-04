@@ -183,10 +183,8 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 </Card>
               ))}
             </Grid>
-          </Section>
 
-          <section className="settings-section">
-            <Collapsible defaultIsOpen={false} trigger={<h2>支持的 Agent</h2>}>
+            <Collapsible className="settings-subcollapsible" defaultIsOpen={false} trigger={<h3>支持的 Agent</h3>}>
               <p className="settings-note">本机已安装但尚未加入会诊的能力。使用响应式 Grid 排列。</p>
               <Grid columns={{minWidth: 240, max: 4}} gap={2}>
               {SUPPORTED.map((candidate) => {
@@ -205,7 +203,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
               })}
               </Grid>
             </Collapsible>
-          </section>
+          </Section>
 
           <Section title="群主 Quorum 与模型" note="群主需要一个 OpenAI 兼容模型；修改后对新线程生效。">
             <div className="settings-row">

@@ -23,13 +23,14 @@ const main = read('web/app/main.jsx');
 const hud = read('web/app/AgentHud.jsx');
 const useOmb = read('web/app/useOmb.js');
 const chat = read('web/app/ChatView.jsx');
+const installedAgentSection = settings.match(/<Section title="本机已探测的 Agent"[\s\S]*?<\/Section>/)?.[0] || '';
 
 check('壳加载 React 入口 app.html', windowTs.includes('web/app.html'));
 check('app.html 加载 bundle 与数据桥', appHtml.includes('./dist/app.js') && appHtml.includes('./omb-data.js'));
 check('app.html 不再加载 legacy omb.js', !appHtml.includes('./omb.js'));
 check('设置按钮是 Astryx IconButton', sidebar.includes("from '@astryxdesign/core/IconButton'") && sidebar.includes('label="设置"'));
 check('设置页使用 Astryx Grid', settings.includes("from '@astryxdesign/core/Grid'") && (settings.match(/<Grid/g) || []).length >= 2);
-check('支持的 Agent 默认折叠', settings.includes('@astryxdesign/core/Collapsible') && settings.includes('defaultIsOpen={false}') && settings.includes('trigger={<h2>支持的 Agent</h2>}'));
+check('支持的 Agent 在同一区域下方默认折叠', installedAgentSection.includes('Collapsible') && installedAgentSection.includes('defaultIsOpen={false}') && installedAgentSection.includes('trigger={<h3>支持的 Agent</h3>}') && !settings.includes('<section className="settings-section">\n            <Collapsible'));
 check('侧栏可拖拽且最小宽度放开到 96', app.includes('Math.max(96') && app.includes('startResize'));
 check('窄侧栏进入 rail 只留头像', sidebar.includes('size < 168') && sidebar.includes("data-state={rail ? 'rail' : 'expanded'}"));
 check('openGroup 先同步选中态再 await', useOmb.includes('selectedRef.current = {kind: \'group\'};\n    setView({kind: \'group\'});\n    setMessages(await loadGroup())'));
