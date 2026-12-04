@@ -59,7 +59,11 @@ export function useOmb() {
   }, [refresh]);
 
   const quorum = useMemo(() => agents.find((a) => a.id === 'quorum') || agents.find((a) => a.runtime === 'quorum'), [agents]);
-  const members = useMemo(() => agents.filter((a) => a.id !== 'quorum' && a.runtime !== 'quorum'), [agents]);
+  // 与旧 OMB 一致：本机探测但未注册的 Agent 只在设置页出现，不进主侧栏。
+  const members = useMemo(
+    () => agents.filter((a) => a.id !== 'quorum' && a.runtime !== 'quorum' && a.unregistered !== true && a.registered !== false),
+    [agents],
+  );
 
   return {agents, members, quorum, threads, messages, view, loading, error, setError, openGroup, openThread, send, refresh, shell};
 }
