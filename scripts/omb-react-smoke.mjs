@@ -20,6 +20,7 @@ const settings = read('web/app/SettingsView.jsx');
 const app = read('web/app/App.jsx');
 const css = read('web/app/styles.css');
 const main = read('web/app/main.jsx');
+const hud = read('web/app/AgentHud.jsx');
 
 check('壳加载 React 入口 app.html', windowTs.includes('web/app.html'));
 check('app.html 加载 bundle 与数据桥', appHtml.includes('./dist/app.js') && appHtml.includes('./omb-data.js'));
@@ -29,6 +30,9 @@ check('设置页使用 Astryx Grid', settings.includes("from '@astryxdesign/core
 check('侧栏可拖拽且最小宽度放开到 96', app.includes('Math.max(96') && app.includes('startResize'));
 check('窄侧栏进入 rail 只留头像', sidebar.includes('size < 168') && sidebar.includes("data-state={rail ? 'rail' : 'expanded'}"));
 check('复用旧 OMB 视觉基座', css.includes('@import "../omb.css"'));
+check('侧栏头像带 canvas 状态圆环（旧版 HUD）', hud.includes('canvas') && hud.includes('hud-ring') && hud.includes('hud-logo'));
+check('rail 态圆环放大到 52/3.5/28', hud.includes('{size: 52, ring: 3.5, logo: 28}') && hud.includes('{size: 40, ring: 3, logo: 22}'));
+check('AgentRow 使用 AgentHud 而非裸 Avatar', sidebar.includes('AgentHud') && !sidebar.includes('@astryxdesign/core/Avatar'));
 check('主题 mode 跟随皮肤设置', main.includes('mode={mode}') && main.includes("skin === 'auto' ? 'system'"));
 check('构建脚本存在并接入 verify', pkg.scripts['build:web'] && pkg.scripts.verify.includes('build:web'));
 

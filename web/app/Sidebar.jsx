@@ -1,7 +1,7 @@
 import React from 'react';
 import {HStack, VStack, StackItem} from '@astryxdesign/core/Layout';
 import {Text} from '@astryxdesign/core/Text';
-import {Avatar} from '@astryxdesign/core/Avatar';
+import AgentHud from './AgentHud';
 import {IconButton} from '@astryxdesign/core/IconButton';
 import {Icon} from '@astryxdesign/core/Icon';
 import {Cog6ToothIcon, MagnifyingGlassIcon} from '@heroicons/react/24/outline';
@@ -23,7 +23,7 @@ function relTime(seconds) {
   return Math.floor(seconds / 86400) + ' 天前';
 }
 
-function AgentRow({agent, selected, onSelect, primary}) {
+function AgentRow({agent, selected, onSelect, primary, rail}) {
   const [label, cls] = STATE_META[agent.state] || STATE_META.idle;
   const meta = primary ? '' : relTime(agent.last_event_age_s);
   return (
@@ -32,7 +32,7 @@ function AgentRow({agent, selected, onSelect, primary}) {
       className={'roster-row' + (selected ? ' selected' : '')}
       onClick={() => onSelect?.(agent)}
       aria-pressed={selected}>
-      <Avatar src={brandSrc(agent.runtime || agent.id)} name={agent.display_name || agent.id} size="md" tooltip={false} />
+      <AgentHud agent={agent} rail={rail} label={agent.display_name || agent.id} />
       <span className="row-text">
         <span className="row-title">{agent.display_name || agent.id}</span>
         <span className="row-sub">{agent.last_thread_title || (primary ? '联合会诊 · 0 个进行中' : '')}</span>
@@ -78,10 +78,11 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
           selected={selected === 'quorum'}
           onSelect={() => onQuorum?.()}
           primary
+          rail={rail}
         />
         <Text className="roster-group-label">本机 Agent</Text>
         {visible.map((agent) => (
-          <AgentRow key={agent.id} agent={agent} selected={selected === agent.id} onSelect={onSelect} />
+          <AgentRow key={agent.id} agent={agent} selected={selected === agent.id} onSelect={onSelect} rail={rail} />
         ))}
         {visible.length === 0 ? <Text className="row-sub" style={{padding: '8px'}}>没有匹配的 Agent</Text> : null}
       </VStack>
