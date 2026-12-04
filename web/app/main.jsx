@@ -54,5 +54,8 @@ function Root() {
   );
 }
 
+// 在 Electron 壳里由原生标题栏绘制红黄绿按钮，隐藏页面内的假交通灯，只保留 spacer。
+if (window.shell) document.documentElement.dataset.shell = '1';
+
 const root = createRoot(document.getElementById('root'));
 root.render(<Root />);

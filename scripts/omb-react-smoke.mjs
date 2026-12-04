@@ -42,6 +42,7 @@ check('复用旧 OMB 视觉基座', css.includes('@import "../omb.css"'));
 check('侧栏头像带 canvas 状态圆环（旧版 HUD）', hud.includes('canvas') && hud.includes('hud-ring') && hud.includes('hud-logo'));
 check('rail 态圆环放大到 52/3.5/28', hud.includes('{size: 52, ring: 3.5, logo: 28}') && hud.includes('{size: 40, ring: 3, logo: 22}'));
 check('AgentRow 使用 AgentHud 而非裸 Avatar', sidebar.includes('AgentHud') && !sidebar.includes('@astryxdesign/core/Avatar'));
+check('壳内隐藏页面假交通灯', main.includes("document.documentElement.dataset.shell = '1'"));
 check('主题 mode 跟随皮肤设置', main.includes('mode={mode}') && main.includes('resolveSkin(skin, dark)'));
 check('data-skin 与 Astryx mode 同步', main.includes('document.documentElement.dataset.skin = resolved'));
 check('Astryx 组件按皮肤强制 color-scheme', css.includes('html[data-skin="midnight"] #root *') && css.includes('html[data-skin="daylight"] #root *'));
