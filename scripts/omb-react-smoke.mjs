@@ -21,6 +21,8 @@ const app = read('web/app/App.jsx');
 const css = read('web/app/styles.css');
 const main = read('web/app/main.jsx');
 const hud = read('web/app/AgentHud.jsx');
+const useOmb = read('web/app/useOmb.js');
+const chat = read('web/app/ChatView.jsx');
 
 check('壳加载 React 入口 app.html', windowTs.includes('web/app.html'));
 check('app.html 加载 bundle 与数据桥', appHtml.includes('./dist/app.js') && appHtml.includes('./omb-data.js'));
@@ -29,6 +31,11 @@ check('设置按钮是 Astryx IconButton', sidebar.includes("from '@astryxdesign
 check('设置页使用 Astryx Grid', settings.includes("from '@astryxdesign/core/Grid'") && (settings.match(/<Grid/g) || []).length >= 2);
 check('侧栏可拖拽且最小宽度放开到 96', app.includes('Math.max(96') && app.includes('startResize'));
 check('窄侧栏进入 rail 只留头像', sidebar.includes('size < 168') && sidebar.includes("data-state={rail ? 'rail' : 'expanded'}"));
+check('openGroup 先同步选中态再 await', useOmb.includes('selectedRef.current = {kind: \'group\'};\n    setView({kind: \'group\'});\n    setMessages(await loadGroup())'));
+check('Markdown 在游离节点渲染后整体搬入', chat.includes("document.createElement('div')") && chat.includes('replaceChildren(...Array.from(host.childNodes))'));
+check('设置页复用 loader 并在切换/重置后刷新', settings.includes('const loadSettings = useCallback') && settings.includes('await loadSettings();'));
+check('limits 保存前做有限数校验', settings.includes('function sanitizeLimits') && settings.includes('Number.isFinite(number)'));
+check('设置页使用后端返回的 limits', settings.includes('setLimits(cfg?.limits || payload)'));
 check('复用旧 OMB 视觉基座', css.includes('@import "../omb.css"'));
 check('侧栏头像带 canvas 状态圆环（旧版 HUD）', hud.includes('canvas') && hud.includes('hud-ring') && hud.includes('hud-logo'));
 check('rail 态圆环放大到 52/3.5/28', hud.includes('{size: 52, ring: 3.5, logo: 28}') && hud.includes('{size: 40, ring: 3, logo: 22}'));

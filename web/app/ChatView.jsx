@@ -8,11 +8,15 @@ function Bubble({token}) {
   const ref = useRef(null);
   useEffect(() => {
     if (!ref.current) return;
+    // 渲染到游离节点，再整体搬入 React 容器：保留链接/复制按钮的事件监听器，
+    // 同时避免 Markdown 渲染器直接清空 React 管理的 DOM。
+    const host = document.createElement('div');
     if (token.type === 'bubble' && window.OmbMarkdown) {
-      window.OmbMarkdown.render(ref.current, token.text);
+      window.OmbMarkdown.render(host, token.text);
     } else {
-      ref.current.textContent = String(token.text ?? '');
+      host.textContent = String(token.text ?? '');
     }
+    ref.current.replaceChildren(...Array.from(host.childNodes));
   }, [token]);
   return <div ref={ref} className={'bubble ' + (token.type === 'bubble-user' ? 'user' : 'agent') + (token.joined ? ' joined' : '')} />;
 }

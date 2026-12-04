@@ -33,9 +33,10 @@ export function useOmb() {
   }, [refresh]);
 
   const openGroup = useCallback(async () => {
+    // 先同步选中态，避免 await 期间 send() 仍按旧线程路由。
+    selectedRef.current = {kind: 'group'};
     setView({kind: 'group'});
     setMessages(await loadGroup());
-    selectedRef.current = {kind: 'group'};
   }, []);
 
   const openThread = useCallback(async (id) => {

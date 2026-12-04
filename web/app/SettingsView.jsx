@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {HStack, VStack, StackItem} from '@astryxdesign/core/Layout';
 import {Grid} from '@astryxdesign/core/Grid';
 import {Card} from '@astryxdesign/core/Card';
@@ -21,6 +21,33 @@ const SUPPORTED = [
   {id: 'qoder', name: 'Qoder', runtime: 'qoder', kind: '桌面应用'},
 ];
 
+const LIMIT_LABELS = {
+  maxHops: '线程跳数上限',
+  consultTimeoutS: '会诊超时',
+  ratePerMin: '每分钟派发上限',
+  budgetTokens: '线程 token 预算',
+  maxConcurrentPerAgent: '每 Agent 并发',
+  maxReplyChars: '回复字数上限',
+};
+
+function parseLimit(key, value) {
+  if (String(value ?? '').trim() === '') return '';
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 0) {
+    throw new Error((LIMIT_LABELS[key] || key) + ' 必须是非负数字');
+  }
+  return number;
+}
+
+function sanitizeLimits(source) {
+  const result = {};
+  for (const [key, value] of Object.entries(source || {})) {
+    const parsed = parseLimit(key, value);
+    if (parsed !== '') result[key] = parsed;
+  }
+  return result;
+}
+
 function Section({title, note, children}) {
   return (
     <section className="settings-section">
@@ -39,21 +66,18 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   const [model, setModel] = useState('');
   const [limits, setLimits] = useState(null);
 
-  useEffect(() => {
-    let alive = true;
-    (async () => {
-      const [cfg, terms] = await Promise.all([
-        shell?.getConfig?.().catch(() => null),
-        shell?.listTerminals?.().catch(() => []),
-      ]);
-      if (!alive) return;
-      setConfig(cfg);
-      setTerminals(Array.isArray(terms) ? terms : []);
-      setModel(cfg?.quorum?.model || '');
-      setLimits(cfg?.limits || null);
-    })();
-    return () => { alive = false; };
+  const loadSettings = useCallback(async () => {
+    const [cfg, terms] = await Promise.all([
+      shell?.getConfig?.().catch(() => null),
+      shell?.listTerminals?.().catch(() => []),
+    ]);
+    setConfig(cfg);
+    setTerminals(Array.isArray(terms) ? terms : []);
+    setModel(cfg?.quorum?.model || '');
+    setLimits(cfg?.limits || null);
   }, [shell]);
+
+  useEffect(() => { void loadSettings(); }, [loadSettings]);
 
   const addedIds = useMemo(() => {
     const keys = new Set();
@@ -73,10 +97,25 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
     catch (err) { setStatus('保存失败：' + String(err?.message || err)); }
   }
 
+  function updateLimit(key, value) {
+    try {
+      const parsed = parseLimit(key, value);
+      setLimits((previous) => ({...(previous || {}), [key]: parsed}));
+      setStatus('');
+    } catch (err) {
+      setStatus(String(err?.message || err));
+    }
+  }
+
   async function saveLimits() {
     setStatus('保存中…');
-    try { await shell?.setLimits?.(limits); setStatus('已保存'); refresh?.(); }
-    catch (err) { setStatus('保存失败：' + String(err?.message || err)); }
+    try {
+      const payload = sanitizeLimits(limits);
+      const cfg = await shell?.setLimits?.(payload);
+      setLimits(cfg?.limits || payload);
+      setStatus('已保存');
+      refresh?.();
+    } catch (err) { setStatus('保存失败：' + String(err?.message || err)); }
   }
 
   async function addAgent(candidate) {
@@ -91,8 +130,12 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   async function reset() {
     if (!window.confirm('恢复出厂设置会清空 Agent、线程与会诊记录，确定继续？')) return;
     setStatus('重置中…');
-    try { await shell?.factoryReset?.({keepAgents: false}); setStatus('已重置'); await refresh?.(); }
-    catch (err) { setStatus('重置失败：' + String(err?.message || err)); }
+    try {
+      await shell?.factoryReset?.({keepAgents: false});
+      await loadSettings();
+      setStatus('已重置');
+      await refresh?.();
+    } catch (err) { setStatus('重置失败：' + String(err?.message || err)); }
   }
 
   return (
@@ -115,8 +158,11 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 items={(terminals.length ? terminals : [{id: 'warp', name: 'Warp'}]).map((t) => ({
                   label: t.name || t.id,
                   onClick: async () => {
-                    try { await shell?.patchConfig?.({shell: {defaultTerminal: t.id}}); setStatus('已切换终端'); }
-                    catch (err) { setStatus('切换失败：' + String(err?.message || err)); }
+                    try {
+                      await shell?.patchConfig?.({shell: {defaultTerminal: t.id}});
+                      await loadSettings();
+                      setStatus('已切换终端');
+                    } catch (err) { setStatus('切换失败：' + String(err?.message || err)); }
                   },
                 }))}
               />
@@ -167,12 +213,12 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
           <Section title="运行限制" note="群主与委派的运行时上限；保存后立即生效。">
             {limits ? (
               <Grid columns={{minWidth: 180, max: 3}} gap={2}>
-                <TextInput label="线程跳数上限" value={String(limits.maxHops ?? '')} onChange={(v) => setLimits({...limits, maxHops: Number(v)})} />
-                <TextInput label="会诊超时（秒）" value={String(limits.consultTimeoutS ?? '')} onChange={(v) => setLimits({...limits, consultTimeoutS: Number(v)})} />
-                <TextInput label="每分钟派发上限" value={String(limits.ratePerMin ?? '')} onChange={(v) => setLimits({...limits, ratePerMin: Number(v)})} />
-                <TextInput label="线程 token 预算" value={String(limits.budgetTokens ?? '')} onChange={(v) => setLimits({...limits, budgetTokens: Number(v)})} />
-                <TextInput label="每 Agent 并发" value={String(limits.maxConcurrentPerAgent ?? '')} onChange={(v) => setLimits({...limits, maxConcurrentPerAgent: Number(v)})} />
-                <TextInput label="回复字数上限" value={String(limits.maxReplyChars ?? '')} onChange={(v) => setLimits({...limits, maxReplyChars: Number(v)})} />
+                <TextInput label="线程跳数上限" value={String(limits.maxHops ?? '')} onChange={(v) => updateLimit('maxHops', v)} />
+                <TextInput label="会诊超时（秒）" value={String(limits.consultTimeoutS ?? '')} onChange={(v) => updateLimit('consultTimeoutS', v)} />
+                <TextInput label="每分钟派发上限" value={String(limits.ratePerMin ?? '')} onChange={(v) => updateLimit('ratePerMin', v)} />
+                <TextInput label="线程 token 预算" value={String(limits.budgetTokens ?? '')} onChange={(v) => updateLimit('budgetTokens', v)} />
+                <TextInput label="每 Agent 并发" value={String(limits.maxConcurrentPerAgent ?? '')} onChange={(v) => updateLimit('maxConcurrentPerAgent', v)} />
+                <TextInput label="回复字数上限" value={String(limits.maxReplyChars ?? '')} onChange={(v) => updateLimit('maxReplyChars', v)} />
                 <button className="ctl-pill" type="button" onClick={saveLimits}>保存限制</button>
               </Grid>
             ) : null}
