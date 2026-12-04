@@ -49,12 +49,21 @@ function Approval({token, onAnswer}) {
 export default function ChatView({view, messages, quorum, members, threads, send, onRefresh, onGroup, onOpenThread, onOpenSettings, loading, error, model}) {
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
+  const [inspecting, setInspecting] = useState(false);
   const [plusOpen, setPlusOpen] = useState(false);
   const scrollRef = useRef(null);
   const inputRef = useRef(null);
   const thread = view.kind === 'thread' ? threads.find((t) => t.id === view.id) : null;
   const title = thread ? (thread.display_name || thread.id) : 'Quorum 联合会诊';
   const subtitle = thread ? (thread.last_thread_title || '线程') : '联合会诊 · 0 个进行中';
+  const busy = (members || []).some((a) => a.state === 'busy' || a.state === 'waiting');
+
+  async function inspect() {
+    if (inspecting) return;
+    setInspecting(true);
+    try { await window.shell?.quorumReview?.(); } catch { /* 巡检失败保持原状态 */ }
+    finally { setInspecting(false); }
+  }
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -138,8 +147,8 @@ export default function ChatView({view, messages, quorum, members, threads, send
                 ...(threads || []).map((t) => ({label: t.display_name || t.id, onClick: () => onOpenThread?.(t.id)})),
               ]}
             />
-            <button className="ctl-pill" type="button" onClick={() => window.shell?.quorumReview?.()}>巡检</button>
-            <button className="ctl-pill ctl-danger" type="button" onClick={() => window.shell?.emergencyStop?.()}>■ 急停</button>
+            <button className="ctl-pill" type="button" disabled={inspecting} onClick={() => void inspect()}>{inspecting ? '巡检中…' : '巡检'}</button>
+            {busy ? <button className="ctl-pill ctl-danger" type="button" onClick={() => window.shell?.emergencyStop?.()}>■ 急停</button> : null}
           </div>
         </div>
       </div>

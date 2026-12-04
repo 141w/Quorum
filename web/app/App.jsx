@@ -1,34 +1,11 @@
 import React, {useEffect, useState} from 'react';
-import {HStack, VStack, StackItem} from '@astryxdesign/core/Layout';
-import {Button} from '@astryxdesign/core/Button';
-import {Heading, Text} from '@astryxdesign/core/Text';
+import {HStack, StackItem} from '@astryxdesign/core/Layout';
 import Sidebar from './Sidebar';
+import Onboarding from './Onboarding';
 import ChatView from './ChatView';
 import SettingsView from './SettingsView';
 import {useOmb} from './useOmb';
 import {closeNative, openNative} from './bridge';
-
-function Onboarding({onDone}) {
-  const [step, setStep] = useState(0);
-  return (
-    <div className="onboard-view" role="dialog" aria-label="初始设置">
-      <div className="onboard-frame">
-        <VStack gap={3}>
-          <Heading level={1}>欢迎使用 Quorum</Heading>
-          <Text color="secondary">三步完成初始设置；凭据只保存在本机。</Text>
-          <Text weight="medium">{step + 1}. {['选择默认终端', '扫描本机 Agent', '配置群主模型'][step]}</Text>
-          <Text type="supporting" color="secondary">
-            {step === 0 ? '设置页可以随时切换终端。' : step === 1 ? '扫描后可在设置页逐个添加 Agent。' : '群主需要一个 OpenAI 兼容模型；也可以先跳过。'}
-          </Text>
-          <HStack gap={2} justify="end">
-            {step > 0 ? <Button label="上一步" variant="ghost" onClick={() => setStep(step - 1)} /> : null}
-            {step < 2 ? <Button label="下一步" variant="primary" onClick={() => setStep(step + 1)} /> : <Button label="开始使用" variant="primary" onClick={onDone} />}
-          </HStack>
-        </VStack>
-      </div>
-    </div>
-  );
-}
 
 export default function App({skin, setSkin}) {
   const omb = useOmb();

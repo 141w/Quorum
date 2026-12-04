@@ -23,6 +23,7 @@ const main = read('web/app/main.jsx');
 const hud = read('web/app/AgentHud.jsx');
 const useOmb = read('web/app/useOmb.js');
 const chat = read('web/app/ChatView.jsx');
+const onboarding = read('web/app/Onboarding.jsx');
 const installedAgentSection = settings.match(/<Section title="本机已探测的 Agent"[\s\S]*?<\/Section>/)?.[0] || '';
 
 check('壳加载 React 入口 app.html', windowTs.includes('web/app.html'));
@@ -33,6 +34,8 @@ check('设置页使用 Astryx Grid', settings.includes("from '@astryxdesign/core
 check('支持的 Agent 在同一区域下方默认折叠', installedAgentSection.includes('Collapsible') && installedAgentSection.includes('defaultIsOpen={false}') && installedAgentSection.includes('trigger={<h3>支持的 Agent</h3>}') && !settings.includes('<section className="settings-section">\n            <Collapsible'));
 check('侧栏可拖拽且最小宽度放开到 96', app.includes('Math.max(96') && app.includes('startResize'));
 check('窄侧栏进入 rail 只留头像', sidebar.includes('size < 168') && sidebar.includes("data-state={rail ? 'rail' : 'expanded'}"));
+check('引导页有真实终端/Agent/模型数据', onboarding.includes('listTerminals') && onboarding.includes('getHosts') && onboarding.includes('quorumModels') && onboarding.includes('扫描本机 Agent'));
+check('急停仅忙碌时显示', chat.includes("a.state === 'busy' || a.state === 'waiting'") && chat.includes('{busy ? <button className="ctl-pill ctl-danger"'));
 check('主侧栏过滤未注册 Agent', useOmb.includes('a.unregistered !== true') && useOmb.includes('a.registered !== false'));
 check('openGroup 先同步选中态再 await', useOmb.includes('selectedRef.current = {kind: \'group\'};\n    setView({kind: \'group\'});\n    setMessages(await loadGroup())'));
 check('Markdown 在游离节点渲染后整体搬入', chat.includes("document.createElement('div')") && chat.includes('replaceChildren(...Array.from(host.childNodes))'));
