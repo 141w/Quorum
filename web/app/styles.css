@@ -144,3 +144,37 @@ body,
   background: var(--raised);
   box-shadow: 0 0 0 0.5px var(--edge);
 }
+
+/* ===== OMB skin ↔ Astryx theme bridge =====
+   Astryx components use light-dark() tokens; they resolve against the nearest
+   color-scheme, which the Astryx reset sets to "light dark". Force the whole
+   React root to follow the legacy OMB skin so Card/Button/Input stay in sync. */
+html[data-skin="midnight"] #root,
+html[data-skin="midnight"] #root *,
+html[data-skin="midnight"] [data-astryx-theme] {
+  color-scheme: dark;
+}
+
+html[data-skin="daylight"] #root,
+html[data-skin="daylight"] #root *,
+html[data-skin="daylight"] [data-astryx-theme] {
+  color-scheme: light;
+}
+
+.settings-section {
+  color: var(--ink);
+}
+
+.settings-section h2,
+.settings-section h3,
+.settings-section p,
+.settings-section label,
+.settings-section span {
+  color: var(--ink);
+}
+
+.settings-section .settings-note,
+.settings-section .settings-hint,
+.settings-section .row-sub {
+  color: var(--ink-secondary);
+}
