@@ -34,6 +34,11 @@ check('设置页使用 Astryx Grid', settings.includes("from '@astryxdesign/core
 check('支持的 Agent 在同一区域下方默认折叠', installedAgentSection.includes('Collapsible') && installedAgentSection.includes('defaultIsOpen={false}') && installedAgentSection.includes('trigger={<h3>支持的 Agent</h3>}') && !settings.includes('<section className="settings-section">\n            <Collapsible'));
 check('侧栏可拖拽且最小宽度放开到 96', app.includes('Math.max(96') && app.includes('startResize'));
 check('窄侧栏进入 rail 只留头像', sidebar.includes('size < 168') && sidebar.includes("data-state={rail ? 'rail' : 'expanded'}"));
+check('终端选择只列已安装项', settings.includes('installedTerminals') && settings.includes("terminal.installed !== false") && settings.includes('terminalSelect'));
+check('本机 Agent 区有重新扫描', settings.includes('scanProbes') && settings.includes('重新扫描'));
+check('模型区有 BaseURL/Key/模型/掩码', settings.includes('quorumBaseUrl') && settings.includes('quorumApiKey') && settings.includes('quorumModel') && settings.includes('saveQuorumModel'));
+check('未安装 Agent 标注为未安装', settings.includes('未安装') && settings.includes('missingAgents'));
+check('设置页去掉说明文案', !settings.includes('CLI 类 Agent 会唤起') && !settings.includes('使用响应式 Grid 排列'));
 check('线程菜单为受控轻量菜单', chat.includes('thread-menu') && chat.includes('threadMenuOpen') && !chat.includes('@astryxdesign/core/DropdownMenu'));
 check('引导页 BaseURL 不预填旧配置', onboarding.includes("setBaseUrl('')") && !onboarding.includes('setBaseUrl(current.baseUrl'));
 check('引导页有真实终端/Agent/模型数据', onboarding.includes('listTerminals') && onboarding.includes('getHosts') && onboarding.includes('quorumModels') && onboarding.includes('扫描本机 Agent'));

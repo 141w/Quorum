@@ -8,19 +8,8 @@ import {Button} from '@astryxdesign/core/Button';
 import {IconButton} from '@astryxdesign/core/IconButton';
 import {Icon} from '@astryxdesign/core/Icon';
 import {TextInput} from '@astryxdesign/core/TextInput';
-import {DropdownMenu} from '@astryxdesign/core/DropdownMenu';
 import {ArrowLeftIcon} from '@heroicons/react/24/outline';
 import {brandSrc} from './bridge';
-
-const SUPPORTED = [
-  {id: 'claude', name: 'Claude Code', runtime: 'claude', kind: 'CLI'},
-  {id: 'deepseek', name: 'DeepSeek Harness', runtime: 'dsh', kind: 'CLI'},
-  {id: 'opencode', name: 'OpenCode', runtime: 'opencode', kind: 'CLI'},
-  {id: 'pi', name: 'Pi Agent', runtime: 'pi', kind: 'CLI'},
-  {id: 'codex', name: 'Codex', runtime: 'codex', kind: 'CLI'},
-  {id: 'qwen', name: 'Qwen Code', runtime: 'qwen', kind: 'CLI'},
-  {id: 'qoder', name: 'Qoder', runtime: 'qoder', kind: '桌面应用'},
-];
 
 const LIMIT_LABELS = {
   maxHops: '线程跳数上限',
@@ -49,34 +38,60 @@ function sanitizeLimits(source) {
   return result;
 }
 
-function Section({title, note, children}) {
+function Section({title, children}) {
   return (
     <section className="settings-section">
       <h2>{title}</h2>
-      {note ? <p className="settings-note">{note}</p> : null}
       {children}
     </section>
   );
+}
+
+function candidateKind(candidate) {
+  return candidate.kind === 'desktop' ? '桌面应用' : (candidate.version || '命令行');
 }
 
 export default function SettingsView({onBack, members, refresh, skin = 'auto', setSkin}) {
   const shell = window.shell;
   const [config, setConfig] = useState(null);
   const [terminals, setTerminals] = useState([]);
+  const [probes, setProbes] = useState([]);
+  const [probeStatus, setProbeStatus] = useState('');
   const [status, setStatus] = useState('');
+  const [baseUrl, setBaseUrl] = useState('');
+  const [storedBaseUrl, setStoredBaseUrl] = useState('');
+  const [apiKey, setApiKey] = useState('');
+  const [apiKeyMask, setApiKeyMask] = useState('');
   const [model, setModel] = useState('');
+  const [models, setModels] = useState([]);
   const [limits, setLimits] = useState(null);
 
+  const applyProbes = useCallback((hosts) => {
+    const list = Array.isArray(hosts?.candidates) && hosts.candidates.length
+      ? hosts.candidates
+      : (Array.isArray(hosts?.agents) ? hosts.agents : []).map((a) => ({id: a.id, name: a.id, kind: 'cli', installed: a.installed, version: a.version}));
+    setProbes(list);
+    return list;
+  }, []);
+
   const loadSettings = useCallback(async () => {
-    const [cfg, terms] = await Promise.all([
+    const [cfg, terms, hosts, quorum] = await Promise.all([
       shell?.getConfig?.().catch(() => null),
       shell?.listTerminals?.().catch(() => []),
+      shell?.getHosts?.().catch(() => null),
+      shell?.quorumModels?.().catch(() => null),
     ]);
     setConfig(cfg);
     setTerminals(Array.isArray(terms) ? terms : []);
-    setModel(cfg?.quorum?.model || '');
+    applyProbes(hosts);
+    const current = quorum?.current || {};
+    setBaseUrl(current.baseUrl || '');
+    setStoredBaseUrl(current.baseUrl || '');
+    setApiKeyMask(current.apiKeyMask || '');
+    setModel(current.model || '');
+    setModels(Array.isArray(quorum?.options) ? quorum.options : []);
     setLimits(cfg?.limits || null);
-  }, [shell]);
+  }, [shell, applyProbes]);
 
   useEffect(() => { void loadSettings(); }, [loadSettings]);
 
@@ -90,12 +105,100 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
     return keys;
   }, [members]);
 
-  const terminalName = config?.shell?.defaultTerminal || '未设置';
+  const installedTerminals = useMemo(
+    () => (terminals || []).filter((terminal) => terminal && terminal.installed !== false),
+    [terminals],
+  );
+
+  const installedAgents = useMemo(() => {
+    const map = new Map();
+    for (const candidate of probes || []) {
+      if (candidate && candidate.installed !== false) map.set(candidate.id, candidate);
+    }
+    for (const member of members || []) {
+      if (member && !map.has(member.id)) {
+        map.set(member.id, {id: member.id, runtime: member.runtime, name: member.display_name || member.id, installed: true, kind: 'agent'});
+      }
+    }
+    return [...map.values()];
+  }, [probes, members]);
+
+  const missingAgents = useMemo(
+    () => (probes || []).filter((candidate) => candidate && candidate.installed === false),
+    [probes],
+  );
+
+  const terminalValue = installedTerminals.some((terminal) => terminal.id === config?.shell?.defaultTerminal)
+    ? config?.shell?.defaultTerminal
+    : (installedTerminals[0]?.id || '');
+
+  async function scanProbes() {
+    setProbeStatus('扫描中…');
+    try {
+      const hosts = await shell?.getHosts?.();
+      const list = applyProbes(hosts);
+      const installed = list.filter((candidate) => candidate && candidate.installed !== false).length;
+      const missing = list.length - installed;
+      setProbeStatus('已探测：' + installed + ' 个已安装，' + missing + ' 个未安装');
+    } catch (err) {
+      setProbeStatus('扫描失败：' + String(err?.message || err));
+    }
+  }
+
+  async function addAgent(candidate) {
+    setStatus('添加中…');
+    try {
+      const id = candidate.id;
+      const spec = {
+        id,
+        runtime: candidate.runtime || id,
+        display_name: candidate.name || candidate.display_name || id,
+        wake_mode: 'consult',
+      };
+      if (candidate.kind === 'desktop' && (candidate.bundleId || candidate.appPath)) {
+        spec.desktopPane = {appPath: candidate.appPath, bundleId: candidate.bundleId};
+      }
+      await shell?.addAgent?.(spec);
+      setStatus('已添加 ' + (candidate.name || id));
+      await loadSettings();
+      await refresh?.();
+    } catch (err) { setStatus('添加失败：' + String(err?.message || err)); }
+  }
 
   async function saveModel() {
+    const typedKey = apiKey.trim();
+    const selected = String(model || '').trim();
     setStatus('保存中…');
-    try { await shell?.setQuorumConfig?.({model}); setStatus('已保存'); refresh?.(); }
-    catch (err) { setStatus('保存失败：' + String(err?.message || err)); }
+    try {
+      if (!typedKey && apiKeyMask) {
+        if (baseUrl && baseUrl !== storedBaseUrl) {
+          setStatus('改 BaseURL 需重新输入 API Key');
+          return;
+        }
+        if (!selected) { setStatus('请先选择模型'); return; }
+        await shell?.setQuorumConfig?.({model: selected});
+        setStatus('已保存模型 ' + selected);
+      } else {
+        if (!typedKey) { setStatus('请输入 API Key'); return; }
+        const result = await shell?.saveQuorumModel?.({baseUrl, apiKey: typedKey, model: selected});
+        if (result && result.ok === false) throw new Error(result.error || '保存失败');
+        setApiKey('');
+        setStatus('已保存：' + ((result && result.model) || selected || '未命名模型'));
+      }
+      await loadSettings();
+      await refresh?.();
+    } catch (err) { setStatus('保存失败：' + String(err?.message || err)); }
+  }
+
+  async function detectModels() {
+    setStatus('正在检测上游模型…');
+    try {
+      const ids = await shell?.fetchUpstreamModels?.(baseUrl, apiKey);
+      const list = Array.isArray(ids) ? ids : [];
+      setModels(list.map((id) => ({value: id, label: id})));
+      if (list.length && !model) setModel(list[0]);
+      setStatus(list.length ? '已检测到 ' + list.length + ' 个模型' : '未检测到模型');
+    } catch (err) { setStatus('检测失败：' + String(err?.message || err)); }
   }
 
   function updateLimit(key, value) {
@@ -119,15 +222,6 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
     } catch (err) { setStatus('保存失败：' + String(err?.message || err)); }
   }
 
-  async function addAgent(candidate) {
-    setStatus('添加中…');
-    try {
-      await shell?.addAgent?.({id: candidate.id, runtime: candidate.runtime, display_name: candidate.name, wake_mode: 'consult'});
-      setStatus('已添加 ' + candidate.name);
-      await refresh?.();
-    } catch (err) { setStatus('添加失败：' + String(err?.message || err)); }
-  }
-
   async function reset() {
     if (!window.confirm('恢复出厂设置会清空 Agent、线程与会诊记录，确定继续？')) return;
     setStatus('重置中…');
@@ -147,72 +241,100 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
             <IconButton label="返回" tooltip="返回会诊" variant="ghost" icon={<Icon icon={ArrowLeftIcon} />} onClick={onBack} />
             <h1>设置</h1>
           </HStack>
-          <p className="settings-head-note">{status || '终端、Agent、群主模型与运行偏好'}</p>
+          {status ? <p className="settings-head-note">{status}</p> : null}
         </header>
 
         <div className="settings-sections">
-          <Section title="终端与 Agents" note="CLI 类 Agent 会唤起下面选中的默认终端，并把它贴合到右侧舞台。">
+          <Section title="终端">
             <div className="settings-row">
-              <span>默认终端：{terminalName}</span>
-              <DropdownMenu
-                button={{label: '切换终端', variant: 'secondary', size: 'sm'}}
-                items={(terminals.length ? terminals : [{id: 'warp', name: 'Warp'}]).map((t) => ({
-                  label: t.name || t.id,
-                  onClick: async () => {
-                    try {
-                      await shell?.patchConfig?.({shell: {defaultTerminal: t.id}});
-                      await loadSettings();
-                      setStatus('已切换终端');
-                    } catch (err) { setStatus('切换失败：' + String(err?.message || err)); }
-                  },
-                }))}
-              />
+              <label htmlFor="terminalSelect">默认终端</label>
+              <select
+                id="terminalSelect"
+                className="settings-input"
+                value={terminalValue}
+                onChange={async (event) => {
+                  const id = event.target.value;
+                  if (!id) return;
+                  try {
+                    await shell?.patchConfig?.({shell: {defaultTerminal: id}});
+                    await loadSettings();
+                    setStatus('已切换终端');
+                  } catch (err) { setStatus('切换失败：' + String(err?.message || err)); }
+                }}>
+                {installedTerminals.length === 0 ? <option value="">未检测到已安装终端</option> : null}
+                {installedTerminals.map((terminal) => (
+                  <option key={terminal.id} value={terminal.id}>{terminal.name || terminal.id}</option>
+                ))}
+              </select>
             </div>
           </Section>
 
-          <Section title="本机已探测的 Agent" note="已加入会诊的 Agent。使用响应式 Grid 排列。">
+          <Section title="本机已探测的 Agent">
+            <div className="settings-row">
+              <button className="ctl-pill" type="button" onClick={() => void scanProbes()}>重新扫描</button>
+              {probeStatus ? <span className="settings-status" role="status">{probeStatus}</span> : null}
+            </div>
             <Grid columns={{minWidth: 280, max: 3}} gap={2}>
-              {(members || []).map((agent) => (
-                <Card key={agent.id} padding={2} variant="muted">
-                  <HStack gap={2} vAlign="center">
-                    <Avatar src={brandSrc(agent.runtime || agent.id)} name={agent.display_name || agent.id} size="md" tooltip={false} />
-                    <VStack gap={0.5}><span className="row-title">{agent.display_name || agent.id}</span><span className="row-sub">{agent.runtime}</span></VStack>
-                    <StackItem size="fill" />
-                    <span className="row-state st-done">已添加</span>
-                  </HStack>
-                </Card>
-              ))}
-            </Grid>
-
-            <Collapsible className="settings-subcollapsible" defaultIsOpen={false} trigger={<h3>支持的 Agent</h3>}>
-              <p className="settings-note">本机已安装但尚未加入会诊的能力。使用响应式 Grid 排列。</p>
-              <Grid columns={{minWidth: 240, max: 4}} gap={2}>
-              {SUPPORTED.map((candidate) => {
+              {installedAgents.map((candidate) => {
                 const added = addedIds.has(candidate.id) || addedIds.has(candidate.runtime);
                 return (
-                  <Card key={candidate.id} padding={2}>
-                    <VStack gap={1.5}>
-                      <HStack gap={1.5} vAlign="center">
-                        <Avatar src={brandSrc(candidate.runtime)} name={candidate.name} size="sm" tooltip={false} />
-                        <VStack gap={0}><span className="row-title">{candidate.name}</span><span className="row-sub">{candidate.kind}</span></VStack>
-                      </HStack>
-                      <Button label={added ? '已添加' : '添加'} size="sm" variant={added ? 'ghost' : 'secondary'} isDisabled={added} onClick={() => addAgent(candidate)} />
-                    </VStack>
+                  <Card key={candidate.id} padding={2} variant="muted">
+                    <HStack gap={2} vAlign="center">
+                      <Avatar src={brandSrc(candidate.id || candidate.runtime)} name={candidate.name || candidate.id} size="md" tooltip={false} />
+                      <VStack gap={0.5}>
+                        <span className="row-title">{candidate.name || candidate.id}</span>
+                        <span className="row-sub">{candidate.version || (candidate.kind === 'desktop' ? '桌面应用' : '命令行')}</span>
+                      </VStack>
+                      <StackItem size="fill" />
+                      {added ? <span className="row-state st-done">已添加</span> : <Button label="添加" size="sm" variant="secondary" onClick={() => void addAgent(candidate)} />}
+                    </HStack>
                   </Card>
                 );
               })}
+            </Grid>
+
+            <Collapsible className="settings-subcollapsible" defaultIsOpen={false} trigger={<h3>支持的 Agent</h3>}>
+              <Grid columns={{minWidth: 240, max: 4}} gap={2}>
+                {missingAgents.map((candidate) => (
+                  <Card key={candidate.id} padding={2}>
+                    <HStack gap={1.5} vAlign="center">
+                      <Avatar src={brandSrc(candidate.id)} name={candidate.name || candidate.id} size="sm" tooltip={false} />
+                      <VStack gap={0}>
+                        <span className="row-title">{candidate.name || candidate.id}</span>
+                        <span className="row-sub">{candidateKind(candidate)}</span>
+                      </VStack>
+                      <StackItem size="fill" />
+                      <span className="row-state st-idle">未安装</span>
+                    </HStack>
+                  </Card>
+                ))}
               </Grid>
             </Collapsible>
           </Section>
 
-          <Section title="群主 Quorum 与模型" note="群主需要一个 OpenAI 兼容模型；修改后对新线程生效。">
+          <Section title="群主 Quorum 与模型">
             <div className="settings-row">
-              <TextInput label="模型" value={model} onChange={setModel} placeholder="例如 claude-sonnet-4" />
-              <button className="ctl-pill" type="button" onClick={saveModel}>保存模型</button>
+              <label htmlFor="quorumBaseUrl">BaseURL</label>
+              <input id="quorumBaseUrl" className="settings-input" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://api.openai.com/v1" />
+            </div>
+            <div className="settings-row">
+              <label htmlFor="quorumApiKey">API Key</label>
+              <input id="quorumApiKey" className="settings-input" type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder={apiKeyMask ? '已保存 ' + apiKeyMask + '，留空沿用' : '输入 API Key'} />
+            </div>
+            <div className="settings-row">
+              <label htmlFor="quorumModel">模型</label>
+              <select id="quorumModel" className="settings-input" value={model} onChange={(e) => setModel(e.target.value)}>
+                {model ? <option value={model}>{model}</option> : <option value="">选择模型</option>}
+                {(models || []).filter((option) => option.value !== model).map((option, index) => (
+                  <option key={(option.value || option.label) + index} value={option.value}>{option.label || option.value}</option>
+                ))}
+              </select>
+              <button className="ctl-pill" type="button" onClick={() => void detectModels()}>检测模型</button>
+              <button className="ctl-pill" type="button" onClick={() => void saveModel()}>保存凭据</button>
             </div>
           </Section>
 
-          <Section title="运行限制" note="群主与委派的运行时上限；保存后立即生效。">
+          <Section title="运行限制">
             {limits ? (
               <Grid columns={{minWidth: 180, max: 3}} gap={2}>
                 <TextInput label="线程跳数上限" value={String(limits.maxHops ?? '')} onChange={(v) => updateLimit('maxHops', v)} />
@@ -221,30 +343,26 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 <TextInput label="线程 token 预算" value={String(limits.budgetTokens ?? '')} onChange={(v) => updateLimit('budgetTokens', v)} />
                 <TextInput label="每 Agent 并发" value={String(limits.maxConcurrentPerAgent ?? '')} onChange={(v) => updateLimit('maxConcurrentPerAgent', v)} />
                 <TextInput label="回复字数上限" value={String(limits.maxReplyChars ?? '')} onChange={(v) => updateLimit('maxReplyChars', v)} />
-                <button className="ctl-pill" type="button" onClick={saveLimits}>保存限制</button>
+                <button className="ctl-pill" type="button" onClick={() => void saveLimits()}>保存限制</button>
               </Grid>
             ) : null}
           </Section>
 
-          <Section title="外观" note="默认跟随系统深浅色；也可固定 Midnight / Daylight，切换立即生效并自动记住。">
+          <Section title="外观">
             <div className="settings-row">
-              <span>皮肤：{skin === 'auto' ? '跟随系统' : skin === 'daylight' ? 'Daylight' : 'Midnight'}</span>
-              <DropdownMenu
-                button={{label: '切换皮肤', variant: 'secondary', size: 'sm'}}
-                items={[
-                  {label: '跟随系统', onClick: () => setSkin?.('auto')},
-                  {label: 'Daylight（浅色）', onClick: () => setSkin?.('daylight')},
-                  {label: 'Midnight（深色）', onClick: () => setSkin?.('midnight')},
-                ]}
-              />
+              <label htmlFor="skinSelect">皮肤</label>
+              <select id="skinSelect" className="settings-input" value={skin} onChange={(e) => setSkin?.(e.target.value)}>
+                <option value="auto">跟随系统</option>
+                <option value="daylight">Daylight（浅色）</option>
+                <option value="midnight">Midnight（深色）</option>
+              </select>
             </div>
           </Section>
 
           <section className="settings-section settings-danger">
             <h2>恢复出厂设置</h2>
-            <p className="settings-note">清空 Agent、线程与会诊记录；Hub 地址与端口保留。</p>
             <div className="settings-row">
-              <button className="ctl-pill ctl-danger" type="button" onClick={reset}>恢复出厂设置</button>
+              <button className="ctl-pill ctl-danger" type="button" onClick={() => void reset()}>恢复出厂设置</button>
             </div>
           </section>
         </div>
