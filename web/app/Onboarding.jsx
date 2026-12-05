@@ -27,7 +27,8 @@ export default function Onboarding({onDone}) {
         const res = await shell?.quorumModels?.();
         const current = res?.current || {};
         if (!alive) return;
-        setBaseUrl(current.baseUrl || '');
+        // 引导页 BaseURL 必须留空，不沿用可能残留的旧配置。
+        setBaseUrl('');
         setModel(current.model || '');
         setModels(current.model ? [current.model] : []);
       } catch { /* 凭据可能为空 */ }
