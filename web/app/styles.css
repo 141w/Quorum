@@ -161,6 +161,44 @@ html[data-skin="daylight"] [data-astryx-theme] {
   color-scheme: light;
 }
 
+.thread-menu-wrap {
+  position: relative;
+  pointer-events: auto;
+}
+
+.thread-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 168px;
+  padding: 6px;
+  border-radius: 10px;
+  border: 0.5px solid var(--hairline);
+  background: var(--raised);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  pointer-events: auto;
+}
+
+.thread-menu button {
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+}
+
+.thread-menu button:hover {
+  background: var(--raised-hover);
+}
+
 .settings-section {
   color: var(--ink);
 }

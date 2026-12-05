@@ -34,6 +34,7 @@ check('设置页使用 Astryx Grid', settings.includes("from '@astryxdesign/core
 check('支持的 Agent 在同一区域下方默认折叠', installedAgentSection.includes('Collapsible') && installedAgentSection.includes('defaultIsOpen={false}') && installedAgentSection.includes('trigger={<h3>支持的 Agent</h3>}') && !settings.includes('<section className="settings-section">\n            <Collapsible'));
 check('侧栏可拖拽且最小宽度放开到 96', app.includes('Math.max(96') && app.includes('startResize'));
 check('窄侧栏进入 rail 只留头像', sidebar.includes('size < 168') && sidebar.includes("data-state={rail ? 'rail' : 'expanded'}"));
+check('线程菜单为受控轻量菜单', chat.includes('thread-menu') && chat.includes('threadMenuOpen') && !chat.includes('@astryxdesign/core/DropdownMenu'));
 check('引导页 BaseURL 不预填旧配置', onboarding.includes("setBaseUrl('')") && !onboarding.includes('setBaseUrl(current.baseUrl'));
 check('引导页有真实终端/Agent/模型数据', onboarding.includes('listTerminals') && onboarding.includes('getHosts') && onboarding.includes('quorumModels') && onboarding.includes('扫描本机 Agent'));
 check('急停仅忙碌时显示', chat.includes("a.state === 'busy' || a.state === 'waiting'") && chat.includes('{busy ? <button className="ctl-pill ctl-danger"'));

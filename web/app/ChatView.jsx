@@ -1,7 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {VStack, HStack, StackItem} from '@astryxdesign/core/Layout';
 import {Text} from '@astryxdesign/core/Text';
-import {DropdownMenu} from '@astryxdesign/core/DropdownMenu';
 import {brandSrc} from './bridge';
 
 function Bubble({token}) {
@@ -51,8 +50,10 @@ export default function ChatView({view, messages, quorum, members, threads, send
   const [sending, setSending] = useState(false);
   const [inspecting, setInspecting] = useState(false);
   const [plusOpen, setPlusOpen] = useState(false);
+  const [threadMenuOpen, setThreadMenuOpen] = useState(false);
   const scrollRef = useRef(null);
   const inputRef = useRef(null);
+  const threadMenuRef = useRef(null);
   const thread = view.kind === 'thread' ? threads.find((t) => t.id === view.id) : null;
   const title = thread ? (thread.display_name || thread.id) : 'Quorum 联合会诊';
   const subtitle = thread ? (thread.last_thread_title || '线程') : '联合会诊 · 0 个进行中';
@@ -69,6 +70,20 @@ export default function ChatView({view, messages, quorum, members, threads, send
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages]);
+
+  useEffect(() => {
+    if (!threadMenuOpen) return undefined;
+    const onPointerDown = (event) => {
+      if (!threadMenuRef.current?.contains(event.target)) setThreadMenuOpen(false);
+    };
+    const onKeyDown = (event) => { if (event.key === 'Escape') setThreadMenuOpen(false); };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [threadMenuOpen]);
 
   async function submit() {
     const text = draft.trim();
@@ -140,13 +155,30 @@ export default function ChatView({view, messages, quorum, members, threads, send
                 <span className="member-face" key={m.id}><img src={brandSrc(m.runtime || m.id)} alt={m.display_name || m.id} /></span>
               ))}
             </HStack>
-            <DropdownMenu
-              button={{label: '线程', variant: 'ghost', size: 'sm'}}
-              items={[
-                {label: 'Quorum 会诊群', onClick: onGroup},
-                ...(threads || []).map((t) => ({label: t.display_name || t.id, onClick: () => onOpenThread?.(t.id)})),
-              ]}
-            />
+            <div className="thread-menu-wrap" ref={threadMenuRef}>
+              <button
+                className="ctl-pill"
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={threadMenuOpen}
+                onClick={() => setThreadMenuOpen((value) => !value)}>
+                线程 <span className="chev">⌄</span>
+              </button>
+              {threadMenuOpen ? (
+                <div className="thread-menu" role="menu" aria-label="线程">
+                  <button type="button" role="menuitem" onClick={() => { setThreadMenuOpen(false); onGroup?.(); }}>Quorum 会诊群</button>
+                  {(threads || []).map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => { setThreadMenuOpen(false); onOpenThread?.(t.id); }}>
+                      {t.display_name || t.id}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
             <button className="ctl-pill" type="button" disabled={inspecting} onClick={() => void inspect()}>{inspecting ? '巡检中…' : '巡检'}</button>
             {busy ? <button className="ctl-pill ctl-danger" type="button" onClick={() => window.shell?.emergencyStop?.()}>■ 急停</button> : null}
           </div>
