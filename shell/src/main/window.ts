@@ -15,6 +15,10 @@ export function createMainWindow(preloadPath: string): BrowserWindow {
     title: 'Agent Hub Shell',
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 14, y: 18 },
+    // 原生全屏会把窗口放进独立 macOS Space，贴合的外部终端/桌面窗口属于
+    // 桌面 Space，无法跟进来，表现为全屏后看不到 Agent。
+    // 关掉原生全屏，改用 simple fullscreen（同一 Space），pane 才能覆盖在上面。
+    fullscreenable: false,
     // macOS 原生毛玻璃（NEXT_PLAN Phase 1）：侧边栏与主舞台共享桌面背景；
     // 其它平台没有 vibrancy 概念，保持纯色背景。
     // 只有左侧栏透出 vibrancy，主体是实色。这里用 'sidebar' 材质：

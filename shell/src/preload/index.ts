@@ -35,6 +35,7 @@ contextBridge.exposeInMainWorld('shell', {
   saveQuorumModel: (input: Record<string, unknown>) =>
     ipcRenderer.invoke('shell:saveQuorumModel', input),
   refreshConnection: () => ipcRenderer.invoke('shell:refreshConnection'),
+  toggleFullScreen: () => ipcRenderer.invoke('shell:toggleFullScreen'),
   openExternal: (url: string) => ipcRenderer.invoke('shell:openExternal', url),
   copyText: (text: string) => ipcRenderer.invoke('shell:copyText', text),
   openWebPane: (agentId: string, url: string) =>

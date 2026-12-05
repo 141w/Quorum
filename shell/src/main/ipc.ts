@@ -1,4 +1,4 @@
-import { clipboard, ipcMain, shell } from 'electron';
+import { BrowserWindow, clipboard, ipcMain, shell } from 'electron';
 import type { HubClient } from './hub-client';
 import type { WebPaneHost } from './web-pane';
 import type { DesktopPaneHost } from './desktop-pane';
@@ -21,6 +21,15 @@ export function registerIpc(
     if (!host) throw new Error('窗口尚未就绪');
     return host;
   };
+  // 全屏走 simple fullscreen：窗口留在当前 Space，贴合的原生 pane 才能盖在上面。
+  ipcMain.handle('shell:toggleFullScreen', (evt) => {
+    const win = BrowserWindow.fromWebContents(evt.sender);
+    if (!win || win.isDestroyed()) return false;
+    const next = !win.isSimpleFullScreen();
+    win.setSimpleFullScreen(next);
+    return next;
+  });
+
   // Markdown 气泡的「复制」按钮走这里（preload 暴露为 shell.copyText）。
   ipcMain.handle('shell:copyText', (_evt, text: unknown) => {
     clipboard.writeText(String(text ?? ''));

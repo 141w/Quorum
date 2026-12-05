@@ -31,6 +31,17 @@ export default function App({skin, setSkin}) {
   }, []);
 
   useEffect(() => {
+    const onFullScreenKey = (event) => {
+      if (event.metaKey && event.ctrlKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        void window.shell?.toggleFullScreen?.();
+      }
+    };
+    window.addEventListener('keydown', onFullScreenKey);
+    return () => window.removeEventListener('keydown', onFullScreenKey);
+  }, []);
+
+  useEffect(() => {
     if (!native) return;
     const slot = document.getElementById('nativeSlot');
     if (!slot) return;
