@@ -24,6 +24,7 @@ const hud = read('web/app/AgentHud.jsx');
 const useOmb = read('web/app/useOmb.js');
 const chat = read('web/app/ChatView.jsx');
 const onboarding = read('web/app/Onboarding.jsx');
+const nativeView = read('web/app/NativeView.jsx');
 const installedAgentSection = settings.match(/<Section title="本机已探测的 Agent"[\s\S]*?<\/Section>/)?.[0] || '';
 
 check('壳加载 React 入口 app.html', windowTs.includes('web/app.html'));
@@ -51,6 +52,9 @@ check('Markdown 在游离节点渲染后整体搬入', chat.includes("document.c
 check('设置页复用 loader 并在切换/重置后刷新', settings.includes('const loadSettings = useCallback') && settings.includes('await loadSettings();'));
 check('limits 保存前做有限数校验', settings.includes('function sanitizeLimits') && settings.includes('Number.isFinite(number)'));
 check('设置页使用后端返回的 limits', settings.includes('setLimits(cfg?.limits || payload)'));
+check('Agent 原生视图为独立页面', app.includes('NativeView') && app.includes('native ?') && nativeView.includes('native-bar') && nativeView.includes('native-slot'));
+check('原生 pane 定位到独立槽位', app.includes("getElementById('nativeSlot')") && app.includes('setDesktopPaneBounds') && app.includes('setWebPaneBounds'));
+check('原生槽位保留上下边框', css.includes('border-block: 0.5px solid var(--edge)') && css.includes('.agent-native .native-body'));
 check('外观标题与分段控件同一行', settings.includes('settings-appearance-row') && css.includes('.settings-appearance-row'));
 check('选中分段有高亮背景', css.includes('astryx-segmented-control-item[data-selected="selected"]') && css.includes('background: var(--composer) !important'));
 check('外观用 SegmentedControl 图标三态', settings.includes('@astryxdesign/core/SegmentedControl') && settings.includes('SunIcon') && settings.includes('MoonIcon') && settings.includes('ComputerDesktopIcon') && (settings.match(/isLabelHidden/g) || []).length >= 3);

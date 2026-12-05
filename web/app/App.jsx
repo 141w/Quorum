@@ -3,6 +3,7 @@ import {HStack, StackItem} from '@astryxdesign/core/Layout';
 import Sidebar from './Sidebar';
 import Onboarding from './Onboarding';
 import ChatView from './ChatView';
+import NativeView from './NativeView';
 import SettingsView from './SettingsView';
 import {useOmb} from './useOmb';
 import {closeNative, openNative} from './bridge';
@@ -10,6 +11,7 @@ import {closeNative, openNative} from './bridge';
 export default function App({skin, setSkin}) {
   const omb = useOmb();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [native, setNative] = useState(null);
   const [selected, setSelected] = useState('quorum');
   const [model, setModel] = useState('');
   const [filter, setFilter] = useState('');
@@ -27,6 +29,24 @@ export default function App({skin, setSkin}) {
   useEffect(() => {
     window.shell?.getConfig?.().then((cfg) => setModel(cfg?.quorum?.model || '')).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!native) return;
+    const slot = document.getElementById('nativeSlot');
+    if (!slot) return;
+    const r = slot.getBoundingClientRect();
+    const rect = {x: r.x, y: r.y, width: r.width, height: r.height};
+    const s = window.shell;
+    void (async () => {
+      try {
+        if (native.route.mode === 'terminal') await s?.setDesktopPaneBounds?.(rect);
+        else if (native.route.mode === 'web') {
+          await s?.setWebPaneBounds?.(rect);
+          await s?.setWebPaneVisible?.(true);
+        } else if (native.route.mode === 'desktop') await s?.openDesktopPane?.(native.agent.id, rect);
+      } catch { /* pane 不可用时保留页内视图 */ }
+    })();
+  }, [native]);
 
   function startResize(e) {
     e.preventDefault();
@@ -54,24 +74,18 @@ export default function App({skin, setSkin}) {
     setSelected(agent.id);
     setSettingsOpen(false);
     const route = await openNative(agent);
-    const host = document.getElementById('ombNativeHost');
-    if (!host || !route) return;
-    const r = host.getBoundingClientRect();
-    const rect = {x: r.x, y: r.y, width: r.width, height: r.height};
-    const s = window.shell;
-    try {
-      if (route.mode === 'terminal') await s?.setDesktopPaneBounds?.(rect);
-      else if (route.mode === 'web') {
-        await s?.setWebPaneBounds?.(rect);
-        await s?.setWebPaneVisible?.(true);
-      } else if (route.mode === 'desktop') await s?.openDesktopPane?.(agent.id, rect);
-    } catch { /* 原生 pane 不可用时保持聊天界面 */ }
+    if (route) setNative({agent, route});
+  }
+
+  async function closeNativeView() {
+    await closeNative();
+    setNative(null);
   }
 
   async function selectQuorum() {
     setSelected('quorum');
     setSettingsOpen(false);
-    await closeNative();
+    await closeNativeView();
     await omb.openGroup();
   }
 
@@ -92,6 +106,8 @@ export default function App({skin, setSkin}) {
       <StackItem size="fill" className="omb-main" id="ombNativeHost">
         {settingsOpen ? (
           <SettingsView onBack={() => setSettingsOpen(false)} members={omb.members} refresh={omb.refresh} skin={skin} setSkin={setSkin} />
+        ) : native ? (
+          <NativeView agent={native.agent} route={native.route} onBack={() => void closeNativeView()} />
         ) : (
           <ChatView
             view={omb.view}

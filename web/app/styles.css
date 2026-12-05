@@ -161,6 +161,34 @@ html[data-skin="daylight"] [data-astryx-theme] {
   color-scheme: light;
 }
 
+.agent-native .native-bar {
+  background: var(--panel);
+}
+
+.agent-native .native-body {
+  padding-block: 10px;
+}
+
+.agent-native .native-slot {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-block: 0.5px solid var(--edge);
+  background: var(--inset);
+}
+
+.native-slot-hint {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--ink-tertiary);
+  font-size: 12px;
+  pointer-events: none;
+}
+
 .thread-menu-wrap {
   position: relative;
   pointer-events: auto;
