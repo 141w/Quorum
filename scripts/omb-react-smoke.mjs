@@ -60,6 +60,11 @@ check('设置页使用后端返回的 limits', settings.includes('setLimits(cfg?
 check('关闭 pane 后抑制 focus 守护', shellDesktopPane.includes('suppressUntil') && shellDesktopPane.includes('canReactivate'));
 check('关闭 pane 后抢回 Electron 前台', shellDesktopPane.includes('app.focus({ steal: true })'));
 check('点击会诊群等导航不激活 pane', app.includes('.roster-row, .sidebar-foot'));
+check('Agent 页可进入设置', app.includes('async function openSettings') && app.includes('await closeNativeView()') && app.includes('onSettings={() => void openSettings()}'));
+check('完成提醒由状态事件驱动', app.includes('onStatusEvent') && app.includes('agent.state_changed'));
+check('完成提醒有 toast 与系统通知', app.includes('useToast') && app.includes('showToast') && app.includes('shell.notify'));
+check('侧栏保留本轮完成徽标', sidebar.includes('row-badge done') && css.includes('.row-badge.done') && app.includes('doneAgents'));
+check('系统通知 IPC 已接入', shellIpc.includes('shell:notify') && preload.includes('notify:'));
 check('禁用原生全屏改用 simple fullscreen', shellWindow.includes('fullscreenable: false') && shellIpc.includes('setSimpleFullScreen') && preload.includes('toggleFullScreen'));
 check('主进程 focus 时保持 pane 前台', shellMain.includes("win.on('focus'") && shellMain.includes('pane.activate()'));
 check('原生 pane 点击时保持前台', app.includes('keepPaneFront') && app.includes('activateDesktopPane') && app.includes(".native-bar, .roster-row, .sidebar-foot"));

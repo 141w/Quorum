@@ -190,7 +190,19 @@ adapter 没生效时按这个顺序查：
 6. 线程里是否已有 `failed`？它的优先级高于 adapter 的 `waiting`；
 7. 重建的是否是当前架构的二进制（arm64 / amd64）？壳是否重启？
 
-## 7. 不要做的事
+## 7. 完成提醒怎么消费
+
+状态服务会把 `agent.state_changed` 通过 SSE 推给壳，壳再以 `status:event` 发给 renderer。
+`web/app/App.jsx` 订阅这些事件：
+
+- `from=busy|waiting` 且 `to=idle|done|waiting|failed` 时触发提醒；
+- OMB 在前台：Astryx `Toast`，显示「本轮完成 / 需要你确认 / 本轮失败」；
+- OMB 不在前台（常见：终端在最前）：走 `shell.notify()` 的 macOS 系统通知；
+- 侧栏 Agent 行保留 60 秒「本轮完成」徽标，重新进入该 Agent 或下一轮开始时清除。
+
+这样既不抢焦点，也能覆盖“用户正在终端里等回复”的场景。
+
+## 8. 不要做的事
 
 - 不要直接改 `DeriveAgents` 的五态优先级来迁就某个 adapter；
 - 不要把 CLI 的 prompt / 回复正文塞进 `StatusEvent.detail`；

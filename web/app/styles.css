@@ -189,6 +189,11 @@ html[data-skin="daylight"] [data-astryx-theme] {
   pointer-events: none;
 }
 
+.row-badge.done {
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 14%, transparent);
+}
+
 .thread-menu-wrap {
   position: relative;
   pointer-events: auto;

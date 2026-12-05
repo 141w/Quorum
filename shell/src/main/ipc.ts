@@ -1,4 +1,4 @@
-import { BrowserWindow, clipboard, ipcMain, shell } from 'electron';
+import { BrowserWindow, clipboard, ipcMain, Notification, shell } from 'electron';
 import type { HubClient } from './hub-client';
 import type { WebPaneHost } from './web-pane';
 import type { DesktopPaneHost } from './desktop-pane';
@@ -28,6 +28,21 @@ export function registerIpc(
     const next = !win.isSimpleFullScreen();
     win.setSimpleFullScreen(next);
     return next;
+  });
+
+  // CLI Agent 完成提醒：终端窗口在前台时 OMB toast 看不见，用系统通知兜底。
+  ipcMain.handle('shell:notify', (_evt, payload: unknown) => {
+    const input = (payload ?? {}) as {title?: string; body?: string};
+    if (!Notification.isSupported()) return false;
+    try {
+      new Notification({
+        title: String(input.title || 'Quorum'),
+        body: String(input.body || ''),
+      }).show();
+      return true;
+    } catch {
+      return false;
+    }
   });
 
   // Markdown 气泡的「复制」按钮走这里（preload 暴露为 shell.copyText）。

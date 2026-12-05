@@ -23,7 +23,7 @@ function relTime(seconds) {
   return Math.floor(seconds / 86400) + ' 天前';
 }
 
-function AgentRow({agent, selected, onSelect, primary, rail}) {
+function AgentRow({agent, selected, onSelect, primary, rail, done}) {
   const [label, cls] = STATE_META[agent.state] || STATE_META.idle;
   const meta = primary ? '' : relTime(agent.last_event_age_s);
   return (
@@ -37,6 +37,7 @@ function AgentRow({agent, selected, onSelect, primary, rail}) {
         <span className="row-title">{agent.display_name || agent.id}</span>
         <span className="row-sub">{agent.last_thread_title || (primary ? '联合会诊 · 0 个进行中' : '')}</span>
         {agent.waiting_on_you ? <span className="row-badge">待你回复</span> : null}
+        {done && !agent.waiting_on_you ? <span className="row-badge done">本轮完成</span> : null}
       </span>
       <span className="row-meta">
         {!(label === '等你' && agent.waiting_on_you) ? <span className={'row-state ' + cls}>{label}</span> : null}
@@ -46,7 +47,7 @@ function AgentRow({agent, selected, onSelect, primary, rail}) {
   );
 }
 
-export default function Sidebar({quorum, members, selected, onSelect, onQuorum, onSettings, filter, setFilter, size, onResizeStart}) {
+export default function Sidebar({quorum, members, selected, onSelect, onQuorum, onSettings, filter, setFilter, size, onResizeStart, doneAgents = {}}) {
   const q = filter.trim().toLowerCase();
   const visible = members.filter((a) => !q || String(a.display_name || a.id).toLowerCase().includes(q) || String(a.id).toLowerCase().includes(q));
   const rail = size < 168;
@@ -82,7 +83,7 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
         />
         <Text className="roster-group-label">本机 Agent</Text>
         {visible.map((agent) => (
-          <AgentRow key={agent.id} agent={agent} selected={selected === agent.id} onSelect={onSelect} rail={rail} />
+          <AgentRow key={agent.id} agent={agent} selected={selected === agent.id} onSelect={onSelect} rail={rail} done={Boolean(doneAgents[agent.id])} />
         ))}
         {visible.length === 0 ? <Text className="row-sub" style={{padding: '8px'}}>没有匹配的 Agent</Text> : null}
       </VStack>

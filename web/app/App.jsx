@@ -1,5 +1,6 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {HStack, StackItem} from '@astryxdesign/core/Layout';
+import {useToast} from '@astryxdesign/core/Toast';
 import Sidebar from './Sidebar';
 import Onboarding from './Onboarding';
 import ChatView from './ChatView';
@@ -10,9 +11,13 @@ import {closeNative, openNative} from './bridge';
 
 export default function App({skin, setSkin}) {
   const omb = useOmb();
+  const showToast = useToast();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [native, setNative] = useState(null);
+  const [doneAgents, setDoneAgents] = useState({});
   const [selected, setSelected] = useState('quorum');
+  const membersRef = useRef(omb.members);
+  membersRef.current = omb.members;
   const [model, setModel] = useState('');
   const [filter, setFilter] = useState('');
   const [size, setSize] = useState(() => {
@@ -40,6 +45,55 @@ export default function App({skin, setSkin}) {
     window.addEventListener('keydown', onFullScreenKey);
     return () => window.removeEventListener('keydown', onFullScreenKey);
   }, []);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setDoneAgents((previous) => {
+        const now = Date.now();
+        const next = {};
+        let changed = false;
+        for (const [id, at] of Object.entries(previous)) {
+          if (now - at < 60000) next[id] = at;
+          else changed = true;
+        }
+        return changed ? next : previous;
+      });
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    const shell = window.shell;
+    if (!shell?.onStatusEvent) return undefined;
+    const off = shell.onStatusEvent((event) => {
+      if (!event || event.kind !== 'agent.state_changed') return;
+      const from = event.detail?.from;
+      const to = event.detail?.to;
+      const id = event.agent_id;
+      if (!id || (from !== 'busy' && from !== 'waiting')) return;
+      const agent = (membersRef.current || []).find((candidate) => candidate.id === id);
+      const name = agent?.display_name || agent?.name || id;
+      if (to === 'busy') {
+        setDoneAgents((previous) => {
+          if (!previous[id]) return previous;
+          const next = {...previous};
+          delete next[id];
+          return next;
+        });
+        return;
+      }
+      if (to !== 'idle' && to !== 'done' && to !== 'waiting' && to !== 'failed') return;
+      const title = to === 'failed' ? '本轮失败' : to === 'waiting' ? '需要你确认' : '本轮完成';
+      const body = to === 'failed' ? name + ' 本轮执行失败' : to === 'waiting' ? name + ' 正在等你回复' : name + ' 已完成本轮回复';
+      if (to === 'idle' || to === 'done') setDoneAgents((previous) => ({...previous, [id]: Date.now()}));
+      if (document.hasFocus()) {
+        showToast({body: <span>{title}：{body}</span>, type: to === 'failed' ? 'error' : 'info', autoHideDuration: 6000, uniqueID: 'agent-' + id + '-' + to});
+      } else {
+        void shell.notify?.({title: 'Quorum · ' + title, body});
+      }
+    });
+    return () => off?.();
+  }, [showToast]);
 
   useEffect(() => {
     if (!native) return;
@@ -102,6 +156,12 @@ export default function App({skin, setSkin}) {
   async function selectAgent(agent) {
     setSelected(agent.id);
     setSettingsOpen(false);
+    setDoneAgents((previous) => {
+      if (!previous[agent.id]) return previous;
+      const next = {...previous};
+      delete next[agent.id];
+      return next;
+    });
     const route = await openNative(agent);
     if (route) setNative({agent, route});
   }
@@ -109,6 +169,11 @@ export default function App({skin, setSkin}) {
   async function closeNativeView() {
     await closeNative();
     setNative(null);
+  }
+
+  async function openSettings() {
+    await closeNativeView();
+    setSettingsOpen(true);
   }
 
   async function selectQuorum() {
@@ -126,11 +191,12 @@ export default function App({skin, setSkin}) {
         selected={settingsOpen ? '' : selected}
         onSelect={selectAgent}
         onQuorum={selectQuorum}
-        onSettings={() => setSettingsOpen(true)}
+        onSettings={() => void openSettings()}
         filter={filter}
         setFilter={setFilter}
         size={size}
         onResizeStart={startResize}
+        doneAgents={doneAgents}
       />
       <StackItem size="fill" className="omb-main" id="ombNativeHost">
         {settingsOpen ? (
@@ -148,7 +214,7 @@ export default function App({skin, setSkin}) {
             onRefresh={omb.refresh}
             onGroup={omb.openGroup}
             onOpenThread={omb.openThread}
-            onSettings={() => setSettingsOpen(true)}
+            onSettings={() => void openSettings()}
             loading={omb.loading}
             error={omb.error}
             model={model}
