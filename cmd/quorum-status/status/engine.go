@@ -33,6 +33,13 @@ type Engine struct {
 	hubOnline bool
 	subs      map[chan StatusEvent]struct{}
 	lastRev   time.Time
+	proc      *ProcessRegistry
+
+	// 缓存上一帧上游事实：CLI 进程状态变化时不必重新拉 hub，
+	// 直接复用这些输入重跑推导即可。
+	lastUpstream upstream.Snapshot
+	lastMeta     Meta
+	lastOnline   bool
 }
 
 func NewEngine() *Engine {
@@ -41,6 +48,7 @@ func NewEngine() *Engine {
 		attn:    map[string]bool{},
 		lastEvt: map[string]time.Time{},
 		subs:    map[chan StatusEvent]struct{}{},
+		proc:    NewProcessRegistry(),
 	}
 }
 
@@ -62,10 +70,12 @@ func (e *Engine) NoteEvent(ev upstream.Event) {
 
 // Apply 用一帧上游事实重算状态，diff 出状态迁移 / 注意力变化 / hub 可达性并发布。
 func (e *Engine) Apply(snap upstream.Snapshot, hubOnline bool, meta Meta, now time.Time) StatusSnapshot {
+	e.proc.Refresh(now)
 	e.mu.Lock()
 	in := DeriveInput{
 		Agents: snap.Agents, Threads: snap.Threads, Quorum: snap.Quorum,
 		Now: now, DoneWindow: meta.DoneWindow, LastEventAt: e.lastEvt,
+		ProcessStates: e.proc.Snapshot(),
 	}
 	agents := DeriveAgents(in)
 	attention := DeriveAttention(in)
@@ -144,6 +154,9 @@ func (e *Engine) Apply(snap upstream.Snapshot, hubOnline bool, meta Meta, now ti
 		}
 	}
 	e.snap = out
+	e.lastUpstream = snap
+	e.lastMeta = meta
+	e.lastOnline = hubOnline
 	e.ready = true
 	if now.Sub(e.lastRev) >= time.Second {
 		e.lastRev = now
@@ -165,6 +178,21 @@ func (e *Engine) Apply(snap upstream.Snapshot, hubOnline bool, meta Meta, now ti
 		}
 	}
 	return out
+}
+
+// RefreshProcesses 只用缓存的 hub 事实重跑推导，让 CLI 进程状态变化
+// 不必等下一次 hub 拉取就能反映到快照。
+func (e *Engine) RefreshProcesses(now time.Time) {
+	e.mu.RLock()
+	if !e.ready {
+		e.mu.RUnlock()
+		return
+	}
+	snap := e.lastUpstream
+	meta := e.lastMeta
+	online := e.lastOnline
+	e.mu.RUnlock()
+	e.Apply(snap, online, meta, now)
 }
 
 // SetHubOnline 在上游拉取失败时把 hub 置离线，并同步快照里的 online 字段。

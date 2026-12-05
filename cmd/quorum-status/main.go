@@ -110,6 +110,10 @@ func refreshLoop(ctx context.Context, c *upstream.Client, e *status.Engine, cfg 
 	refresh()
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
+	// CLI 进程状态（Claude Code 的 sessions/*.json）单独快轮询：
+	// 用户在终端里直接对话时没有 hub 事件，30s 兜底太慢。
+	procTicker := time.NewTicker(2 * time.Second)
+	defer procTicker.Stop()
 	var debounce *time.Timer
 	for {
 		select {
@@ -125,6 +129,8 @@ func refreshLoop(ctx context.Context, c *upstream.Client, e *status.Engine, cfg 
 			refresh()
 		case <-ticker.C:
 			refresh()
+		case <-procTicker.C:
+			e.RefreshProcesses(time.Now())
 		}
 	}
 }

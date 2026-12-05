@@ -22,12 +22,13 @@ var stateRank = map[string]int{
 
 // DeriveInput 汇集一帧上游事实与推导参数。Now / DoneWindow 由调用方注入以便测试。
 type DeriveInput struct {
-	Agents      []upstream.Agent
-	Threads     []upstream.Thread
-	Quorum      upstream.QuorumStatus
-	Now         time.Time
-	DoneWindow  time.Duration
-	LastEventAt map[string]time.Time
+	Agents        []upstream.Agent
+	Threads       []upstream.Thread
+	Quorum        upstream.QuorumStatus
+	Now           time.Time
+	DoneWindow    time.Duration
+	LastEventAt   map[string]time.Time
+	ProcessStates map[string]ProcessState
 }
 
 func parseTS(s string) (time.Time, bool) {
@@ -131,6 +132,17 @@ func DeriveAgents(in DeriveInput) []AgentStatus {
 		if a.Role == "quorum" && deref(in.Quorum.LastError) != "" {
 			if ts, ok := parseTS(deref(in.Quorum.LastReviewAt)); ok && in.Now.Sub(ts) <= time.Hour {
 				bump(&best, StateFailed)
+			}
+		}
+		// CLI 进程自己写的实时状态优先于线程推导：用户在终端里直接对话时
+		// 没有 consult 线程，只有 ~/.claude/sessions/<pid>.json 的 status 能反映出来。
+		if ps, ok := in.ProcessStates[a.Runtime]; ok {
+			switch ps.State {
+			case StateBusy:
+				bump(&best, StateBusy)
+			case StateWaiting:
+				bump(&best, StateWaiting)
+				st.WaitingOnYou = true
 			}
 		}
 		st.State = best
