@@ -48,6 +48,23 @@ export default function App({skin, setSkin}) {
     })();
   }, [native]);
 
+  useEffect(() => {
+    if (!native) return undefined;
+    const keepPaneFront = (event) => {
+      if (event.target instanceof Element && event.target.closest('.native-bar')) return;
+      // 点击 OMB 任意区域会把 Electron 窗口抬到前台；把已贴合的 pane 再激活一次。
+      window.setTimeout(() => {
+        if (native.route.mode === 'terminal' || native.route.mode === 'desktop') {
+          void window.shell?.activateDesktopPane?.();
+        } else if (native.route.mode === 'web') {
+          void window.shell?.setWebPaneVisible?.(true);
+        }
+      }, 40);
+    };
+    document.addEventListener('pointerdown', keepPaneFront, true);
+    return () => document.removeEventListener('pointerdown', keepPaneFront, true);
+  }, [native]);
+
   function startResize(e) {
     e.preventDefault();
     const startX = e.clientX;
