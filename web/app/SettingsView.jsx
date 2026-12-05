@@ -8,7 +8,8 @@ import {Button} from '@astryxdesign/core/Button';
 import {IconButton} from '@astryxdesign/core/IconButton';
 import {Icon} from '@astryxdesign/core/Icon';
 import {TextInput} from '@astryxdesign/core/TextInput';
-import {ArrowLeftIcon} from '@heroicons/react/24/outline';
+import {SegmentedControl, SegmentedControlItem} from '@astryxdesign/core/SegmentedControl';
+import {ArrowLeftIcon, ComputerDesktopIcon, MoonIcon, SunIcon} from '@heroicons/react/24/outline';
 import {brandSrc} from './bridge';
 
 const LIMIT_LABELS = {
@@ -364,12 +365,11 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
 
           <Section title="外观">
             <div className="settings-row">
-              <label htmlFor="skinSelect">皮肤</label>
-              <select id="skinSelect" className="settings-input" value={skin} onChange={(e) => setSkin?.(e.target.value)}>
-                <option value="auto">跟随系统</option>
-                <option value="daylight">Daylight（浅色）</option>
-                <option value="midnight">Midnight（深色）</option>
-              </select>
+              <SegmentedControl label="皮肤" value={skin} onChange={(value) => setSkin?.(value)} size="sm">
+                <SegmentedControlItem value="daylight" label="浅色" isLabelHidden icon={<Icon icon={SunIcon} />} />
+                <SegmentedControlItem value="midnight" label="深色" isLabelHidden icon={<Icon icon={MoonIcon} />} />
+                <SegmentedControlItem value="auto" label="跟随系统" isLabelHidden icon={<Icon icon={ComputerDesktopIcon} />} />
+              </SegmentedControl>
             </div>
           </Section>
 
