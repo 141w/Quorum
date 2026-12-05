@@ -25,6 +25,7 @@ const useOmb = read('web/app/useOmb.js');
 const chat = read('web/app/ChatView.jsx');
 const onboarding = read('web/app/Onboarding.jsx');
 const nativeView = read('web/app/NativeView.jsx');
+const shellMain = read('shell/src/main/index.ts');
 const installedAgentSection = settings.match(/<Section title="本机已探测的 Agent"[\s\S]*?<\/Section>/)?.[0] || '';
 
 check('壳加载 React 入口 app.html', windowTs.includes('web/app.html'));
@@ -52,6 +53,7 @@ check('Markdown 在游离节点渲染后整体搬入', chat.includes("document.c
 check('设置页复用 loader 并在切换/重置后刷新', settings.includes('const loadSettings = useCallback') && settings.includes('await loadSettings();'));
 check('limits 保存前做有限数校验', settings.includes('function sanitizeLimits') && settings.includes('Number.isFinite(number)'));
 check('设置页使用后端返回的 limits', settings.includes('setLimits(cfg?.limits || payload)'));
+check('主进程 focus 时保持 pane 前台', shellMain.includes("win.on('focus'") && shellMain.includes('pane.activate()'));
 check('原生 pane 点击时保持前台', app.includes('keepPaneFront') && app.includes('activateDesktopPane') && app.includes("closest('.native-bar')"));
 check('Agent 原生视图为独立页面', app.includes('NativeView') && app.includes('native ?') && nativeView.includes('native-bar') && nativeView.includes('native-slot'));
 check('原生 pane 定位到独立槽位', app.includes("getElementById('nativeSlot')") && app.includes('setDesktopPaneBounds') && app.includes('setWebPaneBounds'));

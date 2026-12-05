@@ -58,6 +58,16 @@ function openWindow(): BrowserWindow {
   webPane = new WebPaneHost(win, send);
   desktopPane = new DesktopPaneHost(win, send);
 
+  // 原生 pane 贴合后，点击 OMB 任意区域都会让 Electron 窗口重新成为前台。
+  // 在主进程 focus 时把仍 active 的 pane 拉回前台，避免它藏到 OMB 后面。
+  win.on('focus', () => {
+    const pane = desktopPane;
+    if (!pane || pane.getDebugState().active !== true) return;
+    setTimeout(() => {
+      if (desktopPane === pane && pane.getDebugState().active === true) void pane.activate();
+    }, 60);
+  });
+
   win.on('closed', () => {
     webPane?.close();
     webPane = null;
