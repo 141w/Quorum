@@ -223,6 +223,14 @@ html[data-skin="daylight"] [data-astryx-theme] {
   font-weight: 600;
 }
 
+.settings-danger-row {
+  justify-content: space-between;
+}
+
+.settings-danger-row h2 {
+  margin: 0;
+}
+
 .settings-count {
   margin-inline-start: 8px;
   padding: 1px 7px;

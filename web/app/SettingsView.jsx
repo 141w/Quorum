@@ -374,8 +374,8 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
           </Section>
 
           <section className="settings-section settings-danger">
-            <h2>恢复出厂设置</h2>
-            <div className="settings-row">
+            <div className="settings-row settings-danger-row">
+              <h2>恢复出厂设置</h2>
               <button className="ctl-pill ctl-danger" type="button" onClick={() => void reset()}>恢复出厂设置</button>
             </div>
           </section>

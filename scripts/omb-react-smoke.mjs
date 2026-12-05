@@ -51,6 +51,7 @@ check('Markdown 在游离节点渲染后整体搬入', chat.includes("document.c
 check('设置页复用 loader 并在切换/重置后刷新', settings.includes('const loadSettings = useCallback') && settings.includes('await loadSettings();'));
 check('limits 保存前做有限数校验', settings.includes('function sanitizeLimits') && settings.includes('Number.isFinite(number)'));
 check('设置页使用后端返回的 limits', settings.includes('setLimits(cfg?.limits || payload)'));
+check('恢复出厂设置横向排列', settings.includes('settings-danger-row') && css.includes('.settings-danger-row'));
 check('复用旧 OMB 视觉基座', css.includes('@import "../omb.css"'));
 check('侧栏头像带 canvas 状态圆环（旧版 HUD）', hud.includes('canvas') && hud.includes('hud-ring') && hud.includes('hud-logo'));
 check('rail 态圆环放大到 52/3.5/28', hud.includes('{size: 52, ring: 3.5, logo: 28}') && hud.includes('{size: 40, ring: 3, logo: 22}'));
