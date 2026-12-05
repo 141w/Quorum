@@ -198,7 +198,7 @@ adapter 没生效时按这个顺序查：
 - `from=busy|waiting` 且 `to=idle|done|waiting|failed` 时触发提醒；
 - OMB 在前台：Astryx `Toast`，显示「本轮完成 / 需要你确认 / 本轮失败」；
 - OMB 不在前台（常见：终端在最前）：走 `shell.notify()` 的 macOS 系统通知；
-- 侧栏 Agent 行保留 60 秒「本轮完成」徽标，重新进入该 Agent 或下一轮开始时清除。
+- 侧栏 Agent 行右侧保留 60 秒「完成 · 已用时 Ns」，重新进入该 Agent 或下一轮开始时清除。
 
 这样既不抢焦点，也能覆盖“用户正在终端里等回复”的场景。
 

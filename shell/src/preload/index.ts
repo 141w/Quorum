@@ -56,6 +56,7 @@ contextBridge.exposeInMainWorld('shell', {
   setDesktopPaneBounds: (rect: { x: number; y: number; width: number; height: number }) =>
     ipcRenderer.invoke('desktoppane:bounds', rect),
   activateDesktopPane: () => ipcRenderer.invoke('desktoppane:activate'),
+  suppressPaneFocusGuard: (ms: number) => ipcRenderer.invoke('desktoppane:suppress', ms),
   hideDesktopPane: () => ipcRenderer.invoke('desktoppane:hide'),
   closeDesktopPane: () => ipcRenderer.invoke('desktoppane:close'),
   desktopPaneState: () => ipcRenderer.invoke('desktoppane:state'),

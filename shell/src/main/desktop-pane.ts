@@ -377,6 +377,12 @@ export class DesktopPaneHost {
     return this.active === true && Date.now() >= this.suppressUntil;
   }
 
+  /** renderer 收到导航点击时提前延长抑制，避免第一次点击只激活窗口。 */
+  suppressReactivation(ms: number): void {
+    const until = Date.now() + Math.max(0, Math.min(5000, ms));
+    if (until > this.suppressUntil) this.suppressUntil = until;
+  }
+
   /** 测试用：把目标 App 的窗口恢复到打开前的位置/尺寸。 */
   async restoreOriginal(agentId?: string): Promise<boolean> {
     const key = agentId || this.target?.agentId;

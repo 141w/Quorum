@@ -18,6 +18,7 @@ export default function App({skin, setSkin}) {
   const [selected, setSelected] = useState('quorum');
   const membersRef = useRef(omb.members);
   membersRef.current = omb.members;
+  const busyStartsRef = useRef({});
   const [model, setModel] = useState('');
   const [filter, setFilter] = useState('');
   const [size, setSize] = useState(() => {
@@ -52,8 +53,8 @@ export default function App({skin, setSkin}) {
         const now = Date.now();
         const next = {};
         let changed = false;
-        for (const [id, at] of Object.entries(previous)) {
-          if (now - at < 60000) next[id] = at;
+        for (const [id, entry] of Object.entries(previous)) {
+          if (now - entry.at < 60000) next[id] = entry;
           else changed = true;
         }
         return changed ? next : previous;
@@ -70,10 +71,9 @@ export default function App({skin, setSkin}) {
       const from = event.detail?.from;
       const to = event.detail?.to;
       const id = event.agent_id;
-      if (!id || (from !== 'busy' && from !== 'waiting')) return;
-      const agent = (membersRef.current || []).find((candidate) => candidate.id === id);
-      const name = agent?.display_name || agent?.name || id;
+      if (!id) return;
       if (to === 'busy') {
+        busyStartsRef.current[id] = Date.now();
         setDoneAgents((previous) => {
           if (!previous[id]) return previous;
           const next = {...previous};
@@ -82,10 +82,17 @@ export default function App({skin, setSkin}) {
         });
         return;
       }
+      if (from !== 'busy' && from !== 'waiting') return;
+      const agent = (membersRef.current || []).find((candidate) => candidate.id === id);
+      const name = agent?.display_name || agent?.name || id;
       if (to !== 'idle' && to !== 'done' && to !== 'waiting' && to !== 'failed') return;
       const title = to === 'failed' ? '本轮失败' : to === 'waiting' ? '需要你确认' : '本轮完成';
       const body = to === 'failed' ? name + ' 本轮执行失败' : to === 'waiting' ? name + ' 正在等你回复' : name + ' 已完成本轮回复';
-      if (to === 'idle' || to === 'done') setDoneAgents((previous) => ({...previous, [id]: Date.now()}));
+      if (to === 'idle' || to === 'done') {
+        const started = busyStartsRef.current[id];
+        const durationS = started ? Math.max(1, Math.round((Date.now() - started) / 1000)) : null;
+        setDoneAgents((previous) => ({...previous, [id]: {at: Date.now(), durationS}}));
+      }
       if (document.hasFocus()) {
         showToast({body: <span>{title}：{body}</span>, type: to === 'failed' ? 'error' : 'info', autoHideDuration: 6000, uniqueID: 'agent-' + id + '-' + to});
       } else {
@@ -116,8 +123,12 @@ export default function App({skin, setSkin}) {
   useEffect(() => {
     if (!native) return undefined;
     const keepPaneFront = (event) => {
-      // 点击会诊群 / 设置等导航时不拉回 pane，否则刚关掉的原生视图会被重新激活。
-      if (event.target instanceof Element && event.target.closest('.native-bar, .roster-row, .sidebar-foot')) return;
+      // 点击会诊群 / 设置 / 其他 Agent 时先按住 focus 守护：
+      // 否则第一下点击只把 OMB 激活，随后 pane 又被拉回前台。
+      if (event.target instanceof Element && event.target.closest('.native-bar, .roster-row, .sidebar-foot')) {
+        void window.shell?.suppressPaneFocusGuard?.(1200);
+        return;
+      }
       // 点击 OMB 任意区域会把 Electron 窗口抬到前台；把已贴合的 pane 再激活一次。
       window.setTimeout(() => {
         if (native.route.mode === 'terminal' || native.route.mode === 'desktop') {
@@ -154,6 +165,7 @@ export default function App({skin, setSkin}) {
   }
 
   async function selectAgent(agent) {
+    if (native) await closeNativeView();
     setSelected(agent.id);
     setSettingsOpen(false);
     setDoneAgents((previous) => {

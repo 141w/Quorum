@@ -63,7 +63,7 @@ check('点击会诊群等导航不激活 pane', app.includes('.roster-row, .side
 check('Agent 页可进入设置', app.includes('async function openSettings') && app.includes('await closeNativeView()') && app.includes('onSettings={() => void openSettings()}'));
 check('完成提醒由状态事件驱动', app.includes('onStatusEvent') && app.includes('agent.state_changed'));
 check('完成提醒有 toast 与系统通知', app.includes('useToast') && app.includes('showToast') && app.includes('shell.notify'));
-check('侧栏保留本轮完成徽标', sidebar.includes('row-badge done') && css.includes('.row-badge.done') && app.includes('doneAgents'));
+check('侧栏完成信息在右侧显示用时', sidebar.includes('doneInfo.durationS') && sidebar.includes('已用时') && css.includes('.row-state.st-done') && app.includes('busyStartsRef'));
 check('系统通知 IPC 已接入', shellIpc.includes('shell:notify') && preload.includes('notify:'));
 check('禁用原生全屏改用 simple fullscreen', shellWindow.includes('fullscreenable: false') && shellIpc.includes('setSimpleFullScreen') && preload.includes('toggleFullScreen'));
 check('主进程 focus 时保持 pane 前台', shellMain.includes("win.on('focus'") && shellMain.includes('pane.activate()'));

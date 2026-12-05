@@ -184,6 +184,10 @@ export function registerIpc(
     return true;
   });
   ipcMain.handle('desktoppane:activate', () => desktopPane().activate());
+  ipcMain.handle('desktoppane:suppress', (_evt, ms: unknown) => {
+    desktopPane().suppressReactivation(Number(ms) || 1200);
+    return true;
+  });
   ipcMain.handle('desktoppane:hide', () => {
     desktopPane().hide();
     return true;

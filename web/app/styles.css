@@ -189,6 +189,11 @@ html[data-skin="daylight"] [data-astryx-theme] {
   pointer-events: none;
 }
 
+.row-state.st-done {
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 10%, transparent);
+}
+
 .row-badge.done {
   color: var(--success);
   background: color-mix(in srgb, var(--success) 14%, transparent);

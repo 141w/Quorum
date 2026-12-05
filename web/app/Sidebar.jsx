@@ -23,7 +23,7 @@ function relTime(seconds) {
   return Math.floor(seconds / 86400) + ' 天前';
 }
 
-function AgentRow({agent, selected, onSelect, primary, rail, done}) {
+function AgentRow({agent, selected, onSelect, primary, rail, doneInfo}) {
   const [label, cls] = STATE_META[agent.state] || STATE_META.idle;
   const meta = primary ? '' : relTime(agent.last_event_age_s);
   return (
@@ -37,10 +37,11 @@ function AgentRow({agent, selected, onSelect, primary, rail, done}) {
         <span className="row-title">{agent.display_name || agent.id}</span>
         <span className="row-sub">{agent.last_thread_title || (primary ? '联合会诊 · 0 个进行中' : '')}</span>
         {agent.waiting_on_you ? <span className="row-badge">待你回复</span> : null}
-        {done && !agent.waiting_on_you ? <span className="row-badge done">本轮完成</span> : null}
       </span>
       <span className="row-meta">
-        {!(label === '等你' && agent.waiting_on_you) ? <span className={'row-state ' + cls}>{label}</span> : null}
+        {doneInfo && !agent.waiting_on_you
+          ? <span className="row-state st-done">完成{doneInfo.durationS != null ? ' · 已用时 ' + doneInfo.durationS + 's' : ''}</span>
+          : (!(label === '等你' && agent.waiting_on_you) ? <span className={'row-state ' + cls}>{label}</span> : null)}
         {meta ? <span className="row-age">{meta}</span> : null}
       </span>
     </button>
@@ -83,7 +84,7 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
         />
         <Text className="roster-group-label">本机 Agent</Text>
         {visible.map((agent) => (
-          <AgentRow key={agent.id} agent={agent} selected={selected === agent.id} onSelect={onSelect} rail={rail} done={Boolean(doneAgents[agent.id])} />
+          <AgentRow key={agent.id} agent={agent} selected={selected === agent.id} onSelect={onSelect} rail={rail} doneInfo={doneAgents[agent.id]} />
         ))}
         {visible.length === 0 ? <Text className="row-sub" style={{padding: '8px'}}>没有匹配的 Agent</Text> : null}
       </VStack>
