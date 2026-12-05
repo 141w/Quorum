@@ -363,15 +363,16 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
             ) : null}
           </Section>
 
-          <Section title="外观">
-            <div className="settings-row">
-              <SegmentedControl label="皮肤" value={skin} onChange={(value) => setSkin?.(value)} size="sm">
+          <section className="settings-section settings-appearance">
+            <div className="settings-row settings-appearance-row">
+              <h2>外观</h2>
+              <SegmentedControl key={skin} label="皮肤" value={skin} onChange={(value) => setSkin?.(value)} size="sm">
                 <SegmentedControlItem value="daylight" label="浅色" isLabelHidden icon={<Icon icon={SunIcon} />} />
                 <SegmentedControlItem value="midnight" label="深色" isLabelHidden icon={<Icon icon={MoonIcon} />} />
                 <SegmentedControlItem value="auto" label="跟随系统" isLabelHidden icon={<Icon icon={ComputerDesktopIcon} />} />
               </SegmentedControl>
             </div>
-          </Section>
+          </section>
 
           <section className="settings-section settings-danger">
             <div className="settings-row settings-danger-row">

@@ -223,12 +223,25 @@ html[data-skin="daylight"] [data-astryx-theme] {
   font-weight: 600;
 }
 
-.settings-danger-row {
+.settings-danger-row,
+.settings-appearance-row {
   justify-content: space-between;
 }
 
-.settings-danger-row h2 {
+.settings-danger-row h2,
+.settings-appearance-row h2 {
   margin: 0;
+}
+
+.settings-section .astryx-segmented-control-item[data-selected="selected"] {
+  background: var(--composer) !important;
+  background-image: none !important;
+  color: var(--ink) !important;
+  box-shadow: 0 0 0 0.5px var(--edge), 0 1px 2px rgba(0, 0, 0, 0.16) !important;
+}
+
+.settings-section .astryx-segmented-control-item[data-selected="selected"] svg {
+  color: var(--ink) !important;
 }
 
 .settings-count {

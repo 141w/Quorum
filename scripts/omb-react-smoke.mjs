@@ -51,6 +51,8 @@ check('Markdown 在游离节点渲染后整体搬入', chat.includes("document.c
 check('设置页复用 loader 并在切换/重置后刷新', settings.includes('const loadSettings = useCallback') && settings.includes('await loadSettings();'));
 check('limits 保存前做有限数校验', settings.includes('function sanitizeLimits') && settings.includes('Number.isFinite(number)'));
 check('设置页使用后端返回的 limits', settings.includes('setLimits(cfg?.limits || payload)'));
+check('外观标题与分段控件同一行', settings.includes('settings-appearance-row') && css.includes('.settings-appearance-row'));
+check('选中分段有高亮背景', css.includes('astryx-segmented-control-item[data-selected="selected"]') && css.includes('background: var(--composer) !important'));
 check('外观用 SegmentedControl 图标三态', settings.includes('@astryxdesign/core/SegmentedControl') && settings.includes('SunIcon') && settings.includes('MoonIcon') && settings.includes('ComputerDesktopIcon') && (settings.match(/isLabelHidden/g) || []).length >= 3);
 check('恢复出厂设置横向排列', settings.includes('settings-danger-row') && css.includes('.settings-danger-row'));
 check('复用旧 OMB 视觉基座', css.includes('@import "../omb.css"'));
