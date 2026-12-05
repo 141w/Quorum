@@ -15,6 +15,9 @@ export function createMainWindow(preloadPath: string): BrowserWindow {
     title: 'Agent Hub Shell',
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 14, y: 18 },
+    // 原生 pane 在终端/桌面 App 上时，OMB 常不是前台窗口。macOS 默认会
+    // 吞掉“激活窗口”的第一下点击，导致点设置/其他 Agent 没反应。
+    acceptFirstMouse: true,
     // 原生全屏会把窗口放进独立 macOS Space，贴合的外部终端/桌面窗口属于
     // 桌面 Space，无法跟进来，表现为全屏后看不到 Agent。
     // 关掉原生全屏，改用 simple fullscreen（同一 Space），pane 才能覆盖在上面。

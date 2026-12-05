@@ -60,6 +60,7 @@ check('设置页使用后端返回的 limits', settings.includes('setLimits(cfg?
 check('关闭 pane 后抑制 focus 守护', shellDesktopPane.includes('suppressUntil') && shellDesktopPane.includes('canReactivate'));
 check('关闭 pane 后抢回 Electron 前台', shellDesktopPane.includes('app.focus({ steal: true })'));
 check('点击会诊群等导航不激活 pane', app.includes('.roster-row, .sidebar-foot'));
+check('窗口接受第一下点击', shellWindow.includes('acceptFirstMouse: true'));
 check('Agent 页可进入设置', app.includes('async function openSettings') && app.includes('await closeNativeView()') && app.includes('onSettings={() => void openSettings()}'));
 check('完成提醒由状态事件驱动', app.includes('onStatusEvent') && app.includes('agent.state_changed'));
 check('完成提醒有 toast 与系统通知', app.includes('useToast') && app.includes('showToast') && app.includes('shell.notify'));
