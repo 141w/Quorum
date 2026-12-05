@@ -10,6 +10,7 @@
 | [DELIVERY.md](DELIVERY.md) | 安装、验证矩阵、已知限制、回滚；按时间倒序记录每次交付 | **权威交付记录** |
 | [../README.md](../README.md) | 项目总览与快速开始 | 活跃（状态标注停留在 2026-10-31，细节以 DELIVERY 为准） |
 | [../NEXT_PLAN.md](../NEXT_PLAN.md) | Quorum 演进方案 v4：OMB 1:1 复刻 + Agent HUD + T3 Code 互联技术 | 目标方案 |
+| [STATUS-ADAPTERS.md](STATUS-ADAPTERS.md) | 新增 CLI Agent 实时状态 adapter 的接入、测试与排查 | 扩展指南 |
 
 ## 二、实施计划与复盘（按时间倒序）
 
