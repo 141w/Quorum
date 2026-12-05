@@ -62,7 +62,8 @@ export default function App({skin, setSkin}) {
   useEffect(() => {
     if (!native) return undefined;
     const keepPaneFront = (event) => {
-      if (event.target instanceof Element && event.target.closest('.native-bar')) return;
+      // 点击会诊群 / 设置等导航时不拉回 pane，否则刚关掉的原生视图会被重新激活。
+      if (event.target instanceof Element && event.target.closest('.native-bar, .roster-row, .sidebar-foot')) return;
       // 点击 OMB 任意区域会把 Electron 窗口抬到前台；把已贴合的 pane 再激活一次。
       window.setTimeout(() => {
         if (native.route.mode === 'terminal' || native.route.mode === 'desktop') {

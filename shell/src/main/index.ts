@@ -62,9 +62,9 @@ function openWindow(): BrowserWindow {
   // 在主进程 focus 时把仍 active 的 pane 拉回前台，避免它藏到 OMB 后面。
   win.on('focus', () => {
     const pane = desktopPane;
-    if (!pane || pane.getDebugState().active !== true) return;
+    if (!pane || !pane.canReactivate()) return;
     setTimeout(() => {
-      if (desktopPane === pane && pane.getDebugState().active === true) void pane.activate();
+      if (desktopPane === pane && pane.canReactivate()) void pane.activate();
     }, 60);
   });
 

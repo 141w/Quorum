@@ -4,7 +4,7 @@
  * 不是内嵌：目标 App 仍是独立 NSWindow，输入/渲染都是原生的。用 osascript
  * （System Events / Accessibility）定位和前置；需要「辅助功能」权限。
  */
-import { BrowserWindow, screen, systemPreferences, type Rectangle } from 'electron';
+import { app, BrowserWindow, screen, systemPreferences, type Rectangle } from 'electron';
 import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -90,6 +90,8 @@ export class DesktopPaneHost {
   private lastContent: Rectangle | null = null;
   private positioning = false;
   private positionQueued = false;
+  /** close() 之后抑制 focus 守护重新激活的时间点（epoch ms）。 */
+  private suppressUntil = 0;
   /**
    * 台前调度（Stage Manager）是否开启。开启时系统会主动把非当前舞台的窗口
    * 挪到侧边缩略图位，此时不能因为「目标窗口位置不对」就强行拉回——
@@ -347,6 +349,9 @@ export class DesktopPaneHost {
     const spec = key ? this.specForKey(key) : null;
     const original = key ? this.originals.get(key) : null;
     this.active = false;
+    // 关闭后的一小段时间内禁止 focus 守护重新激活：点「会诊群」时
+    // 主窗口 focus 事件常在 close 之后才到，会把刚关掉的 pane 又拉回前台。
+    this.suppressUntil = Date.now() + 1500;
     this.stopWatch();
     this.target = null;
     this.relative = null;
@@ -357,10 +362,19 @@ export class DesktopPaneHost {
       void this.applyBounds(spec.processName, original, false).catch(() => {});
     }
     if (!this.win.isDestroyed()) {
-      this.win.setVisibleOnAllWorkspaces(false);
+      try { this.win.setVisibleOnAllWorkspaces(false); } catch { /* 窗口可能正在销毁 */ }
+      // 目标 App 仍可能是最前台；只 focus 壳窗口不够，必须把整个 Electron
+      // 应用抢回前台，否则终端窗口会继续盖在刚切回的会诊页上。
+      this.win.show();
       this.win.focus();
+      app.focus({ steal: true });
     }
     this.emitState();
+  }
+
+  /** 关闭后的抑制窗口内，focus 守护不应把 pane 重新激活。 */
+  canReactivate(): boolean {
+    return this.active === true && Date.now() >= this.suppressUntil;
   }
 
   /** 测试用：把目标 App 的窗口恢复到打开前的位置/尺寸。 */
