@@ -57,6 +57,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   const [terminals, setTerminals] = useState([]);
   const [probes, setProbes] = useState([]);
   const [probeStatus, setProbeStatus] = useState('');
+  const [terminalStatus, setTerminalStatus] = useState('');
   const [status, setStatus] = useState('');
   const [baseUrl, setBaseUrl] = useState('');
   const [storedBaseUrl, setStoredBaseUrl] = useState('');
@@ -81,9 +82,14 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
       shell?.getHosts?.().catch(() => null),
       shell?.quorumModels?.().catch(() => null),
     ]);
+    const terminalList = Array.isArray(terms) ? terms : [];
+    const installedTerminalCount = terminalList.filter((terminal) => terminal && terminal.installed !== false).length;
+    const probeList = applyProbes(hosts);
+    const installedProbeCount = probeList.filter((candidate) => candidate && candidate.installed !== false).length;
     setConfig(cfg);
-    setTerminals(Array.isArray(terms) ? terms : []);
-    applyProbes(hosts);
+    setTerminals(terminalList);
+    setTerminalStatus(installedTerminalCount ? '已安装 ' + installedTerminalCount + ' 个终端' : '未检测到已安装终端');
+    setProbeStatus('已探测：' + installedProbeCount + ' 个已安装，' + (probeList.length - installedProbeCount) + ' 个未安装');
     const current = quorum?.current || {};
     setBaseUrl(current.baseUrl || '');
     setStoredBaseUrl(current.baseUrl || '');
@@ -131,17 +137,18 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   const terminalValue = installedTerminals.some((terminal) => terminal.id === config?.shell?.defaultTerminal)
     ? config?.shell?.defaultTerminal
     : (installedTerminals[0]?.id || '');
+  const modelState = !apiKeyMask ? '未配置' : (model ? '已配置' : '已保存凭据，未选择模型');
 
-  async function scanProbes() {
+  async function scanHosts() {
     setProbeStatus('扫描中…');
+    setTerminalStatus('扫描中…');
     try {
-      const hosts = await shell?.getHosts?.();
-      const list = applyProbes(hosts);
-      const installed = list.filter((candidate) => candidate && candidate.installed !== false).length;
-      const missing = list.length - installed;
-      setProbeStatus('已探测：' + installed + ' 个已安装，' + missing + ' 个未安装');
+      await loadSettings();
+      setStatus('已重新扫描');
     } catch (err) {
-      setProbeStatus('扫描失败：' + String(err?.message || err));
+      const message = '扫描失败：' + String(err?.message || err);
+      setProbeStatus(message);
+      setTerminalStatus(message);
     }
   }
 
@@ -168,6 +175,8 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   async function saveModel() {
     const typedKey = apiKey.trim();
     const selected = String(model || '').trim();
+    if (!selected) { setStatus('请先选择模型'); return; }
+    if (!typedKey && !apiKeyMask) { setStatus('请输入 API Key'); return; }
     setStatus('保存中…');
     try {
       if (!typedKey && apiKeyMask) {
@@ -175,7 +184,6 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
           setStatus('改 BaseURL 需重新输入 API Key');
           return;
         }
-        if (!selected) { setStatus('请先选择模型'); return; }
         await shell?.setQuorumConfig?.({model: selected});
         setStatus('已保存模型 ' + selected);
       } else {
@@ -266,12 +274,14 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                   <option key={terminal.id} value={terminal.id}>{terminal.name || terminal.id}</option>
                 ))}
               </select>
+              <button className="ctl-pill" type="button" onClick={() => void scanHosts()}>重新扫描</button>
+              {terminalStatus ? <span className="settings-status" role="status">{terminalStatus}</span> : null}
             </div>
           </Section>
 
           <Section title="本机已探测的 Agent">
             <div className="settings-row">
-              <button className="ctl-pill" type="button" onClick={() => void scanProbes()}>重新扫描</button>
+              <button className="ctl-pill" type="button" onClick={() => void scanHosts()}>重新扫描</button>
               {probeStatus ? <span className="settings-status" role="status">{probeStatus}</span> : null}
             </div>
             <Grid columns={{minWidth: 280, max: 3}} gap={2}>
@@ -293,7 +303,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
               })}
             </Grid>
 
-            <Collapsible className="settings-subcollapsible" defaultIsOpen={false} trigger={<h3>支持的 Agent</h3>}>
+            <Collapsible className="settings-subcollapsible" defaultIsOpen={false} trigger={<h3>支持的 Agent <span className="settings-count">{missingAgents.length} 个未安装</span></h3>}>
               <Grid columns={{minWidth: 240, max: 4}} gap={2}>
                 {missingAgents.map((candidate) => (
                   <Card key={candidate.id} padding={2}>
@@ -313,6 +323,10 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
           </Section>
 
           <Section title="群主 Quorum 与模型">
+            <div className="settings-row">
+              <span className="settings-status" role="status">凭据：{apiKeyMask ? '已保存 ' + apiKeyMask : '未保存'}</span>
+              <span className="settings-status" role="status">模型：{model || '未选择'}（{modelState}）</span>
+            </div>
             <div className="settings-row">
               <label htmlFor="quorumBaseUrl">BaseURL</label>
               <input id="quorumBaseUrl" className="settings-input" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://api.openai.com/v1" />

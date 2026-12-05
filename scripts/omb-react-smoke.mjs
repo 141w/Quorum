@@ -31,11 +31,13 @@ check('app.html 加载 bundle 与数据桥', appHtml.includes('./dist/app.js') &
 check('app.html 不再加载 legacy omb.js', !appHtml.includes('./omb.js'));
 check('设置按钮是 Astryx IconButton', sidebar.includes("from '@astryxdesign/core/IconButton'") && sidebar.includes('label="设置"'));
 check('设置页使用 Astryx Grid', settings.includes("from '@astryxdesign/core/Grid'") && (settings.match(/<Grid/g) || []).length >= 2);
-check('支持的 Agent 在同一区域下方默认折叠', installedAgentSection.includes('Collapsible') && installedAgentSection.includes('defaultIsOpen={false}') && installedAgentSection.includes('trigger={<h3>支持的 Agent</h3>}') && !settings.includes('<section className="settings-section">\n            <Collapsible'));
+check('支持的 Agent 在同一区域下方默认折叠', installedAgentSection.includes('Collapsible') && installedAgentSection.includes('defaultIsOpen={false}') && installedAgentSection.includes('trigger={<h3>支持的 Agent') && installedAgentSection.includes('settings-count') && !settings.includes('<section className="settings-section">\n            <Collapsible'));
 check('侧栏可拖拽且最小宽度放开到 96', app.includes('Math.max(96') && app.includes('startResize'));
 check('窄侧栏进入 rail 只留头像', sidebar.includes('size < 168') && sidebar.includes("data-state={rail ? 'rail' : 'expanded'}"));
 check('终端选择只列已安装项', settings.includes('installedTerminals') && settings.includes("terminal.installed !== false") && settings.includes('terminalSelect'));
-check('本机 Agent 区有重新扫描', settings.includes('scanProbes') && settings.includes('重新扫描'));
+check('终端与 Agent 区共用重新扫描', settings.includes('scanHosts') && (settings.match(/重新扫描/g) || []).length >= 2);
+check('探测数量在加载时就显示', settings.includes("setProbeStatus('已探测：") && settings.includes("'已安装 ' + installedTerminalCount"));
+check('模型区显示凭据/模型状态并校验', settings.includes('modelState') && settings.includes('请先选择模型') && settings.includes('输入 API Key'));
 check('模型区有 BaseURL/Key/模型/掩码', settings.includes('quorumBaseUrl') && settings.includes('quorumApiKey') && settings.includes('quorumModel') && settings.includes('saveQuorumModel'));
 check('未安装 Agent 标注为未安装', settings.includes('未安装') && settings.includes('missingAgents'));
 check('设置页去掉说明文案', !settings.includes('CLI 类 Agent 会唤起') && !settings.includes('使用响应式 Grid 排列'));
