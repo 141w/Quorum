@@ -55,11 +55,26 @@ func (r *ProcessRegistry) Snapshot() map[string]ProcessState {
 }
 
 // Refresh 重新扫描各 CLI 的注册表。失败时保留上一次结果，不清空。
-func (r *ProcessRegistry) Refresh(now time.Time) {
+func (r *ProcessRegistry) Refresh(now time.Time, runtimes map[string]bool) {
 	next := map[string]ProcessState{}
+	// 只为当前注册的 runtime 扫描，避免每 2s 都去打开无关的数据库/日志。
 	// Claude Code：~/.claude/sessions/<pid>.json
-	if state, ok := readClaudeRegistry(now); ok {
-		next["claude"] = state
+	if runtimes["claude"] {
+		if state, ok := readClaudeRegistry(now); ok {
+			next["claude"] = state
+		}
+	}
+	// Codex：~/.codex/sessions/**/rollout-*.jsonl 的 turn 事件
+	if runtimes["codex"] {
+		if state, ok := readCodexRegistry(now); ok {
+			next["codex"] = state
+		}
+	}
+	// OpenCode：~/.local/share/opencode/opencode.db 的最近 assistant 消息
+	if runtimes["opencode"] {
+		if state, ok := readOpenCodeRegistry(now); ok {
+			next["opencode"] = state
+		}
 	}
 	r.mu.Lock()
 	r.last = next

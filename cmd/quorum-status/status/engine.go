@@ -70,7 +70,13 @@ func (e *Engine) NoteEvent(ev upstream.Event) {
 
 // Apply 用一帧上游事实重算状态，diff 出状态迁移 / 注意力变化 / hub 可达性并发布。
 func (e *Engine) Apply(snap upstream.Snapshot, hubOnline bool, meta Meta, now time.Time) StatusSnapshot {
-	e.proc.Refresh(now)
+	wanted := map[string]bool{}
+	for _, a := range snap.Agents {
+		if a.Runtime != "" {
+			wanted[a.Runtime] = true
+		}
+	}
+	e.proc.Refresh(now, wanted)
 	e.mu.Lock()
 	in := DeriveInput{
 		Agents: snap.Agents, Threads: snap.Threads, Quorum: snap.Quorum,
