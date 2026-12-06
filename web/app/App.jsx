@@ -6,6 +6,7 @@ import Onboarding from './Onboarding';
 import ChatView from './ChatView';
 import NativeView from './NativeView';
 import SettingsView from './SettingsView';
+import PluginMarketView from './PluginMarketView';
 import {useOmb} from './useOmb';
 import {closeNative, openNative} from './bridge';
 
@@ -13,6 +14,8 @@ export default function App({skin, setSkin}) {
   const omb = useOmb();
   const showToast = useToast();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [marketOpen, setMarketOpen] = useState(false);
+  const [marketFrom, setMarketFrom] = useState('chat');
   const [native, setNative] = useState(null);
   const [doneAgents, setDoneAgents] = useState({});
   const [selected, setSelected] = useState('quorum');
@@ -175,6 +178,7 @@ export default function App({skin, setSkin}) {
     if (native) await closeNativeView();
     setSelected(agent.id);
     setSettingsOpen(false);
+    setMarketOpen(false);
     setDoneAgents((previous) => {
       if (!previous[agent.id]) return previous;
       const next = {...previous};
@@ -192,12 +196,26 @@ export default function App({skin, setSkin}) {
 
   async function openSettings() {
     await closeNativeView();
+    setMarketOpen(false);
     setSettingsOpen(true);
+  }
+
+  async function openMarket(from = 'chat') {
+    await closeNativeView();
+    setMarketFrom(from);
+    setSettingsOpen(false);
+    setMarketOpen(true);
+  }
+
+  function closeMarket() {
+    setMarketOpen(false);
+    if (marketFrom === 'settings') setSettingsOpen(true);
   }
 
   async function selectQuorum() {
     setSelected('quorum');
     setSettingsOpen(false);
+    setMarketOpen(false);
     await closeNativeView();
     await omb.openGroup();
   }
@@ -207,10 +225,11 @@ export default function App({skin, setSkin}) {
       <Sidebar
         quorum={omb.quorum}
         members={omb.members}
-        selected={settingsOpen ? '' : selected}
+        selected={settingsOpen || marketOpen ? '' : selected}
         onSelect={selectAgent}
         onQuorum={selectQuorum}
         onSettings={() => void openSettings()}
+        onMarket={() => void openMarket('chat')}
         filter={filter}
         setFilter={setFilter}
         size={size}
@@ -219,7 +238,9 @@ export default function App({skin, setSkin}) {
       />
       <StackItem size="fill" className="omb-main" id="ombNativeHost">
         {settingsOpen ? (
-          <SettingsView onBack={() => setSettingsOpen(false)} members={omb.members} refresh={omb.refresh} skin={skin} setSkin={setSkin} />
+          <SettingsView onBack={() => setSettingsOpen(false)} onMarket={() => void openMarket('settings')} members={omb.members} refresh={omb.refresh} skin={skin} setSkin={setSkin} />
+        ) : marketOpen ? (
+          <PluginMarketView onBack={closeMarket} />
         ) : native ? (
           <NativeView agent={native.agent} route={native.route} onBack={() => void closeNativeView()} />
         ) : (

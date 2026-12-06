@@ -63,7 +63,7 @@ function candidateKind(candidate) {
   return candidate.kind === 'desktop' ? '桌面应用' : (candidate.version || '命令行');
 }
 
-export default function SettingsView({onBack, members, refresh, skin = 'auto', setSkin}) {
+export default function SettingsView({onBack, onMarket, members, refresh, skin = 'auto', setSkin}) {
   const shell = window.shell;
   const [config, setConfig] = useState(null);
   const [terminals, setTerminals] = useState([]);
@@ -413,6 +413,10 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
           </Section>
 
           <Section title="插件市场">
+            <div className="settings-row">
+              <span className="settings-hint">完整市场有独立页面，支持搜索、截图、评分和安装。</span>
+              <button className="ctl-pill" type="button" onClick={onMarket}>打开完整市场</button>
+            </div>
             {market.length ? (
               <Grid columns={{minWidth: 220, max: 3}} gap={2}>
                 {market.map((plugin) => (

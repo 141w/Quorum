@@ -3,7 +3,7 @@ import {HStack, VStack, StackItem} from '@astryxdesign/core/Layout';
 import {Text} from '@astryxdesign/core/Text';
 import AgentHud from './AgentHud';
 import {Icon} from '@astryxdesign/core/Icon';
-import {Cog6ToothIcon, MagnifyingGlassIcon} from '@heroicons/react/24/outline';
+import {Cog6ToothIcon, MagnifyingGlassIcon, PuzzlePieceIcon} from '@heroicons/react/24/outline';
 import {brandSrc, stateLabel} from './bridge';
 
 const STATE_META = {
@@ -47,7 +47,7 @@ function AgentRow({agent, selected, onSelect, primary, rail, doneInfo}) {
   );
 }
 
-export default function Sidebar({quorum, members, selected, onSelect, onQuorum, onSettings, filter, setFilter, size, onResizeStart, doneAgents = {}}) {
+export default function Sidebar({quorum, members, selected, onSelect, onQuorum, onSettings, onMarket, filter, setFilter, size, onResizeStart, doneAgents = {}}) {
   const q = filter.trim().toLowerCase();
   const visible = members.filter((a) => !q || String(a.display_name || a.id).toLowerCase().includes(q) || String(a.id).toLowerCase().includes(q));
   const rail = size < 168;
@@ -91,6 +91,12 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
       <button className="resize-handle" type="button" aria-label="调整侧边栏宽度" onPointerDown={onResizeStart} />
 
       <VStack className="sidebar-foot" gap={0}>
+        <button className="foot-row" type="button" onClick={onMarket} aria-label="插件市场">
+          <span className="status-dot online" />
+          <span className="foot-label">插件市场</span>
+          <span className="foot-spacer" />
+          <Icon icon={PuzzlePieceIcon} size="sm" className="foot-gear" />
+        </button>
         <button className="foot-row" type="button" onClick={onSettings} aria-label="设置">
           <span className="status-dot online" />
           <span className="foot-label">设置</span>

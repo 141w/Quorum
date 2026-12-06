@@ -1,0 +1,124 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { HStack, StackItem, VStack } from '@astryxdesign/core/Layout';
+import { Card } from '@astryxdesign/core/Card';
+import { Icon } from '@astryxdesign/core/Icon';
+import { ArrowLeftIcon, MagnifyingGlassIcon, PuzzlePieceIcon } from '@heroicons/react/24/outline';
+
+function MarketShot({ src }) {
+  const [data, setData] = useState('');
+  useEffect(() => {
+    let alive = true;
+    if (!src) { setData(''); return () => { alive = false; }; }
+    if (String(src).startsWith('data:')) { setData(src); return () => { alive = false; }; }
+    window.shell?.pluginScreenshot?.(src).then((value) => { if (alive) setData(value || ''); }).catch(() => {});
+    return () => { alive = false; };
+  }, [src]);
+  return data ? <img className="market-shot" src={data} alt="" /> : <div className="market-shot market-shot-empty"><Icon icon={PuzzlePieceIcon} size="lg" /></div>;
+}
+
+export default function PluginMarketView({ onBack }) {
+  const [plugins, setPlugins] = useState([]);
+  const [installed, setInstalled] = useState(new Set());
+  const [query, setQuery] = useState('');
+  const [status, setStatus] = useState('');
+  const [busy, setBusy] = useState('');
+
+  const refresh = useCallback(async () => {
+    const [rows, local] = await Promise.all([
+      window.shell?.pluginIndex?.().catch(() => []),
+      window.shell?.plugins?.().catch(() => []),
+    ]);
+    setPlugins(Array.isArray(rows) ? rows : []);
+    setInstalled(new Set((Array.isArray(local) ? local : []).map((plugin) => plugin.id)));
+  }, []);
+
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return plugins;
+    return plugins.filter((plugin) => [plugin.id, plugin.displayName, plugin.description, plugin.runtime].filter(Boolean).some((value) => String(value).toLowerCase().includes(q)));
+  }, [plugins, query]);
+
+  async function install(plugin) {
+    setBusy(plugin.id);
+    setStatus('正在安装 ' + plugin.id + '…');
+    try {
+      const result = await window.shell?.installPlugin?.(plugin.id);
+      if (result?.ok) {
+        setStatus('已安装 ' + plugin.id);
+        await refresh();
+      } else {
+        setStatus('安装失败：' + (result?.error || result?.output || '未知错误'));
+      }
+    } catch (err) {
+      setStatus('安装失败：' + (err?.message || String(err)));
+    } finally {
+      setBusy('');
+    }
+  }
+
+  return (
+    <VStack className="market-page" gap={0}>
+      <HStack className="market-head" gap={3} align="center">
+        <button className="icon-back" type="button" onClick={onBack} aria-label="返回">
+          <Icon icon={ArrowLeftIcon} size="md" />
+        </button>
+        <VStack gap={0}>
+          <h1>插件市场</h1>
+          <span className="settings-hint">索引里的 Agent 插件、状态探针和原生入口</span>
+        </VStack>
+        <StackItem size="fill" />
+        <button className="ctl-pill" type="button" onClick={() => void refresh()}>刷新</button>
+      </HStack>
+
+      <HStack className="market-search" gap={2} align="center">
+        <Icon icon={MagnifyingGlassIcon} size="sm" />
+        <input className="settings-input" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索插件、runtime 或描述" />
+      </HStack>
+
+      {status ? <div className="market-status">{status}</div> : null}
+
+      {visible.length ? (
+        <div className="market-grid">
+          {visible.map((plugin) => {
+            const isInstalled = installed.has(plugin.id);
+            const sample = plugin.__sample === true;
+            return (
+              <Card key={plugin.id + '@' + plugin.version} className="market-card" padding="sm">
+                <VStack gap={2}>
+                  <MarketShot src={Array.isArray(plugin.screenshots) ? plugin.screenshots[0] : ''} />
+                  <HStack gap={2} align="center">
+                    <strong>{plugin.displayName || plugin.id}</strong>
+                    <span className="row-state st-idle">{plugin.version}</span>
+                    {sample ? <span className="row-state st-idle">示例</span> : null}
+                    {plugin.rating ? <span className="settings-hint">★ {Number(plugin.rating).toFixed(1)} ({plugin.ratingCount || 0})</span> : null}
+                  </HStack>
+                  <span className="settings-hint">{plugin.description || plugin.id + ' · ' + plugin.runtime}</span>
+                  <HStack gap={2} align="center">
+                    {isInstalled ? (
+                      <span className="row-state st-done">已安装</span>
+                    ) : sample ? (
+                      <span className="settings-hint">配置索引后可安装</span>
+                    ) : (
+                      <button className="ctl-pill" type="button" disabled={busy === plugin.id} onClick={() => void install(plugin)}>
+                        {busy === plugin.id ? '安装中…' : '安装'}
+                      </button>
+                    )}
+                    <span className="settings-hint">agent-hub plugin install {plugin.id}</span>
+                  </HStack>
+                </VStack>
+              </Card>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="market-empty">
+          <Icon icon={PuzzlePieceIcon} size="lg" />
+          <strong>没有匹配的插件</strong>
+          <span className="settings-hint">换一个关键词，或先运行 agent-hub plugin index &lt;url&gt;。</span>
+        </div>
+      )}
+    </VStack>
+  );
+}
