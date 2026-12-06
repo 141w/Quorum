@@ -124,7 +124,19 @@ export default function App({skin, setSkin}) {
         else if (native.route.mode === 'web') {
           await s?.setWebPaneBounds?.(rect);
           await s?.setWebPaneVisible?.(true);
-        } else if (native.route.mode === 'desktop') await s?.openDesktopPane?.(native.route.desktopKey || native.agent.id, rect);
+        } else if (native.route.mode === 'desktop') {
+          await s?.openDesktopPane?.(native.route.desktopKey || native.agent.id, rect);
+          // NativeView 首帧布局稳定后 slot 会轻微移动；再同步一次真实矩形，
+          // 否则 DSH 这类外部窗口会落在旧 slot 的左上角。
+          const sync = () => {
+            const current = document.getElementById('nativeSlot');
+            if (!current) return;
+            const r = current.getBoundingClientRect();
+            void s?.setDesktopPaneBounds?.({ x: r.x, y: r.y, width: r.width, height: r.height });
+          };
+          window.setTimeout(sync, 120);
+          window.setTimeout(sync, 400);
+        }
       } catch { /* pane 不可用时保留页内视图 */ }
     })();
   }, [native]);

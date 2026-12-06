@@ -77,6 +77,8 @@ const DEFAULT_APPS: Record<string, DesktopAppSpec> = {
 
 export class DesktopPaneHost {
   private target: (DesktopAppSpec & { agentId: string }) | null = null;
+  /** 同名多实例（如 DSH）时锁定实际有标准窗口的那个 unix pid。 */
+  private targetPid: number | null = null;
   private relative: Rectangle | null = null;
   private bounds: Rectangle | null = null;
   private active = false;
@@ -175,6 +177,7 @@ export class DesktopPaneHost {
     }
     this.needsAccessibility = false;
     this.target = { ...spec, agentId: key };
+    this.targetPid = null;
     this.relative = null;
     this.active = false;
     this.error = null;
@@ -190,6 +193,8 @@ export class DesktopPaneHost {
       });
       const ready = await this.waitForWindow(spec.processName);
       if (!ready) return this.fail('应用已启动，但没找到可定位的窗口：' + spec.appName);
+      this.targetPid = await this.resolveProcess(spec.processName);
+      if (!this.targetPid) return this.fail('应用有多个实例，但没找到带窗口的进程：' + spec.appName);
       if (!this.originals.has(key)) {
         const original = await this.readWindowBounds(spec.processName);
         if (original) this.originals.set(key, original);
@@ -292,6 +297,7 @@ export class DesktopPaneHost {
 
     this.needsAccessibility = false;
     this.target = { ...spec, agentId };
+    this.targetPid = null;
     this.relative = sanitizeRect(rect);
     this.active = false;
     this.error = null;
@@ -310,6 +316,8 @@ export class DesktopPaneHost {
 
       const ready = await this.waitForWindow(spec.processName);
       if (!ready) return this.fail('应用已启动，但没找到可定位的窗口：' + spec.appName);
+      this.targetPid = await this.resolveProcess(spec.processName);
+      if (!this.targetPid) return this.fail('应用有多个实例，但没找到带窗口的进程：' + spec.appName);
 
       if (!this.originals.has(agentId)) {
         const original = await this.readWindowBounds(spec.processName);
@@ -532,6 +540,27 @@ export class DesktopPaneHost {
     };
   }
 
+  /** 同名多实例时选真正有窗口的进程，避免 AppleScript 抓到无窗口的旧实例。 */
+  private async resolveProcess(processName: string): Promise<number | null> {
+    try {
+      const out = await this.runAppleScript([
+        'tell application "System Events"',
+        '  set found to 0',
+        '  repeat with p in (every process whose name is ' + q(processName) + ')',
+        '    try',
+        '      if (count of windows of p) > 0 then set found to (unix id of p)',
+        '    end try',
+        '  end repeat',
+        '  return found as string',
+        'end tell',
+      ]);
+      const pid = Number(out);
+      return Number.isInteger(pid) && pid > 0 ? pid : null;
+    } catch {
+      return null;
+    }
+  }
+
   private async waitForWindow(processName: string): Promise<boolean> {
     for (let i = 0; i < 24; i++) {
       const status = await this.hasWindow(processName);
@@ -560,9 +589,13 @@ export class DesktopPaneHost {
 
   private async readWindowBounds(processName: string): Promise<Rectangle | null> {
     try {
+      const targetLine = this.targetPid
+        ? '  set theProc to first process whose unix id is ' + this.targetPid
+        : '  set theProc to process ' + q(processName);
       const out = await this.runAppleScript([
         'tell application "System Events"',
-        '  tell process ' + q(processName),
+        targetLine,
+        '  tell theProc',
         '    set w to missing value',
         '    try',
         '      set w to first window whose subrole is "AXStandardWindow"',
@@ -583,9 +616,13 @@ export class DesktopPaneHost {
   }
 
   private async applyBounds(processName: string, rect: Rectangle, activate: boolean): Promise<void> {
+    const targetLine = this.targetPid
+      ? '  set theProc to first process whose unix id is ' + this.targetPid
+      : '  set theProc to process ' + q(processName);
     const lines = [
       'tell application "System Events"',
-      '  tell process ' + q(processName),
+      targetLine,
+      '  tell theProc',
       ...(activate ? ['    set frontmost to true'] : []),
       '    set w to missing value',
       '    try',
