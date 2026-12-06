@@ -76,7 +76,14 @@ const { privateKey, publicKey } = generateKeyPairSync('ed25519');
 const publicKeyPath = join(work, 'index-key.pem');
 writeFileSync(publicKeyPath, publicKey.export({ format: 'pem', type: 'spki' }));
 index.signature = { algorithm: 'ed25519', keyId: 'test-key', value: sign(null, Buffer.from(canonicalIndexPayload(index)), privateKey).toString('base64') };
+let pushedAudit = null;
 const server = createServer((req, res) => {
+  if (req.url === '/v1/plugins/audit' && req.method === 'POST') {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    req.on('end', () => { try { pushedAudit = JSON.parse(raw); } catch { pushedAudit = null; } res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{"ok":true}'); });
+    return;
+  }
   if (req.url === '/index.json') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(index)); return; }
   if (req.url === '/demo.tgz') { res.writeHead(200, { 'Content-Type': 'application/gzip' }); res.end(readFileSync(tarball)); return; }
   if (req.url === '/dep.tgz') { res.writeHead(200, { 'Content-Type': 'application/gzip' }); res.end(readFileSync(depTarball)); return; }
@@ -113,11 +120,21 @@ try {
   let conflict = '';
   try { resolveInstallPlan(conflictIndex, 'conflict-root', undefined, '0.2.0'); } catch (err) { conflict = err instanceof Error ? err.message : String(err); }
   check('依赖约束冲突被拒绝', conflict.includes('依赖冲突') && conflict.includes('left') && conflict.includes('right'), conflict);
+  const multiPlan = resolveInstallPlan(conflictIndex, 'conflict-root', undefined, '0.2.0', undefined, { multiVersion: true });
+  check('多版本共存计划保留两个版本', multiPlan.some((p) => p.entry.id === 'dep' && p.entry.version === '1.0.0') && multiPlan.some((p) => p.entry.id === 'dep' && p.entry.version === '2.0.0'), multiPlan.map((p) => p.entry.id + '@' + p.entry.version));
 
   const rotate = await run(['plugin', 'key', 'rotate', 'test-key', 'rotated-key', '--public-key', publicKeyPath, '--home', home], env);
   check('密钥轮换成功', rotate.code === 0 && rotate.out.includes('rotated-key'), rotate.out);
   const audit = await run(['plugin', 'key', 'audit', '--home', home], env);
   check('密钥审计日志包含轮换', audit.code === 0 && audit.out.includes('rotate') && audit.out.includes('rotated-key'), audit.out);
+  const push = await run(['plugin', 'audit', 'push', base, '--token', 'test-token', '--home', home], env);
+  check('审计日志远程推送', push.code === 0 && pushedAudit && pushedAudit.events.some((e) => e.event === 'rotate'), { push: push.out, pushedAudit });
+  const expired = await run(['plugin', 'key', 'add', 'expired-key', '--public-key', publicKeyPath, '--expires', '2000-01-01T00:00:00Z', '--home', home], env);
+  check('过期密钥可写入但标记到期', expired.code === 0 && expired.out.includes('到期'), expired.out);
+  const keyList = await run(['plugin', 'key', 'list', '--home', home], env);
+  check('密钥列表标记过期', keyList.out.includes('expired-key') && keyList.out.includes('blocked'), keyList.out);
+  const revoke = await run(['plugin', 'key', 'revoke', 'rotated-key', '--reason', 'test rotation', '--home', home], env);
+  check('密钥吊销成功', revoke.code === 0 && revoke.out.includes('rotated-key'), revoke.out);
   const bad = await run(['plugin', 'install', 'demo-old', '--home', home], env);
   check('engines 不兼容被拒绝', bad.code !== 0 && bad.out.includes('不兼容'), bad.out);
   const revoked = await run(['plugin', 'install', 'demo-revoked', '--home', home], env);

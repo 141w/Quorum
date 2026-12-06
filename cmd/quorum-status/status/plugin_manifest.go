@@ -108,6 +108,7 @@ type PluginLock struct {
 
 type PluginLockEntry struct {
 	ID              string          `json:"id"`
+	InstallID       string          `json:"installId,omitempty"`
 	Version         string          `json:"version"`
 	ManifestSHA256  string          `json:"manifestSha256"`
 	EntrySHA256     string          `json:"entrySha256"`
@@ -179,8 +180,9 @@ func validatePluginManifest(m PluginManifest, dir string) error {
 	if !pluginIDPattern.MatchString(m.ID) {
 		return fmt.Errorf("id 非法: %q", m.ID)
 	}
-	if filepath.Base(dir) != m.ID {
-		return fmt.Errorf("插件目录名 %q 与 id %q 不一致", filepath.Base(dir), m.ID)
+	base := filepath.Base(dir)
+	if base != m.ID && base != m.ID+"@"+m.Version {
+		return fmt.Errorf("插件目录名 %q 与 id %q 不一致", base, m.ID)
 	}
 	if !pluginIDPattern.MatchString(m.Runtime) {
 		return fmt.Errorf("runtime 非法: %q", m.Runtime)
@@ -328,7 +330,14 @@ func discoverPluginRecordsVersion(home string, allowDev bool, hostVersion string
 	}
 	lockByID := map[string]PluginLockEntry{}
 	for _, e := range lock.Plugins {
-		lockByID[e.ID] = e
+		key := e.ID
+		if e.InstallID != "" {
+			key = e.InstallID
+		}
+		lockByID[key] = e
+		if e.InstallID == "" {
+			lockByID[e.ID] = e
+		}
 	}
 	root := filepath.Join(home, "plugins")
 	entries, err := os.ReadDir(root)
@@ -382,7 +391,10 @@ func discoverPluginRecordsVersion(home string, allowDev bool, hostVersion string
 				continue
 			}
 		}
-		locked, ok := lockByID[m.ID]
+		locked, ok := lockByID[entry.Name()]
+		if !ok {
+			locked, ok = lockByID[m.ID]
+		}
 		if !ok {
 			if allowDev {
 				rec.Trusted = true

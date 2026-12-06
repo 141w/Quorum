@@ -106,6 +106,14 @@ try {
   const hosts = await hostsRes.json();
   check('/v1/hosts 合并 detect 候选', (hosts.candidates || []).some((c) => c.id === 'demo-hub' && c.runtime === 'demo-hub'), hosts.candidates);
 
+  const auditPost = await fetch(base + '/v1/plugins/audit', {
+    method: 'POST', headers,
+    body: JSON.stringify({ events: [{ event: 'add', keyId: 'remote-key', fingerprint: 'abc' }] }),
+  });
+  check('POST /v1/plugins/audit 接收', auditPost.status === 200, auditPost.status);
+  const auditGet = await fetch(base + '/v1/plugins/audit', { headers });
+  const auditBody = await auditGet.json();
+  check('GET /v1/plugins/audit 聚合', auditGet.status === 200 && auditBody.events.some((e) => e.event?.keyId === 'remote-key'), auditBody);
   const addRes = await fetch(base + '/v1/agents', {
     method: 'POST', headers,
     body: JSON.stringify({ id: 'demo-hub-main', runtime: 'demo-hub', display_name: 'Demo Hub' }),
@@ -140,6 +148,12 @@ const probeHome = mkdtempSync(join(tmpdir(), 'quorum-probe-add-'));
 const probeAdded = addPlugin(probeHome, join(root, 'examples', 'plugin-probe'));
 check('probe-only 插件可安装并信任', probeAdded.id === 'probe-demo' && probeAdded.entrySha256 === '' && loadTrustedPlugins(probeHome).length === 1, probeAdded);
 rmSync(probeHome, { recursive: true, force: true });
+// 版本化安装目录（多版本共存布局）
+const versionedHome = mkdtempSync(join(tmpdir(), 'quorum-versioned-'));
+const versioned = addPlugin(versionedHome, join(root, 'examples', 'plugin-probe'), { installId: 'probe-demo@0.1.0' });
+check('versioned installId 落盘', versioned.installId === 'probe-demo@0.1.0' && loadTrustedPlugins(versionedHome).length === 1, versioned);
+rmSync(versionedHome, { recursive: true, force: true });
+
 
 if (failures > 0) { console.log('plugin-hub-smoke: ' + failures + ' 项失败'); process.exit(1); }
 console.log('plugin-hub-smoke: 全部通过');

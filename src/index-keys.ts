@@ -11,6 +11,10 @@ export interface IndexKey {
   publicKey: string;
   fingerprint: string;
   addedAt: string;
+  expiresAt?: string;
+  revoked?: boolean;
+  revokedAt?: string;
+  revokedReason?: string;
 }
 
 interface KeyFile {
@@ -25,6 +29,32 @@ export function indexKeysPath(home: string): string {
 export function fingerprint(publicKey: string): string {
   const der = createPublicKey(publicKey).export({ format: 'der', type: 'spki' });
   return createHash('sha256').update(der).digest('hex');
+}
+
+export function keyUsable(key: IndexKey, now = Date.now()): boolean {
+  if (key.revoked) return false;
+  if (key.expiresAt) {
+    const ts = Date.parse(key.expiresAt);
+    if (Number.isFinite(ts) && ts <= now) return false;
+  }
+  return true;
+}
+
+/** 只返回仍可用的 keyId→公钥；过期/吊销的密钥不参与验签。 */
+export function usableKeyMap(home: string): Map<string, string> {
+  return new Map(loadIndexKeys(home).filter((k) => keyUsable(k)).map((k) => [k.keyId, k.publicKey]));
+}
+
+export function revokeIndexKey(home: string, keyId: string, reason?: string): IndexKey {
+  const keys = loadIndexKeys(home);
+  const key = keys.find((k) => k.keyId === keyId);
+  if (!key) throw new Error('keyId 不在信任库: ' + keyId);
+  key.revoked = true;
+  key.revokedAt = new Date().toISOString();
+  key.revokedReason = reason ?? '';
+  saveIndexKeys(home, keys);
+  appendIndexAudit(home, { event: 'remove', keyId, fingerprint: key.fingerprint });
+  return key;
 }
 
 export function loadIndexKeys(home: string): IndexKey[] {
@@ -88,14 +118,14 @@ export function rotateIndexKey(home: string, oldKeyId: string, newKeyId: string,
   return nextKey;
 }
 
-export function addIndexKey(home: string, keyId: string, publicKey: string): IndexKey {
+export function addIndexKey(home: string, keyId: string, publicKey: string, options: { expiresAt?: string } = {}): IndexKey {
   if (!/^[a-zA-Z0-9._-]+$/.test(keyId)) throw new Error('keyId 非法: ' + keyId);
   let fp = '';
   try { fp = fingerprint(publicKey); } catch { throw new Error('公钥不是有效的 PEM/DER'); }
   const all = loadIndexKeys(home);
   const existing = all.find((k) => k.keyId === keyId);
   const keys = all.filter((k) => k.keyId !== keyId);
-  const key: IndexKey = { keyId, publicKey, fingerprint: fp, addedAt: new Date().toISOString() };
+  const key: IndexKey = { keyId, publicKey, fingerprint: fp, addedAt: new Date().toISOString(), ...(options.expiresAt ? { expiresAt: options.expiresAt } : {}) };
   keys.push(key);
   saveIndexKeys(home, keys);
   appendIndexAudit(home, { event: existing ? 'replace' : 'add', keyId, fingerprint: fp, previousFingerprint: existing?.fingerprint });

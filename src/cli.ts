@@ -14,7 +14,7 @@ import { scanHosts } from './host-discovery.js';
 import { addPlugin, listPlugins, pluginRoot, readManifest, removePlugin, trustPlugin, verifyPluginSignature } from './plugins.js';
 import { downloadPluginTarball, fetchIndex, findManifestDir, isRevoked, loadIndexCache, parseIndex, platformKey, resolveInstallPlan, saveIndexCache, verifyIndexSignature } from './plugin-index.js';
 import { satisfies } from './semver.js';
-import { addIndexKey, loadIndexAudit, loadIndexKeys, removeIndexKey, rotateIndexKey } from './index-keys.js';
+import { addIndexKey, keyUsable, loadIndexAudit, loadIndexKeys, removeIndexKey, revokeIndexKey, rotateIndexKey, usableKeyMap } from './index-keys.js';
 import { join as joinPath } from 'node:path';
 
 /** doctor 输出前缀：查表而不是嵌套三元，避免新增 level 时静默落到 '[FAIL]' */
@@ -196,14 +196,21 @@ export async function runCli(argv: string[]): Promise<number> {
           const keyId = _[3];
           const keyPath = flagStr(flags, 'public-key');
           if (!keyId || !keyPath) throw new Error('用法: agent-hub plugin key add <keyId> --public-key <pem>');
-          const key = addIndexKey(home, keyId, readFileSync(keyPath, 'utf8'));
-          console.log('已信任索引公钥 ' + key.keyId + '（' + key.fingerprint.slice(0, 16) + '…）');
+          const key = addIndexKey(home, keyId, readFileSync(keyPath, 'utf8'), { expiresAt: flagStr(flags, 'expires') });
+          console.log('已信任索引公钥 ' + key.keyId + '（' + key.fingerprint.slice(0, 16) + '…）' + (key.expiresAt ? ' 到期 ' + key.expiresAt : ''));
           return 0;
         }
         if (action === 'remove') {
           const keyId = _[3];
           if (!keyId) throw new Error('用法: agent-hub plugin key remove <keyId>');
           console.log(removeIndexKey(home, keyId) ? '已移除 ' + keyId : '未找到 ' + keyId);
+          return 0;
+        }
+        if (action === 'revoke') {
+          const keyId = _[3];
+          if (!keyId) throw new Error('用法: agent-hub plugin key revoke <keyId> [--reason <text>]');
+          const key = revokeIndexKey(home, keyId, flagStr(flags, 'reason'));
+          console.log('已吊销索引公钥 ' + key.keyId);
           return 0;
         }
         if (action === 'rotate') {
@@ -223,14 +230,14 @@ export async function runCli(argv: string[]): Promise<number> {
         }
         const keys = loadIndexKeys(home);
         if (keys.length === 0) { console.log('（信任库为空）'); return 0; }
-        for (const key of keys) console.log([key.keyId.padEnd(24), key.fingerprint.slice(0, 16) + '…', key.addedAt].join(' '));
+        for (const key of keys) console.log([key.keyId.padEnd(24), key.fingerprint.slice(0, 16) + '…', keyUsable(key) ? 'usable  ' : 'blocked ', key.expiresAt ?? '-', key.revoked ? 'revoked' : ''].join(' '));
         return 0;
       }
       if (sub === 'index') {
         const url = _[2] ?? flagStr(flags, 'url');
         const publicKeyPath = flagStr(flags, 'public-key');
         const publicKey = publicKeyPath ? readFileSync(publicKeyPath, 'utf8') : undefined;
-        const keyring = new Map(loadIndexKeys(home).map((k) => [k.keyId, k.publicKey]));
+        const keyring = usableKeyMap(home);
         if (!url) {
           const cached = loadIndexCache(home);
           if (!cached) throw new Error('用法: agent-hub plugin index <https-url> [--public-key <pem>]');
@@ -251,17 +258,20 @@ export async function runCli(argv: string[]): Promise<number> {
         const url = flagStr(flags, 'index');
         const publicKeyPath = flagStr(flags, 'public-key');
         const publicKey = publicKeyPath ? readFileSync(publicKeyPath, 'utf8') : undefined;
-        const keyring = new Map(loadIndexKeys(home).map((k) => [k.keyId, k.publicKey]));
+        const keyring = usableKeyMap(home);
         const index = url ? await fetchIndex(url, { publicKey, keys: keyring }) : cached?.index;
         if (!index) throw new Error('没有索引缓存，先运行 agent-hub plugin index <url>');
         if (flagBool(flags, 'require-signature') && !(url ? index.verified : cached?.verified)) throw new Error('索引未验签，--require-signature 拒绝');
         const platform = flagStr(flags, 'platform') ?? platformKey();
-        const plan = resolveInstallPlan(index, id, wantedVersion, HUB_VERSION, platform);
+        const plan = resolveInstallPlan(index, id, wantedVersion, HUB_VERSION, platform, { multiVersion: flagBool(flags, 'multi-version') });
+        const counts = new Map<string, number>();
+        for (const item of plan) counts.set(item.entry.id, (counts.get(item.entry.id) ?? 0) + 1);
         console.log('安装计划: ' + plan.map((p) => p.entry.id + '@' + p.entry.version).join(' -> '));
-        const installed = new Set(listPlugins(home).filter((r) => r.trusted).map((r) => r.id));
+        const installed = new Set(listPlugins(home).filter((r) => r.trusted).map((r) => r.id + '@' + r.version));
         for (const item of plan) {
           const entry = item.entry;
-          if (installed.has(entry.id) && !flagBool(flags, 'force')) {
+          const installId = (counts.get(entry.id) ?? 0) > 1 ? entry.id + '@' + entry.version : entry.id;
+          if (installed.has(entry.id + '@' + entry.version) && !flagBool(flags, 'force')) {
             console.log('跳过已安装 ' + entry.id + '@' + entry.version);
             continue;
           }
@@ -275,6 +285,7 @@ export async function runCli(argv: string[]): Promise<number> {
               force: flagBool(flags, 'force'),
               overrideBuiltin: flagBool(flags, 'override-builtin'),
               hubVersion: HUB_VERSION,
+              installId,
             });
             console.log('已安装并信任 ' + added.id + ' ' + added.version);
           } finally {
@@ -288,7 +299,7 @@ export async function runCli(argv: string[]): Promise<number> {
         if (!url) throw new Error('用法: agent-hub plugin watch <index-url> [--public-key <pem>]');
         const publicKeyPath = flagStr(flags, 'public-key');
         const publicKey = publicKeyPath ? readFileSync(publicKeyPath, 'utf8') : undefined;
-        const keyring = new Map(loadIndexKeys(home).map((k) => [k.keyId, k.publicKey]));
+        const keyring = usableKeyMap(home);
         const index = await fetchIndex(url, { publicKey, keys: keyring });
         if (!index.revocationFeed) throw new Error('索引没有 revocationFeed，无法订阅撤回推送');
         console.log('订阅撤回推送: ' + index.revocationFeed);
@@ -350,6 +361,31 @@ export async function runCli(argv: string[]): Promise<number> {
           backoff = Math.min(backoff * 2, 30000);
         }
         return 0;
+      }
+      if (sub === 'audit') {
+        const action = _[2] ?? 'list';
+        const events = loadIndexAudit(home);
+        if (action === 'list') {
+          if (events.length === 0) { console.log('（审计日志为空）'); return 0; }
+          for (const row of events) console.log([row.at, row.event.padEnd(7), row.keyId.padEnd(24), (row.fingerprint ?? '').slice(0, 16)].join(' '));
+          return 0;
+        }
+        if (action === 'push') {
+          const hub = _[3] ?? flagStr(flags, 'hub');
+          const token = flagStr(flags, 'token') ?? process.env.AGENT_HUB_TOKEN;
+          if (!hub || !token) throw new Error('用法: agent-hub plugin audit push <hub-url> --token <token>');
+          if (events.length === 0) { console.log('（没有可推送的审计事件）'); return 0; }
+          const res = await fetch(hub.replace(/\/$/, '') + '/v1/plugins/audit', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+            body: JSON.stringify({ events }),
+          });
+          const body = await res.text();
+          if (!res.ok) throw new Error('审计推送失败: HTTP ' + res.status + ' ' + body.slice(0, 200));
+          console.log('已推送 ' + events.length + ' 条审计事件到 ' + hub);
+          return 0;
+        }
+        throw new Error('未知 audit 子命令: ' + action + '（可用 list | push）');
       }
       if (sub === 'add') {
         const source = _[2];

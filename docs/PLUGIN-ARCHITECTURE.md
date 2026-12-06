@@ -1,6 +1,6 @@
 # Quorum Agent 插件架构方案
 
-> 状态：P0–P7 已实现（2026-12-06）；P7 含依赖冲突求解、撤回重连与密钥审计
+> 状态：P0–P8 已实现（2026-12-06）；P8 含多版本安装、密钥生命周期与审计汇聚
 > 关联：[STATUS-ADAPTERS.md](STATUS-ADAPTERS.md)（现有内置状态 adapter 接入说明）
 
 ## 1. 目标与边界
@@ -663,6 +663,33 @@ Tier 1 已实现：Go `status/probe.go` 支持 json / jsonl / sqlite 只读探�
 - `agent-hub plugin key audit` 查看轮换历史。
 
 尚未实现：审计日志远程汇聚、密钥过期/吊销列表、依赖多版本共存。
+
+## 10.9 P8：多版本共存、密钥生命周期与审计汇聚（2026-12-06）
+
+### 依赖多版本共存
+
+- `plugin install --multi-version` 按边独立解析依赖，同一 id 的不同版本可同时进入安装计划；
+- 版本化目录：`plugins/<id>@<version>`；锁文件增加 `installId`，旧目录/旧锁完全兼容；
+- CLI 只在实际出现同 id 多版本时才使用 `id@version` 目录；
+- 状态服务按 runtime 仍只激活一个版本（重复 runtime 标记冲突），但多版本文件、锁记录和后续切换保留；
+- 单版本/默认冲突模式仍保持 P7 的约束交集行为。
+
+### 密钥过期与吊销
+
+- `plugin key add ... --expires 2027-01-01T00:00:00Z` 写入到期时间；
+- `plugin key revoke <keyId> --reason <text>` 标记吊销；
+- `plugin key list` 显示 `usable/blocked`、到期时间与吊销状态；
+- `usableKeyMap()` 在验签前过滤过期/吊销密钥；
+- 审计日志记录 add/replace/remove/rotate。
+
+### 审计日志远程汇聚
+
+- Hub 新增 `POST /v1/plugins/audit`（`orchestrate` + human）与 `GET /v1/plugins/audit`（`read` + human）；
+- Hub 把事件追加到 `$AGENT_HUB_HOME/plugin-audit.jsonl`（0600，单次最多 5000 条）；
+- CLI：`agent-hub plugin audit push <hub-url> --token <token>`；
+- 本地审计源是 `plugin-index-keys-audit.jsonl`。
+
+尚未实现：多版本依赖的运行时同时激活、密钥吊销列表分发、审计日志签名与去重。
 
 ## 11. 为什么不现在做“Bun 插件宿主”
 

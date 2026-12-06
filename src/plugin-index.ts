@@ -114,6 +114,7 @@ export function resolveInstallPlan(
   version: string | undefined,
   hubVersion: string,
   platform = platformKey(),
+  options: { multiVersion?: boolean } = {},
 ): ResolvedInstall[] {
   type Constraint = { range: string; parent: string; optional: boolean };
   const constraints = new Map<string, Constraint[]>();
@@ -134,6 +135,31 @@ export function resolveInstallPlan(
     const revoked = all.find((p) => isRevoked(index, p.id, p.version));
     if (revoked) throw new Error('插件已撤回: ' + revoked.id + '@' + revoked.version);
     throw new Error('索引里的 ' + id + ' 都不兼容当前 Quorum ' + hubVersion + '（要求 ' + all.map((p) => p.engines?.quorum ?? '未声明').join(', ') + '）');
+  }
+  if (options.multiVersion) {
+    const plan: ResolvedInstall[] = [];
+    const visited = new Set<string>();
+    const visiting = new Set<string>();
+    const visit = (entry: IndexEntry, depth: number): void => {
+      if (depth > 64) throw new Error('依赖深度超过 64，可能存在异常环');
+      const key = entry.id + '@' + entry.version;
+      if (visiting.has(key)) throw new Error('插件依赖成环: ' + key);
+      if (visited.has(key)) return;
+      visiting.add(key);
+      for (const dep of entry.dependencies ?? []) {
+        const child = pick(dep.id, dep.version ? [dep.version] : []);
+        if (!child) {
+          if (dep.optional) continue;
+          throw new Error('缺少依赖 ' + dep.id + (dep.version ? '@' + dep.version : '') + '（被 ' + entry.id + ' 需要）');
+        }
+        visit(child, depth + 1);
+      }
+      visiting.delete(key);
+      visited.add(key);
+      plan.push({ entry, target: selectIndexTarget(entry, platform) });
+    };
+    visit(root, 0);
+    return plan;
   }
   const addConstraints = (entry: IndexEntry): void => {
     selected.set(entry.id, entry);

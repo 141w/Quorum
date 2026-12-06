@@ -3,7 +3,7 @@
  * 这是 Hub 与外界（MCP 垫片、CLI、将来的 Web UI）的唯一通道。
  */
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
-import { statSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { statSync, existsSync, readFileSync, writeFileSync, appendFileSync, chmodSync } from 'node:fs';
 import { join, dirname, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { HubConfig, Agent, Runtime } from './types.js';
@@ -234,6 +234,39 @@ async function handle(
     requireHuman(agent);
     sendJson(res, 200, scanHosts(svc.cfg.shell?.defaultTerminal ?? 'warp', svc.cfg.home));
     return;
+  }
+
+  // ---- 插件审计汇聚（远程 push / 本地读取） ----
+  if (req.method === 'POST' && path === '/v1/plugins/audit') {
+    requireCap(auth, 'orchestrate');
+    requireHuman(agent);
+    const body = await readJson(req);
+    const events = Array.isArray(body.events) ? body.events : [];
+    if (events.length === 0) return sendJson(res, 400, { error: 'events 不能为空' });
+    if (events.length > 5000) return sendJson(res, 413, { error: '单次最多 5000 条审计事件' });
+    const auditPath = join(svc.cfg.home, 'plugin-audit.jsonl');
+    try {
+      const lines = events.map((event: unknown) => JSON.stringify({ receivedAt: new Date().toISOString(), event })).join('\n') + '\n';
+      appendFileSync(auditPath, lines, { mode: 0o600 });
+      chmodSync(auditPath, 0o600);
+    } catch (err) {
+      return sendJson(res, 500, { error: '写入审计失败: ' + String((err as Error)?.message || err) });
+    }
+    return sendJson(res, 200, { ok: true, received: events.length });
+  }
+
+  if (req.method === 'GET' && path === '/v1/plugins/audit') {
+    requireCap(auth, 'read');
+    requireHuman(agent);
+    const auditPath = join(svc.cfg.home, 'plugin-audit.jsonl');
+    const events: unknown[] = [];
+    try {
+      if (existsSync(auditPath)) {
+        const lines = readFileSync(auditPath, 'utf8').split('\n').filter(Boolean).slice(-1000);
+        for (const line of lines) { try { events.push(JSON.parse(line)); } catch { /* 跳过坏行 */ } }
+      }
+    } catch { /* 读不到按空表 */ }
+    return sendJson(res, 200, { events });
   }
 
   // ---- 已信任插件元数据（只读，供壳 / 设置页 / 外部工具消费） ----

@@ -13,6 +13,7 @@ import { satisfies } from './semver.js';
 
 export interface PluginLockEntry {
   id: string;
+  installId?: string;
   version: string;
   manifestSha256: string;
   entrySha256: string;
@@ -105,7 +106,11 @@ export function listPlugins(home: string): PluginListRow[] {
   const root = pluginRoot(home);
   if (!existsSync(root)) return [];
   const lock = readLock(home);
-  const byId = new Map(lock.plugins.map((entry) => [entry.id, entry]));
+  const byId = new Map<string, PluginLockEntry>();
+  for (const entry of lock.plugins) {
+    byId.set(entry.installId ?? entry.id, entry);
+    if (!entry.installId) byId.set(entry.id, entry);
+  }
   const rows: PluginListRow[] = [];
   for (const name of readdirSync(root)) {
     const dir = join(root, name);
@@ -113,7 +118,7 @@ export function listPlugins(home: string): PluginListRow[] {
     if (!existsSync(join(dir, 'plugin.json'))) continue;
     let manifest: PluginManifestShape;
     try { manifest = readManifest(dir); } catch { rows.push({ id: name, runtime: '', version: '', trusted: false, reason: 'plugin.json 解析失败' }); continue; }
-    const locked = byId.get(manifest.id);
+    const locked = byId.get(name) ?? byId.get(manifest.id);
     if (!locked) { rows.push({ id: manifest.id, runtime: manifest.runtime, version: manifest.version, trusted: false, reason: '未信任' }); continue; }
     const manifestHash = sha256File(join(dir, 'plugin.json'));
     if (manifestHash !== locked.manifestSha256) { rows.push({ id: manifest.id, runtime: manifest.runtime, version: manifest.version, trusted: false, reason: 'manifest 已变更' }); continue; }
@@ -128,9 +133,11 @@ export function listPlugins(home: string): PluginListRow[] {
   return rows;
 }
 
-export function trustPlugin(home: string, id: string, options: { overrideBuiltin?: boolean; hubVersion?: string } = {}): PluginLockEntry {
+export function trustPlugin(home: string, id: string, options: { overrideBuiltin?: boolean; hubVersion?: string; installId?: string } = {}): PluginLockEntry {
   if (!ID_PATTERN.test(id)) throw new Error('插件 id 非法: ' + id);
-  const dir = join(pluginRoot(home), id);
+  const installId = options.installId ?? id;
+  if (!/^[a-zA-Z0-9._@-]+$/.test(installId)) throw new Error('installId 非法: ' + installId);
+  const dir = join(pluginRoot(home), installId);
   if (!existsSync(join(dir, 'plugin.json'))) throw new Error('找不到插件: ' + dir);
   const manifest = readManifest(dir);
   if (manifest.id !== id) throw new Error('目录名与 plugin.json 的 id 不一致');
@@ -150,6 +157,7 @@ export function trustPlugin(home: string, id: string, options: { overrideBuiltin
   }
   const entry: PluginLockEntry = {
     id: manifest.id,
+    ...(installId !== id ? { installId } : {}),
     version: manifest.version,
     manifestSha256: sha256File(join(dir, 'plugin.json')),
     entrySha256: entryHash,
@@ -159,7 +167,7 @@ export function trustPlugin(home: string, id: string, options: { overrideBuiltin
   };
   if (options.overrideBuiltin) entry.overrideBuiltin = true;
   const lock = readLock(home);
-  const next = lock.plugins.filter((row) => row.id !== entry.id);
+  const next = lock.plugins.filter((row) => (row.installId ?? row.id) !== (entry.installId ?? entry.id));
   next.push(entry);
   writeLock(home, { version: 1, plugins: next });
   return entry;
@@ -241,19 +249,23 @@ export function loadTrustedPlugins(home: string): TrustedPlugin[] {
     }
   } catch { /* 没有索引缓存 */ }
   const lock = readLock(home);
-  const byId = new Map(lock.plugins.map((entry) => [entry.id, entry]));
+  const byId = new Map<string, PluginLockEntry>();
+  for (const entry of lock.plugins) {
+    byId.set(entry.installId ?? entry.id, entry);
+    if (!entry.installId) byId.set(entry.id, entry);
+  }
   const out: TrustedPlugin[] = [];
   for (const name of readdirSync(root)) {
-    if (!ID_PATTERN.test(name)) continue;
+    if (!/^[a-zA-Z0-9._-]+(@[a-zA-Z0-9._-]+)?$/.test(name)) continue;
     const dir = join(root, name);
     try { if (!statSync(dir).isDirectory()) continue; } catch { continue; }
     const manifestPath = join(dir, 'plugin.json');
     if (!existsSync(manifestPath)) continue;
     let manifest: PluginManifestShape;
     try { manifest = readManifest(dir); } catch { continue; }
-    if (manifest.id !== name || !ID_PATTERN.test(manifest.runtime)) continue;
+    if ((manifest.id !== name && name !== manifest.id + '@' + manifest.version) || !ID_PATTERN.test(manifest.runtime)) continue;
     if (revoked.has(manifest.id + '\u0000' + (manifest.version ?? '')) || revoked.has(manifest.id + '\u0000')) continue;
-    const locked = byId.get(manifest.id);
+    const locked = byId.get(name) ?? byId.get(manifest.id);
     if (!locked || locked.version !== manifest.version) continue;
     if (sha256File(manifestPath) !== locked.manifestSha256) continue;
     const rel = entryRel(manifest);
@@ -288,17 +300,18 @@ export function pluginWakeFor(home: string, runtime: string): WakeSpec | undefin
     parse,
   };
 }
-export function addPlugin(home: string, sourceDir: string, options: { force?: boolean; overrideBuiltin?: boolean; hubVersion?: string } = {}): PluginLockEntry {
+export function addPlugin(home: string, sourceDir: string, options: { force?: boolean; overrideBuiltin?: boolean; hubVersion?: string; installId?: string } = {}): PluginLockEntry {
   const manifest = readManifest(sourceDir);
   if (!ID_PATTERN.test(manifest.id)) throw new Error('插件 id 非法: ' + manifest.id);
-  const target = join(pluginRoot(home), manifest.id);
+  const installId = options.installId ?? manifest.id;
+  const target = join(pluginRoot(home), installId);
   const sourceResolved = sourceDir.replace(/\/+$/, '');
-  if (sourceResolved === target) return trustPlugin(home, manifest.id, { overrideBuiltin: options.overrideBuiltin, hubVersion: options.hubVersion });
+  if (sourceResolved === target) return trustPlugin(home, manifest.id, { overrideBuiltin: options.overrideBuiltin, hubVersion: options.hubVersion, installId });
   if (existsSync(target) && !options.force) throw new Error('插件已存在: ' + target + '（用 --force 覆盖）');
   mkdirSync(pluginRoot(home), { recursive: true });
   if (existsSync(target)) rmSync(target, { recursive: true, force: true });
   cpSync(sourceDir, target, { recursive: true });
-  return trustPlugin(home, manifest.id, { overrideBuiltin: options.overrideBuiltin, hubVersion: options.hubVersion });
+  return trustPlugin(home, manifest.id, { overrideBuiltin: options.overrideBuiltin, hubVersion: options.hubVersion, installId });
 }
 export interface PluginSignatureCheck {
   applicable: boolean;
