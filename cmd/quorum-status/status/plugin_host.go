@@ -222,6 +222,31 @@ func (h *PluginHost) startRunnerLocked(id string, rec PluginRecord) {
 	}()
 }
 
+func (h *PluginHost) runProbeLoop(ctx context.Context, rec PluginRecord) (bool, error) {
+	probe := rec.Manifest.Probe
+	ticker := time.NewTicker(pluginPollInterval)
+	defer ticker.Stop()
+	poll := func() {
+		state, err := readProbeState(*probe, time.Now())
+		h.applyResult(rec.Manifest.Runtime, state, err, time.Now())
+	}
+	if !h.isWanted(rec.Manifest.Runtime) {
+		return true, nil
+	}
+	poll()
+	for {
+		select {
+		case <-ctx.Done():
+			return true, nil
+		case <-ticker.C:
+			if !h.isWanted(rec.Manifest.Runtime) {
+				return true, nil
+			}
+			poll()
+		}
+	}
+}
+
 func (h *PluginHost) runLoop(ctx context.Context, rec PluginRecord) {
 	backoff := time.Second
 	for {
@@ -262,6 +287,9 @@ func (h *PluginHost) agentsFor(runtimeID string) []PluginAgent {
 }
 
 func (h *PluginHost) runOnce(ctx context.Context, rec PluginRecord) (bool, error) {
+	if rec.Manifest.Probe != nil {
+		return h.runProbeLoop(ctx, rec)
+	}
 	proc, err := startPluginProcess(rec)
 	if err != nil {
 		return false, err

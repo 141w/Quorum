@@ -1,6 +1,6 @@
 # Quorum Agent 插件架构方案
 
-> 状态：P0 已实现（2026-12-06）；P1–P3 仍为规划
+> 状态：P0 / P1 / P2-Tier1 已实现（2026-12-06）；P2 SDK 与 P3 强隔离仍为规划
 > 关联：[STATUS-ADAPTERS.md](STATUS-ADAPTERS.md)（现有内置状态 adapter 接入说明）
 
 ## 1. 目标与边界
@@ -208,6 +208,45 @@ $AGENT_HUB_HOME/plugins/*/plugin.json + plugins-lock.json
 2. **多插件同 `runtime` 冲突**：按锁文件中登记顺序先者生效，冲突插件标记为 `disabled: runtime_conflict`，在 `agent-hub plugin doctor` 与设置页提示，不静默覆盖；
 3. **桌面应用映射优先级**：`shell-apps.json`（按 `agentId` 精确配置） > 插件 `native.desktop`（按 `runtime` 匹配） > `DesktopPaneHost` 内置默认；
 4. **热重载**：插件安装、卸载或锁文件更新后，通过既有 `POST /v1/reload`（以及 `quorum-status` 对 `plugins-lock.json` mtime 的检测）触发增量重载，无需重启整个 Electron 应用。
+
+### 5.4 Tier 1 声明式只读探针（已实现）
+
+`capabilities` 含 `status` 的插件可以二选一：
+
+- `entry`：Tier 2 sidecar（任意语言，JSON-RPC 2.0）
+- `probe`：Tier 1 只读探针（零代码、零常驻子进程）
+
+两者不能同时存在。`probe` 示例：
+
+```json
+{
+  "probe": {
+    "kind": "json",
+    "path": "~/.my-agent/session.json",
+    "fields": { "state": "$.status", "since": "$.updatedAt", "pid": "$.pid" },
+    "map": { "busy": ["running"], "waiting": ["needs_input"], "idle": ["done"] }
+  },
+  "permissions": { "fs": ["~/.my-agent"], "process": [], "network": false }
+}
+```
+
+支持：
+
+| kind | 读取方式 | 关键字段 |
+| :--- | :--- | :--- |
+| `json` | 整个 JSON 文件 | `path`, `fields` |
+| `jsonl` | 尾部事件行，取最后一条有效 JSON | `path`, `tailBytes`, `fields` |
+| `sqlite` | `sqlite3 -readonly -json` 单条 SELECT/WITH | `path`, `query`, `fields` |
+
+约束：
+
+- `path` 必须是绝对路径或 `~` 前缀，且落在 `permissions.fs` 声明范围内；
+- `sqlite.query` 只允许单条 `SELECT` / `WITH`，不允许分号多语句；
+- 状态默认识别 `busy|running|working` → busy、`waiting|blocked|needs_input` → waiting、`idle|done|completed` → idle，可用 `map` 覆盖；
+- 无法判断时返回 `null`，宿主按现有宽限/TTL 规则处理；
+- 只读探针不启动进程（sqlite 只调用系统 `sqlite3 -readonly`），因此没有 sidecar 退出/孤儿风险。
+
+最小示例：[examples/plugin-probe](../examples/plugin-probe)。
 
 ## 6. Sidecar 协议与进程管理
 
@@ -470,7 +509,9 @@ $AGENT_HUB_HOME/plugins/*/plugin.json + plugins-lock.json
 - 热重载：shell 每 1.5s 检查 `plugins-lock.json` 与 `plugins/` 的 mtime/size，变化时广播 `shell:plugins-changed`；renderer 收到后清空元数据缓存并刷新 Agent 列表；Go `PluginHost` 在 `SetActiveRuntimes` 时对比插件签名，变化时取消旧 runner、重建索引并重启 sidecar（带 generation 防误删新 runner）；
 - 设置页候选列表使用插件图标（`brandSrc()` 按 runtime 读取插件 PNG/WebP data URL）。
 
-尚未实现：Tier 1 声明式只读探针、插件 SDK/模板、签名公证与 WASI 强隔离。
+Tier 1 已实现：Go `status/probe.go` 支持 json / jsonl / sqlite 只读探针，`PluginHost` 对 probe-only 插件直接轮询，不启动 sidecar；`agent-hub plugin add` 与 `trust` 支持无 entry 的 probe-only 清单；新增 `examples/plugin-probe` 与 Go 单测（JSON busy/idle、权限越界拒绝、宿主热加载）。
+
+尚未实现：插件 SDK/模板、签名公证与 WASI 强隔离。
 
 ## 11. 为什么不现在做“Bun 插件宿主”
 

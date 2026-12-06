@@ -135,5 +135,11 @@ const added = addPlugin(addHome, join(root, 'examples', 'plugin-demo'));
 check('plugin add 安装并信任', added.id === 'demo-agent' && loadTrustedPlugins(addHome).length === 1, added);
 rmSync(addHome, { recursive: true, force: true });
 
+// Tier 1 probe-only 插件也能安装并信任（不需要 entry）
+const probeHome = mkdtempSync(join(tmpdir(), 'quorum-probe-add-'));
+const probeAdded = addPlugin(probeHome, join(root, 'examples', 'plugin-probe'));
+check('probe-only 插件可安装并信任', probeAdded.id === 'probe-demo' && probeAdded.entrySha256 === '' && loadTrustedPlugins(probeHome).length === 1, probeAdded);
+rmSync(probeHome, { recursive: true, force: true });
+
 if (failures > 0) { console.log('plugin-hub-smoke: ' + failures + ' 项失败'); process.exit(1); }
 console.log('plugin-hub-smoke: 全部通过');

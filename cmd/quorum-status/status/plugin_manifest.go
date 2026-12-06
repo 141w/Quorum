@@ -24,6 +24,21 @@ const (
 
 var pluginIDPattern = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 
+type PluginProbe struct {
+	Kind      string              `json:"kind"`      // json | jsonl | sqlite
+	Path      string              `json:"path"`      // 支持 ~ 前缀
+	Query     string              `json:"query"`     // sqlite only
+	TailBytes int                 `json:"tailBytes"` // jsonl only，默认 64KiB
+	Fields    PluginProbeFields   `json:"fields"`
+	Map       map[string][]string `json:"map"`
+}
+
+type PluginProbeFields struct {
+	State string `json:"state"`
+	Since string `json:"since"`
+	Pid   string `json:"pid"`
+}
+
 type PluginManifest struct {
 	SchemaVersion int               `json:"schemaVersion"`
 	ID            string            `json:"id"`
@@ -34,6 +49,7 @@ type PluginManifest struct {
 	Engines       PluginEngines     `json:"engines"`
 	UI            PluginUI          `json:"ui"`
 	Entry         *PluginEntry      `json:"entry"`
+	Probe         *PluginProbe      `json:"probe"`
 	Native        *PluginNative     `json:"native"`
 	Permissions   PluginPermissions `json:"permissions"`
 }
@@ -182,16 +198,26 @@ func validatePluginManifest(m PluginManifest, dir string) error {
 		}
 	}
 	if hasStatus {
-		if m.Entry == nil {
-			return fmt.Errorf("capabilities 含 status 时必须提供 entry")
+		if m.Entry == nil && m.Probe == nil {
+			return fmt.Errorf("capabilities 含 status 时必须提供 entry 或 probe")
 		}
-		if m.Entry.Runtime != "binary" && m.Entry.Runtime != "node" {
-			return fmt.Errorf("entry.runtime 只支持 binary / node")
+		if m.Entry != nil && m.Probe != nil {
+			return fmt.Errorf("entry 与 probe 不能同时存在")
 		}
-		if m.Entry.Runtime == "node" {
-			for _, a := range m.Entry.Args {
-				if a == "-e" || a == "--eval" || a == "-p" || a == "-r" || a == "--import" || strings.HasPrefix(a, "--eval=") || strings.HasPrefix(a, "-e=") {
-					return fmt.Errorf("entry.args 禁止解释器内联执行参数: %q", a)
+		if m.Probe != nil {
+			if err := validatePluginProbe(*m.Probe, m.Permissions.FS); err != nil {
+				return err
+			}
+		}
+		if m.Entry != nil {
+			if m.Entry.Runtime != "binary" && m.Entry.Runtime != "node" {
+				return fmt.Errorf("entry.runtime 只支持 binary / node")
+			}
+			if m.Entry.Runtime == "node" {
+				for _, a := range m.Entry.Args {
+					if a == "-e" || a == "--eval" || a == "-p" || a == "-r" || a == "--import" || strings.HasPrefix(a, "--eval=") || strings.HasPrefix(a, "-e=") {
+						return fmt.Errorf("entry.args 禁止解释器内联执行参数: %q", a)
+					}
 				}
 			}
 		}
@@ -403,4 +429,70 @@ func permissionsEqual(a PluginPermissions, locked json.RawMessage) bool {
 	ja, _ := json.Marshal(a)
 	jb, _ := json.Marshal(b)
 	return string(ja) == string(jb)
+}
+
+var probeSelectPattern = regexp.MustCompile(`(?is)^\s*(select|with)\b`)
+
+func validatePluginProbe(p PluginProbe, allowed []string) error {
+	switch p.Kind {
+	case "json", "jsonl":
+	case "sqlite":
+		if strings.TrimSpace(p.Query) == "" {
+			return fmt.Errorf("probe.query 不能为空")
+		}
+		if !probeSelectPattern.MatchString(p.Query) {
+			return fmt.Errorf("probe.query 只允许 SELECT / WITH 只读查询")
+		}
+		if strings.Contains(p.Query, ";") {
+			return fmt.Errorf("probe.query 只允许单条语句")
+		}
+	default:
+		return fmt.Errorf("probe.kind 只支持 json / jsonl / sqlite")
+	}
+	if strings.TrimSpace(p.Path) == "" {
+		return fmt.Errorf("probe.path 不能为空")
+	}
+	resolved, err := resolveProbePath(p.Path)
+	if err != nil {
+		return err
+	}
+	if len(allowed) > 0 && !probePathAllowed(resolved, allowed) {
+		return fmt.Errorf("probe.path 超出 permissions.fs 声明范围")
+	}
+	fields := p.Fields
+	if strings.TrimSpace(fields.State) == "" {
+		return fmt.Errorf("probe.fields.state 不能为空")
+	}
+	if p.Kind == "jsonl" && p.TailBytes < 0 {
+		return fmt.Errorf("probe.tailBytes 不能为负")
+	}
+	return nil
+}
+
+func resolveProbePath(raw string) (string, error) {
+	path := strings.TrimSpace(raw)
+	if strings.HasPrefix(path, "~") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		path = filepath.Join(home, strings.TrimPrefix(path, "~"))
+	}
+	if !filepath.IsAbs(path) {
+		return "", fmt.Errorf("probe.path 必须是绝对路径或 ~ 前缀")
+	}
+	return filepath.Clean(path), nil
+}
+
+func probePathAllowed(path string, allowed []string) bool {
+	for _, raw := range allowed {
+		root, err := resolveProbePath(raw)
+		if err != nil {
+			continue
+		}
+		if path == root || strings.HasPrefix(path, root+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }

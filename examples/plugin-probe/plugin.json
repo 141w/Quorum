@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "id": "probe-demo",
+  "runtime": "probe-demo",
+  "displayName": "Probe Demo",
+  "version": "0.1.0",
+  "capabilities": [
+    "status"
+  ],
+  "probe": {
+    "kind": "json",
+    "path": "~/.probe-demo/session.json",
+    "fields": {
+      "state": "$.status",
+      "since": "$.since",
+      "pid": "$.pid"
+    },
+    "map": {
+      "busy": [
+        "running"
+      ],
+      "waiting": [
+        "needs_input"
+      ],
+      "idle": [
+        "done"
+      ]
+    }
+  },
+  "permissions": {
+    "fs": [
+      "~/.probe-demo"
+    ],
+    "process": [],
+    "network": false
+  }
+}

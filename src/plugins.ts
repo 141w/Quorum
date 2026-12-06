@@ -64,6 +64,7 @@ export interface PluginManifestShape {
   version: string;
   capabilities: string[];
   entry?: { runtime: string; command?: string; targets?: Record<string, string> };
+  probe?: PluginProbeShape;
   native?: {
     desktop?: { appName?: string; processName?: string; bundleId?: string };
     terminal?: { command?: string };
@@ -133,10 +134,13 @@ export function trustPlugin(home: string, id: string, options: { overrideBuiltin
   const rel = entryRelPath(manifest);
   let entryHash = '';
   if (manifest.capabilities.includes('status')) {
-    if (!rel) throw new Error('capabilities 含 status 时必须声明 entry');
-    const entryPath = join(dir, rel);
-    if (!existsSync(entryPath)) throw new Error('entry 不存在: ' + entryPath);
-    entryHash = sha256File(entryPath);
+    const hasProbe = Boolean(manifest.probe && manifest.probe.path);
+    if (!rel && !hasProbe) throw new Error('capabilities 含 status 时必须声明 entry 或 probe');
+    if (rel) {
+      const entryPath = join(dir, rel);
+      if (!existsSync(entryPath)) throw new Error('entry 不存在: ' + entryPath);
+      entryHash = sha256File(entryPath);
+    }
   }
   const entry: PluginLockEntry = {
     id: manifest.id,
@@ -172,6 +176,14 @@ export interface PluginDetectSpec {
   configDirs?: string[];
 }
 
+export interface PluginProbeShape {
+  kind?: string;
+  path?: string;
+  query?: string;
+  tailBytes?: number;
+  fields?: { state?: string; since?: string; pid?: string };
+  map?: Record<string, string[]>;
+}
 export interface PluginWakeSpec {
   command?: string;
   args?: string[];

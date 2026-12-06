@@ -174,3 +174,109 @@ func TestPluginHostReloadPicksUpNewPlugin(t *testing.T) {
 	cancel()
 	host.Close()
 }
+func writeProbeState(t *testing.T, path, status string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	raw := []byte("{\"status\":\"" + status + "\",\"since\":\"2026-12-06T05:00:00Z\",\"pid\":42}")
+	if err := os.WriteFile(path, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeProbePlugin(t *testing.T, home, id, runtimeID, statePath string) {
+	t.Helper()
+	dir := filepath.Join(home, "plugins", id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	perms := PluginPermissions{FS: []string{filepath.Dir(statePath)}}
+	manifest := PluginManifest{
+		SchemaVersion: 1, ID: id, Runtime: runtimeID, DisplayName: "Probe Agent", Version: "0.1.0",
+		Capabilities: []string{"status"},
+		Probe:        &PluginProbe{Kind: "json", Path: statePath, Fields: PluginProbeFields{State: "$.status", Since: "$.since", Pid: "$.pid"}},
+		Permissions:  perms,
+	}
+	raw, _ := json.Marshal(manifest)
+	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mh, _ := sha256Hex(raw)
+	permRaw, _ := json.Marshal(perms)
+	lock := PluginLock{Version: 1, Plugins: []PluginLockEntry{{ID: id, Version: "0.1.0", ManifestSHA256: mh, Permissions: permRaw, Order: 0}}}
+	lockRaw, _ := json.Marshal(lock)
+	if err := os.WriteFile(filepath.Join(home, "plugins-lock.json"), lockRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReadProbeJSON(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.json")
+	writeProbeState(t, path, "busy")
+	state, err := readProbeState(PluginProbe{Kind: "json", Path: path, Fields: PluginProbeFields{State: "$.status", Since: "$.since", Pid: "$.pid"}}, time.Now())
+	if err != nil || state == nil || state.State != StateBusy || state.Pid != 42 {
+		t.Fatalf("unexpected: %+v err=%v", state, err)
+	}
+	writeProbeState(t, path, "idle")
+	state, err = readProbeState(PluginProbe{Kind: "json", Path: path, Fields: PluginProbeFields{State: "$.status"}}, time.Now())
+	if err != nil || state == nil || state.State != StateIdle {
+		t.Fatalf("unexpected idle: %+v err=%v", state, err)
+	}
+}
+
+func TestProbePathOutsidePermissionsRejected(t *testing.T) {
+	home := t.TempDir()
+	statePath := filepath.Join(home, "outside", "session.json")
+	writeProbeState(t, statePath, "busy")
+	manifest := PluginManifest{SchemaVersion: 1, ID: "p", Runtime: "p", DisplayName: "P", Capabilities: []string{"status"},
+		Probe:       &PluginProbe{Kind: "json", Path: statePath, Fields: PluginProbeFields{State: "$.status"}},
+		Permissions: PluginPermissions{FS: []string{filepath.Join(home, "allowed")}}}
+	dir := filepath.Join(home, "plugins", "p")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := validatePluginManifest(manifest, dir); err == nil || !strings.Contains(err.Error(), "permissions.fs") {
+		t.Fatalf("expected fs rejection, got %v", err)
+	}
+}
+
+func TestPluginHostDeclarativeProbe(t *testing.T) {
+	home := t.TempDir()
+	statePath := filepath.Join(home, "probe-home", "session.json")
+	writeProbeState(t, statePath, "busy")
+	writeProbePlugin(t, home, "probe-agent", "probe-agent", statePath)
+	host, err := NewPluginHost(home, "test", false, []string{"claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	host.Start(ctx)
+	host.SetActiveRuntimes(map[string]bool{"probe-agent": true}, map[string][]PluginAgent{"probe-agent": {{ID: "probe-agent"}}})
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if st, ok := host.Snapshot()["probe-agent"]; ok && st.State == StateBusy {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if st, ok := host.Snapshot()["probe-agent"]; !ok || st.State != StateBusy {
+		cancel()
+		host.Close()
+		t.Fatalf("expected probe busy, got %+v", host.Snapshot())
+	}
+	writeProbeState(t, statePath, "idle")
+	for time.Now().Before(deadline) {
+		if _, ok := host.Snapshot()["probe-agent"]; !ok {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if _, ok := host.Snapshot()["probe-agent"]; ok {
+		cancel()
+		host.Close()
+		t.Fatalf("expected probe idle to clear, got %+v", host.Snapshot())
+	}
+	cancel()
+	host.Close()
+}
