@@ -68,6 +68,8 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   const [models, setModels] = useState([]);
   const [limits, setLimits] = useState(null);
   const [market, setMarket] = useState([]);
+  const [installing, setInstalling] = useState('');
+  const [marketStatus, setMarketStatus] = useState('');
 
   const applyProbes = useCallback((hosts) => {
     const list = Array.isArray(hosts?.candidates) && hosts.candidates.length
@@ -104,6 +106,20 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
     setModels(Array.isArray(quorum?.options) ? quorum.options : []);
     setLimits(cfg?.limits || null);
   }, [shell, applyProbes]);
+
+  const installMarket = useCallback(async (id) => {
+    setInstalling(id);
+    setMarketStatus('安装 ' + id + '…');
+    try {
+      const result = await shell?.installPlugin?.(id);
+      setMarketStatus(result?.ok ? '已安装 ' + id : '安装失败: ' + (result?.error || result?.output || '未知错误'));
+      if (result?.ok) { await loadSettings(); await refresh?.(); }
+    } catch (err) {
+      setMarketStatus('安装失败: ' + (err?.message || String(err)));
+    } finally {
+      setInstalling('');
+    }
+  }, [shell, loadSettings, refresh]);
 
   useEffect(() => { void loadSettings(); }, [loadSettings]);
 
@@ -362,12 +378,21 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 {market.map((plugin) => (
                   <Card key={plugin.id + '@' + plugin.version} padding="sm">
                     <VStack gap={1}>
+                      {Array.isArray(plugin.screenshots) && plugin.screenshots[0] ? (
+                        <img className="market-shot" src={plugin.screenshots[0]} alt={plugin.displayName || plugin.id} />
+                      ) : null}
                       <HStack gap={2} align="center">
                         <strong>{plugin.displayName || plugin.id}</strong>
                         <span className="row-state st-idle">{plugin.version}</span>
+                        {plugin.rating ? <span className="settings-hint">★ {Number(plugin.rating).toFixed(1)} ({plugin.ratingCount || 0})</span> : null}
                       </HStack>
                       <span className="settings-hint">{plugin.description || plugin.id + ' · ' + plugin.runtime}</span>
-                      <span className="settings-hint">agent-hub plugin install {plugin.id}</span>
+                      <HStack gap={2} align="center">
+                        <button className="ctl-pill" type="button" disabled={installing === plugin.id} onClick={() => void installMarket(plugin.id)}>
+                          {installing === plugin.id ? '安装中…' : '安装'}
+                        </button>
+                        <span className="settings-hint">agent-hub plugin install {plugin.id}</span>
+                      </HStack>
                     </VStack>
                   </Card>
                 ))}
@@ -375,6 +400,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
             ) : (
               <span className="settings-hint">还没有索引缓存。先运行 agent-hub plugin index &lt;url&gt; 或 plugin watch &lt;url&gt;。</span>
             )}
+            {marketStatus ? <span className="settings-hint">{marketStatus}</span> : null}
           </Section>
 
           <section className="settings-section settings-appearance">

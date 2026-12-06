@@ -746,11 +746,19 @@ Hub 新增：
 ### 插件市场 UI
 
 - 设置页新增「插件市场」区域；
-- 读取 `$AGENT_HUB_HOME/plugins-index.json` 的缓存条目，显示名称/版本/描述/安装命令；
+- 读取 `$AGENT_HUB_HOME/plugins-index.json` 的缓存条目，显示名称/版本/描述/截图/评分；
+- 市场卡片提供「安装」按钮，经 `shell:plugin-install` IPC 调用本地 CLI 安装；
 - shell 新增 `shell:plugin-index` IPC；
 - 构建产物打包进 `web/dist` 与 Electron shell（未做安装包）。
 
-尚未实现：审计 Merkle 证明的独立导出、市场一键安装按钮、插件截图/评分。
+### Merkle 证明与跨 Hub 同步
+
+- `GET /v1/plugins/audit/proof?batchId=&eventId=` 返回独立 Merkle 证明（leaf/root/steps/chain）；
+- `GET /v1/plugins/audit/export?since=` 导出完整审计行；
+- `POST /v1/plugins/audit/import` 按事件 id 去重后追加，标记 `import:<source>`；
+- CLI/其他 Hub 可基于 export/import 做全量同步。
+
+尚未实现：市场评分提交、截图本地缓存、Merkle 证明的跨 Hub 链整合。
 
 ## 11. 为什么不现在做“Bun 插件宿主”
 

@@ -39,6 +39,7 @@ contextBridge.exposeInMainWorld('shell', {
   notify: (payload: {title: string; body: string}) => ipcRenderer.invoke('shell:notify', payload),
   plugins: () => ipcRenderer.invoke('shell:plugins'),
   pluginIndex: () => ipcRenderer.invoke('shell:plugin-index'),
+  installPlugin: (id: string) => ipcRenderer.invoke('shell:plugin-install', id),
   onPluginsChanged: (cb: EventCallback) => subscribe('shell:plugins-changed', cb),
   openExternal: (url: string) => ipcRenderer.invoke('shell:openExternal', url),
   copyText: (text: string) => ipcRenderer.invoke('shell:copyText', text),

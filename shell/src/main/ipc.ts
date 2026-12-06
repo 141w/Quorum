@@ -1,6 +1,7 @@
-import { BrowserWindow, clipboard, ipcMain, Notification, shell } from 'electron';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { app, BrowserWindow, clipboard, ipcMain, Notification, shell } from 'electron';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { spawn } from 'node:child_process';
 import type { HubClient } from './hub-client';
 import type { WebPaneHost } from './web-pane';
 import type { DesktopPaneHost } from './desktop-pane';
@@ -58,6 +59,29 @@ export function registerIpc(
   ipcMain.handle('shell:snapshot', () => hub.snapshot());
 
   // 已信任插件的元数据（只读）：renderer 用来合并分组、颜色、图标与原生入口。
+  ipcMain.handle('shell:plugin-install', async (_event, rawId: unknown) => {
+    const id = String(rawId ?? '');
+    if (!/^[a-zA-Z0-9._-]+$/.test(id)) return { ok: false, error: '插件 id 非法' };
+    const candidates = [
+      resolve(__dirname, '../../../dist/main.js'),
+      join(app.getAppPath(), 'dist/main.js'),
+      join(app.getAppPath(), '../dist/main.js'),
+    ];
+    const cli = candidates.find((path) => existsSync(path));
+    if (!cli) return { ok: false, error: '找不到 agent-hub CLI 入口' };
+    return await new Promise((resolvePromise) => {
+      const child = spawn(process.execPath, [cli, 'plugin', 'install', id, '--home', resolveHubHome()], {
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let output = '';
+      child.stdout.on('data', (chunk) => { output += chunk; });
+      child.stderr.on('data', (chunk) => { output += chunk; });
+      child.on('error', (err) => resolvePromise({ ok: false, error: err.message }));
+      child.on('exit', (code) => resolvePromise({ ok: code === 0, output, code }));
+    });
+  });
+
   ipcMain.handle('shell:plugin-index', () => {
     try {
       const raw = JSON.parse(readFileSync(join(resolveHubHome(), 'plugins-index.json'), 'utf8')) as { index?: { plugins?: unknown[] } };

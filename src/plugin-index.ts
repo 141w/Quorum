@@ -55,6 +55,9 @@ export interface IndexEntry {
   /** 多平台包：darwin-arm64 / darwin-x64 / linux-x64 ... */
   targets?: Record<string, IndexTarget>;
   dependencies?: IndexDependency[];
+  screenshots?: string[];
+  rating?: number;
+  ratingCount?: number;
   engines?: { quorum?: string };
 }
 
@@ -252,6 +255,17 @@ export function parseIndex(raw: unknown): PluginIndex {
     if (!row.targets && !row.tarball) throw new Error('索引项缺少 tarball 或 targets: ' + row.id);
     const rangeError = validateRange(row.engines?.quorum);
     if (rangeError) throw new Error('索引项 engines.quorum ' + rangeError + ': ' + row.id);
+    if (row.screenshots !== undefined) {
+      if (!Array.isArray(row.screenshots) || row.screenshots.some((s) => typeof s !== 'string' || !isSecureUrl(s))) {
+        throw new Error('索引项 screenshots 必须是 https URL 数组: ' + row.id);
+      }
+    }
+    if (row.rating !== undefined && (typeof row.rating !== 'number' || row.rating < 0 || row.rating > 5)) {
+      throw new Error('索引项 rating 必须在 0..5: ' + row.id);
+    }
+    if (row.ratingCount !== undefined && (!Number.isInteger(row.ratingCount) || row.ratingCount < 0)) {
+      throw new Error('索引项 ratingCount 必须是非负整数: ' + row.id);
+    }
     if (row.dependencies !== undefined) {
       if (!Array.isArray(row.dependencies)) throw new Error('索引项 dependencies 必须是数组: ' + row.id);
       for (const dep of row.dependencies) {

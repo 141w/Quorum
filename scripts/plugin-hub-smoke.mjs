@@ -37,6 +37,7 @@ if (!existsSync(join(dist, 'plugins.js'))) {
 const { activatePlugin, addPlugin, loadTrustedPlugins, pluginWakeFor } = await import(join(dist, 'plugins.js'));
 const { signAuditBatch, withAuditIds } = await import(join(dist, 'audit.js'));
 const { verifyRevocations } = await import(join(dist, 'revocations.js'));
+const { verifyMerkleProof } = await import(join(dist, 'audit-merkle.js'));
 const { scanHostsBase } = await import(join(dist, 'host-discovery.js'));
 
 const home = mkdtempSync(join(tmpdir(), 'quorum-hub-'));
@@ -141,6 +142,17 @@ try {
   const revocations = await (await fetch(base + '/v1/plugins/revocations', { headers })).json();
   const revPublic = revocationKeypair.publicKey.export({ format: 'pem', type: 'spki' }).toString();
   check('吊销列表远程签名', Boolean(revocations.signature) && verifyRevocations(revocations, revocations.signature, revPublic), revocations);
+  const auditRows = await (await fetch(base + '/v1/plugins/audit', { headers })).json();
+  const sample = auditRows.events.find((row) => row.batchId && row.id);
+  const proof = await (await fetch(base + '/v1/plugins/audit/proof?batchId=' + encodeURIComponent(sample.batchId) + '&eventId=' + encodeURIComponent(sample.id), { headers })).json();
+  check('Merkle 证明独立导出', proof.ok === true && verifyMerkleProof(proof.leaf, proof.root, proof.proof), proof);
+  const exported = await (await fetch(base + '/v1/plugins/audit/export', { headers })).json();
+  check('审计全量导出', Array.isArray(exported.events) && exported.events.length >= 1, exported);
+  const imported = await (await fetch(base + '/v1/plugins/audit/import', {
+    method: 'POST', headers,
+    body: JSON.stringify({ source: 'peer-hub', rows: exported.events }),
+  })).json();
+  check('跨 Hub 导入去重', imported.ok === true && imported.received === 0, imported);
   const addRes = await fetch(base + '/v1/agents', {
     method: 'POST', headers,
     body: JSON.stringify({ id: 'demo-hub-main', runtime: 'demo-hub', display_name: 'Demo Hub' }),
