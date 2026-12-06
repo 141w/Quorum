@@ -1,0 +1,156 @@
+#!/usr/bin/env node
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, join, resolve } from 'node:path';
+
+const FENCE = String.fromCharCode(96, 96, 96);
+
+interface Options {
+  dir: string;
+  id: string;
+  runtime: string;
+  name: string;
+  template: 'status' | 'probe';
+  force: boolean;
+}
+
+
+function usage(): void {
+  console.log('用法: create-quorum-plugin <dir> [--id <id>] [--runtime <runtime>] [--name <name>] [--template status|probe] [--force]');
+}
+
+function parse(argv: string[]): Options {
+  const positional: string[] = [];
+  const flags: Record<string, string | boolean> = {};
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (!arg.startsWith('--')) { positional.push(arg); continue; }
+    const key = arg.slice(2);
+    const next = argv[i + 1];
+    if (next === undefined || next.startsWith('--')) flags[key] = true;
+    else { flags[key] = next; i++; }
+  }
+  if (flags.help) { usage(); process.exit(0); }
+  const dir = resolve(positional[0] || 'my-agent-plugin');
+  const rawId = typeof flags.id === 'string' ? flags.id : basename(dir);
+  const id = rawId.replace(/[^a-zA-Z0-9._-]/g, '-');
+  if (!/^[a-zA-Z0-9._-]+$/.test(id)) throw new Error('id 只能包含字母数字 . _ -');
+  return {
+    dir,
+    id,
+    runtime: typeof flags.runtime === 'string' ? flags.runtime : id,
+    name: typeof flags.name === 'string' ? flags.name : id,
+    template: flags.template === 'probe' ? 'probe' : 'status',
+    force: flags.force === true || flags.force === 'true',
+  };
+}
+
+function statusFiles(o: Options): Record<string, string> {
+  const manifest = {
+    schemaVersion: 1,
+    id: o.id,
+    runtime: o.runtime,
+    displayName: o.name,
+    version: '0.1.0',
+    capabilities: ['status'],
+    entry: { runtime: 'node', command: './index.js', args: [] },
+    permissions: { fs: [], process: [], network: false },
+  };
+  const pkg = {
+    name: o.id + '-quorum-plugin',
+    version: '0.1.0',
+    private: true,
+    type: 'module',
+    scripts: { start: 'node index.js' },
+    dependencies: { '@quorum/plugin-sdk': '^0.1.0' },
+  };
+  const index = [
+    "import { runPlugin } from '@quorum/plugin-sdk';",
+    '',
+    'runPlugin({',
+    '  runtime: ' + JSON.stringify(o.runtime) + ',',
+    '  async status({ agents }) {',
+    '    // TODO: read your agent session/status file.',
+    '    // Return null when unknown; do not guess busy.',
+    '    return null;',
+    '  },',
+    '});',
+    '',
+  ].join('\n');
+  const readme = [
+    '# ' + o.name,
+    '',
+    'Quorum status plugin (Node sidecar).',
+    '',
+    FENCE + 'bash',
+    'npm install',
+    'agent-hub plugin add .',
+    FENCE,
+    '',
+    'Edit index.js: status() returns busy / waiting / idle or null.',
+    'Protocol and permissions: docs/PLUGIN-ARCHITECTURE.md.',
+    '',
+  ].join('\n');
+  return {
+    'plugin.json': JSON.stringify(manifest, null, 2) + '\n',
+    'package.json': JSON.stringify(pkg, null, 2) + '\n',
+    'index.js': index,
+    'README.md': readme,
+  };
+}
+
+function probeFiles(o: Options): Record<string, string> {
+  const base = '~/.' + o.id;
+  const manifest = {
+    schemaVersion: 1,
+    id: o.id,
+    runtime: o.runtime,
+    displayName: o.name,
+    version: '0.1.0',
+    capabilities: ['status'],
+    probe: {
+      kind: 'json',
+      path: base + '/session.json',
+      fields: { state: '$.status', since: '$.since', pid: '$.pid' },
+    },
+    permissions: { fs: [base], process: [], network: false },
+  };
+  const readme = [
+    '# ' + o.name,
+    '',
+    'Quorum Tier 1 declarative read-only probe (no code, no sidecar).',
+    '',
+    FENCE + 'bash',
+    'agent-hub plugin add .',
+    'mkdir -p ' + base,
+    'echo status > ' + base + '/session.json',
+    FENCE,
+    '',
+    'The status service reads session.json every 2 seconds.',
+    'Supports json / jsonl / sqlite; see docs/PLUGIN-ARCHITECTURE.md.',
+    '',
+  ].join('\n');
+  return {
+    'plugin.json': JSON.stringify(manifest, null, 2) + '\n',
+    'README.md': readme,
+  };
+}
+
+function main(): void {
+  const options = parse(process.argv.slice(2));
+  if (existsSync(options.dir) && !options.force) {
+    const entries = readdirSync(options.dir);
+    if (entries.length > 0) throw new Error('目录非空: ' + options.dir + '（用 --force 覆盖）');
+  }
+  if (options.force) rmSync(options.dir, { recursive: true, force: true });
+  mkdirSync(options.dir, { recursive: true });
+  const files = options.template === 'probe' ? probeFiles(options) : statusFiles(options);
+  for (const [name, content] of Object.entries(files)) {
+    writeFileSync(join(options.dir, name), content, { mode: name.endsWith('.js') ? 0o755 : 0o644 });
+  }
+  console.log('已创建插件 ' + options.id + '（' + options.template + '）→ ' + options.dir);
+  console.log('下一步:');
+  if (options.template === 'status') console.log('  cd ' + options.dir + ' && npm install && agent-hub plugin add .');
+  else console.log('  agent-hub plugin add ' + options.dir);
+}
+
+main();

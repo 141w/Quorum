@@ -1,0 +1,21 @@
+{
+  "name": "create-quorum-plugin",
+  "version": "0.1.0",
+  "description": "Scaffold a Quorum Agent plugin",
+  "type": "module",
+  "main": "./dist/index.js",
+  "bin": {
+    "create-quorum-plugin": "./dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.19"
+  }
+}

@@ -513,6 +513,17 @@ Tier 1 已实现：Go `status/probe.go` 支持 json / jsonl / sqlite 只读探�
 
 尚未实现：插件 SDK/模板、签名公证与 WASI 强隔离。
 
+## 10.3 P2 开发者体验：SDK 与模板（2026-12-06）
+
+已实现两个可独立发布的包：
+
+- `packages/plugin-sdk` → `@quorum/plugin-sdk`：协议类型、`handleMessage()`、`runPlugin()`、`defineStatusPlugin()`；处理 initialize/status/shutdown、状态校验、JSON-RPC 错误、stdin EOF/SIGTERM 自动退出；
+- `packages/create-quorum-plugin` → `create-quorum-plugin`：`status`（Node sidecar + SDK）与 `probe`（Tier 1 声明式）两种脚手架；
+- 根脚本：`build:plugin-sdk` / `test:plugin-sdk` / `smoke:plugin-template`，已接入 `npm run verify`；
+- `scripts/plugin-template-smoke.mjs` 会真实启动生成的 status 插件，完成 initialize → status → shutdown 握手。
+
+尚未实现：远程发布、插件签名/公证、插件索引。
+
 ## 11. 为什么不现在做“Bun 插件宿主”
 
 1. 当前只有 3 类状态 adapter，内置 Go 实现已经稳定；

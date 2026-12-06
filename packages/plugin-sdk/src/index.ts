@@ -1,0 +1,193 @@
+/**
+ * @quorum/plugin-sdk
+ *
+ * Quorum 插件协议 v1：stdio + JSON Lines 的 JSON-RPC 2.0。
+ * 只依赖 Node 标准库，兼容 Node >= 22.19 与 Bun 的 Node API 子集。
+ */
+import { createInterface } from 'node:readline';
+import process from 'node:process';
+
+export type AgentState = 'busy' | 'waiting' | 'idle';
+export type JsonRpcId = string | number | null;
+
+export interface PluginAgent {
+  id: string;
+  cwd?: string;
+}
+
+export interface StatusParams {
+  now: string;
+  agents: PluginAgent[];
+}
+
+export interface StatusResult {
+  state: AgentState;
+  since?: string;
+  pid?: number;
+  cwd?: string;
+}
+
+export interface InitializeParams {
+  protocol: number;
+  host?: string;
+  version?: string;
+  runtime?: string;
+}
+
+export interface InitializeResult {
+  protocol: 1;
+  runtime: string;
+  capabilities: string[];
+}
+
+export interface JsonRpcRequest {
+  jsonrpc: '2.0';
+  id?: JsonRpcId;
+  method: string;
+  params?: unknown;
+}
+
+export interface JsonRpcError {
+  code: number;
+  message: string;
+  data?: unknown;
+}
+
+export interface JsonRpcResponse {
+  jsonrpc: '2.0';
+  id: JsonRpcId;
+  result?: unknown;
+  error?: JsonRpcError;
+}
+
+export interface PluginDefinition {
+  /** 必须与 plugin.json 的 runtime 完全一致。 */
+  runtime: string;
+  /** 默认 ['status']。 */
+  capabilities?: string[];
+  /** 处理 status；无法判断时返回 null，不要猜测。 */
+  status: (params: StatusParams) => StatusResult | null | Promise<StatusResult | null>;
+  /** 可选日志，只写 stderr，不污染 stdout 协议。 */
+  log?: (message: string) => void;
+  /** 可选：自定义 initialize 校验/回调。 */
+  onInitialize?: (params: InitializeParams) => void | Promise<void>;
+}
+
+const PROTOCOL = 1;
+
+function validState(value: unknown): value is AgentState {
+  return value === 'busy' || value === 'waiting' || value === 'idle';
+}
+
+function validateResult(result: StatusResult | null): StatusResult | null {
+  if (result === null || result === undefined) return null;
+  if (!validState(result.state)) {
+    throw new Error('status.state must be busy | waiting | idle');
+  }
+  if (result.since !== undefined && typeof result.since !== 'string') {
+    throw new Error('status.since must be an RFC3339 string');
+  }
+  if (result.pid !== undefined && (!Number.isInteger(result.pid) || result.pid < 0)) {
+    throw new Error('status.pid must be a non-negative integer');
+  }
+  return result;
+}
+
+function errorResponse(id: JsonRpcId, code: number, message: string): JsonRpcResponse {
+  return { jsonrpc: '2.0', id, error: { code, message } };
+}
+
+/** 纯函数：处理一条 JSON-RPC 消息，便于单测与自定义宿主复用。 */
+export async function handleMessage(def: PluginDefinition, msg: JsonRpcRequest): Promise<JsonRpcResponse | null> {
+  const id = msg.id ?? null;
+  if (msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
+    return errorResponse(id, -32600, 'invalid request');
+  }
+  try {
+    if (msg.method === 'initialize') {
+      const params = (msg.params ?? {}) as InitializeParams;
+      if (Number(params.protocol) !== PROTOCOL) {
+        return errorResponse(id, -32602, 'protocol mismatch: expected ' + PROTOCOL);
+      }
+      if (params.runtime && params.runtime !== def.runtime) {
+        return errorResponse(id, -32602, 'runtime mismatch: expected ' + def.runtime);
+      }
+      await def.onInitialize?.(params);
+      const result: InitializeResult = {
+        protocol: 1,
+        runtime: def.runtime,
+        capabilities: def.capabilities ?? ['status'],
+      };
+      return { jsonrpc: '2.0', id, result };
+    }
+    if (msg.method === 'status') {
+      const params = (msg.params ?? {}) as StatusParams;
+      const result = validateResult(await def.status({
+        now: typeof params.now === 'string' ? params.now : new Date().toISOString(),
+        agents: Array.isArray(params.agents) ? params.agents : [],
+      }));
+      return { jsonrpc: '2.0', id, result };
+    }
+    if (msg.method === 'shutdown') {
+      return { jsonrpc: '2.0', id, result: {} };
+    }
+    return errorResponse(id, -32601, 'method not found: ' + msg.method);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return errorResponse(id, -32000, message);
+  }
+}
+
+function write(message: JsonRpcResponse): void {
+  try {
+    process.stdout.write(JSON.stringify(message) + '\n');
+  } catch {
+    // stdout 已关闭：宿主正在退出，直接结束。
+    process.exit(0);
+  }
+}
+
+/**
+ * 启动插件主循环：逐行读 stdin，处理后写 stdout。
+ * 收到 shutdown 或 stdin EOF 立即退出，满足宿主的防孤儿契约。
+ */
+export function runPlugin(def: PluginDefinition): void {
+  const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  let closed = false;
+  const stop = (): void => {
+    if (closed) return;
+    closed = true;
+    rl.close();
+    setTimeout(() => process.exit(0), 10);
+  };
+  rl.on('line', (line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    let msg: JsonRpcRequest;
+    try {
+      msg = JSON.parse(trimmed) as JsonRpcRequest;
+    } catch {
+      write(errorResponse(null, -32700, 'parse error'));
+      return;
+    }
+    void handleMessage(def, msg).then((response) => {
+      if (!response) return;
+      write(response);
+      if (msg.method === 'shutdown') stop();
+    }).catch((err) => {
+      write(errorResponse(msg.id ?? null, -32000, err instanceof Error ? err.message : String(err)));
+    });
+  });
+  rl.on('close', stop);
+  process.on('SIGTERM', stop);
+  process.on('SIGINT', stop);
+}
+
+/** 简写：定义一个只有 status 能力的插件并立即运行。 */
+export function defineStatusPlugin(options: {
+  runtime: string;
+  status: PluginDefinition['status'];
+  capabilities?: string[];
+}): void {
+  runPlugin({ runtime: options.runtime, status: options.status, capabilities: options.capabilities });
+}
