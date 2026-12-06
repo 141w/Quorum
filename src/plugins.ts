@@ -5,7 +5,7 @@
  * 已批准权限与 web url。哈希或权限变化即失效，必须重新 trust。
  */
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { WakeSpec } from './types.js';
 
@@ -261,4 +261,16 @@ export function pluginWakeFor(home: string, runtime: string): WakeSpec | undefin
     stdinPrompt: wake.stdinPrompt !== false,
     parse,
   };
+}
+export function addPlugin(home: string, sourceDir: string, options: { force?: boolean; overrideBuiltin?: boolean } = {}): PluginLockEntry {
+  const manifest = readManifest(sourceDir);
+  if (!ID_PATTERN.test(manifest.id)) throw new Error('插件 id 非法: ' + manifest.id);
+  const target = join(pluginRoot(home), manifest.id);
+  const sourceResolved = sourceDir.replace(/\/+$/, '');
+  if (sourceResolved === target) return trustPlugin(home, manifest.id, { overrideBuiltin: options.overrideBuiltin });
+  if (existsSync(target) && !options.force) throw new Error('插件已存在: ' + target + '（用 --force 覆盖）');
+  mkdirSync(pluginRoot(home), { recursive: true });
+  if (existsSync(target)) rmSync(target, { recursive: true, force: true });
+  cpSync(sourceDir, target, { recursive: true });
+  return trustPlugin(home, manifest.id, { overrideBuiltin: options.overrideBuiltin });
 }

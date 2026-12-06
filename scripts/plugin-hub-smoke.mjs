@@ -33,7 +33,7 @@ if (!existsSync(join(dist, 'plugins.js'))) {
   console.log('[plugin-hub-smoke] 缺少 dist/plugins.js，先 npm run build；跳过');
   process.exit(0);
 }
-const { loadTrustedPlugins, pluginWakeFor } = await import(join(dist, 'plugins.js'));
+const { addPlugin, loadTrustedPlugins, pluginWakeFor } = await import(join(dist, 'plugins.js'));
 const { scanHostsBase } = await import(join(dist, 'host-discovery.js'));
 
 const home = mkdtempSync(join(tmpdir(), 'quorum-hub-'));
@@ -128,6 +128,12 @@ writeFileSync(join(home2, 'plugins-lock.json'), JSON.stringify(lock, null, 2) + 
 rmSync(join(home2, 'plugins', 'demo-hub', 'adapter'));
 check('entry 缺失后拒载', loadTrustedPlugins(home2).length === 0);
 rmSync(home2, { recursive: true, force: true });
+
+// plugin add 复制安装 + 自动信任
+const addHome = mkdtempSync(join(tmpdir(), 'quorum-add-'));
+const added = addPlugin(addHome, join(root, 'examples', 'plugin-demo'));
+check('plugin add 安装并信任', added.id === 'demo-agent' && loadTrustedPlugins(addHome).length === 1, added);
+rmSync(addHome, { recursive: true, force: true });
 
 if (failures > 0) { console.log('plugin-hub-smoke: ' + failures + ' 项失败'); process.exit(1); }
 console.log('plugin-hub-smoke: 全部通过');

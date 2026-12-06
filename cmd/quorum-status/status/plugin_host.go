@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -51,11 +52,14 @@ type PluginHost struct {
 	wanted    map[string]bool
 	agents    map[string][]PluginAgent
 	runners   map[string]context.CancelFunc
+	runnerGen map[string]uint64
+	runnerSeq uint64
 	states    map[string]pluginCached
 	overrides map[string]bool
 	disabled  map[string]string
 	ctx       context.Context
 	cancel    context.CancelFunc
+	signature string
 	mu        sync.RWMutex
 	wg        sync.WaitGroup
 }
@@ -69,12 +73,22 @@ func NewPluginHost(home, version string, allowDev bool, builtins []string) (*Plu
 		home: home, version: version, allowDev: allowDev,
 		builtins: map[string]bool{}, byID: map[string]PluginRecord{},
 		wanted: map[string]bool{}, agents: map[string][]PluginAgent{},
-		runners: map[string]context.CancelFunc{}, states: map[string]pluginCached{},
+		runners: map[string]context.CancelFunc{}, runnerGen: map[string]uint64{}, states: map[string]pluginCached{},
 		overrides: map[string]bool{}, disabled: map[string]string{},
 	}
 	for _, b := range builtins {
 		h.builtins[b] = true
 	}
+	h.buildRecordsLocked(records)
+	h.signature = pluginSignature(home)
+	return h, nil
+}
+
+func (h *PluginHost) buildRecordsLocked(records []PluginRecord) {
+	h.records = nil
+	h.byID = map[string]PluginRecord{}
+	h.overrides = map[string]bool{}
+	h.disabled = map[string]string{}
 	seenRuntime := map[string]string{}
 	for _, rec := range records {
 		if rec.Error != "" || !rec.Trusted {
@@ -99,7 +113,6 @@ func NewPluginHost(home, version string, allowDev bool, builtins []string) (*Plu
 			h.overrides[runtimeID] = true
 		}
 	}
-	return h, nil
 }
 
 func hasCapability(m PluginManifest, name string) bool {
@@ -130,6 +143,9 @@ func (h *PluginHost) SetActiveRuntimes(wanted map[string]bool, agents map[string
 	if h.ctx == nil {
 		return
 	}
+	if sig := pluginSignature(h.home); sig != h.signature {
+		h.reloadLocked()
+	}
 	h.wanted = make(map[string]bool, len(wanted))
 	for k, v := range wanted {
 		h.wanted[k] = v
@@ -151,15 +167,55 @@ func (h *PluginHost) SetActiveRuntimes(wanted map[string]bool, agents map[string
 	}
 }
 
+func pluginSignature(home string) string {
+	var b strings.Builder
+	stat := func(path string) {
+		if info, err := os.Stat(path); err == nil {
+			fmt.Fprintf(&b, "%s:%d:%d;", path, info.ModTime().UnixNano(), info.Size())
+		}
+	}
+	stat(filepath.Join(home, "plugins-lock.json"))
+	root := filepath.Join(home, "plugins")
+	entries, _ := os.ReadDir(root)
+	for _, entry := range entries {
+		if entry.IsDir() {
+			stat(filepath.Join(root, entry.Name(), "plugin.json"))
+		}
+	}
+	return b.String()
+}
+
+// reloadLocked 重新发现插件；旧 runner 取消后用 generation 避免误删新 runner。
+func (h *PluginHost) reloadLocked() {
+	for id, cancel := range h.runners {
+		cancel()
+		delete(h.runners, id)
+	}
+	h.states = map[string]pluginCached{}
+	records, err := discoverPluginRecords(h.home, h.allowDev)
+	if err == nil {
+		h.buildRecordsLocked(records)
+	} else {
+		h.disabled = map[string]string{"*": err.Error()}
+	}
+	h.signature = pluginSignature(h.home)
+}
+
 func (h *PluginHost) startRunnerLocked(id string, rec PluginRecord) {
 	ctx, cancel := context.WithCancel(h.ctx)
 	h.runners[id] = cancel
+	h.runnerSeq++
+	gen := h.runnerSeq
+	h.runnerGen[id] = gen
 	h.wg.Add(1)
 	go func() {
 		defer h.wg.Done()
 		defer func() {
 			h.mu.Lock()
-			delete(h.runners, id)
+			if h.runnerGen[id] == gen {
+				delete(h.runners, id)
+				delete(h.runnerGen, id)
+			}
 			h.mu.Unlock()
 		}()
 		h.runLoop(ctx, rec)

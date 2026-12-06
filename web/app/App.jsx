@@ -48,6 +48,13 @@ export default function App({skin, setSkin}) {
   }, []);
 
   useEffect(() => {
+    const off = window.shell?.onPluginsChanged?.(() => {
+      void window.__ombData?.reloadPlugins?.().then(() => omb.refresh());
+    });
+    return () => off?.();
+  }, [omb.refresh]);
+
+  useEffect(() => {
     const timer = window.setInterval(() => {
       setDoneAgents((previous) => {
         const now = Date.now();

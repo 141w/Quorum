@@ -77,6 +77,8 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   }, []);
 
   const loadSettings = useCallback(async () => {
+    // 插件可能在设置页打开后新增/更新；先刷新一次图标与分组元数据。
+    try { await window.__ombData?.reloadPlugins?.(); } catch { /* 插件元数据不可用 */ }
     const [cfg, terms, hosts, quorum] = await Promise.all([
       shell?.getConfig?.().catch(() => null),
       shell?.listTerminals?.().catch(() => []),
@@ -291,7 +293,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 return (
                   <Card key={candidate.id} padding={2} variant="muted">
                     <HStack gap={2} vAlign="center">
-                      <Avatar src={brandSrc(candidate.id || candidate.runtime)} name={candidate.name || candidate.id} size="md" tooltip={false} />
+                      <Avatar src={brandSrc(candidate.runtime || candidate.id)} name={candidate.name || candidate.id} size="md" tooltip={false} />
                       <VStack gap={0.5}>
                         <span className="row-title">{candidate.name || candidate.id}</span>
                         <span className="row-sub">{candidate.version || (candidate.kind === 'desktop' ? '桌面应用' : '命令行')}</span>
@@ -309,7 +311,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 {missingAgents.map((candidate) => (
                   <Card key={candidate.id} padding={2}>
                     <HStack gap={1.5} vAlign="center">
-                      <Avatar src={brandSrc(candidate.id)} name={candidate.name || candidate.id} size="sm" tooltip={false} />
+                      <Avatar src={brandSrc(candidate.runtime || candidate.id)} name={candidate.name || candidate.id} size="sm" tooltip={false} />
                       <VStack gap={0}>
                         <span className="row-title">{candidate.name || candidate.id}</span>
                         <span className="row-sub">{candidateKind(candidate)}</span>

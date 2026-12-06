@@ -494,6 +494,12 @@
     try { if (typeof s.closeDesktopPane === 'function') await s.closeDesktopPane(); } catch { /* ignore */ }
   }
 
+  d.reloadPlugins = async () => {
+    pluginReady = null;
+    PLUGIN_META = [];
+    PLUGIN_TERMINAL.clear();
+    return loadPluginMeta();
+  };
   d.loadThreads = loadThreads;
   d.loadThreadMessages = loadThreadMessages;
   d.openAgentNative = openAgentNative;

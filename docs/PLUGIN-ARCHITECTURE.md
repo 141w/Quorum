@@ -464,7 +464,13 @@ $AGENT_HUB_HOME/plugins/*/plugin.json + plugins-lock.json
 - `POST /v1/agents` 在没有显式 `wake` 时使用插件 `wake` 模板，仍经 `makeAgent` / `hardenConsultWake` 兜底；
 - `scripts/plugin-hub-smoke.mjs`：真实启动 Hub，验证 `/v1/plugins`、`/v1/hosts` detect、`POST /v1/agents` wake 注入与篡改拒载。
 
-尚未实现：热重载事件、`plugin add` 复制安装、插件图标在设置页候选列表中的展示。
+最后一轮（同轮完成）：
+
+- `agent-hub plugin add <dir> [--force] [--override-builtin]`：复制插件目录到 `$AGENT_HUB_HOME/plugins/<id>` 并自动 trust；
+- 热重载：shell 每 1.5s 检查 `plugins-lock.json` 与 `plugins/` 的 mtime/size，变化时广播 `shell:plugins-changed`；renderer 收到后清空元数据缓存并刷新 Agent 列表；Go `PluginHost` 在 `SetActiveRuntimes` 时对比插件签名，变化时取消旧 runner、重建索引并重启 sidecar（带 generation 防误删新 runner）；
+- 设置页候选列表使用插件图标（`brandSrc()` 按 runtime 读取插件 PNG/WebP data URL）。
+
+尚未实现：Tier 1 声明式只读探针、插件 SDK/模板、签名公证与 WASI 强隔离。
 
 ## 11. 为什么不现在做“Bun 插件宿主”
 

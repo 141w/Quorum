@@ -11,7 +11,7 @@ import { installMcp, uninstallMcp, rollback, type InstallTarget, type InstallTra
 import { buildLaunchAgentPlist, buildServiceSpec, installService, restartService, serviceStatus, startService, stopService, uninstallService, waitForHealth } from './service.js';
 import { runDoctor, type DoctorLevel } from './doctor.js';
 import { scanHosts } from './host-discovery.js';
-import { listPlugins, pluginRoot, removePlugin, trustPlugin } from './plugins.js';
+import { addPlugin, listPlugins, pluginRoot, removePlugin, trustPlugin } from './plugins.js';
 
 /** doctor 输出前缀：查表而不是嵌套三元，避免新增 level 时静默落到 '[FAIL]' */
 const DOCTOR_LEVEL_TAG: Record<DoctorLevel, string> = {
@@ -173,6 +173,13 @@ export async function runCli(argv: string[]): Promise<number> {
             row.reason ? ' (' + row.reason + ')' : '',
           ].join(' '));
         }
+        return 0;
+      }
+      if (sub === 'add') {
+        const source = _[2];
+        if (!source) throw new Error('用法: agent-hub plugin add <dir> [--force] [--override-builtin]');
+        const entry = addPlugin(home, source, { force: flagBool(flags, 'force'), overrideBuiltin: flagBool(flags, 'override-builtin') });
+        console.log('已安装并信任插件 ' + entry.id + ' ' + entry.version);
         return 0;
       }
       if (sub === 'trust') {

@@ -142,3 +142,35 @@ func TestPluginEntryTraversalRejected(t *testing.T) {
 		t.Fatalf("expected traversal rejection, got %v", err)
 	}
 }
+func TestPluginHostReloadPicksUpNewPlugin(t *testing.T) {
+	home := t.TempDir()
+	host, err := NewPluginHost(home, "test", false, []string{"claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	host.Start(ctx)
+	host.SetActiveRuntimes(map[string]bool{"my-agent": true}, map[string][]PluginAgent{"my-agent": {{ID: "a"}}})
+	if len(host.Snapshot()) != 0 {
+		cancel()
+		host.Close()
+		t.Fatalf("expected empty before plugin exists")
+	}
+	writeTestPlugin(t, home, "my-agent", "my-agent", busyPluginBody(t))
+	trustTestPlugin(t, home, "my-agent")
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		host.SetActiveRuntimes(map[string]bool{"my-agent": true}, map[string][]PluginAgent{"my-agent": {{ID: "a"}}})
+		if st, ok := host.Snapshot()["my-agent"]; ok && st.State == StateBusy {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if st, ok := host.Snapshot()["my-agent"]; !ok || st.State != StateBusy {
+		cancel()
+		host.Close()
+		t.Fatalf("expected hot reload busy, got %+v", host.Snapshot())
+	}
+	cancel()
+	host.Close()
+}

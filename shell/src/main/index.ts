@@ -1,6 +1,6 @@
 import { app, BrowserWindow, clipboard, desktopCapturer, nativeImage } from 'electron';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { HubClient } from './hub-client';
 import { createMainWindow } from './window';
@@ -23,6 +23,7 @@ let status: StatusClient | null = null;
 /** before-quit 会重入：收尾完成后放行，避免无限 preventDefault。 */
 let statusStopped = false;
 let ipcReady = false;
+let pluginWatchTimer: NodeJS.Timeout | null = null;
 /** 自检产物的可写目录。打包后的 app.asar 只读，必须用 SHELL_SELFTEST_OUT 指到 /tmp 或 userData。 */
 const SELFTEST_DIR = process.env.SHELL_SELFTEST_OUT || join(__dirname, '../..');
 
@@ -52,9 +53,35 @@ function ensureStatus(hubClient: HubClient): StatusClient {
   return status;
 }
 
+function pluginSignature(): string {
+  const home = resolveHubHome();
+  const lock = join(home, 'plugins-lock.json');
+  const dir = join(home, 'plugins');
+  const sig = (path: string): string => {
+    try { const st = statSync(path); return st.mtimeMs + ':' + st.size; } catch { return '-'; }
+  };
+  return sig(lock) + '|' + sig(dir);
+}
+
+/** 轮询插件锁/目录 mtime，变化时通知 renderer 重新读取元数据。 */
+function startPluginWatcher(win: BrowserWindow): void {
+  if (pluginWatchTimer) clearInterval(pluginWatchTimer);
+  let last = pluginSignature();
+  pluginWatchTimer = setInterval(() => {
+    const next = pluginSignature();
+    if (next === last) return;
+    last = next;
+    if (!win.isDestroyed()) win.webContents.send('shell:plugins-changed', { at: Date.now() });
+  }, 1500);
+  win.on('closed', () => {
+    if (pluginWatchTimer) { clearInterval(pluginWatchTimer); pluginWatchTimer = null; }
+  });
+}
+
 function openWindow(): BrowserWindow {
   const win = createMainWindow(join(__dirname, '../preload/index.js'));
   mainWindow = win;
+  startPluginWatcher(win);
   webPane = new WebPaneHost(win, send);
   desktopPane = new DesktopPaneHost(win, send);
 
