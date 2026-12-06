@@ -73,6 +73,19 @@
     return pluginReady;
   }
 
+  // 第二个 IIFE 的原生路由也要读同一份插件元数据，显式桥接。
+  window.__quorumPluginMeta = {
+    load: loadPluginMeta,
+    current: () => PLUGIN_META,
+    terminal: () => PLUGIN_TERMINAL,
+    reload: () => {
+      pluginReady = null;
+      PLUGIN_META = [];
+      PLUGIN_TERMINAL.clear();
+      return loadPluginMeta();
+    },
+  };
+
   function pluginIcon(runtime) {
     const key = String(runtime || '').toLowerCase();
     const ui = PLUGIN_ICONS[key];
@@ -330,7 +343,7 @@
   function pluginMetaFor(agent) {
     const id = String((agent && agent.id) || '');
     const runtime = String((agent && agent.runtime) || '').toLowerCase();
-    return PLUGIN_META.find((p) => p && (p.id === id || String(p.runtime || '').toLowerCase() === runtime)) || null;
+    return (window.__quorumPluginMeta?.current?.() || []).find((p) => p && (p.id === id || String(p.runtime || '').toLowerCase() === runtime)) || null;
   }
 
   /** 最近会诊线程 → 侧栏行形状。 */
@@ -438,13 +451,13 @@
 
   async function openAgentNative(agent) {
     const s = window.shell;
-    await loadPluginMeta();
+    await window.__quorumPluginMeta?.load?.();
     const plugin = pluginMetaFor(agent);
     const meta = vendorMeta(agent.id) || {};
     const webUrl = (plugin && plugin.web && plugin.web.url) || meta.webUrl || agent.webUrl || '';
     const runtimeKey = String(agent.runtime || '').toLowerCase();
     if (!s) return { mode: 'detail', reason: 'browser' };
-    const isCli = CLI_RUNTIMES.indexOf(runtimeKey) !== -1 || PLUGIN_TERMINAL.has(runtimeKey);
+    const isCli = CLI_RUNTIMES.indexOf(runtimeKey) !== -1 || Boolean(window.__quorumPluginMeta?.terminal?.().has(runtimeKey));
     // 桌面应用优先：同一个 Agent 两者都配了时，桌面贴合比终端更贴合语义
     // （shell 的 desktoppane:apps 返回的是 Record<agentId, spec>，不是数组）
     if (typeof s.desktopApps === 'function') {
@@ -494,12 +507,7 @@
     try { if (typeof s.closeDesktopPane === 'function') await s.closeDesktopPane(); } catch { /* ignore */ }
   }
 
-  d.reloadPlugins = async () => {
-    pluginReady = null;
-    PLUGIN_META = [];
-    PLUGIN_TERMINAL.clear();
-    return loadPluginMeta();
-  };
+  d.reloadPlugins = async () => window.__quorumPluginMeta?.reload?.() ?? [];
   d.loadThreads = loadThreads;
   d.loadThreadMessages = loadThreadMessages;
   d.openAgentNative = openAgentNative;
