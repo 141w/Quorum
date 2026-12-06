@@ -25,6 +25,7 @@ import { MCP_TOOLS, callMcpTool, toolByName } from './mcp-tools.js';
 import { auditEventId, verifyAuditBatch, withAuditIds, type AuditSignature } from './audit.js';
 import { chainHash, merkleProof, merkleRoot, sha256Hex } from './audit-merkle.js';
 import { signRevocations } from './revocations.js';
+import { reviewRating, submitRating, summarizeRatings } from './plugin-ratings.js';
 
 /** 一次请求的鉴权结果：静态 token → 全 cap；会话令牌 → claims.caps。 */
 interface AuthContext {
@@ -239,6 +240,44 @@ async function handle(
     return;
   }
 
+  // ---- 插件评分：提交 / 审核 / 聚合 ----
+  if (req.method === 'POST' && path === '/v1/plugins/ratings') {
+    requireCap(auth, 'orchestrate');
+    requireHuman(agent);
+    const body = await readJson(req);
+    try {
+      const rating = submitRating(svc.cfg.home, {
+        pluginId: String(body.pluginId ?? ''),
+        version: body.version ? String(body.version) : undefined,
+        rating: Number(body.rating),
+        comment: body.comment ? String(body.comment) : undefined,
+        agentId: agent.id,
+      });
+      return sendJson(res, 201, { ok: true, rating });
+    } catch (err) {
+      return sendJson(res, 400, { error: String((err as Error)?.message || err) });
+    }
+  }
+
+  if (req.method === 'GET' && path === '/v1/plugins/ratings') {
+    requireCap(auth, 'read');
+    requireHuman(agent);
+    const pluginId = new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get('pluginId') ?? '';
+    if (!pluginId) return sendJson(res, 400, { error: '需要 pluginId' });
+    return sendJson(res, 200, summarizeRatings(svc.cfg.home, pluginId, false));
+  }
+
+  if (req.method === 'POST' && path === '/v1/plugins/ratings/review') {
+    requireCap(auth, 'orchestrate');
+    requireHuman(agent);
+    const body = await readJson(req);
+    const decision = body.decision === 'rejected' ? 'rejected' : body.decision === 'approved' ? 'approved' : null;
+    if (!decision) return sendJson(res, 400, { error: 'decision 必须是 approved / rejected' });
+    const rating = reviewRating(svc.cfg.home, String(body.ratingId ?? ''), decision, agent.id);
+    if (!rating) return sendJson(res, 404, { error: '评分不存在' });
+    return sendJson(res, 200, { ok: true, rating });
+  }
+
   // ---- 吊销分发：插件撤回 + 密钥吊销/过期 ----
   if (req.method === 'GET' && path === '/v1/plugins/revocations') {
     requireCap(auth, 'read');
@@ -361,7 +400,7 @@ async function handle(
     const source = String(body.source ?? 'unknown');
     if (rows.length === 0) return sendJson(res, 400, { error: 'rows 不能为空' });
     const events = rows.map((row) => row?.event).filter((event) => event && typeof event === 'object');
-    const result = appendImportedAudit(svc.cfg.home, events, source);
+    const result = appendImportedAudit(svc.cfg.home, events, source, rows[0] as Record<string, unknown> | undefined);
     return sendJson(res, 200, { ok: true, ...result });
   }
 
@@ -373,7 +412,7 @@ async function handle(
     const eventId = query.get('eventId') ?? '';
     if (!batchId || !eventId) return sendJson(res, 400, { error: '需要 batchId 与 eventId' });
     const auditPath = join(svc.cfg.home, 'plugin-audit.jsonl');
-    const rows: Array<{ seq?: number; batchId?: string; batchRoot?: string; prevChain?: string; chainHash?: string; id?: string; event?: { id?: string } }> = [];
+    const rows: Array<{ seq?: number; batchId?: string; batchRoot?: string; prevChain?: string; chainHash?: string; id?: string; source?: unknown; event?: { id?: string } }> = [];
     try {
       if (existsSync(auditPath)) {
         for (const line of readFileSync(auditPath, 'utf8').split('\n')) {
@@ -384,9 +423,18 @@ async function handle(
     } catch (err) {
       return sendJson(res, 500, { ok: false, error: String((err as Error)?.message || err) });
     }
-    const batch = rows.filter((row) => row.batchId === batchId).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
-    const ids = batch.map((row) => row.id ?? row.event?.id ?? '');
-    const index = ids.indexOf(eventId);
+    let batch = rows.filter((row) => row.batchId === batchId).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+    let ids = batch.map((row) => row.id ?? row.event?.id ?? '');
+    let index = ids.indexOf(eventId);
+    if (index < 0) {
+      // 跨 Hub 导入后本地 batchId 会重写；按事件 id 找到所在本地批次。
+      const row = rows.find((item) => (item.id ?? item.event?.id) === eventId);
+      if (row?.batchId) {
+        batch = rows.filter((item) => item.batchId === row.batchId).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+        ids = batch.map((item) => item.id ?? item.event?.id ?? '');
+        index = ids.indexOf(eventId);
+      }
+    }
     if (index < 0) return sendJson(res, 404, { ok: false, error: '事件不在该批次' });
     const proof = merkleProof(ids, index);
     return sendJson(res, 200, {
@@ -399,6 +447,7 @@ async function handle(
       batchRoot: batch[index]?.batchRoot,
       prevChain: batch[index]?.prevChain,
       chainHash: batch[index]?.chainHash,
+      source: batch[index]?.source ?? null,
       proof: proof.steps,
     });
   }
@@ -407,7 +456,7 @@ async function handle(
     requireCap(auth, 'read');
     requireHuman(agent);
     const auditPath = join(svc.cfg.home, 'plugin-audit.jsonl');
-    const rows: Array<{ seq?: number; batchId?: string; batchRoot?: string; prevChain?: string; chainHash?: string; id?: string; event?: { id?: string } }> = [];
+    const rows: Array<{ seq?: number; batchId?: string; batchRoot?: string; prevChain?: string; chainHash?: string; id?: string; source?: unknown; event?: { id?: string } }> = [];
     try {
       if (existsSync(auditPath)) {
         for (const line of readFileSync(auditPath, 'utf8').split('\n')) {
@@ -1021,7 +1070,7 @@ function maybeReload(svc: HubServices): void {
  * port 必传：MCP 配置里的 mcp.json 指向 http://127.0.0.1:<port>/mcp，
  * 用默认值会在非 7676 端口上生成一份接不上的配置。
  */
-function appendImportedAudit(home: string, rawEvents: any[], source: string): { received: number; duplicates: number } {
+function appendImportedAudit(home: string, rawEvents: any[], source: string, sourceMeta?: Record<string, unknown>): { received: number; duplicates: number } {
   const auditPath = join(home, 'plugin-audit.jsonl');
   const known = new Set<string>();
   let previousChain = '';
@@ -1046,7 +1095,7 @@ function appendImportedAudit(home: string, rawEvents: any[], source: string): { 
   const batchId = sha256Hex(ids.join(':')).slice(0, 16);
   const batchRoot = merkleRoot(ids);
   const chainHashValue = chainHash(previousChain, batchRoot);
-  const lines = fresh.map((event, index) => JSON.stringify({ seq: previousSeq + index + 1, batchId, batchRoot, prevChain: previousChain, chainHash: chainHashValue, origin: 'import:' + source, receivedAt: new Date().toISOString(), id: ids[index], event })).join('\n') + '\n';
+  const lines = fresh.map((event, index) => JSON.stringify({ seq: previousSeq + index + 1, batchId, batchRoot, prevChain: previousChain, chainHash: chainHashValue, origin: 'import:' + source, source: sourceMeta ? { hub: source, batchId: sourceMeta.batchId, batchRoot: sourceMeta.batchRoot, chainHash: sourceMeta.chainHash, origin: sourceMeta.origin } : undefined, receivedAt: new Date().toISOString(), id: ids[index], event })).join('\n') + '\n';
   appendFileSync(auditPath, lines, { mode: 0o600 });
   chmodSync(auditPath, 0o600);
   return { received: fresh.length, duplicates: events.length - fresh.length };

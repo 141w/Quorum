@@ -153,6 +153,30 @@ try {
     body: JSON.stringify({ source: 'peer-hub', rows: exported.events }),
   })).json();
   check('跨 Hub 导入去重', imported.ok === true && imported.received === 0, imported);
+  const peerEvent = withAuditIds([{ at: new Date().toISOString(), event: 'add', keyId: 'peer-only' }])[0];
+  const peerImport = await (await fetch(base + '/v1/plugins/audit/import', {
+    method: 'POST', headers,
+    body: JSON.stringify({ source: 'peer-hub', rows: [{ id: peerEvent.id, batchId: 'peer-batch', batchRoot: 'peer-root', chainHash: 'peer-chain', origin: 'peer-hub', event: peerEvent }] }),
+  })).json();
+  check('跨 Hub 新事件导入', peerImport.ok === true && peerImport.received === 1, peerImport);
+  const peerProof = await (await fetch(base + '/v1/plugins/audit/proof?batchId=peer-batch&eventId=' + encodeURIComponent(peerEvent.id), { headers })).json();
+  check('跨 Hub 证明保留来源链', peerProof.ok === true && peerProof.source?.hub === 'peer-hub' && peerProof.source?.chainHash === 'peer-chain', peerProof);
+
+  const ratingPost = await fetch(base + '/v1/plugins/ratings', {
+    method: 'POST', headers,
+    body: JSON.stringify({ pluginId: 'demo-hub', rating: 5, comment: 'great' }),
+  });
+  const ratingBody = await ratingPost.json();
+  check('评分提交进入审核', ratingPost.status === 201 && ratingBody.rating?.status === 'pending', ratingBody);
+  const beforeReview = await (await fetch(base + '/v1/plugins/ratings?pluginId=demo-hub', { headers })).json();
+  check('未审核评分不计入聚合', beforeReview.count === 0, beforeReview);
+  const reviewPost = await fetch(base + '/v1/plugins/ratings/review', {
+    method: 'POST', headers,
+    body: JSON.stringify({ ratingId: ratingBody.rating.ratingId, decision: 'approved' }),
+  });
+  check('评分审核通过', reviewPost.status === 200, reviewPost.status);
+  const afterReview = await (await fetch(base + '/v1/plugins/ratings?pluginId=demo-hub', { headers })).json();
+  check('审核后计入聚合', afterReview.count === 1 && afterReview.average === 5, afterReview);
   const addRes = await fetch(base + '/v1/agents', {
     method: 'POST', headers,
     body: JSON.stringify({ id: 'demo-hub-main', runtime: 'demo-hub', display_name: 'Demo Hub' }),

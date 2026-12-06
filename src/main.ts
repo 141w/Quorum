@@ -15,6 +15,7 @@ import { createHttpServer, type HubServices } from './http.js';
 import { Orchestrator } from './orchestration.js';
 import { runCli, parseArgs, homeFromFlags } from './cli.js';
 import { loadHomeEnv } from './env.js';
+import { auditSyncPeersFromEnv, startAuditSync } from './audit-sync.js';
 
 async function main(): Promise<number> {
   const argv = process.argv.slice(2);
@@ -88,6 +89,7 @@ async function main(): Promise<number> {
       process.exit(1);
     }
     quorum.start();
+    const stopAuditSync = startAuditSync({ home, port: cfg.port, peers: auditSyncPeersFromEnv() });
     console.log('[agent-hub] v' + HUB_VERSION + ' Hub 已启动: http://' + cfg.host + ':' + cfg.port);
     console.log('[agent-hub] home=' + home + '  agents=' + cfg.agents.length);
     console.log('[agent-hub] Quorum: ' + (cfg.quorum.enabled ? '已启用（' + cfg.quorum.agentId + ' / ' + cfg.quorum.mode + '）' : '未启用'));
@@ -95,6 +97,7 @@ async function main(): Promise<number> {
 
     const shutdown = () => {
       console.log('\n[agent-hub] 正在退出…');
+      stopAuditSync();
       quorum?.stop();
       waker.stopAll();
       server.close();

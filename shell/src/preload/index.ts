@@ -40,6 +40,7 @@ contextBridge.exposeInMainWorld('shell', {
   plugins: () => ipcRenderer.invoke('shell:plugins'),
   pluginIndex: () => ipcRenderer.invoke('shell:plugin-index'),
   installPlugin: (id: string) => ipcRenderer.invoke('shell:plugin-install', id),
+  pluginScreenshot: (url: string) => ipcRenderer.invoke('shell:plugin-screenshot', url),
   onPluginsChanged: (cb: EventCallback) => subscribe('shell:plugins-changed', cb),
   openExternal: (url: string) => ipcRenderer.invoke('shell:openExternal', url),
   copyText: (text: string) => ipcRenderer.invoke('shell:copyText', text),

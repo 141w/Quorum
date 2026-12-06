@@ -758,7 +758,15 @@ Hub 新增：
 - `POST /v1/plugins/audit/import` 按事件 id 去重后追加，标记 `import:<source>`；
 - CLI/其他 Hub 可基于 export/import 做全量同步。
 
-尚未实现：市场评分提交、截图本地缓存、Merkle 证明的跨 Hub 链整合。
+补充完成：
+
+- 评分提交/审核：`POST /v1/plugins/ratings`、`GET /v1/plugins/ratings`、`POST /v1/plugins/ratings/review`；CLI `plugin rate/review/ratings`；未审核不计入聚合；
+- 截图本地缓存：`shell:plugin-screenshot` 按 URL sha256 缓存到 `$AGENT_HUB_HOME/plugin-screenshots`，限制 https、2 MiB、image/*，市场卡片用 data URL 展示；
+- 自动跨 Hub 同步：`QUORUM_AUDIT_SYNC_PEERS=url|token,...` + `QUORUM_AUDIT_SYNC_INTERVAL_S`，Hub 定时拉取 peer export 并导入本地；
+- 跨 Hub 证明：import 行保留 `source.{hub,batchId,batchRoot,chainHash}`，proof 端点返回 `source`，本地 batchId 被重写时按 eventId 自动定位；
+- 市场「安装」按钮经 `shell:plugin-install` 调用本地 CLI。
+
+尚未实现：评分编辑/删除、截图 CDN 淘汰、跨 Hub 双向冲突合并。
 
 ## 11. 为什么不现在做“Bun 插件宿主”
 

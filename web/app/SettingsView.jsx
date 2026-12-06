@@ -39,6 +39,16 @@ function sanitizeLimits(source) {
   return result;
 }
 
+function MarketShot({src}) {
+  const [data, setData] = useState('');
+  useEffect(() => {
+    let alive = true;
+    window.shell?.pluginScreenshot?.(src).then((value) => { if (alive) setData(value || ''); }).catch(() => {});
+    return () => { alive = false; };
+  }, [src]);
+  return data ? <img className="market-shot" src={data} alt="" /> : null;
+}
+
 function Section({title, children}) {
   return (
     <section className="settings-section">
@@ -379,7 +389,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                   <Card key={plugin.id + '@' + plugin.version} padding="sm">
                     <VStack gap={1}>
                       {Array.isArray(plugin.screenshots) && plugin.screenshots[0] ? (
-                        <img className="market-shot" src={plugin.screenshots[0]} alt={plugin.displayName || plugin.id} />
+                        <MarketShot src={plugin.screenshots[0]} />
                       ) : null}
                       <HStack gap={2} align="center">
                         <strong>{plugin.displayName || plugin.id}</strong>

@@ -1,5 +1,6 @@
 import { app, BrowserWindow, clipboard, ipcMain, Notification, shell } from 'electron';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import type { HubClient } from './hub-client';
@@ -59,6 +60,31 @@ export function registerIpc(
   ipcMain.handle('shell:snapshot', () => hub.snapshot());
 
   // 已信任插件的元数据（只读）：renderer 用来合并分组、颜色、图标与原生入口。
+  ipcMain.handle('shell:plugin-screenshot', async (_event, rawUrl: unknown) => {
+    const url = String(rawUrl ?? '');
+    if (!/^https:\/\//i.test(url)) return '';
+    const hash = createHash('sha256').update(url).digest('hex');
+    const dir = join(resolveHubHome(), 'plugin-screenshots');
+    const path = join(dir, hash + '.img');
+    try {
+      if (existsSync(path)) {
+        const bytes = readFileSync(path);
+        return 'data:image/*;base64,' + bytes.toString('base64');
+      }
+      const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(5000) });
+      if (!res.ok) return '';
+      const type = res.headers.get('content-type') || '';
+      if (!/^image\//i.test(type)) return '';
+      const bytes = Buffer.from(await res.arrayBuffer());
+      if (bytes.length > 2 * 1024 * 1024) return '';
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path, bytes, { mode: 0o600 });
+      return 'data:' + type + ';base64,' + bytes.toString('base64');
+    } catch {
+      return '';
+    }
+  });
+
   ipcMain.handle('shell:plugin-install', async (_event, rawId: unknown) => {
     const id = String(rawId ?? '');
     if (!/^[a-zA-Z0-9._-]+$/.test(id)) return { ok: false, error: '插件 id 非法' };

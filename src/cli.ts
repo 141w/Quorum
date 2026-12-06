@@ -415,6 +415,33 @@ export async function runCli(argv: string[]): Promise<number> {
         }
         throw new Error('未知 audit 子命令: ' + action + '（可用 list | push）');
       }
+      if (sub === 'rate') {
+        const pluginId = _[2];
+        const score = Number(_[3]);
+        if (!pluginId || !Number.isInteger(score) || score < 1 || score > 5) throw new Error('用法: agent-hub plugin rate <id> <1..5> [--comment <text>]');
+        const { url, token } = cliIdentity(home);
+        const body = await hub(url, token, '/v1/plugins/ratings', { method: 'POST', body: JSON.stringify({ pluginId, rating: score, comment: flagStr(flags, 'comment') }) });
+        console.log('评分已提交，等待审核: ' + (body as { rating?: { ratingId?: string } }).rating?.ratingId);
+        return 0;
+      }
+      if (sub === 'review') {
+        const ratingId = _[2];
+        const decision = _[3] === 'approve' ? 'approved' : _[3] === 'reject' ? 'rejected' : '';
+        if (!ratingId || !decision) throw new Error('用法: agent-hub plugin review <ratingId> approve|reject');
+        const { url, token } = cliIdentity(home);
+        await hub(url, token, '/v1/plugins/ratings/review', { method: 'POST', body: JSON.stringify({ ratingId, decision }) });
+        console.log('评分已' + (decision === 'approved' ? '通过' : '拒绝'));
+        return 0;
+      }
+      if (sub === 'ratings') {
+        const pluginId = _[2];
+        if (!pluginId) throw new Error('用法: agent-hub plugin ratings <id>');
+        const { url, token } = cliIdentity(home);
+        const body = await hub(url, token, '/v1/plugins/ratings?pluginId=' + encodeURIComponent(pluginId));
+        const summary = body as { average?: number; count?: number };
+        console.log(pluginId + ': ' + (summary.average ?? 0) + ' / 5（' + (summary.count ?? 0) + ' 条已审核）');
+        return 0;
+      }
       if (sub === 'activate') {
         const installId = _[2];
         if (!installId) throw new Error('用法: agent-hub plugin activate <id>[@<version>]');
