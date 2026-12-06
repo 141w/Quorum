@@ -5,7 +5,7 @@
  */
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { generateKeyPairSync } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -34,7 +34,7 @@ if (!existsSync(join(dist, 'plugins.js'))) {
   console.log('[plugin-hub-smoke] 缺少 dist/plugins.js，先 npm run build；跳过');
   process.exit(0);
 }
-const { addPlugin, loadTrustedPlugins, pluginWakeFor } = await import(join(dist, 'plugins.js'));
+const { activatePlugin, addPlugin, loadTrustedPlugins, pluginWakeFor } = await import(join(dist, 'plugins.js'));
 const { signAuditBatch, withAuditIds } = await import(join(dist, 'audit.js'));
 const { scanHostsBase } = await import(join(dist, 'host-discovery.js'));
 
@@ -170,6 +170,17 @@ rmSync(probeHome, { recursive: true, force: true });
 const versionedHome = mkdtempSync(join(tmpdir(), 'quorum-versioned-'));
 const versioned = addPlugin(versionedHome, join(root, 'examples', 'plugin-probe'), { installId: 'probe-demo@0.1.0' });
 check('versioned installId 落盘', versioned.installId === 'probe-demo@0.1.0' && loadTrustedPlugins(versionedHome).length === 1, versioned);
+const version2Dir = join(versionedHome, 'src-v2');
+cpSync(join(root, 'examples', 'plugin-probe'), version2Dir, { recursive: true });
+const v2Manifest = JSON.parse(readFileSync(join(version2Dir, 'plugin.json'), 'utf8'));
+v2Manifest.version = '0.1.1';
+writeFileSync(join(version2Dir, 'plugin.json'), JSON.stringify(v2Manifest, null, 2) + '\n');
+addPlugin(versionedHome, version2Dir, { installId: 'probe-demo@0.1.1' });
+activatePlugin(versionedHome, 'probe-demo@0.1.1');
+const activePlugins = loadTrustedPlugins(versionedHome);
+check('多版本 active 选择', activePlugins.length === 1 && activePlugins[0].lock.installId === 'probe-demo@0.1.1', activePlugins.map((p) => p.lock.installId));
+
+
 rmSync(versionedHome, { recursive: true, force: true });
 
 
