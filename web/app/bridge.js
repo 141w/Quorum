@@ -44,6 +44,13 @@ export function subscribe(cb) {
 
 export function brandSrc(runtime) {
   const key = String(runtime || 'generic').replace(/-(consult|main|web|cli|agent)$/, '');
+  const pluginIcons = (typeof window !== 'undefined' && window.__quorumPluginIcons) || {};
+  const plugin = pluginIcons[key];
+  if (plugin) {
+    const dark = typeof document !== 'undefined' && document.documentElement.dataset.skin === 'midnight';
+    const icon = (dark && plugin.iconDarkDataUrl) || plugin.iconDataUrl;
+    if (icon) return icon;
+  }
   const map = {
     claude: 'assets/claude.png',
     deepseek: 'assets/deepseek.png',

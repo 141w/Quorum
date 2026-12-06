@@ -115,7 +115,7 @@ export default function App({skin, setSkin}) {
         else if (native.route.mode === 'web') {
           await s?.setWebPaneBounds?.(rect);
           await s?.setWebPaneVisible?.(true);
-        } else if (native.route.mode === 'desktop') await s?.openDesktopPane?.(native.agent.id, rect);
+        } else if (native.route.mode === 'desktop') await s?.openDesktopPane?.(native.route.desktopKey || native.agent.id, rect);
       } catch { /* pane 不可用时保留页内视图 */ }
     })();
   }, [native]);

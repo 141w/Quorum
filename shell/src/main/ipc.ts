@@ -3,6 +3,8 @@ import type { HubClient } from './hub-client';
 import type { WebPaneHost } from './web-pane';
 import type { DesktopPaneHost } from './desktop-pane';
 import type { StatusClient } from './status-client';
+import { resolveHubHome } from './hub-home';
+import { loadTrustedPlugins } from './plugin-meta';
 
 /** IPC 白名单：renderer 只能调用这里显式列出的能力。 */
 export function registerIpc(
@@ -52,6 +54,15 @@ export function registerIpc(
   });
 
   ipcMain.handle('shell:snapshot', () => hub.snapshot());
+
+  // 已信任插件的元数据（只读）：renderer 用来合并分组、颜色、图标与原生入口。
+  ipcMain.handle('shell:plugins', () => {
+    try {
+      return loadTrustedPlugins(resolveHubHome());
+    } catch {
+      return [];
+    }
+  });
 
   ipcMain.handle('shell:thread', (_evt, id: unknown) => hub.getThread(String(id ?? '')));
 

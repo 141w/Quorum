@@ -7,6 +7,8 @@
  * - 原生视图永远盖在 HTML 之上，所以渲染层打开模态/切视图时必须显式 setVisible(false)。
  */
 import { BrowserWindow, WebContentsView, session, type Rectangle } from 'electron';
+import { resolveHubHome } from './hub-home';
+import { loadTrustedPlugins, pluginWebHosts } from './plugin-meta';
 
 export type WebPaneStatus = 'idle' | 'loading' | 'ready' | 'error' | 'closed';
 
@@ -286,10 +288,31 @@ function parseInitialUrl(rawUrl: string): URL {
     throw new Error('无效的网页地址');
   }
   if (url.protocol !== 'https:') throw new Error('只允许 https 网页');
-  if (!WEB_AI_HOSTS.has(url.hostname)) {
+  const host = url.hostname.toLowerCase();
+  if (!WEB_AI_HOSTS.has(host) && !pluginWebHosts(loadTrustedPlugins(resolveHubHome())).has(host)) {
     throw new Error('不在网页版 AI 白名单：' + url.hostname);
   }
+  if (isBlockedHost(host)) {
+    throw new Error('插件网页地址不能是环回或私网：' + host);
+  }
   return url;
+}
+
+/** 环回 / 私网 / link-local：插件声明的域名同样不允许。 */
+function isBlockedHost(host: string): boolean {
+  if (host === 'localhost' || host.endsWith('.localhost')) return true;
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+    if (a === 127 || a === 10 || a === 0) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 169 && b === 254) return true;
+    return false;
+  }
+  if (host === '[::1]' || host === '::1') return true;
+  if (host.startsWith('fe80:') || host.startsWith('fc') || host.startsWith('fd')) return true;
+  return false;
 }
 
 function partitionFor(url: URL): string {

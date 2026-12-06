@@ -30,6 +30,57 @@
     crush: { name:'Crush', aliases:['crush'] },
   };
   const STATE_RANK = { idle:1, done:2, busy:3, waiting:4, failed:5 };
+  const PLUGIN_ICONS = {};
+  /** 插件元数据：壳内由 shell.plugins() 提供；浏览器回落空表。 */
+  let PLUGIN_META = [];
+  let pluginReady = null;
+  const PLUGIN_TERMINAL = new Set();
+
+  function loadPluginMeta() {
+    if (pluginReady) return pluginReady;
+    const s = shell();
+    if (!s || typeof s.plugins !== 'function') {
+      pluginReady = Promise.resolve([]);
+      return pluginReady;
+    }
+    pluginReady = s.plugins().then((list) => {
+      PLUGIN_META = Array.isArray(list) ? list : [];
+      // 分组、颜色、标记按插件声明补齐；内置默认仍优先，避免插件覆盖已知厂商。
+      for (const plugin of PLUGIN_META) {
+        const key = String(plugin.runtime || plugin.id || '').toLowerCase();
+        if (!key) continue;
+        if (!GROUPS[key]) {
+          GROUPS[key] = { name: plugin.ui && plugin.ui.displayName ? plugin.ui.displayName : plugin.id, aliases: [] };
+        }
+        for (const alias of (plugin.ui && plugin.ui.aliases) || []) {
+          const a = String(alias || '').toLowerCase();
+          if (a && !GROUPS[key].aliases.includes(a)) GROUPS[key].aliases.push(a);
+        }
+        if (plugin.ui && plugin.ui.color && !COLOR[key]) COLOR[key] = plugin.ui.color;
+        if (plugin.ui && plugin.ui.mark && !MARK[key]) MARK[key] = plugin.ui.mark;
+        if (plugin.ui && (plugin.ui.iconDataUrl || plugin.ui.iconDarkDataUrl)) {
+          PLUGIN_ICONS[key] = plugin.ui;
+          window.__quorumPluginIcons = window.__quorumPluginIcons || {};
+          window.__quorumPluginIcons[key] = plugin.ui;
+        }
+        if (plugin.terminal) PLUGIN_TERMINAL.add(key);
+      }
+      return PLUGIN_META;
+    }).catch(() => {
+      PLUGIN_META = [];
+      return [];
+    });
+    return pluginReady;
+  }
+
+  function pluginIcon(runtime) {
+    const key = String(runtime || '').toLowerCase();
+    const ui = PLUGIN_ICONS[key];
+    if (!ui) return null;
+    const dark = typeof document !== 'undefined' && document.documentElement.dataset.skin === 'midnight';
+    return (dark && ui.iconDarkDataUrl) || ui.iconDataUrl || null;
+  }
+
 
   function groupKey(agent) {
     const id = String(agent.id || '').toLowerCase();
@@ -89,6 +140,7 @@
 
   /** 归一化成 omb.js 期望的 AGENTS 形状（mock 形状即契约）。 */
   async function loadAgents() {
+    await loadPluginMeta();
     const s = shell();
     if (!s) return [...MOCK_AGENTS];
     const [snap, hosts] = await Promise.all([shellCall(s, 'statusSnapshot'), shellCall(s, 'getHosts', { optional: true })]);
@@ -275,6 +327,12 @@
     return defs.find((a) => a.id === id) || null;
   }
 
+  function pluginMetaFor(agent) {
+    const id = String((agent && agent.id) || '');
+    const runtime = String((agent && agent.runtime) || '').toLowerCase();
+    return PLUGIN_META.find((p) => p && (p.id === id || String(p.runtime || '').toLowerCase() === runtime)) || null;
+  }
+
   /** 最近会诊线程 → 侧栏行形状。 */
   async function loadThreads() {
     const s = window.shell;
@@ -380,20 +438,30 @@
 
   async function openAgentNative(agent) {
     const s = window.shell;
+    await loadPluginMeta();
+    const plugin = pluginMetaFor(agent);
     const meta = vendorMeta(agent.id) || {};
-    const webUrl = meta.webUrl || agent.webUrl || '';
+    const webUrl = (plugin && plugin.web && plugin.web.url) || meta.webUrl || agent.webUrl || '';
+    const runtimeKey = String(agent.runtime || '').toLowerCase();
     if (!s) return { mode: 'detail', reason: 'browser' };
-    const isCli = CLI_RUNTIMES.indexOf(String(agent.runtime || '').toLowerCase()) !== -1;
+    const isCli = CLI_RUNTIMES.indexOf(runtimeKey) !== -1 || PLUGIN_TERMINAL.has(runtimeKey);
     // 桌面应用优先：同一个 Agent 两者都配了时，桌面贴合比终端更贴合语义
     // （shell 的 desktoppane:apps 返回的是 Record<agentId, spec>，不是数组）
     if (typeof s.desktopApps === 'function') {
       try {
         const apps = await s.desktopApps();
         const hit = apps && (
-          (!Array.isArray(apps) && Object.prototype.hasOwnProperty.call(apps, agent.id))
-          || (Array.isArray(apps) && apps.some((a) => (a && (a.id === agent.id || a.agentId === agent.id))))
+          (!Array.isArray(apps) && (Object.prototype.hasOwnProperty.call(apps, agent.id)
+            || Object.prototype.hasOwnProperty.call(apps, agent.runtime)
+            || Object.prototype.hasOwnProperty.call(apps, runtimeKey)))
+          || (Array.isArray(apps) && apps.some((a) => (a && (a.id === agent.id || a.agentId === agent.id || a.id === agent.runtime))))
         );
-        if (hit) return { mode: 'desktop' };
+        if (hit) {
+          const key = (!Array.isArray(apps) && Object.prototype.hasOwnProperty.call(apps, agent.id))
+            ? agent.id
+            : (Object.prototype.hasOwnProperty.call(apps, agent.runtime) ? agent.runtime : runtimeKey);
+          return { mode: 'desktop', desktopKey: key };
+        }
       } catch { /* 桌面清单不可用：落到终端 */ }
     }
     if (isCli) {

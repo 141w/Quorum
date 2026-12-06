@@ -10,6 +10,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { loadTrustedPlugins, pluginDesktopApps } from './plugin-meta';
 import { resolveHubHome } from './hub-home';
 
 const execFileAsync = promisify(execFile);
@@ -220,7 +221,14 @@ export class DesktopPaneHost {
   }
 
   getApps(): Record<string, DesktopAppSpec> {
-    const apps: Record<string, DesktopAppSpec> = { ...DEFAULT_APPS };
+    const apps: Record<string, DesktopAppSpec> = {};
+    // 优先级：内置默认 < 插件 native.desktop < shell-apps.json（按 agentId 精确配置）。
+    for (const [runtimeId, spec] of Object.entries(this.pluginApps())) {
+      apps[runtimeId] = spec;
+    }
+    for (const [agentId, spec] of Object.entries(DEFAULT_APPS)) {
+      if (!apps[agentId]) apps[agentId] = spec;
+    }
     try {
       const home = resolveHubHome();
       const raw = JSON.parse(readFileSync(join(home, 'shell-apps.json'), 'utf8')) as Record<string, unknown>;
@@ -240,6 +248,15 @@ export class DesktopPaneHost {
       apps['dsh-desktop'] = apps['dsh-main'];
     }
     return apps;
+  }
+
+  /** 插件声明的桌面应用（按 runtime 索引），读不到时返回空对象。 */
+  private pluginApps(): Record<string, DesktopAppSpec> {
+    try {
+      return pluginDesktopApps(loadTrustedPlugins(resolveHubHome()));
+    } catch {
+      return {};
+    }
   }
 
   getState(): DesktopPaneState {

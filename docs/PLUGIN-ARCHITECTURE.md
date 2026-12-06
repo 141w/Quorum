@@ -444,6 +444,21 @@ $AGENT_HUB_HOME/plugins/*/plugin.json + plugins-lock.json
 
 未实现（后续）：`GET /v1/plugins`、shell/web 三进程元数据合并、`detect/wake`、Tier 1 声明式探针、插件 SDK/模板、签名/WASI。
 
+## 10.2 P1 进展：shell/web 元数据合并（2026-12-06）
+
+已实现：
+
+- `shell/src/main/plugin-meta.ts`：读取并校验 `plugins-lock.json` + `plugin.json`，输出已信任插件的 `native.desktop / native.terminal / native.web / ui`；
+- `DesktopPaneHost.getApps()`：内置默认 < 插件 `native.desktop` < `shell-apps.json`（按 agentId）三级合并；
+- `WebPaneHost.parseInitialUrl()`：内置网页白名单 + 已锁存插件 `native.web.url` 域名，继续禁止 http / 环回 / 私网；
+- `shell:plugins` IPC：renderer 读取已信任插件元数据；
+- `web/omb-data.js`：动态合并 `GROUPS`（显示名/别名）、`COLOR`、`MARK`、`CLI_RUNTIMES`、插件图标 data URL；
+- `brandSrc()` 优先使用插件 PNG/WebP 图标（≤128KB，魔数校验）；
+- `openAgentNative()` 支持插件 `native.web.url`、`native.desktop`（按 runtime 匹配）和插件 terminal runtime；
+- 新增 `scripts/plugin-meta-smoke.mjs`，覆盖信任锁、UI 字段、PNG data URL、desktop 索引、web 域名与篡改拒载。
+
+尚未实现：`GET /v1/plugins`、`detect/wake`、热重载事件、`plugin add` 复制安装、插件图标在设置页候选列表中的展示。
+
 ## 11. 为什么不现在做“Bun 插件宿主”
 
 1. 当前只有 3 类状态 adapter，内置 Go 实现已经稳定；

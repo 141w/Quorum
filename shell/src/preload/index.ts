@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld('shell', {
   refreshConnection: () => ipcRenderer.invoke('shell:refreshConnection'),
   toggleFullScreen: () => ipcRenderer.invoke('shell:toggleFullScreen'),
   notify: (payload: {title: string; body: string}) => ipcRenderer.invoke('shell:notify', payload),
+  plugins: () => ipcRenderer.invoke('shell:plugins'),
   openExternal: (url: string) => ipcRenderer.invoke('shell:openExternal', url),
   copyText: (text: string) => ipcRenderer.invoke('shell:copyText', text),
   openWebPane: (agentId: string, url: string) =>
