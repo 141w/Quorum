@@ -12,8 +12,9 @@ import { buildLaunchAgentPlist, buildServiceSpec, installService, restartService
 import { runDoctor, type DoctorLevel } from './doctor.js';
 import { scanHosts } from './host-discovery.js';
 import { addPlugin, listPlugins, pluginRoot, readManifest, removePlugin, trustPlugin, verifyPluginSignature } from './plugins.js';
-import { downloadPluginTarball, fetchIndex, findManifestDir, isRevoked, loadIndexCache, platformKey, saveIndexCache, selectIndexTarget } from './plugin-index.js';
+import { downloadPluginTarball, fetchIndex, findManifestDir, isRevoked, loadIndexCache, parseIndex, platformKey, resolveInstallPlan, saveIndexCache, verifyIndexSignature } from './plugin-index.js';
 import { satisfies } from './semver.js';
+import { addIndexKey, loadIndexKeys, removeIndexKey } from './index-keys.js';
 import { join as joinPath } from 'node:path';
 
 /** doctor 输出前缀：查表而不是嵌套三元，避免新增 level 时静默落到 '[FAIL]' */
@@ -189,17 +190,39 @@ export async function runCli(argv: string[]): Promise<number> {
         }
         return 0;
       }
+      if (sub === 'key') {
+        const action = _[2];
+        if (action === 'add') {
+          const keyId = _[3];
+          const keyPath = flagStr(flags, 'public-key');
+          if (!keyId || !keyPath) throw new Error('用法: agent-hub plugin key add <keyId> --public-key <pem>');
+          const key = addIndexKey(home, keyId, readFileSync(keyPath, 'utf8'));
+          console.log('已信任索引公钥 ' + key.keyId + '（' + key.fingerprint.slice(0, 16) + '…）');
+          return 0;
+        }
+        if (action === 'remove') {
+          const keyId = _[3];
+          if (!keyId) throw new Error('用法: agent-hub plugin key remove <keyId>');
+          console.log(removeIndexKey(home, keyId) ? '已移除 ' + keyId : '未找到 ' + keyId);
+          return 0;
+        }
+        const keys = loadIndexKeys(home);
+        if (keys.length === 0) { console.log('（信任库为空）'); return 0; }
+        for (const key of keys) console.log([key.keyId.padEnd(24), key.fingerprint.slice(0, 16) + '…', key.addedAt].join(' '));
+        return 0;
+      }
       if (sub === 'index') {
         const url = _[2] ?? flagStr(flags, 'url');
         const publicKeyPath = flagStr(flags, 'public-key');
         const publicKey = publicKeyPath ? readFileSync(publicKeyPath, 'utf8') : undefined;
+        const keyring = new Map(loadIndexKeys(home).map((k) => [k.keyId, k.publicKey]));
         if (!url) {
           const cached = loadIndexCache(home);
           if (!cached) throw new Error('用法: agent-hub plugin index <https-url> [--public-key <pem>]');
           printIndex(cached.url, cached.fetchedAt, cached.index, cached.verified);
           return 0;
         }
-        const index = await fetchIndex(url, { publicKey });
+        const index = await fetchIndex(url, { publicKey, keys: keyring });
         if (flagBool(flags, 'require-signature') && !index.verified) throw new Error('索引未签名，--require-signature 拒绝');
         saveIndexCache(home, url, index);
         printIndex(url, new Date().toISOString(), index, index.verified === true);
@@ -213,31 +236,88 @@ export async function runCli(argv: string[]): Promise<number> {
         const url = flagStr(flags, 'index');
         const publicKeyPath = flagStr(flags, 'public-key');
         const publicKey = publicKeyPath ? readFileSync(publicKeyPath, 'utf8') : undefined;
-        const index = url ? await fetchIndex(url, { publicKey }) : cached?.index;
+        const keyring = new Map(loadIndexKeys(home).map((k) => [k.keyId, k.publicKey]));
+        const index = url ? await fetchIndex(url, { publicKey, keys: keyring }) : cached?.index;
         if (!index) throw new Error('没有索引缓存，先运行 agent-hub plugin index <url>');
         if (flagBool(flags, 'require-signature') && !(url ? index.verified : cached?.verified)) throw new Error('索引未验签，--require-signature 拒绝');
-        const candidates = index.plugins.filter((p) => p.id === id && (!wantedVersion || p.version === wantedVersion));
-        if (candidates.length === 0) throw new Error('索引里没有 ' + target);
-        const compatible = candidates.filter((p) => satisfies(HUB_VERSION, p.engines?.quorum));
-        if (compatible.length === 0) {
-          throw new Error('索引里的 ' + id + ' 都不兼容当前 Quorum ' + HUB_VERSION + '（要求 ' + candidates.map((c) => c.engines?.quorum ?? '未声明').join(', ') + '）');
+        const platform = flagStr(flags, 'platform') ?? platformKey();
+        const plan = resolveInstallPlan(index, id, wantedVersion, HUB_VERSION, platform);
+        console.log('安装计划: ' + plan.map((p) => p.entry.id + '@' + p.entry.version).join(' -> '));
+        const installed = new Set(listPlugins(home).filter((r) => r.trusted).map((r) => r.id));
+        for (const item of plan) {
+          const entry = item.entry;
+          if (installed.has(entry.id) && !flagBool(flags, 'force')) {
+            console.log('跳过已安装 ' + entry.id + '@' + entry.version);
+            continue;
+          }
+          const revocation = isRevoked(index, entry.id, entry.version);
+          if (revocation) throw new Error('插件已撤回: ' + entry.id + '@' + entry.version + (revocation.reason ? ' · ' + revocation.reason : ''));
+          console.log('安装 ' + entry.id + '@' + entry.version + '…');
+          const extractDir = await downloadPluginTarball(entry, item.target);
+          try {
+            const manifestDir = findManifestDir(extractDir);
+            const added = addPlugin(home, manifestDir, {
+              force: flagBool(flags, 'force'),
+              overrideBuiltin: flagBool(flags, 'override-builtin'),
+              hubVersion: HUB_VERSION,
+            });
+            console.log('已安装并信任 ' + added.id + ' ' + added.version);
+          } finally {
+            rmSync(extractDir, { recursive: true, force: true });
+          }
         }
-        const entry = compatible.slice().sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true })).pop() as typeof compatible[number];
-        const revocation = isRevoked(index, entry.id, entry.version);
-        if (revocation) throw new Error('插件已撤回: ' + entry.id + '@' + entry.version + (revocation.reason ? ' · ' + revocation.reason : ''));
-        const targetInfo = selectIndexTarget(entry, flagStr(flags, 'platform'));
-        console.log('安装 ' + entry.id + '@' + entry.version + '…');
-        const extractDir = await downloadPluginTarball(entry, targetInfo);
-        try {
-          const manifestDir = findManifestDir(extractDir);
-          const added = addPlugin(home, manifestDir, {
-            force: flagBool(flags, 'force'),
-            overrideBuiltin: flagBool(flags, 'override-builtin'),
-            hubVersion: HUB_VERSION,
-          });
-          console.log('已安装并信任 ' + added.id + ' ' + added.version);
-        } finally {
-          rmSync(extractDir, { recursive: true, force: true });
+        return 0;
+      }
+      if (sub === 'watch') {
+        const url = _[2];
+        if (!url) throw new Error('用法: agent-hub plugin watch <index-url> [--public-key <pem>]');
+        const publicKeyPath = flagStr(flags, 'public-key');
+        const publicKey = publicKeyPath ? readFileSync(publicKeyPath, 'utf8') : undefined;
+        const keyring = new Map(loadIndexKeys(home).map((k) => [k.keyId, k.publicKey]));
+        const index = await fetchIndex(url, { publicKey, keys: keyring });
+        if (!index.revocationFeed) throw new Error('索引没有 revocationFeed，无法订阅撤回推送');
+        console.log('订阅撤回推送: ' + index.revocationFeed);
+        const controller = new AbortController();
+        process.once('SIGINT', () => controller.abort());
+        process.once('SIGTERM', () => controller.abort());
+        const res = await fetch(index.revocationFeed, { headers: { Accept: 'text/event-stream' }, signal: controller.signal });
+        if (!res.ok || !res.body) throw new Error('撤回推送连接失败: HTTP ' + res.status);
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let event = 'message';
+        let data = '';
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() ?? '';
+          for (const rawLine of lines) {
+            const line = rawLine.replace(/\r$/, '');
+            if (line.startsWith('event:')) { event = line.slice(6).trim(); continue; }
+            if (line.startsWith('data:')) { data += line.slice(5).trim(); continue; }
+            if (line !== '') continue;
+            if (!data) { event = 'message'; continue; }
+            if (event === 'revocation' || event === 'index' || event === 'snapshot') {
+              try {
+                const snapshot = parseIndex(JSON.parse(data));
+                if (snapshot.signature) {
+                  const key = publicKey ?? (snapshot.signature.keyId ? keyring.get(snapshot.signature.keyId) : undefined);
+                  if (!key || !verifyIndexSignature(snapshot, key)) throw new Error('撤回快照签名校验失败');
+                  snapshot.verified = true;
+                } else if (flagBool(flags, 'require-signature')) {
+                  throw new Error('撤回快照未签名，拒绝');
+                }
+                saveIndexCache(home, url, snapshot);
+                console.log('撤回快照已更新: ' + (snapshot.revoked?.length ?? 0) + ' 条');
+              } catch (err) {
+                console.error('撤回快照处理失败: ' + (err instanceof Error ? err.message : String(err)));
+              }
+            }
+            event = 'message';
+            data = '';
+          }
         }
         return 0;
       }

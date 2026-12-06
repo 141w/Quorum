@@ -17,7 +17,7 @@ import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFi
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { validateRange } from './semver.js';
+import { satisfies, validateRange } from './semver.js';
 
 export interface IndexTarget {
   tarball: string;
@@ -37,6 +37,12 @@ export interface IndexSignature {
   value: string;
 }
 
+export interface IndexDependency {
+  id: string;
+  version?: string;
+  optional?: boolean;
+}
+
 export interface IndexEntry {
   id: string;
   version: string;
@@ -48,6 +54,7 @@ export interface IndexEntry {
   sha256?: string;
   /** 多平台包：darwin-arm64 / darwin-x64 / linux-x64 ... */
   targets?: Record<string, IndexTarget>;
+  dependencies?: IndexDependency[];
   engines?: { quorum?: string };
 }
 
@@ -57,6 +64,8 @@ export interface PluginIndex {
   expiresAt?: string;
   plugins: IndexEntry[];
   revoked?: IndexRevocation[];
+  /** SSE 撤回快照地址（https）。 */
+  revocationFeed?: string;
   signature?: IndexSignature;
   /** 非持久化：本次读取是否通过验签。 */
   verified?: boolean;
@@ -87,6 +96,63 @@ export function selectIndexTarget(entry: IndexEntry, platform = platformKey()): 
   }
   if (!entry.tarball || !entry.sha256) throw new Error('索引项缺少 tarball/sha256: ' + entry.id);
   return { tarball: entry.tarball, sha256: entry.sha256 };
+}
+
+function compareVersionText(a: string, b: string): number {
+  return a.localeCompare(b, undefined, { numeric: true });
+}
+
+export interface ResolvedInstall {
+  entry: IndexEntry;
+  target: IndexTarget;
+}
+
+/** 解析依赖并返回安装顺序（依赖在前，根插件最后）。 */
+export function resolveInstallPlan(
+  index: PluginIndex,
+  id: string,
+  version: string | undefined,
+  hubVersion: string,
+  platform = platformKey(),
+): ResolvedInstall[] {
+  const pick = (depId: string, range?: string): IndexEntry | undefined => {
+    return index.plugins
+      .filter((p) => p.id === depId)
+      .filter((p) => !isRevoked(index, p.id, p.version))
+      .filter((p) => satisfies(hubVersion, p.engines?.quorum))
+      .filter((p) => !range || satisfies(p.version, range))
+      .sort((a, b) => compareVersionText(a.version, b.version))
+      .pop();
+  };
+  const root = pick(id, version);
+  if (!root) {
+    const all = index.plugins.filter((p) => p.id === id && (!version || p.version === version));
+    if (all.length === 0) throw new Error('索引里没有 ' + id + (version ? '@' + version : ''));
+    const revoked = all.find((p) => isRevoked(index, p.id, p.version));
+    if (revoked) throw new Error('插件已撤回: ' + revoked.id + '@' + revoked.version);
+    throw new Error('索引里的 ' + id + ' 都不兼容当前 Quorum ' + hubVersion + '（要求 ' + all.map((p) => p.engines?.quorum ?? '未声明').join(', ') + '）');
+  }
+  const plan: ResolvedInstall[] = [];
+  const done = new Set<string>();
+  const visiting = new Set<string>();
+  const visit = (entry: IndexEntry): void => {
+    if (visiting.has(entry.id)) throw new Error('插件依赖成环: ' + Array.from(visiting).join(' -> ') + ' -> ' + entry.id);
+    if (done.has(entry.id)) return;
+    visiting.add(entry.id);
+    for (const dep of entry.dependencies ?? []) {
+      const child = pick(dep.id, dep.version);
+      if (!child) {
+        if (dep.optional) continue;
+        throw new Error('缺少依赖 ' + dep.id + (dep.version ? '@' + dep.version : '') + '（被 ' + entry.id + ' 需要）');
+      }
+      visit(child);
+    }
+    visiting.delete(entry.id);
+    done.add(entry.id);
+    plan.push({ entry, target: selectIndexTarget(entry, platform) });
+  };
+  visit(root);
+  return plan;
 }
 
 export function isRevoked(index: PluginIndex, id: string, version?: string): IndexRevocation | undefined {
@@ -130,6 +196,14 @@ export function parseIndex(raw: unknown): PluginIndex {
     if (!row.targets && !row.tarball) throw new Error('索引项缺少 tarball 或 targets: ' + row.id);
     const rangeError = validateRange(row.engines?.quorum);
     if (rangeError) throw new Error('索引项 engines.quorum ' + rangeError + ': ' + row.id);
+    if (row.dependencies !== undefined) {
+      if (!Array.isArray(row.dependencies)) throw new Error('索引项 dependencies 必须是数组: ' + row.id);
+      for (const dep of row.dependencies) {
+        if (!dep || !ID_PATTERN.test(String(dep.id ?? ''))) throw new Error('依赖 id 非法: ' + row.id);
+        const depRange = validateRange(dep.version);
+        if (depRange) throw new Error('依赖 ' + dep.id + ' 版本范围无效: ' + depRange);
+      }
+    }
     plugins.push(row);
   }
   const revoked = Array.isArray(data.revoked) ? data.revoked : [];
@@ -140,7 +214,8 @@ export function parseIndex(raw: unknown): PluginIndex {
     const sig = data.signature as IndexSignature;
     if (sig.algorithm !== 'ed25519' || typeof sig.value !== 'string' || sig.value.length < 32) throw new Error('索引 signature 非法');
   }
-  return { schemaVersion: 1, issuedAt: data.issuedAt, expiresAt: data.expiresAt, plugins, revoked, signature: data.signature };
+  if (data.revocationFeed !== undefined && !isSecureUrl(String(data.revocationFeed))) throw new Error('revocationFeed 必须是 https');
+  return { schemaVersion: 1, issuedAt: data.issuedAt, expiresAt: data.expiresAt, plugins, revoked, revocationFeed: data.revocationFeed, signature: data.signature };
 }
 
 function isSecureUrl(url: string): boolean {
@@ -167,7 +242,7 @@ export function verifyIndexSignature(index: PluginIndex, publicKeyPem: string): 
   } catch { return false; }
 }
 
-export async function fetchIndex(url: string, options: { publicKey?: string } = {}): Promise<PluginIndex> {
+export async function fetchIndex(url: string, options: { publicKey?: string; keys?: Map<string, string> } = {}): Promise<PluginIndex> {
   if (!isSecureUrl(url)) throw new Error('索引地址必须是 https');
   const res = await fetch(url, { redirect: 'follow' });
   if (!res.ok) throw new Error('拉取索引失败: HTTP ' + res.status);
@@ -177,8 +252,10 @@ export async function fetchIndex(url: string, options: { publicKey?: string } = 
   try { parsed = JSON.parse(text); } catch { throw new Error('索引不是合法 JSON'); }
   const index = parseIndex(parsed);
   if (index.signature) {
-    if (!options.publicKey) throw new Error('索引已签名，需要 --public-key <PEM/DER>');
-    if (!verifyIndexSignature(index, options.publicKey)) throw new Error('索引签名校验失败');
+    const keyId = index.signature.keyId;
+    const key = options.publicKey ?? (keyId ? options.keys?.get(keyId) : undefined);
+    if (!key) throw new Error(keyId ? '索引签名 keyId ' + keyId + ' 不在信任库' : '索引已签名，需要 --public-key 或 keyId');
+    if (!verifyIndexSignature(index, key)) throw new Error('索引签名校验失败');
     index.verified = true;
   } else {
     index.verified = false;

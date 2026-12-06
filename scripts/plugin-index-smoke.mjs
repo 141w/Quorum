@@ -48,6 +48,13 @@ const tarball = join(work, 'demo.tgz');
 const tar = spawnSync('/usr/bin/tar', ['-czf', tarball, '-C', src, 'package']);
 if (tar.status !== 0) { console.error('tar failed'); process.exit(1); }
 const sha = createHash('sha256').update(readFileSync(tarball)).digest('hex');
+const depSrc = join(work, 'dep-src');
+mkdirSync(join(depSrc, 'package'), { recursive: true });
+writeFileSync(join(depSrc, 'package', 'plugin.json'), JSON.stringify({ ...plugin, id: 'demo-dep', runtime: 'demo-dep', displayName: 'Demo Dep' }, null, 2) + '\n');
+const depTarball = join(work, 'dep.tgz');
+const depTar = spawnSync('/usr/bin/tar', ['-czf', depTarball, '-C', depSrc, 'package']);
+if (depTar.status !== 0) { console.error('dep tar failed'); process.exit(1); }
+const depSha = createHash('sha256').update(readFileSync(depTarball)).digest('hex');
 const port = await freePort();
 const base = 'http://127.0.0.1:' + port;
 const targets = {
@@ -58,7 +65,8 @@ const targets = {
 const index = {
   schemaVersion: 1,
   plugins: [
-    { id: 'demo-index', version: '0.1.0', runtime: 'demo-index', displayName: 'Demo Index', targets, engines: { quorum: '>=0.2.0' } },
+    { id: 'demo-dep', version: '0.1.0', runtime: 'demo-dep', displayName: 'Demo Dep', targets: { 'darwin-arm64': { tarball: base + '/dep.tgz', sha256: depSha }, 'darwin-x64': { tarball: base + '/dep.tgz', sha256: depSha }, 'linux-x64': { tarball: base + '/dep.tgz', sha256: depSha } } },
+    { id: 'demo-index', version: '0.1.0', runtime: 'demo-index', displayName: 'Demo Index', targets, dependencies: [{ id: 'demo-dep', version: '>=0.1.0' }], engines: { quorum: '>=0.2.0' } },
     { id: 'demo-old', version: '0.1.0', runtime: 'demo-old', targets, engines: { quorum: '>=9.0.0' } },
     { id: 'demo-revoked', version: '0.1.0', runtime: 'demo-revoked', targets },
   ],
@@ -71,21 +79,25 @@ index.signature = { algorithm: 'ed25519', keyId: 'test-key', value: sign(null, B
 const server = createServer((req, res) => {
   if (req.url === '/index.json') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(index)); return; }
   if (req.url === '/demo.tgz') { res.writeHead(200, { 'Content-Type': 'application/gzip' }); res.end(readFileSync(tarball)); return; }
+  if (req.url === '/dep.tgz') { res.writeHead(200, { 'Content-Type': 'application/gzip' }); res.end(readFileSync(depTarball)); return; }
   res.writeHead(404); res.end();
 });
 await new Promise((r) => server.listen(port, '127.0.0.1', r));
 const env = { QUORUM_PLUGIN_INDEX_INSECURE: '1', AGENT_HUB_HOME: home };
 try {
   const unsigned = await run(['plugin', 'index', base + '/index.json', '--home', home], env);
-  check('签名索引缺公钥被拒绝', unsigned.code !== 0 && unsigned.out.includes('需要 --public-key'), unsigned.out);
-  const idx = await run(['plugin', 'index', base + '/index.json', '--public-key', publicKeyPath, '--home', home], env);
-  check('plugin index 验签并缓存', idx.code === 0 && idx.out.includes('签名已验证') && idx.out.includes('demo-index'), idx.out);
+  check('签名索引缺公钥被拒绝', unsigned.code !== 0 && (unsigned.out.includes('需要 --public-key') || unsigned.out.includes('不在信任库')), unsigned.out);
+  const keyAdd = await run(['plugin', 'key', 'add', 'test-key', '--public-key', publicKeyPath, '--home', home], env);
+  check('多公钥信任库添加', keyAdd.code === 0 && keyAdd.out.includes('test-key'), keyAdd.out);
+  const idx = await run(['plugin', 'index', base + '/index.json', '--home', home], env);
+  check('plugin index 用信任库验签', idx.code === 0 && idx.out.includes('签名已验证') && idx.out.includes('demo-index'), idx.out);
   check('索引缓存写入', readFileSync(join(home, 'plugins-index.json'), 'utf8').includes('demo-index'));
   const list = await run(['plugin', 'list', '--home', home], env);
   check('安装前未信任', list.out.includes('untrusted') || list.out.includes('还没有安装插件'), list.out);
   const install = await run(['plugin', 'install', 'demo-index', '--home', home], env);
   check('plugin install 安装 probe 插件', install.code === 0 && install.out.includes('已安装并信任'), install.out);
   check('插件文件已落盘', readFileSync(join(home, 'plugins', 'demo-index', 'plugin.json'), 'utf8').includes('demo-index'));
+  check('依赖先安装', install.out.includes('安装计划: demo-dep@0.1.0 -> demo-index@0.1.0') && readFileSync(join(home, 'plugins', 'demo-dep', 'plugin.json'), 'utf8').includes('demo-dep'), install.out);
   const doctor = await run(['plugin', 'doctor', '--home', home], env);
   check('doctor 通过', doctor.code === 0, doctor.out);
   const bad = await run(['plugin', 'install', 'demo-old', '--home', home], env);

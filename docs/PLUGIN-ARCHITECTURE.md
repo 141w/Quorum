@@ -1,6 +1,6 @@
 # Quorum Agent 插件架构方案
 
-> 状态：P0–P5 已实现（2026-12-06）；P5 含索引签名、多平台包与撤回
+> 状态：P0–P6 已实现（2026-12-06）；P6 含多公钥信任库、SSE 撤回推送与依赖解析
 > 关联：[STATUS-ADAPTERS.md](STATUS-ADAPTERS.md)（现有内置状态 adapter 接入说明）
 
 ## 1. 目标与边界
@@ -599,6 +599,41 @@ Tier 1 已实现：Go `status/probe.go` 支持 json / jsonl / sqlite 只读探�
 - 索引缓存 mtime 进入状态服务插件签名，撤回后会自动重载。
 
 尚未实现：索引签名密钥轮换/多公钥信任库、撤回的在线实时推送、平台包依赖解析。
+
+## 10.7 P6：多公钥信任库、实时撤回与依赖解析（2026-12-06）
+
+### 多公钥信任库
+
+- `$AGENT_HUB_HOME/plugin-index-keys.json`（0600）保存 `keyId → 公钥 + SHA-256 指纹 + 加入时间`；
+- `agent-hub plugin key add <keyId> --public-key <pem>` / `key list` / `key remove <keyId>`；
+- `plugin index` / `install` / `watch` 自动按签名里的 `keyId` 从信任库选公钥；`--public-key` 仍可覆盖；
+- 签名 keyId 不在信任库时拒绝。
+
+### 实时撤回推送
+
+- 索引可声明 `revocationFeed`（https SSE 地址）；
+- `agent-hub plugin watch <index-url>` 订阅 SSE，事件 `event: index` 携带一份完整的、带签名的索引快照；
+- 每份快照都重新走 Ed25519 验签，再写回 `plugins-index.json`（保留 `verified`）；
+- 状态服务/shell 已经监听索引缓存 mtime，因此撤回会在下一次轮询/热重载时生效；
+- 示例：`scripts/plugin-watch-smoke.mjs`。
+
+### 依赖解析
+
+索引项可声明：
+
+```json
+"dependencies": [
+  { "id": "demo-dep", "version": ">=0.1.0" },
+  { "id": "optional-dep", "version": "^1.0.0", "optional": true }
+]
+```
+
+- `plugin install` 用 DFS 解析依赖，按依赖优先顺序安装；
+- 支持 semver 范围、可选依赖、成环检测、缺失依赖报错；
+- 每个依赖独立做 engines、撤回、平台包校验；
+- 已信任且已安装的依赖默认跳过。
+
+尚未实现：依赖冲突求解（不同父依赖要求不同大版本）、撤回推送断线重连退避、索引密钥轮换审计日志。
 
 ## 11. 为什么不现在做“Bun 插件宿主”
 
