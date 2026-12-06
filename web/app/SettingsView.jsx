@@ -39,17 +39,6 @@ function sanitizeLimits(source) {
   return result;
 }
 
-function MarketShot({src}) {
-  const [data, setData] = useState('');
-  useEffect(() => {
-    let alive = true;
-    if (String(src).startsWith('data:')) { setData(src); return () => { alive = false; }; }
-    window.shell?.pluginScreenshot?.(src).then((value) => { if (alive) setData(value || ''); }).catch(() => {});
-    return () => { alive = false; };
-  }, [src]);
-  return data ? <img className="market-shot" src={data} alt="" /> : null;
-}
-
 function Section({title, children}) {
   return (
     <section className="settings-section">
@@ -63,7 +52,7 @@ function candidateKind(candidate) {
   return candidate.kind === 'desktop' ? '桌面应用' : (candidate.version || '命令行');
 }
 
-export default function SettingsView({onBack, onMarket, members, refresh, skin = 'auto', setSkin}) {
+export default function SettingsView({onBack, members, refresh, skin = 'auto', setSkin}) {
   const shell = window.shell;
   const [config, setConfig] = useState(null);
   const [terminals, setTerminals] = useState([]);
@@ -78,9 +67,6 @@ export default function SettingsView({onBack, onMarket, members, refresh, skin =
   const [model, setModel] = useState('');
   const [models, setModels] = useState([]);
   const [limits, setLimits] = useState(null);
-  const [market, setMarket] = useState([]);
-  const [installing, setInstalling] = useState('');
-  const [marketStatus, setMarketStatus] = useState('');
 
   const applyProbes = useCallback((hosts) => {
     const list = Array.isArray(hosts?.candidates) && hosts.candidates.length
@@ -93,14 +79,12 @@ export default function SettingsView({onBack, onMarket, members, refresh, skin =
   const loadSettings = useCallback(async () => {
     // 插件可能在设置页打开后新增/更新；先刷新一次图标与分组元数据。
     try { await window.__ombData?.reloadPlugins?.(); } catch { /* 插件元数据不可用 */ }
-    const [cfg, terms, hosts, quorum, marketRows] = await Promise.all([
+    const [cfg, terms, hosts, quorum] = await Promise.all([
       shell?.getConfig?.().catch(() => null),
       shell?.listTerminals?.().catch(() => []),
       shell?.getHosts?.().catch(() => null),
       shell?.quorumModels?.().catch(() => null),
-      shell?.pluginIndex?.().catch(() => []),
     ]);
-    setMarket(Array.isArray(marketRows) ? marketRows : []);
     const terminalList = Array.isArray(terms) ? terms : [];
     const installedTerminalCount = terminalList.filter((terminal) => terminal && terminal.installed !== false).length;
     const probeList = applyProbes(hosts);
@@ -117,20 +101,6 @@ export default function SettingsView({onBack, onMarket, members, refresh, skin =
     setModels(Array.isArray(quorum?.options) ? quorum.options : []);
     setLimits(cfg?.limits || null);
   }, [shell, applyProbes]);
-
-  const installMarket = useCallback(async (id) => {
-    setInstalling(id);
-    setMarketStatus('安装 ' + id + '…');
-    try {
-      const result = await shell?.installPlugin?.(id);
-      setMarketStatus(result?.ok ? '已安装 ' + id : '安装失败: ' + (result?.error || result?.output || '未知错误'));
-      if (result?.ok) { await loadSettings(); await refresh?.(); }
-    } catch (err) {
-      setMarketStatus('安装失败: ' + (err?.message || String(err)));
-    } finally {
-      setInstalling('');
-    }
-  }, [shell, loadSettings, refresh]);
 
   useEffect(() => { void loadSettings(); }, [loadSettings]);
 
@@ -285,6 +255,17 @@ export default function SettingsView({onBack, onMarket, members, refresh, skin =
         </header>
 
         <div className="settings-sections">
+          <section className="settings-section settings-appearance">
+            <div className="settings-row settings-appearance-row">
+              <h2>外观</h2>
+              <SegmentedControl key={skin} label="皮肤" value={skin} onChange={(value) => setSkin?.(value)} size="sm">
+                <SegmentedControlItem value="daylight" label="浅色" isLabelHidden icon={<Icon icon={SunIcon} />} />
+                <SegmentedControlItem value="midnight" label="深色" isLabelHidden icon={<Icon icon={MoonIcon} />} />
+                <SegmentedControlItem value="auto" label="跟随系统" isLabelHidden icon={<Icon icon={ComputerDesktopIcon} />} />
+              </SegmentedControl>
+            </div>
+          </section>
+
           <Section title="终端">
             <div className="settings-row">
               <label htmlFor="terminalSelect">默认终端</label>
@@ -411,59 +392,6 @@ export default function SettingsView({onBack, onMarket, members, refresh, skin =
               </Grid>
             ) : null}
           </Section>
-
-          <Section title="插件市场">
-            <div className="settings-row">
-              <span className="settings-hint">完整市场有独立页面，支持搜索、截图、评分和安装。</span>
-              <button className="ctl-pill" type="button" onClick={onMarket}>打开完整市场</button>
-            </div>
-            {market.length ? (
-              <Grid columns={{minWidth: 220, max: 3}} gap={2}>
-                {market.map((plugin) => (
-                  <Card key={plugin.id + '@' + plugin.version} padding="sm">
-                    <VStack gap={1}>
-                      {Array.isArray(plugin.screenshots) && plugin.screenshots[0] ? (
-                        <MarketShot src={plugin.screenshots[0]} />
-                      ) : null}
-                      <HStack gap={2} align="center">
-                        <strong>{plugin.displayName || plugin.id}</strong>
-                        <span className="row-state st-idle">{plugin.version}</span>
-                        {plugin.__sample ? <span className="row-state st-idle">示例</span> : null}
-                        {plugin.rating ? <span className="settings-hint">★ {Number(plugin.rating).toFixed(1)} ({plugin.ratingCount || 0})</span> : null}
-                      </HStack>
-                      <span className="settings-hint">{plugin.description || plugin.id + ' · ' + plugin.runtime}</span>
-                      <HStack gap={2} align="center">
-                        {plugin.__sample ? (
-                          <span className="settings-hint">配置索引后可安装；当前是示例卡片</span>
-                        ) : (
-                          <>
-                            <button className="ctl-pill" type="button" disabled={installing === plugin.id} onClick={() => void installMarket(plugin.id)}>
-                              {installing === plugin.id ? '安装中…' : '安装'}
-                            </button>
-                            <span className="settings-hint">agent-hub plugin install {plugin.id}</span>
-                          </>
-                        )}
-                      </HStack>
-                    </VStack>
-                  </Card>
-                ))}
-              </Grid>
-            ) : (
-              <span className="settings-hint">还没有索引缓存。先运行 agent-hub plugin index &lt;url&gt; 或 plugin watch &lt;url&gt;。</span>
-            )}
-            {marketStatus ? <span className="settings-hint">{marketStatus}</span> : null}
-          </Section>
-
-          <section className="settings-section settings-appearance">
-            <div className="settings-row settings-appearance-row">
-              <h2>外观</h2>
-              <SegmentedControl key={skin} label="皮肤" value={skin} onChange={(value) => setSkin?.(value)} size="sm">
-                <SegmentedControlItem value="daylight" label="浅色" isLabelHidden icon={<Icon icon={SunIcon} />} />
-                <SegmentedControlItem value="midnight" label="深色" isLabelHidden icon={<Icon icon={MoonIcon} />} />
-                <SegmentedControlItem value="auto" label="跟随系统" isLabelHidden icon={<Icon icon={ComputerDesktopIcon} />} />
-              </SegmentedControl>
-            </div>
-          </section>
 
           <section className="settings-section settings-danger">
             <div className="settings-row settings-danger-row">

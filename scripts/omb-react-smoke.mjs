@@ -48,7 +48,7 @@ check('探测数量在加载时就显示', settings.includes("setProbeStatus('�
 check('模型区保留 BaseURL/API Key/模型与检测', settings.includes('quorumBaseUrl') && settings.includes('quorumApiKey') && settings.includes('quorumModel') && settings.includes('检测模型') && settings.includes('保存凭据'));
 check('未安装 Agent 标注为未安装', settings.includes('未安装') && settings.includes('missingAgents'));
 check('设置页去掉说明文案', !settings.includes('CLI 类 Agent 会唤起') && !settings.includes('使用响应式 Grid 排列'));
-check('线程菜单为受控轻量菜单', chat.includes('thread-menu') && chat.includes('threadMenuOpen') && !chat.includes('@astryxdesign/core/DropdownMenu'));
+check('聊天头移除线程菜单与巡检', !chat.includes('threadMenuOpen') && !chat.includes('thread-menu-wrap') && !chat.includes('巡检') && !chat.includes('quorumReview'));
 check('引导页 BaseURL 不预填旧配置', onboarding.includes("setBaseUrl('')") && !onboarding.includes('setBaseUrl(current.baseUrl'));
 check('引导页有真实终端/Agent/模型数据', onboarding.includes('listTerminals') && onboarding.includes('getHosts') && onboarding.includes('quorumModels') && onboarding.includes('扫描本机 Agent'));
 check('急停仅忙碌时显示', chat.includes("a.state === 'busy' || a.state === 'waiting'") && chat.includes('{busy ? <button className="ctl-pill ctl-danger"'));
@@ -63,7 +63,8 @@ check('关闭 pane 后抢回 Electron 前台', shellDesktopPane.includes('app.fo
 check('点击会诊群等导航不激活 pane', app.includes('.roster-row, .sidebar-foot'));
 check('设置行整行可点且无齿轮提示', sidebar.includes('className="foot-row"') && sidebar.includes('foot-gear') && !sidebar.includes('tooltip="设置'));
 check('设置页回显凭据掩码与模型列表', settings.includes('apiKeyMask') && settings.includes('已保存 ') && settings.includes('models') && settings.includes('选择模型'));
-check('市场空缓存渲染示例卡片', shellIpc.includes('samplePluginIndex') && settings.includes('__sample'));
+check('市场无缓存显示空态而非示例卡片', !shellIpc.includes('samplePluginIndex') && market.includes('没有匹配的插件'));
+check('设置页不再包含插件市场区块', !settings.includes('title="插件市场"'));
 check('DSH 桌面应用兼容旧键', shellDesktopPane.includes("apps['dsh-desktop'] = apps['dsh-main']"));
 check('窗口接受第一下点击', shellWindow.includes('acceptFirstMouse: true'));
 check('Agent 页可进入设置', app.includes('async function openSettings') && app.includes('await closeNativeView()') && app.includes('onSettings={() => void openSettings()}'));

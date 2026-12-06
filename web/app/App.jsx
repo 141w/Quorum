@@ -15,7 +15,6 @@ export default function App({skin, setSkin}) {
   const showToast = useToast();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [marketOpen, setMarketOpen] = useState(false);
-  const [marketFrom, setMarketFrom] = useState('chat');
   const [native, setNative] = useState(null);
   const [doneAgents, setDoneAgents] = useState({});
   const [selected, setSelected] = useState('quorum');
@@ -200,16 +199,14 @@ export default function App({skin, setSkin}) {
     setSettingsOpen(true);
   }
 
-  async function openMarket(from = 'chat') {
+  async function openMarket() {
     await closeNativeView();
-    setMarketFrom(from);
     setSettingsOpen(false);
     setMarketOpen(true);
   }
 
   function closeMarket() {
     setMarketOpen(false);
-    if (marketFrom === 'settings') setSettingsOpen(true);
   }
 
   async function selectQuorum() {
@@ -229,7 +226,7 @@ export default function App({skin, setSkin}) {
         onSelect={selectAgent}
         onQuorum={selectQuorum}
         onSettings={() => void openSettings()}
-        onMarket={() => void openMarket('chat')}
+        onMarket={() => void openMarket()}
         filter={filter}
         setFilter={setFilter}
         size={size}
@@ -238,7 +235,7 @@ export default function App({skin, setSkin}) {
       />
       <StackItem size="fill" className="omb-main" id="ombNativeHost">
         {settingsOpen ? (
-          <SettingsView onBack={() => setSettingsOpen(false)} onMarket={() => void openMarket('settings')} members={omb.members} refresh={omb.refresh} skin={skin} setSkin={setSkin} />
+          <SettingsView onBack={() => setSettingsOpen(false)} members={omb.members} refresh={omb.refresh} skin={skin} setSkin={setSkin} />
         ) : marketOpen ? (
           <PluginMarketView onBack={closeMarket} />
         ) : native ? (
@@ -253,7 +250,6 @@ export default function App({skin, setSkin}) {
             send={omb.send}
             onRefresh={omb.refresh}
             onGroup={omb.openGroup}
-            onOpenThread={omb.openThread}
             onSettings={() => void openSettings()}
             loading={omb.loading}
             error={omb.error}

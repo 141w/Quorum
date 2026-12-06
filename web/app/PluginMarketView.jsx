@@ -83,7 +83,6 @@ export default function PluginMarketView({ onBack }) {
         <div className="market-grid">
           {visible.map((plugin) => {
             const isInstalled = installed.has(plugin.id);
-            const sample = plugin.__sample === true;
             return (
               <Card key={plugin.id + '@' + plugin.version} className="market-card" padding="sm">
                 <VStack gap={2}>
@@ -91,15 +90,12 @@ export default function PluginMarketView({ onBack }) {
                   <HStack gap={2} align="center">
                     <strong>{plugin.displayName || plugin.id}</strong>
                     <span className="row-state st-idle">{plugin.version}</span>
-                    {sample ? <span className="row-state st-idle">示例</span> : null}
                     {plugin.rating ? <span className="settings-hint">★ {Number(plugin.rating).toFixed(1)} ({plugin.ratingCount || 0})</span> : null}
                   </HStack>
                   <span className="settings-hint">{plugin.description || plugin.id + ' · ' + plugin.runtime}</span>
                   <HStack gap={2} align="center">
                     {isInstalled ? (
                       <span className="row-state st-done">已安装</span>
-                    ) : sample ? (
-                      <span className="settings-hint">配置索引后可安装</span>
                     ) : (
                       <button className="ctl-pill" type="button" disabled={busy === plugin.id} onClick={() => void install(plugin)}>
                         {busy === plugin.id ? '安装中…' : '安装'}
