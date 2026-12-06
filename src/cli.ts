@@ -11,6 +11,7 @@ import { installMcp, uninstallMcp, rollback, type InstallTarget, type InstallTra
 import { buildLaunchAgentPlist, buildServiceSpec, installService, restartService, serviceStatus, startService, stopService, uninstallService, waitForHealth } from './service.js';
 import { runDoctor, type DoctorLevel } from './doctor.js';
 import { scanHosts } from './host-discovery.js';
+import { listPlugins, pluginRoot, removePlugin, trustPlugin } from './plugins.js';
 
 /** doctor 输出前缀：查表而不是嵌套三元，避免新增 level 时静默落到 '[FAIL]' */
 const DOCTOR_LEVEL_TAG: Record<DoctorLevel, string> = {
@@ -154,6 +155,59 @@ export async function runCli(argv: string[]): Promise<number> {
     case 'serve':
     case 'mcp':
       return 0; // 由 main.ts 处理（常驻进程）
+
+    case 'plugin': {
+      const sub = _[1] ?? 'list';
+      if (sub === 'list') {
+        const rows = listPlugins(home);
+        if (rows.length === 0) {
+          console.log('（还没有安装插件；把插件目录放进 ' + pluginRoot(home) + ' 后运行 agent-hub plugin trust <id>）');
+          return 0;
+        }
+        for (const row of rows) {
+          console.log([
+            String(row.id).padEnd(20),
+            ('[' + row.runtime + ']').padEnd(16),
+            String(row.version || '-').padEnd(10),
+            row.trusted ? 'trusted  ' : 'untrusted',
+            row.reason ? ' (' + row.reason + ')' : '',
+          ].join(' '));
+        }
+        return 0;
+      }
+      if (sub === 'trust') {
+        const id = _[2];
+        if (!id) throw new Error('用法: agent-hub plugin trust <id> [--override-builtin]');
+        const entry = trustPlugin(home, id, { overrideBuiltin: flagBool(flags, 'override-builtin') });
+        console.log('已信任插件 ' + entry.id + ' ' + entry.version + '（manifest ' + entry.manifestSha256.slice(0, 12) + '…）');
+        if (entry.webUrl) console.log('  已批准 web url: ' + entry.webUrl);
+        const perms = Object.keys(entry.permissions ?? {});
+        if (perms.length) console.log('  已批准权限: ' + perms.join(', '));
+        return 0;
+      }
+      if (sub === 'remove') {
+        const id = _[2];
+        if (!id) throw new Error('用法: agent-hub plugin remove <id> [--keep-files]');
+        const removed = removePlugin(home, id, { keepFiles: flagBool(flags, 'keep-files') });
+        console.log(removed ? '已移除插件 ' + id : '未找到插件 ' + id);
+        return 0;
+      }
+      if (sub === 'doctor') {
+        const rows = listPlugins(home);
+        if (rows.length === 0) { console.log('[OK]   没有插件'); return 0; }
+        let bad = 0;
+        for (const row of rows) {
+          if (row.trusted) {
+            console.log('[OK]   ' + row.id + ' ' + row.version);
+          } else {
+            bad++;
+            console.log('[FAIL] ' + row.id + ' — ' + (row.reason ?? '未知'));
+          }
+        }
+        return bad === 0 ? 0 : 1;
+      }
+      throw new Error('未知 plugin 子命令: ' + sub + '（可用 list | trust | remove | doctor）');
+    }
 
     case 'agents': {
       const { url, token } = cliIdentity(home);

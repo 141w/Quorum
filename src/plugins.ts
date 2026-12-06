@@ -1,0 +1,161 @@
+/**
+ * 插件管理：plugin list / trust / remove / doctor。
+ *
+ * 信任模型：plugins-lock.json（0600）记录 manifest 与 entry 的 SHA-256、
+ * 已批准权限与 web url。哈希或权限变化即失效，必须重新 trust。
+ */
+import { createHash } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+export interface PluginLockEntry {
+  id: string;
+  version: string;
+  manifestSha256: string;
+  entrySha256: string;
+  permissions: Record<string, unknown>;
+  webUrl?: string;
+  overrideBuiltin?: boolean;
+  order?: number;
+  disabled?: boolean;
+}
+
+export interface PluginLockFile {
+  version: number;
+  plugins: PluginLockEntry[];
+}
+
+const LOCK_NAME = 'plugins-lock.json';
+const ID_PATTERN = /^[a-zA-Z0-9._-]+$/;
+
+export function pluginRoot(home: string): string {
+  return join(home, 'plugins');
+}
+
+export function lockPath(home: string): string {
+  return join(home, LOCK_NAME);
+}
+
+export function readLock(home: string): PluginLockFile {
+  const path = lockPath(home);
+  if (!existsSync(path)) return { version: 1, plugins: [] };
+  const raw = readFileSync(path, 'utf8');
+  const parsed = JSON.parse(raw) as PluginLockFile;
+  return { version: parsed.version || 1, plugins: Array.isArray(parsed.plugins) ? parsed.plugins : [] };
+}
+
+export function writeLock(home: string, lock: PluginLockFile): void {
+  mkdirSync(home, { recursive: true });
+  const path = lockPath(home);
+  writeFileSync(path, JSON.stringify(lock, null, 2) + '\n', { mode: 0o600 });
+  chmodSync(path, 0o600);
+}
+
+function sha256File(path: string): string {
+  return createHash('sha256').update(readFileSync(path)).digest('hex');
+}
+
+export interface PluginManifestShape {
+  schemaVersion: number;
+  id: string;
+  runtime: string;
+  displayName: string;
+  version: string;
+  capabilities: string[];
+  entry?: { runtime: string; command?: string; targets?: Record<string, string> };
+  native?: { web?: { url?: string } };
+  permissions?: Record<string, unknown>;
+}
+
+export function readManifest(dir: string): PluginManifestShape {
+  const raw = readFileSync(join(dir, 'plugin.json'), 'utf8');
+  return JSON.parse(raw) as PluginManifestShape;
+}
+
+function entryRelPath(manifest: PluginManifestShape): string | null {
+  if (!manifest.entry) return null;
+  const targets = manifest.entry.targets;
+  if (targets && Object.keys(targets).length > 0) {
+    const key = process.platform === 'darwin' ? 'darwin-' + (process.arch === 'arm64' ? 'arm64' : 'x64') : process.platform + '-' + process.arch;
+    return targets[key] ?? null;
+  }
+  return manifest.entry.command ?? null;
+}
+
+export interface PluginListRow {
+  id: string;
+  runtime: string;
+  version: string;
+  trusted: boolean;
+  reason?: string;
+}
+
+export function listPlugins(home: string): PluginListRow[] {
+  const root = pluginRoot(home);
+  if (!existsSync(root)) return [];
+  const lock = readLock(home);
+  const byId = new Map(lock.plugins.map((entry) => [entry.id, entry]));
+  const rows: PluginListRow[] = [];
+  for (const name of readdirSync(root)) {
+    const dir = join(root, name);
+    if (!statSync(dir).isDirectory()) continue;
+    if (!existsSync(join(dir, 'plugin.json'))) continue;
+    let manifest: PluginManifestShape;
+    try { manifest = readManifest(dir); } catch { rows.push({ id: name, runtime: '', version: '', trusted: false, reason: 'plugin.json 解析失败' }); continue; }
+    const locked = byId.get(manifest.id);
+    if (!locked) { rows.push({ id: manifest.id, runtime: manifest.runtime, version: manifest.version, trusted: false, reason: '未信任' }); continue; }
+    const manifestHash = sha256File(join(dir, 'plugin.json'));
+    if (manifestHash !== locked.manifestSha256) { rows.push({ id: manifest.id, runtime: manifest.runtime, version: manifest.version, trusted: false, reason: 'manifest 已变更' }); continue; }
+    const rel = entryRelPath(manifest);
+    if (rel) {
+      const entryPath = join(dir, rel);
+      if (!existsSync(entryPath)) { rows.push({ id: manifest.id, runtime: manifest.runtime, version: manifest.version, trusted: false, reason: 'entry 缺失' }); continue; }
+      if (sha256File(entryPath) !== locked.entrySha256) { rows.push({ id: manifest.id, runtime: manifest.runtime, version: manifest.version, trusted: false, reason: 'entry 已变更' }); continue; }
+    }
+    rows.push({ id: manifest.id, runtime: manifest.runtime, version: manifest.version, trusted: true });
+  }
+  return rows;
+}
+
+export function trustPlugin(home: string, id: string, options: { overrideBuiltin?: boolean } = {}): PluginLockEntry {
+  if (!ID_PATTERN.test(id)) throw new Error('插件 id 非法: ' + id);
+  const dir = join(pluginRoot(home), id);
+  if (!existsSync(join(dir, 'plugin.json'))) throw new Error('找不到插件: ' + dir);
+  const manifest = readManifest(dir);
+  if (manifest.id !== id) throw new Error('目录名与 plugin.json 的 id 不一致');
+  const rel = entryRelPath(manifest);
+  let entryHash = '';
+  if (manifest.capabilities.includes('status')) {
+    if (!rel) throw new Error('capabilities 含 status 时必须声明 entry');
+    const entryPath = join(dir, rel);
+    if (!existsSync(entryPath)) throw new Error('entry 不存在: ' + entryPath);
+    entryHash = sha256File(entryPath);
+  }
+  const entry: PluginLockEntry = {
+    id: manifest.id,
+    version: manifest.version,
+    manifestSha256: sha256File(join(dir, 'plugin.json')),
+    entrySha256: entryHash,
+    permissions: manifest.permissions ?? {},
+    webUrl: manifest.native?.web?.url ?? '',
+    order: readLock(home).plugins.length,
+  };
+  if (options.overrideBuiltin) entry.overrideBuiltin = true;
+  const lock = readLock(home);
+  const next = lock.plugins.filter((row) => row.id !== entry.id);
+  next.push(entry);
+  writeLock(home, { version: 1, plugins: next });
+  return entry;
+}
+
+export function removePlugin(home: string, id: string, options: { keepFiles?: boolean } = {}): boolean {
+  const lock = readLock(home);
+  const before = lock.plugins.length;
+  const next = lock.plugins.filter((row) => row.id !== id);
+  if (next.length !== before) writeLock(home, { version: 1, plugins: next });
+  if (!options.keepFiles) {
+    const dir = join(pluginRoot(home), id);
+    if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+  }
+  return next.length !== before;
+}

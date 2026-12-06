@@ -1,277 +1,461 @@
 # Quorum Agent 插件架构方案
 
-> 状态：方案文档（未实现） · 2026-12-06
-> 关联：[STATUS-ADAPTERS.md](STATUS-ADAPTERS.md)（现有状态 adapter 接入说明）
+> 状态：P0 已实现（2026-12-06）；P1–P3 仍为规划
+> 关联：[STATUS-ADAPTERS.md](STATUS-ADAPTERS.md)（现有内置状态 adapter 接入说明）
 
-## 1. 目标
+## 1. 目标与边界
 
-让第三方开发者在不改 Quorum 仓库的前提下，为自己的 Agent 提供：
+让第三方开发者在不修改 Quorum 主仓库的前提下，为自己的 Agent 提供：
 
-1. **实时状态**：读 CLI 自己的会话/进程文件，返回 busy / waiting / idle；
-2. **原生入口**：桌面 App、终端、网页三种承载方式；
-3. **分组与展示**：Agent 名称、别名、图标、默认终端；
-4. **可安装、可升级、可卸载**，且不破坏主程序签名与安全边界。
+1. **实时状态**：读取 CLI 自身的会话/进程状态文件，输出 `busy` / `waiting` / `idle`；
+2. **原生入口**：声明桌面 App、终端、网页三种承载方式（允许同一 Agent 同时声明多种，沿用现有路由优先级）；
+3. **分组与展示**：提供显示名、分组别名、图标、主题色与默认终端偏好；
+4. **发现与注册辅助（P1 可选）**：声明本机探测条件（`detect`）与默认无头会诊参数模板（`wake`），让新 Agent 能出现在设置页候选列表中；
+5. **可安装、可校验、可升级、可卸载**，且不破坏主程序纯 JS 打包与签名边界。
 
-非目标：
+### 非目标
 
-- 不允许插件直接改 renderer DOM；
-- 不允许插件绕过 Hub 的线程/权限模型；
-- 不把 Quorum 变成通用插件市场（先做本地插件）。
+- 不允许插件直接修改 renderer DOM 或注入前端 JS / CSS；
+- 不允许插件绕过 Hub 的线程/权限模型（插件拿不到 Hub token）；
+- 不通过插件自动改写第三方 CLI 的 MCP 配置文件（`installMcp` 仍由核心受控维护或由用户手动配置）；
+- 先做本地受控插件，不做远程公共插件市场。
 
-## 2. 当前架构与约束
-
-```text
-Electron 44 (Node 24)
-  ├─ shell/main       窗口、原生 pane、IPC、状态服务监督
-  ├─ renderer         React 19 + Astryx
-  └─ Go quorum-status 状态推导、SSE、2s 进程轮询
-```
-
-关键事实：
-
-- 状态服务已经能读 Claude / Codex / OpenCode，但 adapter 是**编译进 Go 二进制**的；
-- 桌面 App 映射已经支持 `~/.agent-hub/shell-apps.json`（声明式，无需代码）；
-- 终端类走 `CLI_RUNTIMES` + 默认终端贴合；
-- 网页类走 `vendorMeta().webUrl`；
-- 没有统一的插件清单、安装目录和进程协议。
-
-## 3. 推荐方案（结论）
-
-**采用“声明式清单 + 语言无关 sidecar 协议”，不把 Bun 作为必需运行时。**
+## 2. 当前架构与接入约束
 
 ```text
-~/.agent-hub/plugins/<plugin-id>/
-  plugin.json          # 清单：id、runtime、capabilities、entry、permissions
-  adapter              # 可执行文件（Go / Rust / Bun 编译产物 / Node 脚本）
-  README.md
+agent-hub（Node >= 22.19，LaunchAgent 守护进程）
+  ├─ $AGENT_HUB_HOME/hub.json   唯一 Agent 注册表与限额配置
+  ├─ host-discovery             硬编码 CLI / 桌面 App 本机探测目录
+  ├─ config / waker             硬编码 defaultWakeSpec 与无头会诊进程拉起
+  └─ installers                 硬编码 4 个内置 target 的 MCP 写入
 
-quorum-status
-  └─ PluginHost（Go）
-       ├─ 读取 plugin.json
-       ├─ 只为已注册 runtime 启动 sidecar
-       ├─ JSON Lines / stdio 调用 status
-       └─ 校验结果、超时、退避重启
+Quorum.app（Electron 44 / Node 24，纯 JS 打包、无原生模块）
+  ├─ shell/main
+  │    ├─ hub-home.ts           解析 AGENT_HUB_HOME（Finder 启动无 shell env）
+  │    ├─ desktop-pane.ts       读 shell-apps.json（当前按 agentId 索引）
+  │    ├─ web-pane.ts           硬编码 WEB_AI_HOSTS 域名白名单
+  │    └─ status-client.ts      托管 Go 状态服务（关闭超时 3s → SIGKILL）
+  ├─ web/（React 19 + Astryx）  GROUPS / COLOR / MARK / CLI_RUNTIMES / ASSETS 硬编码
+  └─ cmd/quorum-status（Go 1.22）
+       ├─ ProcessRegistry       内置 Claude / Codex / OpenCode 三个 adapter
+       └─ Engine + SSE          2s 进程轮询 + 200ms Hub 事件防抖推导
 ```
 
-宿主不关心插件用什么语言写：
+落地插件必须直面的四个现实约束：
 
-- Go 写：编译成单文件；
-- Rust 写：编译成单文件；
-- Bun 写：`bun build --compile` 成单文件；
-- Node 写：`node adapter.js`，或由 Electron `utilityProcess` 启动；
-- Python 写：`python3 adapter.py`（需声明解释器）。
+1. **主目录不能硬编码 `~/.agent-hub`**：全仓库（含 LaunchAgent 反查与多实例冒烟）统一以 `AGENT_HUB_HOME` 为准；
+2. **三进程消费同一份插件元数据**：`quorum-status` 只负责状态，原生入口在 `shell/main`，分组/图标在 `web/`，必须定义单一事实源；
+3. **Finder 启动没有用户 shell `PATH`**：`Quorum.app` 双击启动时通常找不到 nvm / fnm / Homebrew 下的 `node`；
+4. **退出预算只有 3 秒**：`StatusClient.terminate()` 在 `SIGTERM` 后仅等 3s 便会 `SIGKILL` `quorum-status`，插件收尾超时必须严格小于此值，否则必然留下孤儿进程。
 
-**Bun 是插件开发工具，不是 Quorum 的运行时依赖。**
+## 3. 总体方案（结论）
 
-## 4. 插件类型与承载方式
+**采用“声明式清单 + 宿主信任锁文件 + 语言无关 sidecar 协议”的分层架构，不把 Bun 作为必需运行时。**
 
-| 类型 | 是否需要代码 | 承载 | 例子 |
-| :--- | :--- | :--- | :--- |
-| 状态 adapter | 是 | Go 状态服务 spawn sidecar | 读 `~/.my-agent/sessions/*.json` |
-| 桌面 App 映射 | 否 | `plugin.json` 的 `native.desktop` | `{appName, processName, bundleId}` |
-| 终端 Agent | 否 | `plugin.json` 的 `native.terminal` + 默认终端 | 任意 CLI |
-| 网页 Agent | 否 | `plugin.json` 的 `native.web` | 内置 WebView |
-| UI 扩展 | 不支持 | — | 不开放 renderer 注入 |
+### 3.1 目录布局与信任锚点
 
-## 5. 清单格式
+```text
+$AGENT_HUB_HOME/
+  hub.json
+  plugins-lock.json              # 宿主独占（0600）：记录已信任插件的哈希、批准权限与白名单域名
+  plugins/
+    <plugin-id>/
+      plugin.json                # 声明式清单：id、runtime、capabilities、ui、native、entry、permissions
+      assets/
+        icon.png                 # 可选位图图标（仅允许 PNG/WebP，<= 128KB）
+      bin/
+        adapter-darwin-arm64     # 可选：status sidecar 可执行文件（或通用 ./adapter）
+        adapter-darwin-x64
+      README.md
+```
 
-`~/.agent-hub/plugins/<plugin-id>/plugin.json`：
+### 3.2 三进程数据流与职责边界
+
+```text
+$AGENT_HUB_HOME/plugins/*/plugin.json + plugins-lock.json
+   │
+   ├──► agent-hub（配置与探测事实源）
+   │      ├─ CLI：agent-hub plugin add / list / trust / remove / doctor
+   │      ├─ 校验清单 schema、锁定 SHA-256 与用户批准的权限
+   │      ├─ GET /v1/plugins：对外输出已信任插件的元数据（供壳与 UI 消费）
+   │      └─ 合并 detect / wake 到 host-discovery 与 Agent 注册默认项（P1）
+   │
+   ├──► shell/main（原生入口与图标代理）
+   │      ├─ DesktopPaneHost：合并 native.desktop（shell-apps.json 按 agentId 优先）
+   │      ├─ WebPaneHost：合并已锁存的 native.web 域名（强制 https 且禁私网/localhost）
+   │      └─ IPC：读取并校验插件 PNG/WebP 图标转为 data URL 下发给 renderer
+   │
+   └──► quorum-status（Go 状态宿主：PluginHost）
+          ├─ 仅加载锁文件校验通过、且 capabilities 含 "status" 的插件
+          ├─ 只为当前 Hub 已注册的 runtime 按需拉起 sidecar
+          ├─ per-plugin 独立 goroutine 并发轮询（JSON-RPC 2.0 / stdio）
+          └─ 写入内存缓存供 Engine.Apply() 非阻塞读取
+```
+
+宿主不关心 sidecar 用什么语言实现：
+
+- Go / Rust：编译为单文件二进制（`entry.runtime = "binary"`，最推荐）；
+- Bun：作者可用 `bun build --compile` 产单文件，宿主同样按 `binary` 对待；
+- Node（可选）：`node adapter.js`，需经由宿主注入的可控 Node 路径启动（见 §6.1）；
+- **Bun 是插件开发/编译工具，不是 Quorum 的运行时依赖。**
+
+### 3.3 分层演进策略（Tier 1 声明式 + Tier 2 Sidecar）
+
+现有 3 个内置 adapter 的数据源分别是 JSON 文件 + PID 存活（Claude）、JSONL 尾部事件（Codex）、只读 SQLite 查询（OpenCode）。因此：
+
+- **P0 先落地 Tier 2（Sidecar 协议）**：表达力无上限，能立刻承接任意私有协议或复杂数据源；
+- **P2 演进 Tier 1（声明式只读探针）**：在 `plugin.json` 中支持声明式规则（JSON/JSONL/只读 SQLite），让 80% 常规 CLI Agent 做到**零代码、零额外常驻进程、零跨架构编译、天然只读安全**；复杂场景再下沉到 Sidecar。
+
+## 4. 插件能力与承载方式
+
+一个插件可通过 `capabilities` 组合以下能力；**不含 `"status"` 的纯声明式插件不需要任何可执行代码**。
+
+| 能力 | `capabilities` 项 | 是否需要代码 | 宿主与承载 | 说明 |
+| :--- | :--- | :--- | :--- | :--- |
+| 实时状态 | `"status"` | 是（P2 可选声明式） | `quorum-status` `PluginHost` spawn sidecar | 读 `~/.my-agent/sessions/*.json` 等 |
+| 原生入口 | `"native"` | 否 | `shell/main`（`DesktopPaneHost` / 终端 / `WebPaneHost`） | 支持 `desktop` / `terminal` / `web` 共存，按 `desktop > terminal > web` 路由 |
+| 分组与展示 | `"ui"` | 否 | `shell/main` → `web/` | 显示名、分组别名、图标、主题色、默认终端 |
+| 本机探测 | `"detect"`（P1） | 否 | `agent-hub` `host-discovery` | 探测 CLI 命令、`.app` 或配置目录，进设置页候选列表 |
+| 会诊模板 | `"wake"`（P1） | 否 | `agent-hub` `config` | 仅提供注册时的默认 `WakeSpec` 模板，仍受 Hub 限额与 `cleanEnv` 约束 |
+| UI 扩展 | — | 不支持 | — | 禁止 renderer DOM / JS / CSS 注入 |
+
+## 5. 清单格式与冲突规则
+
+### 5.1 `plugin.json` Schema（`schemaVersion = 1`）
+
+位置：`$AGENT_HUB_HOME/plugins/<plugin-id>/plugin.json`
 
 ```json
 {
   "schemaVersion": 1,
   "id": "my-agent",
-  "displayName": "My Agent",
   "runtime": "my-agent",
+  "displayName": "My Agent",
   "version": "0.1.0",
-  "capabilities": ["status", "native"],
+  "capabilities": ["status", "native", "ui"],
+  "engines": {
+    "quorum": ">=0.2.0",
+    "protocol": 1
+  },
+  "ui": {
+    "aliases": ["my-agent", "mya"],
+    "color": "#4d6bfe",
+    "mark": "M",
+    "icon": "./assets/icon.png",
+    "iconDark": "./assets/icon-dark.png",
+    "defaultTerminal": "warp"
+  },
   "entry": {
-    "command": "./adapter",
-    "args": [],
-    "runtime": "binary"
+    "runtime": "binary",
+    "targets": {
+      "darwin-arm64": "./bin/adapter-darwin-arm64",
+      "darwin-x64": "./bin/adapter-darwin-x64"
+    },
+    "args": []
   },
   "native": {
-    "kind": "desktop",
-    "appName": "My Agent",
-    "processName": "My Agent",
-    "bundleId": "com.example.myagent"
+    "desktop": {
+      "appName": "My Agent",
+      "processName": "My Agent",
+      "bundleId": "com.example.myagent"
+    },
+    "terminal": {
+      "command": "my-agent"
+    },
+    "web": {
+      "url": "https://app.my-agent.example"
+    }
+  },
+  "detect": {
+    "cli": "my-agent",
+    "apps": ["My Agent.app"],
+    "configDirs": [".my-agent"]
+  },
+  "wake": {
+    "command": "my-agent",
+    "args": ["--headless"],
+    "stdinPrompt": true,
+    "parse": "raw"
   },
   "permissions": {
     "fs": ["~/.my-agent"],
     "process": ["list"],
     "network": false
-  },
-  "engines": {
-    "bun": ">=1.1",
-    "node": ">=20"
   }
 }
 ```
 
-字段说明：
+### 5.2 字段校验规则
 
-- `runtime` 必须与 Hub 里的 `agent.runtime` 一致，否则状态不会合并；
-- `entry.command` 是相对插件目录的可执行文件或脚本；
-- `entry.runtime`：`binary` / `node` / `bun` / `python`；
-- `native.kind`：`desktop` / `terminal` / `web`；
-- `permissions` 是**声明**，P0 不构成强制沙箱；P1 用 `sandbox-exec` / 独立用户 / 容器做强制。
+- **标识符约束**：`id` 与 `runtime` 必须匹配 `/^[a-zA-Z0-9._-]+$/`（与 Hub `agentId` 正则一致），且插件目录名必须与 `plugin.json` 中的 `id` 完全相同；
+- **`runtime` 对齐**：状态合并以 `runtime` 与 Hub 的 `agent.runtime` 精确匹配为前提；
+- **`entry` 规则**：
+  - 仅当 `capabilities` 包含 `"status"` 时才允许并要求存在 `entry`；
+  - `entry.runtime`：P0 支持 `"binary"`（默认/推荐）与 `"node"`；
+  - 入口路径优先匹配 `entry.targets["<os>-<arch>"]`（如 `darwin-arm64` / `darwin-x64`），未设 `targets` 时回退 `entry.command`；
+  - 入口路径必须为插件目录内相对路径，经 `EvalSymlinks` 解析后仍必须位于插件目录之内，禁止 `..` 越界与目录外符号链接；
+  - `entry.args` 禁止携带解释器内联执行参数（如 `node` 的 `-e` / `--eval` / `-p` / `-r` / `--import`），防止绕过文件哈希校验；
+- **`native` 规则**：
+  - 使用嵌套多承载结构 `native.{desktop, terminal, web}`（不再使用扁平单选 `kind`），与现有 `web/omb-data.js` 的 `desktop > terminal > web` 路由顺序完全对齐；
+  - `native.web.url` 必须为 `https:`，禁止 `localhost`、`127.0.0.0/8`、`::1` 及 RFC1918 私网地址；
+- **`ui` 图标规则**：
+  - `icon` / `iconDark` 仅接受插件目录内的 PNG / WebP 位图文件，单文件上限 `128 KiB`，由 `shell/main` 校验魔数后转 `data:` URL 下发（不接受 SVG，避免脚本/外链注入风险）；
+- **`permissions` 说明**：P0/P1 为**透明声明 + 信任锁审批项**（修改权限即触发锁文件失效并要求用户重新确认），不构成操作系统级强制沙箱。
 
-## 6. Sidecar 协议
+### 5.3 冲突优先级与热重载
 
-stdio + JSON Lines，一行一个 JSON-RPC 2.0 消息。
+1. **内置 adapter vs 插件**：内置 `claude` / `codex` / `opencode` 默认优先于同 `runtime` 插件；仅当用户在 `plugins-lock.json` 中显式设置 `"overrideBuiltin": true` 时允许插件接管；
+2. **多插件同 `runtime` 冲突**：按锁文件中登记顺序先者生效，冲突插件标记为 `disabled: runtime_conflict`，在 `agent-hub plugin doctor` 与设置页提示，不静默覆盖；
+3. **桌面应用映射优先级**：`shell-apps.json`（按 `agentId` 精确配置） > 插件 `native.desktop`（按 `runtime` 匹配） > `DesktopPaneHost` 内置默认；
+4. **热重载**：插件安装、卸载或锁文件更新后，通过既有 `POST /v1/reload`（以及 `quorum-status` 对 `plugins-lock.json` mtime 的检测）触发增量重载，无需重启整个 Electron 应用。
 
-### 6.1 启动
+## 6. Sidecar 协议与进程管理
 
-宿主：
+### 6.1 宿主拓扑与 Node 运行时定位
 
-```json
-{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol":1,"host":"quorum-status","version":"0.2.0"}}
-```
+**状态 sidecar 的唯一宿主是 Go `quorum-status` 内的 `PluginHost`**（不再与 Electron `utilityProcess` 混用两套架构）：
 
-插件：
+- `entry.runtime = "binary"`：Go 直接启动目标架构可执行文件，无外部运行时依赖；
+- `entry.runtime = "node"`：为避免 macOS Finder 启动缺少用户 `PATH` 导致找不到 `node`，`StatusClient` 启动 `quorum-status` 时探测并透传 `QUORUM_PLUGIN_NODE_BIN`（指向受控的本机 Node >= 22 路径）；若本机未装 Node，可按配置回退到 `ELECTRON_RUN_AS_NODE=1` 复用 Electron 44 内置 Node 24（但需明确告知单个常驻进程约 40–60MB 内存开销，因此可分发插件仍推荐轻量 `binary`）。
 
-```json
-{"jsonrpc":"2.0","id":1,"result":{"protocol":1,"runtime":"my-agent","capabilities":["status"]}}
-```
+### 6.2 传输帧与健壮性
 
-### 6.2 查询状态
+- 传输通道：`stdio` + JSON Lines（每行一条 JSON-RPC 2.0 消息，以 `\n` 结尾）；
+- **单行长度上限 `64 KiB`**：超出立即判定协议违规并断开重启，防止故障插件拖垮 `quorum-status` 内存；
+- **非 JSON 杂音防护**：插件依赖库误打到 `stdout` 的非 JSON 行丢弃并记入告警计数（不原样写入主日志）；
+- **`stderr` 诊断缓冲**：宿主以 `4 KiB` 环形缓冲区截留插件 `stderr`，脱敏后供 `agent-hub plugin doctor` 排查，不直接刷屏主日志。
 
-宿主每 2 秒（与 `procTicker` 对齐）：
+### 6.3 协议方法
 
-```json
-{"jsonrpc":"2.0","id":7,"method":"status","params":{"now":"2026-12-06T05:00:00Z"}}
-```
+#### 1) `initialize`（启动握手，超时 2s）
 
-插件返回：
-
-```json
-{"jsonrpc":"2.0","id":7,"result":{"state":"busy","since":"2026-12-06T04:59:58Z"}}
-```
-
-规则：
-
-- `state` 只能是 `busy` / `waiting` / `idle`；
-- 不知道就返回 `{"result":null}`，不要猜；
-- 只有 `busy` / `waiting` 会提升五态优先级；
-- `waiting` 会被映射为 `waiting_on_you=true`；
-- 单次超时 500ms，超时按失败处理；
-- 连续失败退避：1s → 2s → 5s → 15s → 30s，成功即重置；
-- 宿主退出时调用 `shutdown`，5s 后强杀。
-
-### 6.3 错误
+宿主 → 插件：
 
 ```json
-{"jsonrpc":"2.0","id":7,"error":{"code":-32000,"message":"session file unreadable"}}
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "initialize",
+  "params": {
+    "protocol": 1,
+    "host": "quorum-status",
+    "version": "0.2.0",
+    "runtime": "my-agent"
+  }
+}
 ```
 
-错误只影响该插件，不影响整帧快照。
+插件 → 宿主：
 
-## 7. 状态合并
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "protocol": 1,
+    "runtime": "my-agent",
+    "capabilities": ["status"]
+  }
+}
+```
 
-沿用现有 `DeriveAgents`：
+校验：`result.protocol` 必须等于 `1`，`result.runtime` 必须与清单一致，否则握手失败并中止进程。
+
+#### 2) `status`（周期查询，每 2s，与 `procTicker` 对齐）
+
+宿主 → 插件（携带该 runtime 下当前注册的 Agent 列表，便于支持多实例 / 多工作区匹配）：
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 7,
+  "method": "status",
+  "params": {
+    "now": "2026-12-06T05:00:00Z",
+    "agents": [
+      { "id": "my-agent-main", "cwd": "/Users/alice/repo" }
+    ]
+  }
+}
+```
+
+插件 → 宿主：
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 7,
+  "result": {
+    "state": "busy",
+    "since": "2026-12-06T04:59:58Z",
+    "pid": 41820,
+    "cwd": "/Users/alice/repo"
+  }
+}
+```
+
+字段约束：
+
+- `state` 只能是 `"busy"` / `"waiting"` / `"idle"`；无法判断时返回 `"result": null`，不要猜测；
+- `since` 为 RFC3339 时间戳；`pid`、`cwd` 为可选扩展字段（P0 按 runtime 聚合，同时预留给后续同 runtime 多实例精确归属）；
+- 错误返回标准 JSON-RPC error，只影响该插件，不影响整帧快照：
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 7,
+  "error": { "code": -32000, "message": "session file unreadable" }
+}
+```
+
+#### 3) `shutdown`（优雅退出与防孤儿契约）
+
+- 宿主关闭预算约束：Electron `StatusClient` 给 `quorum-status` 的关闭窗口是 **3 秒**（`SIGTERM → 3s → SIGKILL`）；
+- 因此 `quorum-status` 收到 `SIGINT` / `SIGTERM` 后，**并行**向所有插件发送 `shutdown`，最多等待 **`1.2s`**；
+- 超时未退出的插件，使用独立进程组（`SysProcAttr{Setpgid: true}`）执行 `syscall.Kill(-pgid, SIGKILL)` 强杀整棵子进程树，确保 `quorum-status` 总收尾时间 `< 2.5s`；
+- **硬性防孤儿契约**：所有插件 sidecar 必须监听 `stdin` 的 EOF / 管道关闭事件并在收到后立即退出，避免宿主被 `SIGKILL` 后遗留孤儿进程。
+
+### 6.4 并发轮询与防阻塞设计
+
+现有 `Engine.Apply()` 会同步调用 `ProcessRegistry.Refresh()`，且 200ms Hub 事件防抖与 2s `procTicker` 都会触发它。接入外部 sidecar 后：
+
+- **禁止在 `Engine.Apply()` 主路径上同步等待 sidecar I/O**；
+- `PluginHost` 为每个已激活插件维护独立后台 goroutine（每 2s 轮询，单次 `status` 超时 `500ms`），将最新有效状态写入只读快照缓存；
+- `Engine.Apply()` 仅从缓存 `O(1)` 读取 `ProcessStates`，任一慢插件或超时都不会拖慢 Hub 事件推导或 `waitReady` 门闩；
+- 连续失败退避：`1s → 2s → 5s → 15s → 30s`，成功即重置；连续失败超过 5 次（或进程短时间内反复崩溃）进入熔断状态 `degraded`，可通过 reload 或手动重试恢复。
+
+## 7. 状态合并与失败降级语义
+
+沿用 `DeriveAgents` 的五态优先级：
 
 ```text
 线程推导 best + 插件 ProcessState
   → busy(4) > failed(3) > waiting(2) > done(1) > idle(0)
 ```
 
-- 插件返回 `busy` 可覆盖线程的 `done`；
-- 插件返回 `waiting` 设置 `waiting_on_you`；
-- 插件不能制造 `failed` / `done`；
-- 插件返回 `idle` 只用于把“明确结束”反映出来，不会覆盖更高优先级状态。
+需明确区分三种返回结果对缓存与 UI 的影响（对照现有 `derive.go` 中未直接消费 `StateIdle` 的事实）：
 
-## 8. 安全边界
+| 插件返回 / 状况 | 缓存更新动作 | 对 `DeriveAgents` 与提醒的影响 |
+| :--- | :--- | :--- |
+| `busy` | 写入缓存并刷新时间戳 | 提升到 `busy(4)`，可覆盖线程的 `done` |
+| `waiting` | 写入缓存并刷新时间戳 | 提升到 `waiting(2)`，并置 `waiting_on_you = true` |
+| `idle`（明确结束） | **立刻清除**该 runtime 活跃态覆盖 | 立即回落到线程推导状态，触发 `agent.state_changed` 完成提醒 |
+| `null`（未知）或单次偶发超时/报错 | 短暂宽限（最多保留上一帧 `1–2` 个周期，≤ 4s） | 避免偶发文件锁/抖动造成侧栏状态闪烁 |
+| 连续失败 ≥ 2 次 / 超过宽限 TTL（6s） / 进程崩溃 | **强制清空**该 runtime 缓存 | 防止插件异常退出后侧栏永远卡死在 `busy` |
+| `failed` / `done` | 宿主校验拒绝，按协议错误处理 | 插件不允许制造 `failed` / `done` |
 
-P0（本地插件，先跑通）：
+## 8. 安全边界与信任模型
 
-- 插件以当前用户身份运行；
-- 只能读声明过的路径（声明不是强制，靠 code review + 文档约束）；
-- 不把插件 stdout 原样写日志（可能含路径/密钥）；
-- 插件进程不继承 Electron 的 renderer 权限；
-- 清单和可执行文件做 SHA-256 校验；
-- 安装时展示权限，要求用户确认。
+### 8.1 P0：本地受控插件（必须全部落地）
 
-P1（可分发插件）：
+1. **宿主侧信任锁（`plugins-lock.json`，权限 `0600`）**：
+   - 记录每个已启用插件的 `id`、`version`、`manifestSha256`、`entrySha256`、已批准的 `permissions` 与 `native.web.url`；
+   - 未登记在锁文件中、或磁盘内容与锁文件哈希不一致的插件，**默认拒绝加载**（本地开发调试仅在显式开启 `--allow-dev-plugins` 或执行 `agent-hub plugin trust` 后放行）；
+2. **最小环境变量（`cleanEnv`）**：
+   - `quorum-status` 进程环境可能携带 `AGENT_HUB_TOKEN`；spawn 插件前**必须**过滤所有 `AGENT_HUB_*`、`QUORUM_*` 等宿主敏感变量（对齐 `src/waker.ts` 的 `cleanEnv`），仅透传基础环境（`HOME`、`USER`、`PATH`、`LANG`、`TMPDIR`、`XDG_*` 及插件声明所需的官方只读路径变量）；
+3. **入口路径与参数校验**：
+   - `EvalSymlinks` 校验入口文件严格留在插件目录内；禁止 `..` 越界与解释器内联执行参数；
+4. **渲染与日志隔离**：
+   - 插件不继承任何 Electron renderer 权限；
+   - 图标仅接受 ≤ 128KB 的 PNG/WebP 位图；
+   - 禁止将插件 `stdout` 原文或敏感路径写入主日志。
 
-- macOS `sandbox-exec` 或独立低权限用户；
-- 网络默认关闭，按 manifest 白名单；
-- 插件二进制必须签名/公证；
-- 版本兼容检查（`protocol` / `engines`）；
-- 失败隔离：插件崩溃不影响状态服务主循环。
+### 8.2 P1：原生入口确认与 macOS Gatekeeper 处理
+
+- 安装或更新插件时（`agent-hub plugin add`），CLI 清晰展示插件声明的 `permissions`、`native.desktop.bundleId`、`native.web.url`、`wake` 模板，经用户确认后写入 `plugins-lock.json`；
+- 权限或 `web.url` 发生变更时，更新自动挂起，需用户重新确认；
+- `WebPaneHost` 仅放行已锁存在 `plugins-lock.json` 里的 `https:` 域名，并继续沿用独立的 `persist:web:<host>` 会话分区与 `sandbox: true`、`nodeIntegration: false`；
+- 对下载自外部的未公证 macOS 二进制，检测 `com.apple.quarantine` 属性并在 `doctor` 中给出可读引导（**宿主绝不静默移除 quarantine 属性**）。
+
+### 8.3 P3：可分发插件的强隔离演进方向
+
+> **为什么不采用 `sandbox-exec` 或“独立低权限用户”？**
+> - macOS 的 `sandbox-exec` 早已 deprecated，无官方策略兼容性保障，且极易与 Node/Bun/动态库加载及 JIT 冲突；
+> - “独立低权限用户”在桌面端既需要管理员权限创建账号，又**天然无法读取当前用户的 `~/.my-agent/` 会话文件**，与状态 adapter 的核心职责直接矛盾。
+
+更现实的 P3 强隔离路径：
+
+1. **优先推广 Tier 1 声明式只读探针**（P2 起步），从根源上消除第三方任意代码执行；
+2. **签名与公证验真**：对外部 `binary` 插件校验 `codesign --verify`（Developer ID）与版本兼容矩阵；
+3. **WASI / WASM 沙箱评估**：若未来确需对外分发含自定义逻辑的强隔离插件，优先评估 WASM/WASI（跨平台、无 90MB 包体、原生 capability-based 只读目录预挂载、默认无网络）。
 
 ## 9. Bun 方案对比
 
-| 方案 | 启动/开发体验 | 包体成本 | 兼容性 | 签名/分发 | 适用结论 |
+| 方案 | 开发体验 | 包体与内存成本 | 兼容性与运维 | 签名/分发 | 结论 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Bun 内置进 Quorum** | 直接跑 TS，最快 | 每架构约 +90MB | Node API 非 100%，原生模块可能不兼容 | 需随 App 签名/公证，版本绑定 | 不推荐 |
-| **Bun 编译为插件 sidecar** | 作者用 TS + `bun build --compile` | 每个插件约 50–100MB | 插件作者自担，宿主无感 | 插件自行签名，Quorum 只校验哈希 | 推荐作为可选路径 |
-| **Electron utilityProcess（Node）** | 无新运行时，需预打包 TS | 0 | 与 Electron 同栈，最稳 | 随 App 签名 | 默认宿主 |
-| **语言无关 sidecar** | 任何语言 | 取决于插件 | 最好 | 每插件自管 | 推荐协议 |
+| **Bun 内置进 Quorum** | 直接跑 TS | 主包每架构约 +90MB | Node API 非 100%，多维护一套运行时 | 随 App 签名/公证，链路变长 | **不推荐** |
+| **Bun 编译为插件 sidecar** | TS 零配置 + `bun build --compile` | 每插件磁盘 50–100MB，内存 ~30MB+ | 作者自担，宿主按 `binary` 无感处理 | 插件自行签名，Quorum 校验锁文件哈希 | **可选路径** |
+| **Go `PluginHost` + 轻量 `binary`（Go/Rust）** | 需编译但工具链成熟 | 每插件磁盘 2–10MB，内存 < 10MB | 无外部运行时依赖，最稳 | 按架构产出，Quorum 校验哈希 | **推荐默认** |
+| **Go `PluginHost` + `node` 脚本** | JS/TS（Node 24 原生 strip-types + `node:sqlite`） | 磁盘几乎 0；常驻进程 ~30–60MB | 依赖受控 Node 路径或 `ELECTRON_RUN_AS_NODE` | 脚本哈希直验，无需跨架构编译 | **轻量备选** |
 
-### Bun 的优点
+### 关于 Bun 的补充评估
 
-- TS/JSX 零配置，开发插件很快；
-- 启动快，适合短生命周期工具；
-- 自带 `bun:sqlite`、`bun:ffi`、`Bun.spawn`；
-- `bun test` 可直接跑插件测试；
-- `bun build --compile` 产出单文件，用户不需要装 Bun。
-
-### Bun 的代价
-
-- 单文件体积大（约 90MB/架构），不适合塞进主程序；
-- Node 兼容性不是 100%，某些 npm 包/原生模块会踩坑；
-- 多一个运行时版本要维护，签名/公证链路变长；
-- 安全边界没有免费提升：Bun 进程仍以当前用户跑，仍要自己限制权限；
-- 插件作者若用 Bun 专属 API，就无法回退 Node，必须出独立二进制。
-
-### 结论
-
-- **不把 Bun 作为 Quorum 的必需运行时**；
-- **Bun 作为插件开发/编译工具**：作者可以用 Bun 写、测试、编译；
-- 宿主默认支持 `binary` / `node`，Bun 产物按 `binary` 处理；
-- 需要 Bun 专属能力（如 `bun:sqlite` 读 OpenCode DB）时，编译成 sidecar，Quorum 不感知 Bun。
+- **优势**：TS 零配置、启动快、`bun test` 体验好、`bun build --compile` 能把插件打成单文件让用户免装环境；
+- **代价**：单文件体积大（~90MB/架构）、不能换取免费的安全沙箱（仍以当前用户运行）、使用 Bun 专属 API 后无法回退 Node；
+- **关键事实更新**：Quorum 当前运行在 **Electron 44（Node 24）** 上，Node 24 已经内置 `node:sqlite` 和 TypeScript type stripping；连“读 SQLite”或“轻量写 TS”都不必为了 Bun 去承担 90MB 包体。
+- **最终结论**：**不内置 Bun；协议保持语言无关，作者愿意用 Bun 编译成 `binary` 随时兼容，但默认推荐轻量静态 `binary` 或纯 JS/TS + Node 路径。**
 
 ## 10. 落地路线
 
-### P0：本地插件协议
+### P0：状态 Sidecar 协议与信任基础
 
-- 新增 `~/.agent-hub/plugins/` 扫描；
-- 新增 `plugin.json` schema 与校验；
-- Go 状态服务实现 sidecar host（initialize/status/shutdown）；
-- 支持 `binary` / `node` 两种 entry；
-- 把现有 Claude / Codex / OpenCode 保留为内置 adapter，不迁移；
-- 文档 + 示例插件（读一个 JSON 文件返回 busy）。
+- 定义 `$AGENT_HUB_HOME/plugins/` 扫描、`plugin.json` schema 校验与 `$AGENT_HUB_HOME/plugins-lock.json`（`0600`）锁校验；
+- `cmd/quorum-status` 实现并发 `PluginHost`：
+  - 支持 `initialize` / `status` / `shutdown`（JSON-RPC 2.0 over stdio）；
+  - 与 `Engine.Apply()` 解耦（独立 goroutine 轮询 + 缓存 + 4s 宽限 / 6s TTL 清空）；
+  - `cleanEnv` 剔除敏感变量、`64 KiB` 单行上限、`1.2s` 退出 + 进程组强杀 + 强制 `stdin` EOF 退出契约；
+- P0 先支持 `binary`（含 `targets.<os>-<arch>`）与可选受控 `node` 入口；
+- 保留现有 Claude / Codex / OpenCode 内置 Go adapter 不迁移；
+- 交付 1 个最小示例插件 + 自动化冒烟测试（覆盖正常态、超时宽限、崩溃防卡 `busy`、退出无孤儿进程、锁文件篡改拒载）。
 
-### P1：原生映射统一
+### P1：三进程打通、原生映射统一与 CLI 管理
 
-- 把 `shell-apps.json` 合并进 `plugin.json.native.desktop`；
-- 把 `vendorMeta().webUrl` 合并进 `native.web`；
-- 新增 `quorum plugin add/list/remove` CLI；
-- 安装时展示权限并做哈希校验。
+- `agent-hub` 增加 `GET /v1/plugins` 及 `agent-hub plugin add / list / trust / remove / doctor` CLI（暂沿用当前 `package.json` 的 `agent-hub` bin 名，后续品牌收口时统一加 `quorum` 别名）；
+- `shell/main` 接入已锁存插件：
+  - `DesktopPaneHost` 合并 `native.desktop`（保持 `shell-apps.json` 按 `agentId` 优先兼容）；
+  - `WebPaneHost` 动态放行已确认的 `native.web.url`（强制 `https:` 且禁私网/环回）；
+  - 新增受控图标读取 IPC（仅 PNG/WebP ≤ 128KB 转 `data:` URL）；
+- `web/` 将 `GROUPS`、`COLOR`、`MARK`、`CLI_RUNTIMES`、`ASSETS` 改为“内置默认 + 插件元数据动态合并”；
+- 接入可选的 `detect`（设置页本机探测）与 `wake`（Agent 注册默认模板），以及热重载联动。
 
-### P2：开发者体验
+### P2：开发者体验与 Tier 1 声明式探针
 
-- 发布 `@quorum/plugin-sdk`（TypeScript 类型 + JSON-RPC 客户端）；
-- 提供 `create-quorum-plugin` 模板；
-- SDK 同时支持 Node 与 Bun；
-- 提供 `quorum plugin test` 本地调试。
+- 发布 `@quorum/plugin-sdk`（TS 类型、JSON-RPC 2.0 封装、内置 `stdin` EOF 自动退出处理，兼容 Node 24 与 Bun）；
+- 提供 `create-quorum-plugin` 模板与 `agent-hub plugin test <dir>` 协议合规自检工具；
+- 评估并落地 Tier 1 声明式只读探针（JSON 字段 / JSONL 尾部 / SQLite 只读查询），覆盖绝大多数免代码状态接入场景。
 
-### P3：分发与沙箱
+### P3：对外分发与强隔离
 
-- 插件签名/公证；
-- `sandbox-exec` 或独立用户；
-- 网络白名单；
-- 版本兼容矩阵。
+- 二进制插件 `codesign --verify` 签名校验与 `engines.quorum` 兼容矩阵检查；
+- 评估 WASI / WASM 作为可分发代码插件的强沙箱载体；
+- 视生态规模决定是否建设只读插件索引与升级源。
+
+## 10.1 P0 落地记录（2026-12-06）
+
+已实现：
+
+- `$AGENT_HUB_HOME/plugins/<id>/plugin.json` 扫描与 schema/路径/参数校验；
+- `plugins-lock.json`（0600）信任锁：manifest/entry SHA-256、权限、web url 校验，篡改拒载；
+- Go `PluginHost`：`initialize` / `status` / `shutdown` JSON-RPC 2.0 over stdio，2s 并发轮询，500ms 超时，null/错误宽限，崩溃清缓存，退避重启；
+- 进程组 `Setpgid` + `SIGKILL` 整树、1.2s 退出预算、`stdin` EOF 契约；
+- `binary` 与受控 `node` 入口（`QUORUM_PLUGIN_NODE_BIN`，Electron 内置 Node 走 `ELECTRON_RUN_AS_NODE=1`）；
+- `agent-hub plugin list / trust / remove / doctor`；
+- 示例插件 `examples/plugin-demo` 与 `scripts/plugin-smoke.mjs`（正常 busy→idle、退出无孤儿）。
+
+未实现（后续）：`GET /v1/plugins`、shell/web 三进程元数据合并、`detect/wake`、Tier 1 声明式探针、插件 SDK/模板、签名/WASI。
 
 ## 11. 为什么不现在做“Bun 插件宿主”
 
-1. 当前只有三类 adapter，内置 Go 实现已经稳定；
-2. 引入 Bun 会让打包、签名、兼容性同时变复杂；
-3. 插件协议一旦定成语言无关，Bun 只是其中一个实现，随时可加；
-4. 先把协议和权限模型做对，比先选运行时更重要。
+1. 当前只有 3 类状态 adapter，内置 Go 实现已经稳定；
+2. Quorum 刚完成纯 JS 瘦身打包，引入 Bun 会重新加重包体、双架构构建和公证签名链路；
+3. Node 24 已原生具备 `node:sqlite` 与 TS 运行能力，Bun 的独有收益进一步缩小；
+4. 先把三进程事实源、锁文件信任模型与语言无关协议做扎实，未来任何语言（含 Bun 编译产物）都能无缝接入。
 
 ## 12. 参考
 
-- 现有状态 adapter：[STATUS-ADAPTERS.md](STATUS-ADAPTERS.md)
+- 现有内置状态 adapter：[STATUS-ADAPTERS.md](STATUS-ADAPTERS.md)
+- Go 状态服务：`cmd/quorum-status/main.go`、`cmd/quorum-status/status/engine.go`、`cmd/quorum-status/status/derive.go`
+- Electron 壳边界：`shell/src/main/status-client.ts`、`shell/src/main/desktop-pane.ts`、`shell/src/main/web-pane.ts`、`shell/src/main/hub-home.ts`
+- Hub 隔离与探测：`src/waker.ts`、`src/config.ts`、`src/host-discovery.ts`
 - Bun 文档：https://bun.sh/docs
-- Electron `utilityProcess`：https://www.electronjs.org/docs/latest/api/utility-process
+- JSON-RPC 2.0 规范：https://www.jsonrpc.org/specification

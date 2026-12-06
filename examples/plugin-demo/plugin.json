@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "demo-agent",
+  "runtime": "demo-agent",
+  "displayName": "Demo Agent",
+  "version": "0.1.0",
+  "capabilities": [
+    "status"
+  ],
+  "engines": {
+    "quorum": ">=0.2.0",
+    "protocol": 1
+  },
+  "entry": {
+    "runtime": "binary",
+    "command": "./adapter"
+  },
+  "permissions": {
+    "fs": [
+      "~/.demo-agent"
+    ],
+    "process": [
+      "list"
+    ],
+    "network": false
+  }
+}

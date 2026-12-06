@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Quorum 示例状态插件：读 ~/.demo-agent/session.json 的 status 字段。
+
+协议：stdio + JSON Lines（JSON-RPC 2.0）。
+所有 sidecar 必须监听 stdin EOF 并在收到后立即退出，避免宿主被强杀后留下孤儿。
+"""
+import json
+import os
+import sys
+
+
+def state_path():
+    return os.path.join(os.path.expanduser("~"), ".demo-agent", "session.json")
+
+
+def read_state():
+    try:
+        with open(state_path(), "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except Exception:
+        return None
+    status = str(data.get("status", "")).strip().lower()
+    if status not in ("busy", "waiting", "idle"):
+        return None
+    out = {"state": status}
+    if data.get("since"):
+        out["since"] = data["since"]
+    if data.get("pid"):
+        out["pid"] = data["pid"]
+    return out
+
+
+def reply(msg_id, result=None, error=None):
+    payload = {"jsonrpc": "2.0", "id": msg_id}
+    if error is not None:
+        payload["error"] = error
+    else:
+        payload["result"] = result
+    sys.stdout.write(json.dumps(payload) + "\n")
+    sys.stdout.flush()
+
+
+def main():
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except Exception:
+            continue
+        method = msg.get("method")
+        if method == "initialize":
+            reply(msg.get("id"), {
+                "protocol": 1,
+                "runtime": "demo-agent",
+                "capabilities": ["status"],
+            })
+        elif method == "status":
+            try:
+                reply(msg.get("id"), read_state())
+            except Exception as exc:  # 错误只影响本插件
+                reply(msg.get("id"), error={"code": -32000, "message": str(exc)})
+        elif method == "shutdown":
+            reply(msg.get("id"), {})
+            return
+        else:
+            reply(msg.get("id"), error={"code": -32601, "message": "method not found"})
+
+
+if __name__ == "__main__":
+    main()

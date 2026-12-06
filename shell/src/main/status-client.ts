@@ -218,6 +218,8 @@ export class StatusClient {
     // Finder 启动没有 AGENT_HUB_HOME：与 HubClient 用同一套发现逻辑。
     if (!env.AGENT_HUB_HOME) env.AGENT_HUB_HOME = resolveHubHome();
     env.QUORUM_STATUS_PORT = String(this.port);
+    // 插件 node 入口的受控 Node 路径：优先用壳内置 Node（Electron + ELECTRON_RUN_AS_NODE）。
+    if (!env.QUORUM_PLUGIN_NODE_BIN) env.QUORUM_PLUGIN_NODE_BIN = process.execPath;
 
     let stderrTail = '';
     const child = spawn(this.binary, [], { env, stdio: ['ignore', 'ignore', 'pipe'] });

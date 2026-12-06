@@ -34,6 +34,7 @@ type Engine struct {
 	subs      map[chan StatusEvent]struct{}
 	lastRev   time.Time
 	proc      *ProcessRegistry
+	plugins   *PluginHost
 
 	// 缓存上一帧上游事实：CLI 进程状态变化时不必重新拉 hub，
 	// 直接复用这些输入重跑推导即可。
@@ -50,6 +51,13 @@ func NewEngine() *Engine {
 		subs:    map[chan StatusEvent]struct{}{},
 		proc:    NewProcessRegistry(),
 	}
+}
+
+// AttachPlugins 接入外部 sidecar 插件宿主；必须在 Start 前调用。
+func (e *Engine) AttachPlugins(host *PluginHost) {
+	e.mu.Lock()
+	e.plugins = host
+	e.mu.Unlock()
 }
 
 // NoteEvent 记录每个 agent 最近一条 hub 事件的时间（LastEventAgeS 用）。
@@ -71,17 +79,31 @@ func (e *Engine) NoteEvent(ev upstream.Event) {
 // Apply 用一帧上游事实重算状态，diff 出状态迁移 / 注意力变化 / hub 可达性并发布。
 func (e *Engine) Apply(snap upstream.Snapshot, hubOnline bool, meta Meta, now time.Time) StatusSnapshot {
 	wanted := map[string]bool{}
+	agentsByRuntime := map[string][]PluginAgent{}
 	for _, a := range snap.Agents {
 		if a.Runtime != "" {
 			wanted[a.Runtime] = true
+			agentsByRuntime[a.Runtime] = append(agentsByRuntime[a.Runtime], PluginAgent{ID: a.ID, CWD: a.CWD})
 		}
 	}
 	e.proc.Refresh(now, wanted)
+	if e.plugins != nil {
+		e.plugins.SetActiveRuntimes(wanted, agentsByRuntime)
+	}
+	states := e.proc.Snapshot()
+	if e.plugins != nil {
+		for runtimeID, state := range e.plugins.Snapshot() {
+			if _, builtin := states[runtimeID]; builtin && !e.plugins.Overrides(runtimeID) {
+				continue
+			}
+			states[runtimeID] = state
+		}
+	}
 	e.mu.Lock()
 	in := DeriveInput{
 		Agents: snap.Agents, Threads: snap.Threads, Quorum: snap.Quorum,
 		Now: now, DoneWindow: meta.DoneWindow, LastEventAt: e.lastEvt,
-		ProcessStates: e.proc.Snapshot(),
+		ProcessStates: states,
 	}
 	agents := DeriveAgents(in)
 	attention := DeriveAttention(in)

@@ -27,8 +27,10 @@ func main() {
 
 	var showVersion bool
 	var portFlag int
+	var allowDevPlugins bool
 	flag.BoolVar(&showVersion, "version", false, "打印版本并退出")
 	flag.IntVar(&portFlag, "port", 0, "监听端口（覆盖 QUORUM_STATUS_PORT）")
+	flag.BoolVar(&allowDevPlugins, "allow-dev-plugins", false, "允许未写入 plugins-lock.json 的本地插件（仅调试）")
 	flag.Parse()
 	if showVersion {
 		fmt.Printf("quorum-status %s (%s/%s)\n", version, runtime.GOOS, runtime.GOARCH)
@@ -48,6 +50,19 @@ func main() {
 
 	client := upstream.NewClient(cfg.resolveHub)
 	engine := status.NewEngine()
+	host, hostErr := status.NewPluginHost(cfg.HubHome, version, allowDevPlugins, []string{"claude", "codex", "opencode"})
+	if hostErr != nil {
+		log.Printf("插件宿主未启用：%v", hostErr)
+	} else {
+		defer host.Close()
+		engine.AttachPlugins(host)
+		host.Start(ctx)
+		if skipped := host.Disabled(); len(skipped) > 0 {
+			for id, reason := range skipped {
+				log.Printf("插件 %s 未启用：%s", id, reason)
+			}
+		}
+	}
 
 	ln, port, err := listenAny(cfg.Port)
 	if err != nil {

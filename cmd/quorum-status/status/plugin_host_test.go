@@ -1,0 +1,144 @@
+package status
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func busyPluginBody(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "busy_plugin.py"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func writeTestPlugin(t *testing.T, home, id, runtimeID, body string) string {
+	t.Helper()
+	dir := filepath.Join(home, "plugins", id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := map[string]any{
+		"schemaVersion": 1, "id": id, "runtime": runtimeID,
+		"displayName": "Test Agent", "version": "0.1.0",
+		"capabilities": []string{"status"},
+		"entry":        map[string]any{"runtime": "binary", "command": "./adapter"},
+	}
+	raw, _ := json.Marshal(manifest)
+	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/usr/bin/python3\n" + body
+	entry := filepath.Join(dir, "adapter")
+	if err := os.WriteFile(entry, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func trustTestPlugin(t *testing.T, home, id string) {
+	t.Helper()
+	dir := filepath.Join(home, "plugins", id)
+	manifestRaw, err := os.ReadFile(filepath.Join(dir, "plugin.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entryRaw, err := os.ReadFile(filepath.Join(dir, "adapter"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mh, _ := sha256Hex(manifestRaw)
+	eh, _ := sha256Hex(entryRaw)
+	lock := map[string]any{"version": 1, "plugins": []map[string]any{{
+		"id": id, "version": "0.1.0", "manifestSha256": mh, "entrySha256": eh,
+		"permissions": map[string]any{}, "order": 0,
+	}}}
+	raw, _ := json.Marshal(lock)
+	if err := os.WriteFile(filepath.Join(home, "plugins-lock.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPluginHostBusySidecar(t *testing.T) {
+	home := t.TempDir()
+	writeTestPlugin(t, home, "my-agent", "my-agent", busyPluginBody(t))
+	trustTestPlugin(t, home, "my-agent")
+	host, err := NewPluginHost(home, "test", false, []string{"claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	host.Start(ctx)
+	host.SetActiveRuntimes(map[string]bool{"my-agent": true}, map[string][]PluginAgent{"my-agent": {{ID: "a"}}})
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if st, ok := host.Snapshot()["my-agent"]; ok && st.State == StateBusy {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if st, ok := host.Snapshot()["my-agent"]; !ok || st.State != StateBusy {
+		cancel()
+		host.Close()
+		t.Fatalf("expected busy, got %+v", host.Snapshot())
+	}
+	cancel()
+	host.Close()
+}
+
+func TestPluginLockTamperRejected(t *testing.T) {
+	home := t.TempDir()
+	writeTestPlugin(t, home, "my-agent", "my-agent", busyPluginBody(t))
+	trustTestPlugin(t, home, "my-agent")
+	records, err := discoverPluginRecords(home, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 || !records[0].Trusted {
+		t.Fatalf("expected trusted, got %+v", records)
+	}
+	manifestPath := filepath.Join(home, "plugins", "my-agent", "plugin.json")
+	raw, _ := os.ReadFile(manifestPath)
+	raw = append(raw[:len(raw)-1], []byte(",\"version\":\"9.9.9\"}")...)
+	_ = os.WriteFile(manifestPath, raw, 0o644)
+	records, err = discoverPluginRecords(home, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 || records[0].Trusted {
+		t.Fatalf("tampered manifest must be rejected, got %+v", records)
+	}
+}
+
+func TestPluginWebURLRejectsPrivate(t *testing.T) {
+	for _, raw := range []string{"http://example.com", "https://localhost", "https://127.0.0.1", "https://10.0.0.1", "https://[::1]"} {
+		if err := validatePluginWebURL(raw); err == nil {
+			t.Fatalf("expected reject: %s", raw)
+		}
+	}
+	if err := validatePluginWebURL("https://app.example.com/chat"); err != nil {
+		t.Fatalf("public https should pass: %v", err)
+	}
+}
+
+func TestPluginEntryTraversalRejected(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, "plugins", "my-agent")
+	_ = os.MkdirAll(dir, 0o755)
+	manifest := PluginManifest{SchemaVersion: 1, ID: "my-agent", Runtime: "my-agent", DisplayName: "X",
+		Capabilities: []string{"status"}, Entry: &PluginEntry{Runtime: "binary", Command: "../outside"}}
+	if err := validatePluginManifest(manifest, dir); err != nil {
+		t.Fatal(err)
+	}
+	rec := PluginRecord{Manifest: manifest, Dir: dir}
+	if err := resolvePluginEntry(&rec); err == nil || !strings.Contains(err.Error(), "越界") {
+		t.Fatalf("expected traversal rejection, got %v", err)
+	}
+}
