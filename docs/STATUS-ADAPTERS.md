@@ -1,6 +1,6 @@
 # CLI Agent 状态 Adapter 接入说明
 
-本文说明如何给 `quorum-status` 增加一个新的 CLI Agent 实时状态来源。
+本文说明如何给 `quorum-status` 增加一个新的 CLI Agent 实时状态来源。若要把 adapter 做成可分发的本地插件，见 [PLUGIN-ARCHITECTURE.md](PLUGIN-ARCHITECTURE.md)。
 现有 adapter：Claude Code、Codex、OpenCode；参考实现来自 `refs/agent-hud-open` 的“进程/会话注册表”思路。
 
 ## 1. 为什么需要 adapter

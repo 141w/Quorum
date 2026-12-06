@@ -454,6 +454,7 @@ shell/
   scripts/package-app.cjs   生成 ad-hoc 签名的 .app + dmg
 docs/README.md        **文档索引**（找文档从这里开始）
 docs/STATUS-ADAPTERS.md 新增 CLI Agent 状态 adapter 的接入与测试指南
+docs/PLUGIN-ARCHITECTURE.md Agent 插件架构与 Bun 方案对比
 docs/DELIVERY.md      交付、验证矩阵、已知限制、回滚
 ```
 
