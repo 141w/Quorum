@@ -70,12 +70,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   const [probeStatus, setProbeStatus] = useState('');
   const [terminalStatus, setTerminalStatus] = useState('');
   const [status, setStatus] = useState('');
-  const [baseUrl, setBaseUrl] = useState('');
-  const [storedBaseUrl, setStoredBaseUrl] = useState('');
-  const [apiKey, setApiKey] = useState('');
-  const [apiKeyMask, setApiKeyMask] = useState('');
   const [model, setModel] = useState('');
-  const [models, setModels] = useState([]);
   const [limits, setLimits] = useState(null);
   const [market, setMarket] = useState([]);
   const [installing, setInstalling] = useState('');
@@ -109,11 +104,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
     setTerminalStatus(installedTerminalCount ? '已安装 ' + installedTerminalCount + ' 个终端' : '未检测到已安装终端');
     setProbeStatus('已探测：' + installedProbeCount + ' 个已安装，' + (probeList.length - installedProbeCount) + ' 个未安装');
     const current = quorum?.current || {};
-    setBaseUrl(current.baseUrl || '');
-    setStoredBaseUrl(current.baseUrl || '');
-    setApiKeyMask(current.apiKeyMask || '');
     setModel(current.model || '');
-    setModels(Array.isArray(quorum?.options) ? quorum.options : []);
     setLimits(cfg?.limits || null);
   }, [shell, applyProbes]);
 
@@ -169,8 +160,6 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   const terminalValue = installedTerminals.some((terminal) => terminal.id === config?.shell?.defaultTerminal)
     ? config?.shell?.defaultTerminal
     : (installedTerminals[0]?.id || '');
-  const modelState = !apiKeyMask ? '未配置' : (model ? '已配置' : '已保存凭据，未选择模型');
-
   async function scanHosts() {
     setProbeStatus('扫描中…');
     setTerminalStatus('扫描中…');
@@ -205,40 +194,17 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   }
 
   async function saveModel() {
-    const typedKey = apiKey.trim();
     const selected = String(model || '').trim();
-    if (!selected) { setStatus('请先选择模型'); return; }
-    if (!typedKey && !apiKeyMask) { setStatus('请输入 API Key'); return; }
+    if (!selected) { setStatus('请先填写模型名'); return; }
     setStatus('保存中…');
     try {
-      if (!typedKey && apiKeyMask) {
-        if (baseUrl && baseUrl !== storedBaseUrl) {
-          setStatus('改 BaseURL 需重新输入 API Key');
-          return;
-        }
-        await shell?.setQuorumConfig?.({model: selected});
-        setStatus('已保存模型 ' + selected);
-      } else {
-        if (!typedKey) { setStatus('请输入 API Key'); return; }
-        const result = await shell?.saveQuorumModel?.({baseUrl, apiKey: typedKey, model: selected});
-        if (result && result.ok === false) throw new Error(result.error || '保存失败');
-        setApiKey('');
-        setStatus('已保存：' + ((result && result.model) || selected || '未命名模型'));
-      }
+      await shell?.setQuorumConfig?.({ model: selected });
+      setStatus('已保存模型 ' + selected);
       await loadSettings();
       await refresh?.();
-    } catch (err) { setStatus('保存失败：' + String(err?.message || err)); }
-  }
-
-  async function detectModels() {
-    setStatus('正在检测上游模型…');
-    try {
-      const ids = await shell?.fetchUpstreamModels?.(baseUrl, apiKey);
-      const list = Array.isArray(ids) ? ids : [];
-      setModels(list.map((id) => ({value: id, label: id})));
-      if (list.length && !model) setModel(list[0]);
-      setStatus(list.length ? '已检测到 ' + list.length + ' 个模型' : '未检测到模型');
-    } catch (err) { setStatus('检测失败：' + String(err?.message || err)); }
+    } catch (err) {
+      setStatus('保存失败：' + String(err?.message || err));
+    }
   }
 
   function updateLimit(key, value) {
@@ -366,6 +332,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
               />
               <button className="ctl-pill" type="button" onClick={() => void saveModel()}>保存模型</button>
             </div>
+            <span className="settings-hint">这里只保存模型名；BaseURL / API Key 由 Hub 配置维护。</span>
           </Section>
 
           <Section title="运行限制">
