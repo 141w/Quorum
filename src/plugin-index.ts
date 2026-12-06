@@ -115,22 +115,52 @@ export function resolveInstallPlan(
   hubVersion: string,
   platform = platformKey(),
 ): ResolvedInstall[] {
-  const pick = (depId: string, range?: string): IndexEntry | undefined => {
+  type Constraint = { range: string; parent: string; optional: boolean };
+  const constraints = new Map<string, Constraint[]>();
+  const selected = new Map<string, IndexEntry>();
+  const pick = (depId: string, ranges: string[]): IndexEntry | undefined => {
     return index.plugins
       .filter((p) => p.id === depId)
       .filter((p) => !isRevoked(index, p.id, p.version))
       .filter((p) => satisfies(hubVersion, p.engines?.quorum))
-      .filter((p) => !range || satisfies(p.version, range))
+      .filter((p) => ranges.every((range) => !range || satisfies(p.version, range)))
       .sort((a, b) => compareVersionText(a.version, b.version))
       .pop();
   };
-  const root = pick(id, version);
+  const root = pick(id, version ? [version] : []);
   if (!root) {
     const all = index.plugins.filter((p) => p.id === id && (!version || p.version === version));
     if (all.length === 0) throw new Error('索引里没有 ' + id + (version ? '@' + version : ''));
     const revoked = all.find((p) => isRevoked(index, p.id, p.version));
     if (revoked) throw new Error('插件已撤回: ' + revoked.id + '@' + revoked.version);
     throw new Error('索引里的 ' + id + ' 都不兼容当前 Quorum ' + hubVersion + '（要求 ' + all.map((p) => p.engines?.quorum ?? '未声明').join(', ') + '）');
+  }
+  const addConstraints = (entry: IndexEntry): void => {
+    selected.set(entry.id, entry);
+    for (const dep of entry.dependencies ?? []) {
+      const list = constraints.get(dep.id) ?? [];
+      list.push({ range: dep.version ?? '', parent: entry.id, optional: dep.optional === true });
+      constraints.set(dep.id, list);
+    }
+  };
+  addConstraints(root);
+  let changed = true;
+  let rounds = 0;
+  while (changed && rounds++ < 32) {
+    changed = false;
+    for (const [depId, list] of constraints) {
+      if (depId === root.id) continue;
+      const candidate = pick(depId, list.map((c) => c.range));
+      if (!candidate) {
+        if (list.every((c) => c.optional)) continue;
+        const required = list.filter((c) => !c.optional).map((c) => c.parent + ' 要求 ' + (c.range || '任意版本'));
+        throw new Error('依赖冲突 ' + depId + ': ' + required.join('；'));
+      }
+      if (selected.get(depId)?.version !== candidate.version) {
+        addConstraints(candidate);
+        changed = true;
+      }
+    }
   }
   const plan: ResolvedInstall[] = [];
   const done = new Set<string>();
@@ -140,7 +170,7 @@ export function resolveInstallPlan(
     if (done.has(entry.id)) return;
     visiting.add(entry.id);
     for (const dep of entry.dependencies ?? []) {
-      const child = pick(dep.id, dep.version);
+      const child = selected.get(dep.id);
       if (!child) {
         if (dep.optional) continue;
         throw new Error('缺少依赖 ' + dep.id + (dep.version ? '@' + dep.version : '') + '（被 ' + entry.id + ' 需要）');

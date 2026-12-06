@@ -14,7 +14,7 @@ import { scanHosts } from './host-discovery.js';
 import { addPlugin, listPlugins, pluginRoot, readManifest, removePlugin, trustPlugin, verifyPluginSignature } from './plugins.js';
 import { downloadPluginTarball, fetchIndex, findManifestDir, isRevoked, loadIndexCache, parseIndex, platformKey, resolveInstallPlan, saveIndexCache, verifyIndexSignature } from './plugin-index.js';
 import { satisfies } from './semver.js';
-import { addIndexKey, loadIndexKeys, removeIndexKey } from './index-keys.js';
+import { addIndexKey, loadIndexAudit, loadIndexKeys, removeIndexKey, rotateIndexKey } from './index-keys.js';
 import { join as joinPath } from 'node:path';
 
 /** doctor 输出前缀：查表而不是嵌套三元，避免新增 level 时静默落到 '[FAIL]' */
@@ -206,6 +206,21 @@ export async function runCli(argv: string[]): Promise<number> {
           console.log(removeIndexKey(home, keyId) ? '已移除 ' + keyId : '未找到 ' + keyId);
           return 0;
         }
+        if (action === 'rotate') {
+          const oldKeyId = _[3];
+          const newKeyId = _[4];
+          const keyPath = flagStr(flags, 'public-key');
+          if (!oldKeyId || !newKeyId || !keyPath) throw new Error('用法: agent-hub plugin key rotate <oldKeyId> <newKeyId> --public-key <pem>');
+          const key = rotateIndexKey(home, oldKeyId, newKeyId, readFileSync(keyPath, 'utf8'));
+          console.log('已轮换索引公钥 ' + oldKeyId + ' → ' + key.keyId + '（' + key.fingerprint.slice(0, 16) + '…）');
+          return 0;
+        }
+        if (action === 'audit') {
+          const rows = loadIndexAudit(home);
+          if (rows.length === 0) { console.log('（审计日志为空）'); return 0; }
+          for (const row of rows) console.log([row.at, row.event.padEnd(7), row.keyId.padEnd(24), (row.fingerprint ?? '').slice(0, 16)].join(' '));
+          return 0;
+        }
         const keys = loadIndexKeys(home);
         if (keys.length === 0) { console.log('（信任库为空）'); return 0; }
         for (const key of keys) console.log([key.keyId.padEnd(24), key.fingerprint.slice(0, 16) + '…', key.addedAt].join(' '));
@@ -280,44 +295,59 @@ export async function runCli(argv: string[]): Promise<number> {
         const controller = new AbortController();
         process.once('SIGINT', () => controller.abort());
         process.once('SIGTERM', () => controller.abort());
-        const res = await fetch(index.revocationFeed, { headers: { Accept: 'text/event-stream' }, signal: controller.signal });
-        if (!res.ok || !res.body) throw new Error('撤回推送连接失败: HTTP ' + res.status);
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        let event = 'message';
-        let data = '';
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n');
-          buffer = lines.pop() ?? '';
-          for (const rawLine of lines) {
-            const line = rawLine.replace(/\r$/, '');
-            if (line.startsWith('event:')) { event = line.slice(6).trim(); continue; }
-            if (line.startsWith('data:')) { data += line.slice(5).trim(); continue; }
-            if (line !== '') continue;
-            if (!data) { event = 'message'; continue; }
-            if (event === 'revocation' || event === 'index' || event === 'snapshot') {
-              try {
-                const snapshot = parseIndex(JSON.parse(data));
-                if (snapshot.signature) {
-                  const key = publicKey ?? (snapshot.signature.keyId ? keyring.get(snapshot.signature.keyId) : undefined);
-                  if (!key || !verifyIndexSignature(snapshot, key)) throw new Error('撤回快照签名校验失败');
-                  snapshot.verified = true;
-                } else if (flagBool(flags, 'require-signature')) {
-                  throw new Error('撤回快照未签名，拒绝');
+        const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+        let backoff = 1000;
+        while (!controller.signal.aborted) {
+          try {
+            const res = await fetch(index.revocationFeed, { headers: { Accept: 'text/event-stream' }, signal: controller.signal });
+            if (!res.ok || !res.body) throw new Error('HTTP ' + res.status);
+            console.log('撤回推送已连接');
+            backoff = 1000;
+            const reader = res.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = '';
+            let event = 'message';
+            let data = '';
+            while (true) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              const lines = buffer.split('\n');
+              buffer = lines.pop() ?? '';
+              for (const rawLine of lines) {
+                const line = rawLine.replace(/\r$/, '');
+                if (line.startsWith('event:')) { event = line.slice(6).trim(); continue; }
+                if (line.startsWith('data:')) { data += line.slice(5).trim(); continue; }
+                if (line !== '') continue;
+                if (!data) { event = 'message'; continue; }
+                if (event === 'revocation' || event === 'index' || event === 'snapshot') {
+                  try {
+                    const snapshot = parseIndex(JSON.parse(data));
+                    if (snapshot.signature) {
+                      const key = publicKey ?? (snapshot.signature.keyId ? keyring.get(snapshot.signature.keyId) : undefined);
+                      if (!key || !verifyIndexSignature(snapshot, key)) throw new Error('撤回快照签名校验失败');
+                      snapshot.verified = true;
+                    } else if (flagBool(flags, 'require-signature')) {
+                      throw new Error('撤回快照未签名，拒绝');
+                    }
+                    saveIndexCache(home, url, snapshot);
+                    console.log('撤回快照已更新: ' + (snapshot.revoked?.length ?? 0) + ' 条');
+                  } catch (err) {
+                    console.error('撤回快照处理失败: ' + (err instanceof Error ? err.message : String(err)));
+                  }
                 }
-                saveIndexCache(home, url, snapshot);
-                console.log('撤回快照已更新: ' + (snapshot.revoked?.length ?? 0) + ' 条');
-              } catch (err) {
-                console.error('撤回快照处理失败: ' + (err instanceof Error ? err.message : String(err)));
+                event = 'message';
+                data = '';
               }
             }
-            event = 'message';
-            data = '';
+          } catch (err) {
+            if (controller.signal.aborted) break;
+            console.error('撤回推送断开: ' + (err instanceof Error ? err.message : String(err)));
           }
+          if (controller.signal.aborted) break;
+          console.log('撤回推送 ' + backoff + 'ms 后重连');
+          await sleep(backoff);
+          backoff = Math.min(backoff * 2, 30000);
         }
         return 0;
       }

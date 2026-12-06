@@ -1,6 +1,6 @@
 # Quorum Agent 插件架构方案
 
-> 状态：P0–P6 已实现（2026-12-06）；P6 含多公钥信任库、SSE 撤回推送与依赖解析
+> 状态：P0–P7 已实现（2026-12-06）；P7 含依赖冲突求解、撤回重连与密钥审计
 > 关联：[STATUS-ADAPTERS.md](STATUS-ADAPTERS.md)（现有内置状态 adapter 接入说明）
 
 ## 1. 目标与边界
@@ -634,6 +634,35 @@ Tier 1 已实现：Go `status/probe.go` 支持 json / jsonl / sqlite 只读探�
 - 已信任且已安装的依赖默认跳过。
 
 尚未实现：依赖冲突求解（不同父依赖要求不同大版本）、撤回推送断线重连退避、索引密钥轮换审计日志。
+
+## 10.8 P7：依赖冲突、撤回重连与密钥审计（2026-12-06）
+
+### 依赖冲突求解
+
+- 同一依赖被多个父插件约束时，取所有约束的交集版本；
+- 找不到交集时直接报 `依赖冲突 <id>: <parent> 要求 <range>；...`；
+- 支持 semver 范围、可选依赖、成环检测；
+- 选择结果仍逐个校验 engines、撤回状态和平台包；
+- 仍有局限：目前是单版本选择 + 约束迭代，不做完整 SAT/多版本共存求解。
+
+### 撤回重连退避
+
+`agent-hub plugin watch` 的 SSE 连接断开后按指数退避重连：
+
+```text
+1s → 2s → 4s → 8s → 16s → 30s（封顶）
+```
+
+连接成功后退避重置；SIGINT/SIGTERM 会中止重连。每次收到的快照都重新验签。
+
+### 密钥轮换审计
+
+- `plugin key add` / `remove` / `rotate` 写入 `$AGENT_HUB_HOME/plugin-index-keys-audit.jsonl`（0600）；
+- 审计行包含时间、事件（add/replace/remove/rotate）、keyId、指纹与前一指纹；
+- `agent-hub plugin key rotate <old> <new> --public-key <pem>` 原子替换信任库密钥；
+- `agent-hub plugin key audit` 查看轮换历史。
+
+尚未实现：审计日志远程汇聚、密钥过期/吊销列表、依赖多版本共存。
 
 ## 11. 为什么不现在做“Bun 插件宿主”
 

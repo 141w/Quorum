@@ -35,9 +35,13 @@ const makeIndex = (revoked) => {
 const initial = makeIndex([]);
 const updated = makeIndex([{ id: 'demo-watch', version: '0.1.0', reason: 'live revocation' }]);
 let feedRes = null;
+let feedCount = 0;
 const server = createServer((req, res) => {
   if (req.url === '/index.json') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(initial)); return; }
   if (req.url === '/feed') {
+    feedCount++;
+    // 第一次连接立即断开，验证 watch 的指数退避重连。
+    if (feedCount === 1) { res.writeHead(204); res.end(); return; }
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
     res.write('event: index\ndata: ' + JSON.stringify(updated) + '\n\n');
     feedRes = res;
@@ -54,7 +58,7 @@ check('信任库写入 watch-key', keyOut.includes('watch-key'), keyOut);
 const child = spawn(process.execPath, [cli, 'plugin', 'watch', base + '/index.json', '--home', home], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
 let out = ''; child.stdout.on('data', (c) => { out += c; }); child.stderr.on('data', (c) => { out += c; });
 let cached = null;
-for (let i = 0; i < 60; i++) {
+for (let i = 0; i < 80; i++) {
   const path = join(home, 'plugins-index.json');
   if (existsSync(path)) {
     try { cached = JSON.parse(readFileSync(path, 'utf8')); if (cached.index?.revoked?.length) break; } catch {}

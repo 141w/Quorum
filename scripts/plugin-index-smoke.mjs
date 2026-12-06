@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const cli = join(root, 'dist', 'main.js');
-const { canonicalIndexPayload } = await import(join(root, 'dist', 'plugin-index.js'));
+const { canonicalIndexPayload, resolveInstallPlan } = await import(join(root, 'dist', 'plugin-index.js'));
 let failures = 0;
 function check(name, cond, extra) {
   if (cond) console.log('  ok  ' + name);
@@ -100,6 +100,24 @@ try {
   check('依赖先安装', install.out.includes('安装计划: demo-dep@0.1.0 -> demo-index@0.1.0') && readFileSync(join(home, 'plugins', 'demo-dep', 'plugin.json'), 'utf8').includes('demo-dep'), install.out);
   const doctor = await run(['plugin', 'doctor', '--home', home], env);
   check('doctor 通过', doctor.code === 0, doctor.out);
+  const conflictIndex = {
+    schemaVersion: 1,
+    plugins: [
+      { id: 'dep', version: '1.0.0', runtime: 'dep', tarball: base + '/demo.tgz', sha256: sha },
+      { id: 'dep', version: '2.0.0', runtime: 'dep', tarball: base + '/demo.tgz', sha256: sha },
+      { id: 'left', version: '1.0.0', runtime: 'left', tarball: base + '/demo.tgz', sha256: sha, dependencies: [{ id: 'dep', version: '>=1.0.0 <2.0.0' }] },
+      { id: 'right', version: '1.0.0', runtime: 'right', tarball: base + '/demo.tgz', sha256: sha, dependencies: [{ id: 'dep', version: '>=2.0.0' }] },
+      { id: 'conflict-root', version: '1.0.0', runtime: 'conflict-root', tarball: base + '/demo.tgz', sha256: sha, dependencies: [{ id: 'left' }, { id: 'right' }] },
+    ],
+  };
+  let conflict = '';
+  try { resolveInstallPlan(conflictIndex, 'conflict-root', undefined, '0.2.0'); } catch (err) { conflict = err instanceof Error ? err.message : String(err); }
+  check('依赖约束冲突被拒绝', conflict.includes('依赖冲突') && conflict.includes('left') && conflict.includes('right'), conflict);
+
+  const rotate = await run(['plugin', 'key', 'rotate', 'test-key', 'rotated-key', '--public-key', publicKeyPath, '--home', home], env);
+  check('密钥轮换成功', rotate.code === 0 && rotate.out.includes('rotated-key'), rotate.out);
+  const audit = await run(['plugin', 'key', 'audit', '--home', home], env);
+  check('密钥审计日志包含轮换', audit.code === 0 && audit.out.includes('rotate') && audit.out.includes('rotated-key'), audit.out);
   const bad = await run(['plugin', 'install', 'demo-old', '--home', home], env);
   check('engines 不兼容被拒绝', bad.code !== 0 && bad.out.includes('不兼容'), bad.out);
   const revoked = await run(['plugin', 'install', 'demo-revoked', '--home', home], env);

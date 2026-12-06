@@ -3,7 +3,7 @@
  * keyId 由用户指定；公钥可以是 PEM 或 base64 DER。
  */
 import { createHash, createPublicKey } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, appendFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export interface IndexKey {
@@ -43,14 +43,62 @@ export function saveIndexKeys(home: string, keys: IndexKey[]): void {
   chmodSync(path, 0o600);
 }
 
+export interface IndexKeyAudit {
+  at: string;
+  event: 'add' | 'replace' | 'remove' | 'rotate';
+  keyId: string;
+  fingerprint?: string;
+  previousFingerprint?: string;
+}
+
+export function indexAuditPath(home: string): string {
+  return join(home, 'plugin-index-keys-audit.jsonl');
+}
+
+export function appendIndexAudit(home: string, entry: Omit<IndexKeyAudit, 'at'>): void {
+  mkdirSync(home, { recursive: true });
+  const path = indexAuditPath(home);
+  appendFileSync(path, JSON.stringify({ at: new Date().toISOString(), ...entry }) + '\n', { mode: 0o600 });
+  chmodSync(path, 0o600);
+}
+
+export function loadIndexAudit(home: string): IndexKeyAudit[] {
+  const path = indexAuditPath(home);
+  if (!existsSync(path)) return [];
+  const out: IndexKeyAudit[] = [];
+  for (const line of readFileSync(path, 'utf8').split('\n')) {
+    if (!line.trim()) continue;
+    try { out.push(JSON.parse(line) as IndexKeyAudit); } catch { /* 跳过坏行 */ }
+  }
+  return out;
+}
+
+export function rotateIndexKey(home: string, oldKeyId: string, newKeyId: string, publicKey: string): IndexKey {
+  if (!/^[a-zA-Z0-9._-]+$/.test(newKeyId)) throw new Error('keyId 非法: ' + newKeyId);
+  const keys = loadIndexKeys(home);
+  const old = keys.find((k) => k.keyId === oldKeyId);
+  if (!old) throw new Error('旧 keyId 不在信任库: ' + oldKeyId);
+  let fp = '';
+  try { fp = fingerprint(publicKey); } catch { throw new Error('公钥不是有效的 PEM/DER'); }
+  const nextKey: IndexKey = { keyId: newKeyId, publicKey, fingerprint: fp, addedAt: new Date().toISOString() };
+  const next = keys.filter((k) => k.keyId !== oldKeyId && k.keyId !== newKeyId);
+  next.push(nextKey);
+  saveIndexKeys(home, next);
+  appendIndexAudit(home, { event: 'rotate', keyId: newKeyId, fingerprint: fp, previousFingerprint: old.fingerprint });
+  return nextKey;
+}
+
 export function addIndexKey(home: string, keyId: string, publicKey: string): IndexKey {
   if (!/^[a-zA-Z0-9._-]+$/.test(keyId)) throw new Error('keyId 非法: ' + keyId);
   let fp = '';
   try { fp = fingerprint(publicKey); } catch { throw new Error('公钥不是有效的 PEM/DER'); }
-  const keys = loadIndexKeys(home).filter((k) => k.keyId !== keyId);
+  const all = loadIndexKeys(home);
+  const existing = all.find((k) => k.keyId === keyId);
+  const keys = all.filter((k) => k.keyId !== keyId);
   const key: IndexKey = { keyId, publicKey, fingerprint: fp, addedAt: new Date().toISOString() };
   keys.push(key);
   saveIndexKeys(home, keys);
+  appendIndexAudit(home, { event: existing ? 'replace' : 'add', keyId, fingerprint: fp, previousFingerprint: existing?.fingerprint });
   return key;
 }
 
@@ -59,6 +107,8 @@ export function removeIndexKey(home: string, keyId: string): boolean {
   const next = keys.filter((k) => k.keyId !== keyId);
   if (next.length === keys.length) return false;
   saveIndexKeys(home, next);
+  const removed = keys.find((k) => k.keyId === keyId);
+  appendIndexAudit(home, { event: 'remove', keyId, fingerprint: removed?.fingerprint });
   return true;
 }
 
