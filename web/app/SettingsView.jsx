@@ -43,6 +43,7 @@ function MarketShot({src}) {
   const [data, setData] = useState('');
   useEffect(() => {
     let alive = true;
+    if (String(src).startsWith('data:')) { setData(src); return () => { alive = false; }; }
     window.shell?.pluginScreenshot?.(src).then((value) => { if (alive) setData(value || ''); }).catch(() => {});
     return () => { alive = false; };
   }, [src]);
@@ -70,7 +71,12 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   const [probeStatus, setProbeStatus] = useState('');
   const [terminalStatus, setTerminalStatus] = useState('');
   const [status, setStatus] = useState('');
+  const [baseUrl, setBaseUrl] = useState('');
+  const [storedBaseUrl, setStoredBaseUrl] = useState('');
+  const [apiKey, setApiKey] = useState('');
+  const [apiKeyMask, setApiKeyMask] = useState('');
   const [model, setModel] = useState('');
+  const [models, setModels] = useState([]);
   const [limits, setLimits] = useState(null);
   const [market, setMarket] = useState([]);
   const [installing, setInstalling] = useState('');
@@ -104,7 +110,11 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
     setTerminalStatus(installedTerminalCount ? '已安装 ' + installedTerminalCount + ' 个终端' : '未检测到已安装终端');
     setProbeStatus('已探测：' + installedProbeCount + ' 个已安装，' + (probeList.length - installedProbeCount) + ' 个未安装');
     const current = quorum?.current || {};
+    setBaseUrl(current.baseUrl || '');
+    setStoredBaseUrl(current.baseUrl || '');
+    setApiKeyMask(current.apiKeyMask || '');
     setModel(current.model || '');
+    setModels(Array.isArray(quorum?.options) ? quorum.options : []);
     setLimits(cfg?.limits || null);
   }, [shell, applyProbes]);
 
@@ -157,6 +167,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
     [probes],
   );
 
+  const modelState = !apiKeyMask ? '未配置' : (model ? '已配置' : '已保存凭据，未选择模型');
   const terminalValue = installedTerminals.some((terminal) => terminal.id === config?.shell?.defaultTerminal)
     ? config?.shell?.defaultTerminal
     : (installedTerminals[0]?.id || '');
@@ -194,17 +205,40 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   }
 
   async function saveModel() {
+    const typedKey = apiKey.trim();
     const selected = String(model || '').trim();
-    if (!selected) { setStatus('请先填写模型名'); return; }
+    if (!selected) { setStatus('请先选择模型'); return; }
+    if (!typedKey && !apiKeyMask) { setStatus('请输入 API Key'); return; }
     setStatus('保存中…');
     try {
-      await shell?.setQuorumConfig?.({ model: selected });
-      setStatus('已保存模型 ' + selected);
+      if (!typedKey && apiKeyMask) {
+        if (baseUrl && baseUrl !== storedBaseUrl) {
+          setStatus('改 BaseURL 需重新输入 API Key');
+          return;
+        }
+        await shell?.setQuorumConfig?.({ model: selected });
+        setStatus('已保存模型 ' + selected);
+      } else {
+        if (!typedKey) { setStatus('请输入 API Key'); return; }
+        const result = await shell?.saveQuorumModel?.({ baseUrl, apiKey: typedKey, model: selected });
+        if (result && result.ok === false) throw new Error(result.error || '保存失败');
+        setApiKey('');
+        setStatus('已保存：' + ((result && result.model) || selected || '未命名模型'));
+      }
       await loadSettings();
       await refresh?.();
-    } catch (err) {
-      setStatus('保存失败：' + String(err?.message || err));
-    }
+    } catch (err) { setStatus('保存失败：' + String(err?.message || err)); }
+  }
+
+  async function detectModels() {
+    setStatus('正在检测上游模型…');
+    try {
+      const ids = await shell?.fetchUpstreamModels?.(baseUrl, apiKey);
+      const list = Array.isArray(ids) ? ids : [];
+      setModels(list.map((id) => ({ value: id, label: id })));
+      if (list.length && !model) setModel(list[0]);
+      setStatus(list.length ? '已检测到 ' + list.length + ' 个模型' : '未检测到模型');
+    } catch (err) { setStatus('检测失败：' + String(err?.message || err)); }
   }
 
   function updateLimit(key, value) {
@@ -322,17 +356,46 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
 
           <Section title="群主 Quorum 与模型">
             <div className="settings-row">
-              <label htmlFor="quorumModel">模型</label>
+              <span className="settings-status" role="status">凭据：{apiKeyMask ? '已保存 ' + apiKeyMask : '未保存'}</span>
+              <span className="settings-status" role="status">模型：{model || '未选择'}（{modelState}）</span>
+            </div>
+            <div className="settings-row">
+              <label htmlFor="quorumBaseUrl">BaseURL</label>
               <input
+                id="quorumBaseUrl"
+                className="settings-input"
+                value={baseUrl}
+                onChange={(e) => setBaseUrl(e.target.value)}
+                placeholder="https://api.openai.com/v1"
+              />
+            </div>
+            <div className="settings-row">
+              <label htmlFor="quorumApiKey">API Key</label>
+              <input
+                id="quorumApiKey"
+                className="settings-input"
+                type="password"
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+                placeholder={apiKeyMask ? '已保存 ' + apiKeyMask + '，留空沿用' : '输入 API Key'}
+              />
+            </div>
+            <div className="settings-row">
+              <label htmlFor="quorumModel">模型</label>
+              <select
                 id="quorumModel"
                 className="settings-input"
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
-                placeholder="例如 claude-sonnet-4"
-              />
-              <button className="ctl-pill" type="button" onClick={() => void saveModel()}>保存模型</button>
+              >
+                {model ? <option value={model}>{model}</option> : <option value="">选择模型</option>}
+                {(models || []).filter((option) => option.value !== model).map((option, index) => (
+                  <option key={(option.value || option.label) + index} value={option.value}>{option.label || option.value}</option>
+                ))}
+              </select>
+              <button className="ctl-pill" type="button" onClick={() => void detectModels()}>检测模型</button>
+              <button className="ctl-pill" type="button" onClick={() => void saveModel()}>保存凭据</button>
             </div>
-            <span className="settings-hint">这里只保存模型名；BaseURL / API Key 由 Hub 配置维护。</span>
           </Section>
 
           <Section title="运行限制">
@@ -361,14 +424,21 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                       <HStack gap={2} align="center">
                         <strong>{plugin.displayName || plugin.id}</strong>
                         <span className="row-state st-idle">{plugin.version}</span>
+                        {plugin.__sample ? <span className="row-state st-idle">示例</span> : null}
                         {plugin.rating ? <span className="settings-hint">★ {Number(plugin.rating).toFixed(1)} ({plugin.ratingCount || 0})</span> : null}
                       </HStack>
                       <span className="settings-hint">{plugin.description || plugin.id + ' · ' + plugin.runtime}</span>
                       <HStack gap={2} align="center">
-                        <button className="ctl-pill" type="button" disabled={installing === plugin.id} onClick={() => void installMarket(plugin.id)}>
-                          {installing === plugin.id ? '安装中…' : '安装'}
-                        </button>
-                        <span className="settings-hint">agent-hub plugin install {plugin.id}</span>
+                        {plugin.__sample ? (
+                          <span className="settings-hint">配置索引后可安装；当前是示例卡片</span>
+                        ) : (
+                          <>
+                            <button className="ctl-pill" type="button" disabled={installing === plugin.id} onClick={() => void installMarket(plugin.id)}>
+                              {installing === plugin.id ? '安装中…' : '安装'}
+                            </button>
+                            <span className="settings-hint">agent-hub plugin install {plugin.id}</span>
+                          </>
+                        )}
                       </HStack>
                     </VStack>
                   </Card>

@@ -30,6 +30,25 @@ function pruneScreenshotCache(dir: string): void {
   } catch { /* 缓存淘汰失败不影响读取 */ }
 }
 
+function samplePluginIndex(): unknown[] {
+  const shot = (label: string): string => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="180"><rect width="480" height="180" rx="16" fill="#12151b"/><circle cx="70" cy="90" r="42" fill="#2f6fed"/><text x="132" y="102" fill="#f5f6f8" font-size="30" font-family="sans-serif">' + label + '</text></svg>';
+    return 'data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64');
+  };
+  return [
+    {
+      id: 'demo-agent', version: '0.1.0', runtime: 'demo-agent', displayName: 'Demo Agent',
+      description: '示例 Node sidecar 插件（JSON-RPC / stdio）', rating: 4.6, ratingCount: 12,
+      screenshots: [shot('Demo Agent')], __sample: true,
+    },
+    {
+      id: 'probe-demo', version: '0.1.0', runtime: 'probe-demo', displayName: 'Probe Demo',
+      description: '示例 Tier 1 只读 JSON 探针', rating: 4.2, ratingCount: 8,
+      screenshots: [shot('Probe Demo')], __sample: true,
+    },
+  ];
+}
+
 export function registerIpc(
   hub: HubClient,
   getWebPane: () => WebPaneHost | null,
@@ -131,9 +150,10 @@ export function registerIpc(
   ipcMain.handle('shell:plugin-index', () => {
     try {
       const raw = JSON.parse(readFileSync(join(resolveHubHome(), 'plugins-index.json'), 'utf8')) as { index?: { plugins?: unknown[] } };
-      return raw.index?.plugins ?? [];
+      const list = raw.index?.plugins ?? [];
+      return list.length ? list : samplePluginIndex();
     } catch {
-      return [];
+      return samplePluginIndex();
     }
   });
 
