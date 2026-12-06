@@ -67,6 +67,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   const [model, setModel] = useState('');
   const [models, setModels] = useState([]);
   const [limits, setLimits] = useState(null);
+  const [market, setMarket] = useState([]);
 
   const applyProbes = useCallback((hosts) => {
     const list = Array.isArray(hosts?.candidates) && hosts.candidates.length
@@ -79,12 +80,14 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   const loadSettings = useCallback(async () => {
     // 插件可能在设置页打开后新增/更新；先刷新一次图标与分组元数据。
     try { await window.__ombData?.reloadPlugins?.(); } catch { /* 插件元数据不可用 */ }
-    const [cfg, terms, hosts, quorum] = await Promise.all([
+    const [cfg, terms, hosts, quorum, marketRows] = await Promise.all([
       shell?.getConfig?.().catch(() => null),
       shell?.listTerminals?.().catch(() => []),
       shell?.getHosts?.().catch(() => null),
       shell?.quorumModels?.().catch(() => null),
+      shell?.pluginIndex?.().catch(() => []),
     ]);
+    setMarket(Array.isArray(marketRows) ? marketRows : []);
     const terminalList = Array.isArray(terms) ? terms : [];
     const installedTerminalCount = terminalList.filter((terminal) => terminal && terminal.installed !== false).length;
     const probeList = applyProbes(hosts);
@@ -351,6 +354,27 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 <button className="ctl-pill" type="button" onClick={() => void saveLimits()}>保存限制</button>
               </Grid>
             ) : null}
+          </Section>
+
+          <Section title="插件市场">
+            {market.length ? (
+              <Grid columns={{minWidth: 220, max: 3}} gap={2}>
+                {market.map((plugin) => (
+                  <Card key={plugin.id + '@' + plugin.version} padding="sm">
+                    <VStack gap={1}>
+                      <HStack gap={2} align="center">
+                        <strong>{plugin.displayName || plugin.id}</strong>
+                        <span className="row-state st-idle">{plugin.version}</span>
+                      </HStack>
+                      <span className="settings-hint">{plugin.description || plugin.id + ' · ' + plugin.runtime}</span>
+                      <span className="settings-hint">agent-hub plugin install {plugin.id}</span>
+                    </VStack>
+                  </Card>
+                ))}
+              </Grid>
+            ) : (
+              <span className="settings-hint">还没有索引缓存。先运行 agent-hub plugin index &lt;url&gt; 或 plugin watch &lt;url&gt;。</span>
+            )}
           </Section>
 
           <section className="settings-section settings-appearance">

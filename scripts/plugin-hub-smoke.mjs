@@ -36,6 +36,7 @@ if (!existsSync(join(dist, 'plugins.js'))) {
 }
 const { activatePlugin, addPlugin, loadTrustedPlugins, pluginWakeFor } = await import(join(dist, 'plugins.js'));
 const { signAuditBatch, withAuditIds } = await import(join(dist, 'audit.js'));
+const { verifyRevocations } = await import(join(dist, 'revocations.js'));
 const { scanHostsBase } = await import(join(dist, 'host-discovery.js'));
 
 const home = mkdtempSync(join(tmpdir(), 'quorum-hub-'));
@@ -82,9 +83,12 @@ check('detect 进入候选列表', Boolean(candidate), scan.candidates.map((c) =
 check('未安装候选带 runtime', candidate && candidate.runtime === 'demo-hub' && candidate.installed === false, candidate);
 
 // ---- HTTP 端到端 ----
+const revocationKeypair = generateKeyPairSync('ed25519');
+const revocationPrivatePath = join(home, 'revocation-private.pem');
+writeFileSync(revocationPrivatePath, revocationKeypair.privateKey.export({ format: 'pem', type: 'pkcs8' }), { mode: 0o600 });
 const port = await freePort();
 const serve = spawn(process.execPath, [join(root, 'dist', 'main.js'), 'serve', '--port', String(port)], {
-  cwd: root, env: { ...process.env, AGENT_HUB_HOME: home }, stdio: ['ignore', 'pipe', 'pipe'],
+  cwd: root, env: { ...process.env, AGENT_HUB_HOME: home, QUORUM_REVOCATION_PRIVATE_KEY: revocationPrivatePath }, stdio: ['ignore', 'pipe', 'pipe'],
 });
 serve.stderr.on('data', () => {});
 try {
@@ -132,6 +136,11 @@ try {
   const auditGet = await fetch(base + '/v1/plugins/audit', { headers });
   const auditBody = await auditGet.json();
   check('GET /v1/plugins/audit 聚合', auditGet.status === 200 && auditBody.events.some((e) => e.event?.keyId === 'remote-key'), auditBody);
+  const chain = await (await fetch(base + '/v1/plugins/audit/verify', { headers })).json();
+  check('审计 Merkle 链校验', chain.ok === true && chain.events >= 2, chain);
+  const revocations = await (await fetch(base + '/v1/plugins/revocations', { headers })).json();
+  const revPublic = revocationKeypair.publicKey.export({ format: 'pem', type: 'spki' }).toString();
+  check('吊销列表远程签名', Boolean(revocations.signature) && verifyRevocations(revocations, revocations.signature, revPublic), revocations);
   const addRes = await fetch(base + '/v1/agents', {
     method: 'POST', headers,
     body: JSON.stringify({ id: 'demo-hub-main', runtime: 'demo-hub', display_name: 'Demo Hub' }),

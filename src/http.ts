@@ -23,6 +23,8 @@ import { isCap, issueSession, looksLikeSessionToken, verifySession, type Cap } f
 import type { DelegateInput, Orchestrator } from './orchestration.js';
 import { MCP_TOOLS, callMcpTool, toolByName } from './mcp-tools.js';
 import { auditEventId, verifyAuditBatch, withAuditIds, type AuditSignature } from './audit.js';
+import { chainHash, merkleRoot, sha256Hex } from './audit-merkle.js';
+import { signRevocations } from './revocations.js';
 
 /** 一次请求的鉴权结果：静态 token → 全 cap；会话令牌 → claims.caps。 */
 interface AuthContext {
@@ -237,6 +239,33 @@ async function handle(
     return;
   }
 
+  // ---- 吊销分发：插件撤回 + 密钥吊销/过期 ----
+  if (req.method === 'GET' && path === '/v1/plugins/revocations') {
+    requireCap(auth, 'read');
+    requireHuman(agent);
+    return sendJson(res, 200, signedRevocations(svc.cfg.home));
+  }
+
+  if (req.method === 'GET' && path === '/v1/plugins/revocations/stream') {
+    requireCap(auth, 'read');
+    requireHuman(agent);
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+    const send = (): void => {
+      const state = signedRevocations(svc.cfg.home);
+      res.write('event: revocations\ndata: ' + JSON.stringify({ at: new Date().toISOString(), ...state }) + '\n\n');
+    };
+    let last = pluginRevocationSignature(svc.cfg.home);
+    send();
+    const timer = setInterval(() => {
+      const next = pluginRevocationSignature(svc.cfg.home);
+      if (next === last) return;
+      last = next;
+      send();
+    }, 1000);
+    req.on('close', () => clearInterval(timer));
+    return;
+  }
+
   // ---- 插件审计汇聚（远程 push / 本地读取） ----
   if (req.method === 'POST' && path === '/v1/plugins/audit') {
     requireCap(auth, 'orchestrate');
@@ -261,11 +290,18 @@ async function handle(
     }
     const auditPath = join(svc.cfg.home, 'plugin-audit.jsonl');
     const known = new Set<string>();
+    let previousChain = '';
+    let previousSeq = 0;
     try {
       if (existsSync(auditPath)) {
         for (const line of readFileSync(auditPath, 'utf8').split('\n')) {
           if (!line.trim()) continue;
-          try { const row = JSON.parse(line) as { id?: string; event?: { id?: string } }; if (row.id) known.add(row.id); else if (row.event?.id) known.add(row.event.id); } catch { /* 跳过坏行 */ }
+          try {
+            const row = JSON.parse(line) as { id?: string; seq?: number; chainHash?: string; event?: { id?: string } };
+            if (row.id) known.add(row.id); else if (row.event?.id) known.add(row.event.id);
+            if (typeof row.chainHash === 'string') previousChain = row.chainHash;
+            if (typeof row.seq === 'number') previousSeq = Math.max(previousSeq, row.seq);
+          } catch { /* 跳过坏行 */ }
         }
       }
     } catch { /* 读不到按空去重集 */ }
@@ -273,7 +309,22 @@ async function handle(
     try {
       onAppend: {
         if (fresh.length === 0) break onAppend;
-        const lines = fresh.map((event) => JSON.stringify({ receivedAt: new Date().toISOString(), id: event.id ?? auditEventId(event), event })).join('\n') + '\n';
+        const ids = fresh.map((event) => event.id ?? auditEventId(event));
+        const batchId = sha256Hex(ids.join(':')).slice(0, 16);
+        const batchRoot = merkleRoot(ids);
+        const nextChain = chainHash(previousChain, batchRoot);
+        const origin = String(req.headers['x-quorum-origin'] ?? '');
+        const lines = fresh.map((event, index) => JSON.stringify({
+          seq: previousSeq + index + 1,
+          batchId,
+          batchRoot,
+          prevChain: previousChain,
+          chainHash: nextChain,
+          origin,
+          receivedAt: new Date().toISOString(),
+          id: ids[index],
+          event,
+        })).join('\n') + '\n';
         appendFileSync(auditPath, lines, { mode: 0o600 });
         chmodSync(auditPath, 0o600);
       }
@@ -281,6 +332,43 @@ async function handle(
       return sendJson(res, 500, { error: '写入审计失败: ' + String((err as Error)?.message || err) });
     }
     return sendJson(res, 200, { ok: true, received: fresh.length, duplicates: events.length - fresh.length });
+  }
+
+  if (req.method === 'GET' && path === '/v1/plugins/audit/verify') {
+    requireCap(auth, 'read');
+    requireHuman(agent);
+    const auditPath = join(svc.cfg.home, 'plugin-audit.jsonl');
+    const rows: Array<{ seq?: number; batchId?: string; batchRoot?: string; prevChain?: string; chainHash?: string; id?: string; event?: { id?: string } }> = [];
+    try {
+      if (existsSync(auditPath)) {
+        for (const line of readFileSync(auditPath, 'utf8').split('\n')) {
+          if (!line.trim()) continue;
+          try { rows.push(JSON.parse(line)); } catch { return sendJson(res, 200, { ok: false, error: '审计日志包含坏行' }); }
+        }
+      }
+    } catch (err) {
+      return sendJson(res, 500, { ok: false, error: '读取审计失败: ' + String((err as Error)?.message || err) });
+    }
+    const batches = new Map<string, typeof rows>();
+    for (const row of rows) {
+      if (!row.batchId) continue;
+      const list = batches.get(row.batchId) ?? [];
+      list.push(row);
+      batches.set(row.batchId, list);
+    }
+    let previous = '';
+    let checked = 0;
+    for (const [batchId, list] of batches) {
+      list.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+      const root = merkleRoot(list.map((row) => row.id ?? row.event?.id ?? ''));
+      const expected = chainHash(previous, root);
+      if (root !== list[0].batchRoot || expected !== list[0].chainHash || list[0].prevChain !== previous) {
+        return sendJson(res, 200, { ok: false, error: 'Merkle 链校验失败: ' + batchId, checked });
+      }
+      previous = expected;
+      checked += list.length;
+    }
+    return sendJson(res, 200, { ok: true, batches: batches.size, events: checked, head: previous });
   }
 
   if (req.method === 'GET' && path === '/v1/plugins/audit') {
@@ -861,6 +949,18 @@ function maybeReload(svc: HubServices): void {
  * port 必传：MCP 配置里的 mcp.json 指向 http://127.0.0.1:<port>/mcp，
  * 用默认值会在非 7676 端口上生成一份接不上的配置。
  */
+function signedRevocations(home: string): { schemaVersion: 1; plugins: unknown[]; keys: unknown[]; signature?: unknown } {
+  const state = readPluginRevocations(home);
+  const payload = { schemaVersion: 1 as const, plugins: state.plugins, keys: state.keys };
+  const keyPath = process.env.QUORUM_REVOCATION_PRIVATE_KEY;
+  if (keyPath) {
+    try {
+      return { ...payload, signature: signRevocations(payload, readFileSync(keyPath, 'utf8')) };
+    } catch { /* 密钥不可读时不签 */ }
+  }
+  return payload;
+}
+
 function readPluginRevocations(home: string): { plugins: unknown[]; keys: unknown[] } {
   const result = { plugins: [] as unknown[], keys: [] as unknown[] };
   try {

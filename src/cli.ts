@@ -16,6 +16,7 @@ import { downloadPluginTarball, fetchIndex, findManifestDir, isRevoked, loadInde
 import { satisfies } from './semver.js';
 import { addIndexKey, keyUsable, loadIndexAudit, loadIndexKeys, removeIndexKey, revokeIndexKey, rotateIndexKey, usableKeyMap } from './index-keys.js';
 import { signAuditBatch, withAuditIds } from './audit.js';
+import { verifyRevocations, type RevocationPayload } from './revocations.js';
 import { join as joinPath } from 'node:path';
 
 /** doctor 输出前缀：查表而不是嵌套三元，避免新增 level 时静默落到 '[FAIL]' */
@@ -363,6 +364,19 @@ export async function runCli(argv: string[]): Promise<number> {
         }
         return 0;
       }
+      if (sub === 'revocations') {
+        const hubUrl = _[2] ?? flagStr(flags, 'hub');
+        const token = flagStr(flags, 'token') ?? process.env.AGENT_HUB_TOKEN;
+        const keyPath = flagStr(flags, 'public-key');
+        if (!hubUrl || !token || !keyPath) throw new Error('用法: agent-hub plugin revocations <hub-url> --token <token> --public-key <pem>');
+        const res = await fetch(hubUrl.replace(/\/$/, '') + '/v1/plugins/revocations', { headers: { Authorization: 'Bearer ' + token } });
+        if (!res.ok) throw new Error('拉取吊销列表失败: HTTP ' + res.status);
+        const body = await res.json() as RevocationPayload & { signature?: { algorithm: 'ed25519'; value: string } };
+        if (!body.signature) throw new Error('吊销列表未签名');
+        if (!verifyRevocations(body, body.signature, readFileSync(keyPath, 'utf8'))) throw new Error('吊销列表签名校验失败');
+        console.log('吊销列表验签通过: ' + body.plugins.length + ' 个插件, ' + body.keys.length + ' 个密钥');
+        return 0;
+      }
       if (sub === 'audit') {
         const action = _[2] ?? 'list';
         const events = loadIndexAudit(home);
@@ -382,6 +396,8 @@ export async function runCli(argv: string[]): Promise<number> {
           const signature = signKeyPath ? signAuditBatch(signedEvents, readFileSync(signKeyPath, 'utf8')) : undefined;
           if (signature && !auditPublicPath) throw new Error('--sign-key 需要同时提供 --audit-public-key');
           const headers: Record<string, string> = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token };
+          const origin = flagStr(flags, 'origin');
+          if (origin) headers['X-Quorum-Origin'] = origin;
           if (auditPublicPath) {
             const { createPublicKey } = await import('node:crypto');
             const der = createPublicKey(readFileSync(auditPublicPath, 'utf8')).export({ format: 'der', type: 'spki' });

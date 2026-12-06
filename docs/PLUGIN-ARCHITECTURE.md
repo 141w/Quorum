@@ -1,6 +1,6 @@
 # Quorum Agent 插件架构方案
 
-> 状态：P0–P9 已实现（2026-12-06）；P9 含多版本激活、吊销分发与审计签名去重
+> 状态：P0–P10 已实现（2026-12-06）；P10 含审计 Merkle 链、跨 Hub 去重、签名吊销列表与市场 UI
 > 关联：[STATUS-ADAPTERS.md](STATUS-ADAPTERS.md)（现有内置状态 adapter 接入说明）
 
 ## 1. 目标与边界
@@ -719,6 +719,38 @@ Hub 新增：
 - 审计文件行带 `receivedAt/id/event`，0600。
 
 尚未实现：审计事件 Merkle 链、跨 Hub 去重、密钥吊销列表的远程签名。
+
+## 10.11 P10：Merkle 审计、跨 Hub 去重、签名吊销与市场 UI（2026-12-06）
+
+### 审计 Merkle 链
+
+- 每批审计事件生成 `batchId` 与 `batchRoot`（事件 id 的 Merkle 根）；
+- 行内记录 `seq / prevChain / chainHash`，链式覆盖前一批；
+- `GET /v1/plugins/audit/verify` 重新计算每个批次的 Merkle 根并验证链，返回 `{ok, batches, events, head}`；
+- 篡改/坏行会返回 `ok:false`。
+
+### 跨 Hub 去重
+
+- 审计事件 id 是内容哈希，跨 Hub 传播时保持稳定；
+- Hub 按 `id` 去重，支持 `X-Quorum-Origin` 标记来源；
+- `plugin audit push --origin <hub>` 可标注来源；
+- 重复事件返回 `{received, duplicates}`。
+
+### 签名吊销列表
+
+- `GET /v1/plugins/revocations` 对 `{schemaVersion, plugins, keys}` 做 Ed25519 签名；
+- 私钥路径由 `QUORUM_REVOCATION_PRIVATE_KEY` 指定（Hub 启动环境）；
+- SSE 推送同样的签名 payload；
+- CLI `plugin revocations <hub-url> --token ... --public-key ...` 验签并打印数量。
+
+### 插件市场 UI
+
+- 设置页新增「插件市场」区域；
+- 读取 `$AGENT_HUB_HOME/plugins-index.json` 的缓存条目，显示名称/版本/描述/安装命令；
+- shell 新增 `shell:plugin-index` IPC；
+- 构建产物打包进 `web/dist` 与 Electron shell（未做安装包）。
+
+尚未实现：审计 Merkle 证明的独立导出、市场一键安装按钮、插件截图/评分。
 
 ## 11. 为什么不现在做“Bun 插件宿主”
 

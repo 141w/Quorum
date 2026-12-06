@@ -1,4 +1,6 @@
 import { BrowserWindow, clipboard, ipcMain, Notification, shell } from 'electron';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { HubClient } from './hub-client';
 import type { WebPaneHost } from './web-pane';
 import type { DesktopPaneHost } from './desktop-pane';
@@ -56,6 +58,15 @@ export function registerIpc(
   ipcMain.handle('shell:snapshot', () => hub.snapshot());
 
   // 已信任插件的元数据（只读）：renderer 用来合并分组、颜色、图标与原生入口。
+  ipcMain.handle('shell:plugin-index', () => {
+    try {
+      const raw = JSON.parse(readFileSync(join(resolveHubHome(), 'plugins-index.json'), 'utf8')) as { index?: { plugins?: unknown[] } };
+      return raw.index?.plugins ?? [];
+    } catch {
+      return [];
+    }
+  });
+
   ipcMain.handle('shell:plugins', () => {
     try {
       return loadTrustedPlugins(resolveHubHome());
