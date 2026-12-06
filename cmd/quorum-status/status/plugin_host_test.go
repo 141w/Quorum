@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -276,6 +277,66 @@ func TestPluginHostDeclarativeProbe(t *testing.T) {
 		cancel()
 		host.Close()
 		t.Fatalf("expected probe idle to clear, got %+v", host.Snapshot())
+	}
+	cancel()
+	host.Close()
+}
+func TestMachODetection(t *testing.T) {
+	if testing.Short() {
+		t.Skip("system binary probe")
+	}
+	if !isMachOFile("/bin/ls") {
+		t.Fatal("/bin/ls should be Mach-O on macOS")
+	}
+	if isMachOFile(filepath.Join("testdata", "busy_plugin.py")) {
+		t.Fatal("python script must not be treated as Mach-O")
+	}
+}
+
+func TestPluginHostWASISidecar(t *testing.T) {
+	goBin, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("go toolchain not installed")
+	}
+	home := t.TempDir()
+	dir := filepath.Join(home, "plugins", "wasi-agent")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wasmPath := filepath.Join(dir, "adapter.wasm")
+	build := exec.Command(goBin, "build", "-o", wasmPath, "main.go")
+	build.Dir = filepath.Join("testdata", "wasiprobe")
+	build.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm", "GO111MODULE=off")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build wasm: %v %s", err, out)
+	}
+	manifest := PluginManifest{
+		SchemaVersion: 1, ID: "wasi-agent", Runtime: "wasi-agent", DisplayName: "WASI Agent", Version: "0.1.0",
+		Capabilities: []string{"status"},
+		Entry:        &PluginEntry{Runtime: "wasi", Command: "./adapter.wasm"},
+	}
+	raw, _ := json.Marshal(manifest)
+	if err := os.WriteFile(filepath.Join(dir, "plugin.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	host, err := NewPluginHost(home, "test", true, []string{"claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	host.Start(ctx)
+	host.SetActiveRuntimes(map[string]bool{"wasi-agent": true}, map[string][]PluginAgent{"wasi-agent": {{ID: "a"}}})
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		if st, ok := host.Snapshot()["wasi-agent"]; ok && st.State == StateBusy {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if st, ok := host.Snapshot()["wasi-agent"]; !ok || st.State != StateBusy {
+		cancel()
+		host.Close()
+		t.Fatalf("expected WASI busy, got %+v", host.Snapshot())
 	}
 	cancel()
 	host.Close()

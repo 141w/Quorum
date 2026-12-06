@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "wasi-demo",
+  "runtime": "wasi-demo",
+  "displayName": "WASI Demo",
+  "version": "0.1.0",
+  "capabilities": [
+    "status"
+  ],
+  "entry": {
+    "runtime": "wasi",
+    "command": "./adapter.wasm"
+  },
+  "permissions": {
+    "fs": [],
+    "process": [],
+    "network": false
+  }
+}

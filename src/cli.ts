@@ -11,7 +11,8 @@ import { installMcp, uninstallMcp, rollback, type InstallTarget, type InstallTra
 import { buildLaunchAgentPlist, buildServiceSpec, installService, restartService, serviceStatus, startService, stopService, uninstallService, waitForHealth } from './service.js';
 import { runDoctor, type DoctorLevel } from './doctor.js';
 import { scanHosts } from './host-discovery.js';
-import { addPlugin, listPlugins, pluginRoot, removePlugin, trustPlugin } from './plugins.js';
+import { addPlugin, listPlugins, pluginRoot, readManifest, removePlugin, trustPlugin, verifyPluginSignature } from './plugins.js';
+import { join as joinPath } from 'node:path';
 
 /** doctor 输出前缀：查表而不是嵌套三元，避免新增 level 时静默落到 '[FAIL]' */
 const DOCTOR_LEVEL_TAG: Record<DoctorLevel, string> = {
@@ -204,12 +205,26 @@ export async function runCli(argv: string[]): Promise<number> {
         if (rows.length === 0) { console.log('[OK]   没有插件'); return 0; }
         let bad = 0;
         for (const row of rows) {
-          if (row.trusted) {
-            console.log('[OK]   ' + row.id + ' ' + row.version);
-          } else {
+          if (!row.trusted) {
             bad++;
             console.log('[FAIL] ' + row.id + ' — ' + (row.reason ?? '未知'));
+            continue;
           }
+          console.log('[OK]   ' + row.id + ' ' + row.version);
+          // 二进制入口额外检查 macOS 签名/公证；脚本与 WASI 不适用。
+          try {
+            const manifest = readManifest(joinPath(pluginRoot(home), row.id));
+            const entry = manifest.entry?.runtime === 'binary'
+              ? (manifest.entry.targets?.[process.platform === 'darwin' ? 'darwin-' + (process.arch === 'arm64' ? 'arm64' : 'x64') : process.platform + '-' + process.arch] ?? manifest.entry.command)
+              : null;
+            if (entry) {
+              const sig = verifyPluginSignature(joinPath(pluginRoot(home), row.id, entry));
+              if (sig.applicable) {
+                if (sig.signed && sig.notarized) console.log('       签名/公证: OK');
+                else { console.log('       签名/公证: ' + (sig.signed ? '已签名但未通过公证/评估' : '未签名或签名无效') + (sig.detail ? ' · ' + sig.detail.slice(0, 160) : '')); }
+              }
+            }
+          } catch { /* doctor 不因单插件异常中断 */ }
         }
         return bad === 0 ? 0 : 1;
       }

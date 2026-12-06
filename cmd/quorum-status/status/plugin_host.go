@@ -434,6 +434,7 @@ type pluginProcess struct {
 	cmd     *exec.Cmd
 	stdin   io.WriteCloser
 	done    chan struct{}
+	kill    func()
 	exitErr error
 	mu      sync.Mutex
 	pending map[int64]chan rpcResponse
@@ -459,6 +460,9 @@ func (r *ringBuffer) Write(p []byte) (int, error) {
 func (r *ringBuffer) String() string { r.mu.Lock(); defer r.mu.Unlock(); return string(r.buf) }
 
 func startPluginProcess(rec PluginRecord) (*pluginProcess, error) {
+	if rec.EntryRun == "wasi" {
+		return startWasiProcess(rec)
+	}
 	var cmd *exec.Cmd
 	if rec.EntryRun == "node" {
 		nodeBin := strings.TrimSpace(os.Getenv("QUORUM_PLUGIN_NODE_BIN"))
@@ -657,7 +661,7 @@ func (p *pluginProcess) shutdown(wait time.Duration) {
 	select {
 	case <-p.done:
 	case <-time.After(wait):
-		p.killGroup()
+		p.terminate()
 	}
 }
 
@@ -666,8 +670,16 @@ func (p *pluginProcess) close() {
 	select {
 	case <-p.done:
 	case <-time.After(pluginShutdownWait):
-		p.killGroup()
+		p.terminate()
 	}
+}
+
+func (p *pluginProcess) terminate() {
+	if p.kill != nil {
+		p.kill()
+		return
+	}
+	p.killGroup()
 }
 
 func (p *pluginProcess) killGroup() {

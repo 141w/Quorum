@@ -1,6 +1,6 @@
 # Quorum Agent 插件架构方案
 
-> 状态：P0 / P1 / P2-Tier1 已实现（2026-12-06）；P2 SDK 与 P3 强隔离仍为规划
+> 状态：P0 / P1 / P2 / P3 签名与 WASI 预览已实现（2026-12-06）
 > 关联：[STATUS-ADAPTERS.md](STATUS-ADAPTERS.md)（现有内置状态 adapter 接入说明）
 
 ## 1. 目标与边界
@@ -523,6 +523,28 @@ Tier 1 已实现：Go `status/probe.go` 支持 json / jsonl / sqlite 只读探�
 - `scripts/plugin-template-smoke.mjs` 会真实启动生成的 status 插件，完成 initialize → status → shutdown 握手。
 
 尚未实现：远程发布、插件签名/公证、插件索引。
+
+## 10.4 P3：签名公证与 WASI 隔离（2026-12-06）
+
+### 签名/公证
+
+- `binary` 插件入口如果是 Mach-O，状态服务用 `/usr/bin/codesign --verify --strict --deep` 检查签名；
+- `--require-signed-plugins`（或 `QUORUM_REQUIRE_SIGNED_PLUGINS=1`）要求签名通过，否则拒载；
+- `--require-notarized-plugins`（或 `QUORUM_REQUIRE_NOTARIZED_PLUGINS=1`）额外要求 `/usr/sbin/spctl --assess --type execute` 通过；
+- 默认只记录/报告，不阻断本地开发；`agent-hub plugin doctor` 会显示 `签名/公证: OK` 或具体失败原因；
+- 脚本（Python/Node）和 `.wasm` 不做 Mach-O 签名检查。
+
+注意：`spctl` 对命令行二进制可能返回 `rejected (the code is valid but does not seem to be an app)`；需要严格公证校验的分发场景建议把插件做成已签名的 `.app`/标准可执行分发形态，并用 `--require-notarized-plugins` 验证。
+
+### WASI 隔离
+
+- `entry.runtime = "wasi"`，入口必须是 `.wasm`；
+- 使用 Go 内置 `wazero` 运行，模块通过 stdio 走同一套 JSON-RPC 协议；
+- 默认**没有宿主文件系统 preopen、没有网络、没有子进程**，只有 stdin/stdout/stderr 和有限环境变量；
+- 因此 WASI 插件适合纯计算/编码转换；需要读本机会话文件的 status 插件优先用 Tier 1 `probe` 或已签名 binary；
+- 示例：[examples/plugin-wasi](../examples/plugin-wasi)。
+
+尚未实现：`engines.quorum` 的完整 semver 兼容矩阵、WASI 只读目录预挂载、远程插件索引与签名分发。
 
 ## 11. 为什么不现在做“Bun 插件宿主”
 

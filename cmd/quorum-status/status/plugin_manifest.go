@@ -210,8 +210,8 @@ func validatePluginManifest(m PluginManifest, dir string) error {
 			}
 		}
 		if m.Entry != nil {
-			if m.Entry.Runtime != "binary" && m.Entry.Runtime != "node" {
-				return fmt.Errorf("entry.runtime 只支持 binary / node")
+			if m.Entry.Runtime != "binary" && m.Entry.Runtime != "node" && m.Entry.Runtime != "wasi" {
+				return fmt.Errorf("entry.runtime 只支持 binary / node / wasi")
 			}
 			if m.Entry.Runtime == "node" {
 				for _, a := range m.Entry.Args {
@@ -299,6 +299,9 @@ func resolvePluginEntry(record *PluginRecord) error {
 	if m.Entry.Runtime == "binary" && info.Mode().Perm()&0o111 == 0 {
 		return fmt.Errorf("entry 不是可执行文件")
 	}
+	if m.Entry.Runtime == "wasi" && !strings.HasSuffix(strings.ToLower(resolved), ".wasm") {
+		return fmt.Errorf("WASI entry 必须是 .wasm 文件")
+	}
 	record.Entry = resolved
 	record.EntryRun = m.Entry.Runtime
 	record.EntryArgs = append([]string{}, m.Entry.Args...)
@@ -355,6 +358,14 @@ func discoverPluginRecords(home string, allowDev bool) ([]PluginRecord, error) {
 			rec.Error = err.Error()
 			records = append(records, rec)
 			continue
+		}
+		if rec.EntryRun == "binary" && isMachOFile(rec.Entry) {
+			sig := verifyMachOSignature(rec.Entry)
+			if (requireSignedPlugins() && !sig.Signed) || (requireNotarizedPlugins() && !sig.Notarized) {
+				rec.Error = "二进制插件未通过签名/公证校验: " + sig.Detail
+				records = append(records, rec)
+				continue
+			}
 		}
 		locked, ok := lockByID[m.ID]
 		if !ok {

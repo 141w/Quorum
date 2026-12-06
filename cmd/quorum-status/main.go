@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"os/signal"
 	"runtime"
 	"strconv"
@@ -28,9 +29,13 @@ func main() {
 	var showVersion bool
 	var portFlag int
 	var allowDevPlugins bool
+	var requireSignedPlugins bool
+	var requireNotarizedPlugins bool
 	flag.BoolVar(&showVersion, "version", false, "打印版本并退出")
 	flag.IntVar(&portFlag, "port", 0, "监听端口（覆盖 QUORUM_STATUS_PORT）")
 	flag.BoolVar(&allowDevPlugins, "allow-dev-plugins", false, "允许未写入 plugins-lock.json 的本地插件（仅调试）")
+	flag.BoolVar(&requireSignedPlugins, "require-signed-plugins", false, "要求 Mach-O 二进制插件通过 codesign 校验")
+	flag.BoolVar(&requireNotarizedPlugins, "require-notarized-plugins", false, "要求 Mach-O 二进制插件通过 spctl 公证评估（更严格）")
 	flag.Parse()
 	if showVersion {
 		fmt.Printf("quorum-status %s (%s/%s)\n", version, runtime.GOOS, runtime.GOARCH)
@@ -45,6 +50,12 @@ func main() {
 		cfg.DoneWindowS = defaultDoneWindow
 	}
 
+	if requireSignedPlugins {
+		_ = os.Setenv("QUORUM_REQUIRE_SIGNED_PLUGINS", "1")
+	}
+	if requireNotarizedPlugins {
+		_ = os.Setenv("QUORUM_REQUIRE_NOTARIZED_PLUGINS", "1")
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 

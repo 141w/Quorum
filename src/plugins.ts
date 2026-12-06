@@ -5,6 +5,7 @@
  * 已批准权限与 web url。哈希或权限变化即失效，必须重新 trust。
  */
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { WakeSpec } from './types.js';
@@ -285,4 +286,35 @@ export function addPlugin(home: string, sourceDir: string, options: { force?: bo
   if (existsSync(target)) rmSync(target, { recursive: true, force: true });
   cpSync(sourceDir, target, { recursive: true });
   return trustPlugin(home, manifest.id, { overrideBuiltin: options.overrideBuiltin });
+}
+export interface PluginSignatureCheck {
+  applicable: boolean;
+  signed: boolean;
+  notarized: boolean;
+  detail: string;
+}
+
+function isMachOFile(path: string): boolean {
+  try {
+    const raw = readFileSync(path);
+    if (raw.length < 4) return false;
+    const magic = raw.readUInt32BE(0);
+    return [0xfeedface, 0xfeedfacf, 0xcafebabe, 0xbebafeca, 0xcffaedfe, 0xcefaedfe].includes(magic);
+  } catch { return false; }
+}
+
+/** macOS 二进制签名/公证检查；脚本与 wasm 返回 applicable=false。 */
+export function verifyPluginSignature(entryPath: string): PluginSignatureCheck {
+  if (process.platform !== 'darwin' || !isMachOFile(entryPath)) {
+    return { applicable: false, signed: false, notarized: false, detail: '' };
+  }
+  const codesign = spawnSync('/usr/bin/codesign', ['--verify', '--strict', '--deep', entryPath], { encoding: 'utf8', timeout: 5000 });
+  if (codesign.status !== 0) {
+    return { applicable: true, signed: false, notarized: false, detail: String(codesign.stderr || codesign.stdout || codesign.error?.message || '').trim() };
+  }
+  const spctl = spawnSync('/usr/sbin/spctl', ['--assess', '--type', 'execute', '--verbose=4', entryPath], { encoding: 'utf8', timeout: 5000 });
+  if (spctl.status !== 0) {
+    return { applicable: true, signed: true, notarized: false, detail: String(spctl.stderr || spctl.stdout || spctl.error?.message || '').trim() };
+  }
+  return { applicable: true, signed: true, notarized: true, detail: '' };
 }
