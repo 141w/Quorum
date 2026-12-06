@@ -161,6 +161,12 @@ try {
   check('跨 Hub 新事件导入', peerImport.ok === true && peerImport.received === 1, peerImport);
   const peerProof = await (await fetch(base + '/v1/plugins/audit/proof?batchId=peer-batch&eventId=' + encodeURIComponent(peerEvent.id), { headers })).json();
   check('跨 Hub 证明保留来源链', peerProof.ok === true && peerProof.source?.hub === 'peer-hub' && peerProof.source?.chainHash === 'peer-chain', peerProof);
+  const conflictImport = await (await fetch(base + '/v1/plugins/audit/import', {
+    method: 'POST', headers,
+    body: JSON.stringify({ source: 'peer-hub', rows: [{ id: peerEvent.id, batchId: 'peer-batch-2', event: { ...peerEvent, keyId: 'different' } }] }),
+  })).json();
+  check('跨 Hub 内容冲突被识别', conflictImport.ok === true && conflictImport.conflicts === 1, conflictImport);
+
 
   const ratingPost = await fetch(base + '/v1/plugins/ratings', {
     method: 'POST', headers,
@@ -177,6 +183,20 @@ try {
   check('评分审核通过', reviewPost.status === 200, reviewPost.status);
   const afterReview = await (await fetch(base + '/v1/plugins/ratings?pluginId=demo-hub', { headers })).json();
   check('审核后计入聚合', afterReview.count === 1 && afterReview.average === 5, afterReview);
+  const editRating = await fetch(base + '/v1/plugins/ratings/' + encodeURIComponent(ratingBody.rating.ratingId), {
+    method: 'PATCH', headers,
+    body: JSON.stringify({ rating: 4, comment: 'edited' }),
+  });
+  const editBody = await editRating.json();
+  check('评分编辑回到待审核', editRating.status === 200 && editBody.rating?.status === 'pending' && editBody.rating?.rating === 4, editBody);
+  const afterEdit = await (await fetch(base + '/v1/plugins/ratings?pluginId=demo-hub', { headers })).json();
+  check('编辑后旧评分不计入', afterEdit.count === 0, afterEdit);
+  await fetch(base + '/v1/plugins/ratings/review', { method: 'POST', headers, body: JSON.stringify({ ratingId: ratingBody.rating.ratingId, decision: 'approved' }) });
+  const delRating = await fetch(base + '/v1/plugins/ratings/' + encodeURIComponent(ratingBody.rating.ratingId), { method: 'DELETE', headers });
+  check('评分删除成功', delRating.status === 200, delRating.status);
+  const afterDelete = await (await fetch(base + '/v1/plugins/ratings?pluginId=demo-hub', { headers })).json();
+  check('删除后不计入聚合', afterDelete.count === 0, afterDelete);
+
   const addRes = await fetch(base + '/v1/agents', {
     method: 'POST', headers,
     body: JSON.stringify({ id: 'demo-hub-main', runtime: 'demo-hub', display_name: 'Demo Hub' }),

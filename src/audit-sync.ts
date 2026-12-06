@@ -58,8 +58,27 @@ export function startAuditSync(options: AuditSyncOptions): () => void {
           signal: AbortSignal.timeout(15000),
         });
         if (!imported.ok) throw new Error('import HTTP ' + imported.status);
-        const result = await imported.json() as { received?: number; duplicates?: number };
-        log('peer ' + peer.url + ' received=' + (result.received ?? 0) + ' duplicates=' + (result.duplicates ?? 0));
+        const result = await imported.json() as { received?: number; duplicates?: number; conflicts?: number };
+        log('pull ' + peer.url + ' received=' + (result.received ?? 0) + ' duplicates=' + (result.duplicates ?? 0) + ' conflicts=' + (result.conflicts ?? 0));
+
+        // 双向：把本地事件推回 peer；peer 按 id 去重并报告冲突。
+        const localExport = await fetch(localUrl + '/v1/plugins/audit/export?since=0', {
+          headers: { Authorization: 'Bearer ' + human.token },
+          signal: AbortSignal.timeout(15000),
+        });
+        if (!localExport.ok) throw new Error('local export HTTP ' + localExport.status);
+        const localBody = await localExport.json() as { events?: unknown[] };
+        if (Array.isArray(localBody.events) && localBody.events.length > 0) {
+          const pushed = await fetch(peer.url + '/v1/plugins/audit/import', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + peer.token },
+            body: JSON.stringify({ source: localUrl, rows: localBody.events }),
+            signal: AbortSignal.timeout(15000),
+          });
+          if (!pushed.ok) throw new Error('push import HTTP ' + pushed.status);
+          const pushedResult = await pushed.json() as { received?: number; duplicates?: number; conflicts?: number };
+          log('push ' + peer.url + ' received=' + (pushedResult.received ?? 0) + ' duplicates=' + (pushedResult.duplicates ?? 0) + ' conflicts=' + (pushedResult.conflicts ?? 0));
+        }
       } catch (err) {
         log('peer ' + peer.url + ' 同步失败: ' + (err instanceof Error ? err.message : String(err)));
       }

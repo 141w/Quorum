@@ -17,6 +17,8 @@ export interface PluginRating {
   createdAt: string;
   reviewedAt?: string;
   reviewer?: string;
+  updatedAt?: string;
+  deleted?: boolean;
 }
 
 export interface RatingSummary {
@@ -78,8 +80,34 @@ export function reviewRating(home: string, ratingId: string, decision: 'approved
   return rating;
 }
 
+export function updateRating(home: string, ratingId: string, agentId: string, input: { rating: number; comment?: string }): PluginRating | null {
+  const rows = loadRatings(home);
+  const rating = rows.find((row) => row.ratingId === ratingId && !row.deleted);
+  if (!rating) return null;
+  if (!Number.isInteger(input.rating) || input.rating < 1 || input.rating > 5) throw new Error('rating 必须是 1..5 的整数');
+  const next: PluginRating = {
+    ...rating,
+    rating: input.rating,
+    comment: input.comment?.slice(0, 1000),
+    status: 'pending',
+    agentId,
+    updatedAt: new Date().toISOString(),
+  };
+  saveRating(home, next);
+  return next;
+}
+
+export function deleteRating(home: string, ratingId: string): PluginRating | null {
+  const rows = loadRatings(home);
+  const rating = rows.find((row) => row.ratingId === ratingId && !row.deleted);
+  if (!rating) return null;
+  const next: PluginRating = { ...rating, deleted: true, status: 'rejected', updatedAt: new Date().toISOString() };
+  saveRating(home, next);
+  return next;
+}
+
 export function summarizeRatings(home: string, pluginId: string, includePending = false): RatingSummary {
-  const all = loadRatings(home).filter((row) => row.pluginId === pluginId);
+  const all = loadRatings(home).filter((row) => row.pluginId === pluginId && !row.deleted);
   const approved = all.filter((row) => row.status === 'approved');
   const visible = includePending ? all : approved;
   const average = approved.length ? approved.reduce((sum, row) => sum + row.rating, 0) / approved.length : 0;

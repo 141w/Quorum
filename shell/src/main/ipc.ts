@@ -1,5 +1,5 @@
 import { app, BrowserWindow, clipboard, ipcMain, Notification, shell } from 'electron';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -11,6 +11,25 @@ import { resolveHubHome } from './hub-home';
 import { loadTrustedPlugins } from './plugin-meta';
 
 /** IPC 白名单：renderer 只能调用这里显式列出的能力。 */
+function pruneScreenshotCache(dir: string): void {
+  try {
+    if (!existsSync(dir)) return;
+    const maxBytes = Math.max(1024 * 1024, Number(process.env.QUORUM_SCREENSHOT_CACHE_BYTES ?? 50 * 1024 * 1024));
+    const maxAgeMs = Math.max(3600, Number(process.env.QUORUM_SCREENSHOT_MAX_AGE_S ?? 30 * 24 * 3600)) * 1000;
+    const now = Date.now();
+    const files = readdirSync(dir).map((name) => {
+      const path = join(dir, name);
+      const stat = statSync(path);
+      return { path, size: stat.size, mtime: stat.mtimeMs };
+    }).sort((a, b) => a.mtime - b.mtime);
+    let total = files.reduce((sum, file) => sum + file.size, 0);
+    for (const file of files) {
+      if (total <= maxBytes && now - file.mtime <= maxAgeMs) continue;
+      try { unlinkSync(file.path); total -= file.size; } catch { /* 跳过 */ }
+    }
+  } catch { /* 缓存淘汰失败不影响读取 */ }
+}
+
 export function registerIpc(
   hub: HubClient,
   getWebPane: () => WebPaneHost | null,
@@ -65,6 +84,7 @@ export function registerIpc(
     if (!/^https:\/\//i.test(url)) return '';
     const hash = createHash('sha256').update(url).digest('hex');
     const dir = join(resolveHubHome(), 'plugin-screenshots');
+    pruneScreenshotCache(dir);
     const path = join(dir, hash + '.img');
     try {
       if (existsSync(path)) {

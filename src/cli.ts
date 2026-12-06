@@ -415,6 +415,23 @@ export async function runCli(argv: string[]): Promise<number> {
         }
         throw new Error('未知 audit 子命令: ' + action + '（可用 list | push）');
       }
+      if (sub === 'rating-edit') {
+        const ratingId = _[2];
+        const score = Number(_[3]);
+        if (!ratingId || !Number.isInteger(score) || score < 1 || score > 5) throw new Error('用法: agent-hub plugin rating-edit <ratingId> <1..5> [--comment <text>]');
+        const { url, token } = cliIdentity(home);
+        await hub(url, token, '/v1/plugins/ratings/' + encodeURIComponent(ratingId), { method: 'PATCH', body: JSON.stringify({ rating: score, comment: flagStr(flags, 'comment') }) });
+        console.log('评分已修改，重新进入审核');
+        return 0;
+      }
+      if (sub === 'rating-delete') {
+        const ratingId = _[2];
+        if (!ratingId) throw new Error('用法: agent-hub plugin rating-delete <ratingId>');
+        const { url, token } = cliIdentity(home);
+        await hub(url, token, '/v1/plugins/ratings/' + encodeURIComponent(ratingId), { method: 'DELETE' });
+        console.log('评分已删除');
+        return 0;
+      }
       if (sub === 'rate') {
         const pluginId = _[2];
         const score = Number(_[3]);

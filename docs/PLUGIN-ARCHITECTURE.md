@@ -766,7 +766,12 @@ Hub 新增：
 - 跨 Hub 证明：import 行保留 `source.{hub,batchId,batchRoot,chainHash}`，proof 端点返回 `source`，本地 batchId 被重写时按 eventId 自动定位；
 - 市场「安装」按钮经 `shell:plugin-install` 调用本地 CLI。
 
-尚未实现：评分编辑/删除、截图 CDN 淘汰、跨 Hub 双向冲突合并。
+本轮补齐：
+
+- 评分编辑/删除：`PATCH/DELETE /v1/plugins/ratings/:id`，编辑后回到 pending，删除后不计入聚合；CLI `rating-edit` / `rating-delete`；
+- 截图缓存淘汰：`QUORUM_SCREENSHOT_CACHE_BYTES`（默认 50 MiB）与 `QUORUM_SCREENSHOT_MAX_AGE_S`（默认 30 天），按 mtime 从最旧开始清理；
+- 跨 Hub 双向同步：定时 pull export + push 本地 export 到 peer，导入时按 id 去重并报告 `conflicts`；
+- 安装包：`shell/dist-app/Quorum-darwin-arm64/Quorum.app` 与 `Quorum-0.2.0-arm64.dmg`，ad-hoc 签名校验通过（未做 Developer ID 公证）。
 
 ## 11. 为什么不现在做“Bun 插件宿主”
 
