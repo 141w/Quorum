@@ -233,6 +233,13 @@ function permissionsSame(a: Record<string, unknown> | undefined, b: unknown): bo
 export function loadTrustedPlugins(home: string): TrustedPlugin[] {
   const root = pluginRoot(home);
   if (!existsSync(root)) return [];
+  const revoked = new Set<string>();
+  try {
+    const cache = JSON.parse(readFileSync(join(home, 'plugins-index.json'), 'utf8')) as { index?: { revoked?: Array<{ id?: string; version?: string }> } };
+    for (const r of cache.index?.revoked ?? []) {
+      if (typeof r.id === 'string') revoked.add(r.id + '\u0000' + (r.version ?? ''));
+    }
+  } catch { /* 没有索引缓存 */ }
   const lock = readLock(home);
   const byId = new Map(lock.plugins.map((entry) => [entry.id, entry]));
   const out: TrustedPlugin[] = [];
@@ -245,6 +252,7 @@ export function loadTrustedPlugins(home: string): TrustedPlugin[] {
     let manifest: PluginManifestShape;
     try { manifest = readManifest(dir); } catch { continue; }
     if (manifest.id !== name || !ID_PATTERN.test(manifest.runtime)) continue;
+    if (revoked.has(manifest.id + '\u0000' + (manifest.version ?? '')) || revoked.has(manifest.id + '\u0000')) continue;
     const locked = byId.get(manifest.id);
     if (!locked || locked.version !== manifest.version) continue;
     if (sha256File(manifestPath) !== locked.manifestSha256) continue;

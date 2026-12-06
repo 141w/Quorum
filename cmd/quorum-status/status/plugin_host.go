@@ -175,6 +175,7 @@ func pluginSignature(home string) string {
 		}
 	}
 	stat(filepath.Join(home, "plugins-lock.json"))
+	stat(filepath.Join(home, "plugins-index.json"))
 	root := filepath.Join(home, "plugins")
 	entries, _ := os.ReadDir(root)
 	for _, entry := range entries {

@@ -83,6 +83,17 @@ function sha256File(path: string): string {
   return createHash('sha256').update(readFileSync(path)).digest('hex');
 }
 
+function revokedSet(home: string): Set<string> {
+  const out = new Set<string>();
+  try {
+    const raw = JSON.parse(readFileSync(join(home, 'plugins-index.json'), 'utf8')) as { index?: { revoked?: Array<{ id?: string; version?: string }> } };
+    for (const r of raw.index?.revoked ?? []) {
+      if (typeof r.id === 'string') out.add(r.id + '\u0000' + (r.version ?? ''));
+    }
+  } catch { /* 没有索引缓存 */ }
+  return out;
+}
+
 function readLock(home: string): Map<string, LockEntry> {
   const path = join(home, 'plugins-lock.json');
   const map = new Map<string, LockEntry>();
@@ -129,6 +140,7 @@ export function loadTrustedPlugins(home: string): PluginMeta[] {
   const root = join(home, 'plugins');
   if (!existsSync(root)) return [];
   const lock = readLock(home);
+  const revoked = revokedSet(home);
   const out: PluginMeta[] = [];
   for (const name of readdirSync(root)) {
     if (!ID_PATTERN.test(name)) continue;
@@ -143,6 +155,7 @@ export function loadTrustedPlugins(home: string): PluginMeta[] {
     if (!ID_PATTERN.test(manifest.id) || !ID_PATTERN.test(manifest.runtime)) continue;
     const locked = lock.get(manifest.id);
     if (!locked) continue;
+    if (revoked.has(manifest.id + '\u0000' + (manifest.version ?? '')) || revoked.has(manifest.id + '\u0000')) continue;
     if (locked.version !== manifest.version) continue;
     if (sha256File(manifestPath) !== locked.manifestSha256) continue;
     const rel = entryRelPath(manifest);

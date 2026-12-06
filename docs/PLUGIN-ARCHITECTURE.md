@@ -1,6 +1,6 @@
 # Quorum Agent 插件架构方案
 
-> 状态：P0–P4 已实现（2026-12-06）；P4 含索引/安装与 engines 兼容门禁
+> 状态：P0–P5 已实现（2026-12-06）；P5 含索引签名、多平台包与撤回
 > 关联：[STATUS-ADAPTERS.md](STATUS-ADAPTERS.md)（现有内置状态 adapter 接入说明）
 
 ## 1. 目标与边界
@@ -567,6 +567,38 @@ Tier 1 已实现：Go `status/probe.go` 支持 json / jsonl / sqlite 只读探�
   - 空范围 = 不限制；`dev` 版本跳过门禁（本地开发）。
 
 尚未实现：多平台 tarball 选择、索引签名、插件撤回/yank、依赖解析。
+
+## 10.6 P5：索引签名、多平台包与撤回（2026-12-06）
+
+### 索引签名
+
+- 索引可带 `signature: { algorithm: "ed25519", keyId?, value }`；
+- `agent-hub plugin index <url> --public-key <pem>` 使用本地公钥验签，缺公钥时拒绝已签名索引；
+- `--require-signature` 强制索引必须验签；
+- 签名覆盖 `canonicalIndexPayload()`：`schemaVersion`、`issuedAt`、`expiresAt`、`plugins`、`revoked`，不包含 `signature` 自身；
+- 缓存记录 `verified`，`plugin install` 可要求 `--require-signature` 使用已验签缓存。
+
+### 多平台 tarball
+
+```json
+"targets": {
+  "darwin-arm64": { "tarball": "https://.../demo-arm64.tgz", "sha256": "..." },
+  "darwin-x64":   { "tarball": "https://.../demo-x64.tgz",   "sha256": "..." }
+}
+```
+
+- 没有 `targets` 时回退旧的单包 `tarball/sha256`；
+- `plugin install` 按 `process.platform-process.arch` 选包，也可 `--platform darwin-arm64` 覆盖；
+- 每个平台包独立校验 SHA-256。
+
+### 撤回
+
+- 索引可带 `revoked: [{ id, version?, reason?, at? }]`；
+- `plugin install` 拒绝已撤回版本；`plugin list` 标记 `REVOKED`；`plugin doctor` 失败；
+- 状态服务、shell 元数据和 Hub `/v1/plugins` 读取 `plugins-index.json`，运行时跳过已撤回插件；
+- 索引缓存 mtime 进入状态服务插件签名，撤回后会自动重载。
+
+尚未实现：索引签名密钥轮换/多公钥信任库、撤回的在线实时推送、平台包依赖解析。
 
 ## 11. 为什么不现在做“Bun 插件宿主”
 

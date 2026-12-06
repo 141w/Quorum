@@ -4,7 +4,7 @@
  * 使用本机 HTTP 镜像，QUORUM_PLUGIN_INDEX_INSECURE=1 仅测试用。
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { createServer } from 'node:http';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const cli = join(root, 'dist', 'main.js');
+const { canonicalIndexPayload } = await import(join(root, 'dist', 'plugin-index.js'));
 let failures = 0;
 function check(name, cond, extra) {
   if (cond) console.log('  ok  ' + name);
@@ -49,13 +50,24 @@ if (tar.status !== 0) { console.error('tar failed'); process.exit(1); }
 const sha = createHash('sha256').update(readFileSync(tarball)).digest('hex');
 const port = await freePort();
 const base = 'http://127.0.0.1:' + port;
+const targets = {
+  'darwin-arm64': { tarball: base + '/demo.tgz', sha256: sha },
+  'darwin-x64': { tarball: base + '/demo.tgz', sha256: sha },
+  'linux-x64': { tarball: base + '/demo.tgz', sha256: sha },
+};
 const index = {
   schemaVersion: 1,
   plugins: [
-    { id: 'demo-index', version: '0.1.0', runtime: 'demo-index', displayName: 'Demo Index', tarball: base + '/demo.tgz', sha256: sha, engines: { quorum: '>=0.2.0' } },
-    { id: 'demo-old', version: '0.1.0', runtime: 'demo-old', tarball: base + '/demo.tgz', sha256: sha, engines: { quorum: '>=9.0.0' } },
+    { id: 'demo-index', version: '0.1.0', runtime: 'demo-index', displayName: 'Demo Index', targets, engines: { quorum: '>=0.2.0' } },
+    { id: 'demo-old', version: '0.1.0', runtime: 'demo-old', targets, engines: { quorum: '>=9.0.0' } },
+    { id: 'demo-revoked', version: '0.1.0', runtime: 'demo-revoked', targets },
   ],
+  revoked: [{ id: 'demo-revoked', version: '0.1.0', reason: 'test revocation' }],
 };
+const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+const publicKeyPath = join(work, 'index-key.pem');
+writeFileSync(publicKeyPath, publicKey.export({ format: 'pem', type: 'spki' }));
+index.signature = { algorithm: 'ed25519', keyId: 'test-key', value: sign(null, Buffer.from(canonicalIndexPayload(index)), privateKey).toString('base64') };
 const server = createServer((req, res) => {
   if (req.url === '/index.json') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(index)); return; }
   if (req.url === '/demo.tgz') { res.writeHead(200, { 'Content-Type': 'application/gzip' }); res.end(readFileSync(tarball)); return; }
@@ -64,8 +76,10 @@ const server = createServer((req, res) => {
 await new Promise((r) => server.listen(port, '127.0.0.1', r));
 const env = { QUORUM_PLUGIN_INDEX_INSECURE: '1', AGENT_HUB_HOME: home };
 try {
-  const idx = await run(['plugin', 'index', base + '/index.json', '--home', home], env);
-  check('plugin index 拉取并缓存', idx.code === 0 && idx.out.includes('demo-index'), idx.out);
+  const unsigned = await run(['plugin', 'index', base + '/index.json', '--home', home], env);
+  check('签名索引缺公钥被拒绝', unsigned.code !== 0 && unsigned.out.includes('需要 --public-key'), unsigned.out);
+  const idx = await run(['plugin', 'index', base + '/index.json', '--public-key', publicKeyPath, '--home', home], env);
+  check('plugin index 验签并缓存', idx.code === 0 && idx.out.includes('签名已验证') && idx.out.includes('demo-index'), idx.out);
   check('索引缓存写入', readFileSync(join(home, 'plugins-index.json'), 'utf8').includes('demo-index'));
   const list = await run(['plugin', 'list', '--home', home], env);
   check('安装前未信任', list.out.includes('untrusted') || list.out.includes('还没有安装插件'), list.out);
@@ -76,6 +90,8 @@ try {
   check('doctor 通过', doctor.code === 0, doctor.out);
   const bad = await run(['plugin', 'install', 'demo-old', '--home', home], env);
   check('engines 不兼容被拒绝', bad.code !== 0 && bad.out.includes('不兼容'), bad.out);
+  const revoked = await run(['plugin', 'install', 'demo-revoked', '--home', home], env);
+  check('撤回插件被拒绝', revoked.code !== 0 && revoked.out.includes('已撤回'), revoked.out);
   const home2 = join(work, 'home2');
   mkdirSync(home2, { recursive: true });
   const badHash = await run(['plugin', 'install', 'demo-index', '--home', home2], { ...env, AGENT_HUB_HOME: home2 });

@@ -339,6 +339,7 @@ func discoverPluginRecordsVersion(home string, allowDev bool, hostVersion string
 		return nil, err
 	}
 	records := make([]PluginRecord, 0, len(entries))
+	revoked := loadRevokedPlugins(home)
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -358,6 +359,11 @@ func discoverPluginRecordsVersion(home string, allowDev bool, hostVersion string
 			continue
 		}
 		rec := PluginRecord{Manifest: m, Dir: dir}
+		if isPluginRevoked(revoked, m.ID, m.Version) {
+			rec.Error = "插件已被索引撤回"
+			records = append(records, rec)
+			continue
+		}
 		if err := checkEngines(m, hostVersion); err != nil {
 			rec.Error = err.Error()
 			records = append(records, rec)

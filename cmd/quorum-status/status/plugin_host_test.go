@@ -379,3 +379,25 @@ func TestCheckEnginesRejectsIncompatible(t *testing.T) {
 		t.Fatalf("dev host should skip gate: %v", err)
 	}
 }
+func TestPluginRevokedByIndex(t *testing.T) {
+	home := t.TempDir()
+	writeTestPlugin(t, home, "my-agent", "my-agent", busyPluginBody(t))
+	trustTestPlugin(t, home, "my-agent")
+	if err := os.WriteFile(filepath.Join(home, "plugins-index.json"), []byte(`{"index":{"revoked":[{"id":"my-agent","version":"0.1.0"}]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	records, err := discoverPluginRecords(home, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 || records[0].Trusted || !strings.Contains(records[0].Error, "撤回") {
+		t.Fatalf("expected revoked record, got %+v", records)
+	}
+	host, err := NewPluginHost(home, "0.2.0", false, []string{"claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(host.records) != 0 {
+		t.Fatalf("revoked plugin must not load: %+v", host.records)
+	}
+}

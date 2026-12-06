@@ -12,7 +12,7 @@ import { buildLaunchAgentPlist, buildServiceSpec, installService, restartService
 import { runDoctor, type DoctorLevel } from './doctor.js';
 import { scanHosts } from './host-discovery.js';
 import { addPlugin, listPlugins, pluginRoot, readManifest, removePlugin, trustPlugin, verifyPluginSignature } from './plugins.js';
-import { downloadPluginTarball, fetchIndex, findManifestDir, loadIndexCache, saveIndexCache } from './plugin-index.js';
+import { downloadPluginTarball, fetchIndex, findManifestDir, isRevoked, loadIndexCache, platformKey, saveIndexCache, selectIndexTarget } from './plugin-index.js';
 import { satisfies } from './semver.js';
 import { join as joinPath } from 'node:path';
 
@@ -139,11 +139,12 @@ async function pokeReload(url: string, token: string): Promise<void> {
   } catch { /* 守护进程没开：忽略 */ }
 }
 
-function printIndex(url: string, fetchedAt: string, index: { plugins: Array<{ id: string; version: string; runtime: string; displayName?: string; engines?: { quorum?: string } }> }): void {
+function printIndex(url: string, fetchedAt: string, index: { plugins: Array<{ id: string; version: string; runtime: string; displayName?: string; targets?: Record<string, unknown>; engines?: { quorum?: string } }>; revoked?: Array<{ id: string; version?: string; reason?: string }>; signature?: { keyId?: string } }, verified = false): void {
   console.log('索引: ' + url);
-  console.log('拉取时间: ' + fetchedAt);
+  console.log('拉取时间: ' + fetchedAt + ' · ' + (index.signature ? (verified ? '签名已验证' : '签名未验证') : '未签名'));
   for (const p of index.plugins) {
-    console.log([p.id, p.version, p.runtime, satisfies(HUB_VERSION, p.engines?.quorum) ? 'compatible' : 'incompatible', p.engines?.quorum ?? '', p.displayName ?? ''].join('\t'));
+    const revoked = (index.revoked ?? []).some((r) => r.id === p.id && (!r.version || r.version === p.version));
+    console.log([p.id, p.version, p.runtime, satisfies(HUB_VERSION, p.engines?.quorum) ? 'compatible' : 'incompatible', p.targets ? Object.keys(p.targets).join(',') : 'single', revoked ? 'REVOKED' : '', p.engines?.quorum ?? '', p.displayName ?? ''].join('\t'));
   }
 }
 
@@ -175,28 +176,33 @@ export async function runCli(argv: string[]): Promise<number> {
           console.log('（还没有安装插件；把插件目录放进 ' + pluginRoot(home) + ' 后运行 agent-hub plugin trust <id>）');
           return 0;
         }
+        const cachedIndex = loadIndexCache(home);
         for (const row of rows) {
+          const revoked = cachedIndex ? isRevoked(cachedIndex.index, row.id, row.version) : undefined;
           console.log([
             String(row.id).padEnd(20),
             ('[' + row.runtime + ']').padEnd(16),
             String(row.version || '-').padEnd(10),
-            row.trusted ? 'trusted  ' : 'untrusted',
-            row.reason ? ' (' + row.reason + ')' : '',
+            revoked ? 'REVOKED  ' : (row.trusted ? 'trusted  ' : 'untrusted'),
+            revoked?.reason ? ' (' + revoked.reason + ')' : (row.reason ? ' (' + row.reason + ')' : ''),
           ].join(' '));
         }
         return 0;
       }
       if (sub === 'index') {
         const url = _[2] ?? flagStr(flags, 'url');
+        const publicKeyPath = flagStr(flags, 'public-key');
+        const publicKey = publicKeyPath ? readFileSync(publicKeyPath, 'utf8') : undefined;
         if (!url) {
           const cached = loadIndexCache(home);
-          if (!cached) throw new Error('用法: agent-hub plugin index <https-url>');
-          printIndex(cached.url, cached.fetchedAt, cached.index);
+          if (!cached) throw new Error('用法: agent-hub plugin index <https-url> [--public-key <pem>]');
+          printIndex(cached.url, cached.fetchedAt, cached.index, cached.verified);
           return 0;
         }
-        const index = await fetchIndex(url);
+        const index = await fetchIndex(url, { publicKey });
+        if (flagBool(flags, 'require-signature') && !index.verified) throw new Error('索引未签名，--require-signature 拒绝');
         saveIndexCache(home, url, index);
-        printIndex(url, new Date().toISOString(), index);
+        printIndex(url, new Date().toISOString(), index, index.verified === true);
         return 0;
       }
       if (sub === 'install') {
@@ -205,8 +211,11 @@ export async function runCli(argv: string[]): Promise<number> {
         const [id, wantedVersion] = target.split('@');
         const cached = loadIndexCache(home);
         const url = flagStr(flags, 'index');
-        const index = url ? await fetchIndex(url) : cached?.index;
+        const publicKeyPath = flagStr(flags, 'public-key');
+        const publicKey = publicKeyPath ? readFileSync(publicKeyPath, 'utf8') : undefined;
+        const index = url ? await fetchIndex(url, { publicKey }) : cached?.index;
         if (!index) throw new Error('没有索引缓存，先运行 agent-hub plugin index <url>');
+        if (flagBool(flags, 'require-signature') && !(url ? index.verified : cached?.verified)) throw new Error('索引未验签，--require-signature 拒绝');
         const candidates = index.plugins.filter((p) => p.id === id && (!wantedVersion || p.version === wantedVersion));
         if (candidates.length === 0) throw new Error('索引里没有 ' + target);
         const compatible = candidates.filter((p) => satisfies(HUB_VERSION, p.engines?.quorum));
@@ -214,8 +223,11 @@ export async function runCli(argv: string[]): Promise<number> {
           throw new Error('索引里的 ' + id + ' 都不兼容当前 Quorum ' + HUB_VERSION + '（要求 ' + candidates.map((c) => c.engines?.quorum ?? '未声明').join(', ') + '）');
         }
         const entry = compatible.slice().sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true })).pop() as typeof compatible[number];
+        const revocation = isRevoked(index, entry.id, entry.version);
+        if (revocation) throw new Error('插件已撤回: ' + entry.id + '@' + entry.version + (revocation.reason ? ' · ' + revocation.reason : ''));
+        const targetInfo = selectIndexTarget(entry, flagStr(flags, 'platform'));
         console.log('安装 ' + entry.id + '@' + entry.version + '…');
-        const extractDir = await downloadPluginTarball(entry);
+        const extractDir = await downloadPluginTarball(entry, targetInfo);
         try {
           const manifestDir = findManifestDir(extractDir);
           const added = addPlugin(home, manifestDir, {
@@ -261,6 +273,13 @@ export async function runCli(argv: string[]): Promise<number> {
           if (!row.trusted) {
             bad++;
             console.log('[FAIL] ' + row.id + ' — ' + (row.reason ?? '未知'));
+            continue;
+          }
+          const cached = loadIndexCache(home);
+          const revoked = cached ? isRevoked(cached.index, row.id, row.version) : undefined;
+          if (revoked) {
+            bad++;
+            console.log('[FAIL] ' + row.id + ' ' + row.version + ' — 已被索引撤回' + (revoked.reason ? '：' + revoked.reason : ''));
             continue;
           }
           console.log('[OK]   ' + row.id + ' ' + row.version);
