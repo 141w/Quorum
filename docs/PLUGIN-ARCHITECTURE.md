@@ -1,6 +1,6 @@
 # Quorum Agent 插件架构方案
 
-> 状态：P0–P8 已实现（2026-12-06）；P8 含多版本安装、密钥生命周期与审计汇聚
+> 状态：P0–P9 已实现（2026-12-06）；P9 含多版本激活、吊销分发与审计签名去重
 > 关联：[STATUS-ADAPTERS.md](STATUS-ADAPTERS.md)（现有内置状态 adapter 接入说明）
 
 ## 1. 目标与边界
@@ -690,6 +690,35 @@ Tier 1 已实现：Go `status/probe.go` 支持 json / jsonl / sqlite 只读探�
 - 本地审计源是 `plugin-index-keys-audit.jsonl`。
 
 尚未实现：多版本依赖的运行时同时激活、密钥吊销列表分发、审计日志签名与去重。
+
+## 10.10 P9：多版本激活、吊销分发、审计签名去重（2026-12-06）
+
+### 多版本激活
+
+- 锁文件条目增加 `active`；`plugin activate <id>[@<version>]` 会把同 id 的其他版本置为 inactive；
+- `plugin list` 显示 `active/inactive/REVOKED`；
+- Go `PluginHost` 在一个 runtime 下优先选择 active 版本，否则保留最早版本；
+- shell 元数据与 Hub `/v1/plugins` 也按 active 选择展示；
+- 因此多版本文件可共存，但同一 runtime 只激活一个。
+
+### 吊销分发
+
+Hub 新增：
+
+- `GET /v1/plugins/revocations`：返回插件撤回列表 + 过期/吊销的索引密钥；
+- `GET /v1/plugins/revocations/stream`：SSE，索引缓存或密钥信任库 mtime 变化时推送 `event: revocations`。
+
+本地状态服务/shell 继续直接读缓存；远程进程/机器可通过 Hub 订阅分发结果。
+
+### 审计签名与去重
+
+- `plugin audit push --sign-key <ed25519-private.pem> --audit-public-key <public.pem>`；
+- CLI 为每条事件生成 `id`（排除 id 后的 SHA-256），并对整批事件做 Ed25519 签名；
+- Hub 要求 `X-Quorum-Audit-Key`（base64 SPKI DER）并用它验签；
+- Hub 按事件 id 去重，返回 `{received, duplicates}`；
+- 审计文件行带 `receivedAt/id/event`，0600。
+
+尚未实现：审计事件 Merkle 链、跨 Hub 去重、密钥吊销列表的远程签名。
 
 ## 11. 为什么不现在做“Bun 插件宿主”
 

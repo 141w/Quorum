@@ -109,6 +109,7 @@ type PluginLock struct {
 type PluginLockEntry struct {
 	ID              string          `json:"id"`
 	InstallID       string          `json:"installId,omitempty"`
+	Active          bool            `json:"active,omitempty"`
 	Version         string          `json:"version"`
 	ManifestSHA256  string          `json:"manifestSha256"`
 	EntrySHA256     string          `json:"entrySha256"`

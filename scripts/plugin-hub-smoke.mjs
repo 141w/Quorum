@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
+import { generateKeyPairSync } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,6 +35,7 @@ if (!existsSync(join(dist, 'plugins.js'))) {
   process.exit(0);
 }
 const { addPlugin, loadTrustedPlugins, pluginWakeFor } = await import(join(dist, 'plugins.js'));
+const { signAuditBatch, withAuditIds } = await import(join(dist, 'audit.js'));
 const { scanHostsBase } = await import(join(dist, 'host-discovery.js'));
 
 const home = mkdtempSync(join(tmpdir(), 'quorum-hub-'));
@@ -111,6 +113,22 @@ try {
     body: JSON.stringify({ events: [{ event: 'add', keyId: 'remote-key', fingerprint: 'abc' }] }),
   });
   check('POST /v1/plugins/audit 接收', auditPost.status === 200, auditPost.status);
+  const keypair = generateKeyPairSync('ed25519');
+  const auditEvents = withAuditIds([{ at: new Date().toISOString(), event: 'add', keyId: 'signed-key', fingerprint: 'def' }]);
+  const auditSig = signAuditBatch(auditEvents, keypair.privateKey.export({ format: 'pem', type: 'pkcs8' }).toString());
+  const auditKeyDer = keypair.publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+  const signedPost = await fetch(base + '/v1/plugins/audit', {
+    method: 'POST',
+    headers: { ...headers, 'X-Quorum-Audit-Key': auditKeyDer },
+    body: JSON.stringify({ events: auditEvents, signature: auditSig }),
+  });
+  check('签名审计接收', signedPost.status === 200, signedPost.status);
+  const dupPost = await fetch(base + '/v1/plugins/audit', {
+    method: 'POST', headers: { ...headers, 'X-Quorum-Audit-Key': auditKeyDer },
+    body: JSON.stringify({ events: auditEvents, signature: auditSig }),
+  });
+  const dupBody = await dupPost.json();
+  check('审计去重', dupPost.status === 200 && dupBody.received === 0 && dupBody.duplicates === 1, dupBody);
   const auditGet = await fetch(base + '/v1/plugins/audit', { headers });
   const auditBody = await auditGet.json();
   check('GET /v1/plugins/audit 聚合', auditGet.status === 200 && auditBody.events.some((e) => e.event?.keyId === 'remote-key'), auditBody);

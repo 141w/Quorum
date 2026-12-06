@@ -89,7 +89,8 @@ func (h *PluginHost) buildRecordsLocked(records []PluginRecord) {
 	h.byID = map[string]PluginRecord{}
 	h.overrides = map[string]bool{}
 	h.disabled = map[string]string{}
-	seenRuntime := map[string]string{}
+	chosen := []PluginRecord{}
+	choiceByRuntime := map[string]int{}
 	for _, rec := range records {
 		if rec.Error != "" || !rec.Trusted {
 			continue
@@ -98,15 +99,22 @@ func (h *PluginHost) buildRecordsLocked(records []PluginRecord) {
 			continue
 		}
 		runtimeID := rec.Manifest.Runtime
-		if prev, ok := seenRuntime[runtimeID]; ok {
-			h.disabled[rec.Manifest.ID] = "runtime_conflict: " + prev
-			continue
-		}
 		if h.builtins[runtimeID] && !rec.Lock.OverrideBuiltin {
 			h.disabled[rec.Manifest.ID] = "builtin_runtime"
 			continue
 		}
-		seenRuntime[runtimeID] = rec.Manifest.ID
+		if idx, ok := choiceByRuntime[runtimeID]; ok {
+			if rec.Lock.Active && !chosen[idx].Lock.Active {
+				chosen[idx] = rec
+			}
+			h.disabled[rec.Manifest.ID] = "runtime_conflict"
+			continue
+		}
+		choiceByRuntime[runtimeID] = len(chosen)
+		chosen = append(chosen, rec)
+	}
+	for _, rec := range chosen {
+		runtimeID := rec.Manifest.Runtime
 		h.byID[rec.Manifest.ID] = rec
 		h.records = append(h.records, rec)
 		if rec.Lock.OverrideBuiltin {

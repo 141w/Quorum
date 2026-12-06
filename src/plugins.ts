@@ -14,6 +14,7 @@ import { satisfies } from './semver.js';
 export interface PluginLockEntry {
   id: string;
   installId?: string;
+  active?: boolean;
   version: string;
   manifestSha256: string;
   entrySha256: string;
@@ -99,6 +100,8 @@ export interface PluginListRow {
   runtime: string;
   version: string;
   trusted: boolean;
+  active?: boolean;
+  installId?: string;
   reason?: string;
 }
 
@@ -128,7 +131,7 @@ export function listPlugins(home: string): PluginListRow[] {
       if (!existsSync(entryPath)) { rows.push({ id: manifest.id, runtime: manifest.runtime, version: manifest.version, trusted: false, reason: 'entry 缺失' }); continue; }
       if (sha256File(entryPath) !== locked.entrySha256) { rows.push({ id: manifest.id, runtime: manifest.runtime, version: manifest.version, trusted: false, reason: 'entry 已变更' }); continue; }
     }
-    rows.push({ id: manifest.id, runtime: manifest.runtime, version: manifest.version, trusted: true });
+    rows.push({ id: manifest.id, runtime: manifest.runtime, version: manifest.version, trusted: true, active: locked.active === true, installId: locked.installId });
   }
   return rows;
 }
@@ -171,6 +174,17 @@ export function trustPlugin(home: string, id: string, options: { overrideBuiltin
   next.push(entry);
   writeLock(home, { version: 1, plugins: next });
   return entry;
+}
+
+export function activatePlugin(home: string, installId: string): PluginLockEntry {
+  const lock = readLock(home);
+  const target = lock.plugins.find((row) => (row.installId ?? row.id) === installId);
+  if (!target) throw new Error('插件不存在: ' + installId);
+  for (const row of lock.plugins) {
+    if (row.id === target.id) row.active = (row.installId ?? row.id) === installId;
+  }
+  writeLock(home, { version: 1, plugins: lock.plugins });
+  return target;
 }
 
 export function removePlugin(home: string, id: string, options: { keepFiles?: boolean } = {}): boolean {
@@ -283,7 +297,13 @@ export function loadTrustedPlugins(home: string): TrustedPlugin[] {
     const bo = b.lock.order ?? 0;
     return ao === bo ? a.manifest.id.localeCompare(b.manifest.id) : ao - bo;
   });
-  return out;
+  // 同 id 多版本：有 active 时只返回 active；否则保留最早安装的一个。
+  const chosen = new Map<string, TrustedPlugin>();
+  for (const plugin of out) {
+    const current = chosen.get(plugin.manifest.id);
+    if (!current || (plugin.lock.active && !current.lock.active)) chosen.set(plugin.manifest.id, plugin);
+  }
+  return [...chosen.values()];
 }
 export function pluginWakeFor(home: string, runtime: string): WakeSpec | undefined {
   let plugins: TrustedPlugin[];

@@ -11,10 +11,11 @@ import { installMcp, uninstallMcp, rollback, type InstallTarget, type InstallTra
 import { buildLaunchAgentPlist, buildServiceSpec, installService, restartService, serviceStatus, startService, stopService, uninstallService, waitForHealth } from './service.js';
 import { runDoctor, type DoctorLevel } from './doctor.js';
 import { scanHosts } from './host-discovery.js';
-import { addPlugin, listPlugins, pluginRoot, readManifest, removePlugin, trustPlugin, verifyPluginSignature } from './plugins.js';
+import { activatePlugin, addPlugin, listPlugins, pluginRoot, readManifest, removePlugin, trustPlugin, verifyPluginSignature } from './plugins.js';
 import { downloadPluginTarball, fetchIndex, findManifestDir, isRevoked, loadIndexCache, parseIndex, platformKey, resolveInstallPlan, saveIndexCache, verifyIndexSignature } from './plugin-index.js';
 import { satisfies } from './semver.js';
 import { addIndexKey, keyUsable, loadIndexAudit, loadIndexKeys, removeIndexKey, revokeIndexKey, rotateIndexKey, usableKeyMap } from './index-keys.js';
+import { signAuditBatch, withAuditIds } from './audit.js';
 import { join as joinPath } from 'node:path';
 
 /** doctor 输出前缀：查表而不是嵌套三元，避免新增 level 时静默落到 '[FAIL]' */
@@ -184,7 +185,7 @@ export async function runCli(argv: string[]): Promise<number> {
             String(row.id).padEnd(20),
             ('[' + row.runtime + ']').padEnd(16),
             String(row.version || '-').padEnd(10),
-            revoked ? 'REVOKED  ' : (row.trusted ? 'trusted  ' : 'untrusted'),
+            revoked ? 'REVOKED  ' : (row.trusted ? (row.active ? 'active   ' : 'inactive ') : 'untrusted'),
             revoked?.reason ? ' (' + revoked.reason + ')' : (row.reason ? ' (' + row.reason + ')' : ''),
           ].join(' '));
         }
@@ -375,10 +376,21 @@ export async function runCli(argv: string[]): Promise<number> {
           const token = flagStr(flags, 'token') ?? process.env.AGENT_HUB_TOKEN;
           if (!hub || !token) throw new Error('用法: agent-hub plugin audit push <hub-url> --token <token>');
           if (events.length === 0) { console.log('（没有可推送的审计事件）'); return 0; }
+          const signedEvents = withAuditIds(events);
+          const signKeyPath = flagStr(flags, 'sign-key');
+          const auditPublicPath = flagStr(flags, 'audit-public-key');
+          const signature = signKeyPath ? signAuditBatch(signedEvents, readFileSync(signKeyPath, 'utf8')) : undefined;
+          if (signature && !auditPublicPath) throw new Error('--sign-key 需要同时提供 --audit-public-key');
+          const headers: Record<string, string> = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token };
+          if (auditPublicPath) {
+            const { createPublicKey } = await import('node:crypto');
+            const der = createPublicKey(readFileSync(auditPublicPath, 'utf8')).export({ format: 'der', type: 'spki' });
+            headers['X-Quorum-Audit-Key'] = Buffer.from(der).toString('base64');
+          }
           const res = await fetch(hub.replace(/\/$/, '') + '/v1/plugins/audit', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-            body: JSON.stringify({ events }),
+            headers,
+            body: JSON.stringify({ events: signedEvents, ...(signature ? { signature } : {}) }),
           });
           const body = await res.text();
           if (!res.ok) throw new Error('审计推送失败: HTTP ' + res.status + ' ' + body.slice(0, 200));
@@ -386,6 +398,13 @@ export async function runCli(argv: string[]): Promise<number> {
           return 0;
         }
         throw new Error('未知 audit 子命令: ' + action + '（可用 list | push）');
+      }
+      if (sub === 'activate') {
+        const installId = _[2];
+        if (!installId) throw new Error('用法: agent-hub plugin activate <id>[@<version>]');
+        const entry = activatePlugin(home, installId);
+        console.log('已激活 ' + (entry.installId ?? entry.id) + '（' + entry.version + '）');
+        return 0;
       }
       if (sub === 'add') {
         const source = _[2];

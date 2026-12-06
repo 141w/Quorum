@@ -22,6 +22,7 @@ import { normalizeShell } from './config.js';
 import { isCap, issueSession, looksLikeSessionToken, verifySession, type Cap } from './session.js';
 import type { DelegateInput, Orchestrator } from './orchestration.js';
 import { MCP_TOOLS, callMcpTool, toolByName } from './mcp-tools.js';
+import { auditEventId, verifyAuditBatch, withAuditIds, type AuditSignature } from './audit.js';
 
 /** 一次请求的鉴权结果：静态 token → 全 cap；会话令牌 → claims.caps。 */
 interface AuthContext {
@@ -241,18 +242,45 @@ async function handle(
     requireCap(auth, 'orchestrate');
     requireHuman(agent);
     const body = await readJson(req);
-    const events = Array.isArray(body.events) ? body.events : [];
-    if (events.length === 0) return sendJson(res, 400, { error: 'events 不能为空' });
-    if (events.length > 5000) return sendJson(res, 413, { error: '单次最多 5000 条审计事件' });
+    const rawEvents = Array.isArray(body.events) ? body.events : [];
+    if (rawEvents.length === 0) return sendJson(res, 400, { error: 'events 不能为空' });
+    if (rawEvents.length > 5000) return sendJson(res, 413, { error: '单次最多 5000 条审计事件' });
+    const events = withAuditIds(rawEvents as never[]);
+    if (body.signature) {
+      const keyB64 = String(req.headers['x-quorum-audit-key'] ?? '');
+      if (!keyB64) return sendJson(res, 400, { error: '签名审计需要 X-Quorum-Audit-Key' });
+      try {
+        const { createPublicKey } = await import('node:crypto');
+        const key = createPublicKey({ key: Buffer.from(keyB64, 'base64'), format: 'der', type: 'spki' });
+        if (!verifyAuditBatch(events, body.signature as AuditSignature, key.export({ format: 'pem', type: 'spki' }).toString())) {
+          return sendJson(res, 400, { error: '审计签名校验失败' });
+        }
+      } catch (err) {
+        return sendJson(res, 400, { error: '审计签名公钥无效: ' + String((err as Error)?.message || err) });
+      }
+    }
     const auditPath = join(svc.cfg.home, 'plugin-audit.jsonl');
+    const known = new Set<string>();
     try {
-      const lines = events.map((event: unknown) => JSON.stringify({ receivedAt: new Date().toISOString(), event })).join('\n') + '\n';
-      appendFileSync(auditPath, lines, { mode: 0o600 });
-      chmodSync(auditPath, 0o600);
+      if (existsSync(auditPath)) {
+        for (const line of readFileSync(auditPath, 'utf8').split('\n')) {
+          if (!line.trim()) continue;
+          try { const row = JSON.parse(line) as { id?: string; event?: { id?: string } }; if (row.id) known.add(row.id); else if (row.event?.id) known.add(row.event.id); } catch { /* 跳过坏行 */ }
+        }
+      }
+    } catch { /* 读不到按空去重集 */ }
+    const fresh = events.filter((event) => !known.has(event.id ?? auditEventId(event)));
+    try {
+      onAppend: {
+        if (fresh.length === 0) break onAppend;
+        const lines = fresh.map((event) => JSON.stringify({ receivedAt: new Date().toISOString(), id: event.id ?? auditEventId(event), event })).join('\n') + '\n';
+        appendFileSync(auditPath, lines, { mode: 0o600 });
+        chmodSync(auditPath, 0o600);
+      }
     } catch (err) {
       return sendJson(res, 500, { error: '写入审计失败: ' + String((err as Error)?.message || err) });
     }
-    return sendJson(res, 200, { ok: true, received: events.length });
+    return sendJson(res, 200, { ok: true, received: fresh.length, duplicates: events.length - fresh.length });
   }
 
   if (req.method === 'GET' && path === '/v1/plugins/audit') {
@@ -833,6 +861,26 @@ function maybeReload(svc: HubServices): void {
  * port 必传：MCP 配置里的 mcp.json 指向 http://127.0.0.1:<port>/mcp，
  * 用默认值会在非 7676 端口上生成一份接不上的配置。
  */
+function readPluginRevocations(home: string): { plugins: unknown[]; keys: unknown[] } {
+  const result = { plugins: [] as unknown[], keys: [] as unknown[] };
+  try {
+    const cache = JSON.parse(readFileSync(join(home, 'plugins-index.json'), 'utf8')) as { index?: { revoked?: unknown[] } };
+    result.plugins = cache.index?.revoked ?? [];
+  } catch { /* 无索引缓存 */ }
+  try {
+    const keyFile = JSON.parse(readFileSync(join(home, 'plugin-index-keys.json'), 'utf8')) as { keys?: Array<{ keyId?: string; revoked?: boolean; expiresAt?: string }> };
+    result.keys = (keyFile.keys ?? []).filter((k) => k.revoked || (k.expiresAt && Date.parse(k.expiresAt) <= Date.now()));
+  } catch { /* 无信任库 */ }
+  return result;
+}
+
+function pluginRevocationSignature(home: string): string {
+  const sig = (path: string): string => {
+    try { const st = statSync(path); return st.mtimeMs + ':' + st.size; } catch { return '-'; }
+  };
+  return sig(join(home, 'plugins-index.json')) + '|' + sig(join(home, 'plugin-index-keys.json'));
+}
+
 function publicAgent(a: Agent, includeToken: boolean, port: number): Record<string, unknown> {
   return {
     id: a.id, runtime: a.runtime, display_name: a.displayName, cwd: a.cwd,
