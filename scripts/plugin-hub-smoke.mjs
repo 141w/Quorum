@@ -1,0 +1,133 @@
+#!/usr/bin/env node
+/**
+ * plugin-hub-smoke：Hub 侧插件元数据冒烟。
+ * 覆盖 /v1/plugins 输出、detect 候选合并、wake 模板注入、篡改拒载。
+ */
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const dist = join(root, 'dist');
+let failures = 0;
+function check(name, cond, extra) {
+  if (cond) console.log('  ok  ' + name);
+  else { failures++; console.log('  FAIL ' + name + (extra !== undefined ? ' → ' + JSON.stringify(extra) : '')); }
+}
+const sha = (p) => createHash('sha256').update(readFileSync(p)).digest('hex');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const s = createServer();
+    s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); });
+    s.on('error', reject);
+  });
+}
+
+if (!existsSync(join(dist, 'plugins.js'))) {
+  console.log('[plugin-hub-smoke] 缺少 dist/plugins.js，先 npm run build；跳过');
+  process.exit(0);
+}
+const { loadTrustedPlugins, pluginWakeFor } = await import(join(dist, 'plugins.js'));
+const { scanHostsBase } = await import(join(dist, 'host-discovery.js'));
+
+const home = mkdtempSync(join(tmpdir(), 'quorum-hub-'));
+const dir = join(home, 'plugins', 'demo-hub');
+mkdirSync(dir, { recursive: true });
+const manifest = {
+  schemaVersion: 1, id: 'demo-hub', runtime: 'demo-hub', displayName: 'Demo Hub',
+  version: '0.1.0', capabilities: ['status', 'native', 'ui'],
+  entry: { runtime: 'binary', command: './adapter' },
+  ui: { aliases: ['demohub'], color: '#abcdef', mark: 'H' },
+  native: { terminal: { command: 'demo-hub' } },
+  detect: { cli: 'demo-hub-cli-does-not-exist' },
+  wake: { command: 'demo-hub', args: ['--headless'], stdinPrompt: true, parse: 'raw' },
+  permissions: { fs: ['~/.demo-hub'], process: ['list'], network: false },
+};
+writeFileSync(join(dir, 'plugin.json'), JSON.stringify(manifest, null, 2) + '\n');
+writeFileSync(join(dir, 'adapter'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+chmodSync(join(dir, 'adapter'), 0o755);
+const lock = {
+  version: 1,
+  plugins: [{
+    id: 'demo-hub', version: '0.1.0',
+    manifestSha256: sha(join(dir, 'plugin.json')),
+    entrySha256: sha(join(dir, 'adapter')),
+    permissions: manifest.permissions,
+    order: 0,
+  }],
+};
+writeFileSync(join(home, 'plugins-lock.json'), JSON.stringify(lock, null, 2) + '\n', { mode: 0o600 });
+chmodSync(join(home, 'plugins-lock.json'), 0o600);
+
+const plugins = loadTrustedPlugins(home);
+check('Hub 读取已信任插件', plugins.length === 1 && plugins[0].manifest.id === 'demo-hub', plugins.map((p) => p.manifest.id));
+check('detect 字段可见', plugins[0]?.manifest.detect?.cli === 'demo-hub-cli-does-not-exist');
+check('wake 模板可见', plugins[0]?.manifest.wake?.command === 'demo-hub');
+
+const wake = pluginWakeFor(home, 'demo-hub');
+check('wake 模板可用于注册', wake && wake.command === 'demo-hub' && wake.args[0] === '--headless' && wake.stdinPrompt === true, wake);
+check('未知 runtime 无 wake', pluginWakeFor(home, 'nope') === undefined);
+
+const scan = scanHostsBase(home);
+const candidate = (scan.candidates || []).find((c) => c.id === 'demo-hub');
+check('detect 进入候选列表', Boolean(candidate), scan.candidates.map((c) => c.id));
+check('未安装候选带 runtime', candidate && candidate.runtime === 'demo-hub' && candidate.installed === false, candidate);
+
+// ---- HTTP 端到端 ----
+const port = await freePort();
+const serve = spawn(process.execPath, [join(root, 'dist', 'main.js'), 'serve', '--port', String(port)], {
+  cwd: root, env: { ...process.env, AGENT_HUB_HOME: home }, stdio: ['ignore', 'pipe', 'pipe'],
+});
+serve.stderr.on('data', () => {});
+try {
+  const base = 'http://127.0.0.1:' + port;
+  for (let i = 0; i < 60; i++) {
+    try { if ((await fetch(base + '/v1/health')).ok) break; } catch { /* retry */ }
+    await sleep(250);
+  }
+  const hubJson = JSON.parse(readFileSync(join(home, 'hub.json'), 'utf8'));
+  const token = hubJson.agents.find((a) => a.id === 'human').token;
+  const headers = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token };
+
+  const res = await fetch(base + '/v1/plugins', { headers });
+  const body = await res.json();
+  check('GET /v1/plugins 返回 200', res.status === 200, res.status);
+  check('/v1/plugins 含已信任插件', Array.isArray(body.plugins) && body.plugins.some((p) => p.id === 'demo-hub'), body);
+  const entry = (body.plugins || []).find((p) => p.id === 'demo-hub');
+  check('/v1/plugins 含 detect/wake/ui', entry && entry.detect?.cli === 'demo-hub-cli-does-not-exist' && entry.wake?.command === 'demo-hub' && entry.ui?.color === '#abcdef', entry);
+
+  const hostsRes = await fetch(base + '/v1/hosts', { headers });
+  const hosts = await hostsRes.json();
+  check('/v1/hosts 合并 detect 候选', (hosts.candidates || []).some((c) => c.id === 'demo-hub' && c.runtime === 'demo-hub'), hosts.candidates);
+
+  const addRes = await fetch(base + '/v1/agents', {
+    method: 'POST', headers,
+    body: JSON.stringify({ id: 'demo-hub-main', runtime: 'demo-hub', display_name: 'Demo Hub' }),
+  });
+  check('POST /v1/agents 成功', addRes.status === 201, addRes.status);
+  const saved = JSON.parse(readFileSync(join(home, 'hub.json'), 'utf8')).agents.find((a) => a.id === 'demo-hub-main');
+  check('注册使用插件 wake 模板', saved && saved.wake && saved.wake.command === 'demo-hub' && saved.wake.args[0] === '--headless', saved && saved.wake);
+} finally {
+  serve.kill('SIGTERM');
+  await sleep(500);
+  rmSync(home, { recursive: true, force: true });
+}
+
+// 篡改后必须消失（重新建一个最小 home，避免已杀进程影响）
+const home2 = mkdtempSync(join(tmpdir(), 'quorum-hub2-'));
+mkdirSync(join(home2, 'plugins', 'demo-hub'), { recursive: true });
+writeFileSync(join(home2, 'plugins', 'demo-hub', 'plugin.json'), JSON.stringify({ ...manifest, version: '0.1.0' }, null, 2) + '\n');
+writeFileSync(join(home2, 'plugins', 'demo-hub', 'adapter'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+writeFileSync(join(home2, 'plugins-lock.json'), JSON.stringify(lock, null, 2) + '\n', { mode: 0o600 });
+rmSync(join(home2, 'plugins', 'demo-hub', 'adapter'));
+check('entry 缺失后拒载', loadTrustedPlugins(home2).length === 0);
+rmSync(home2, { recursive: true, force: true });
+
+if (failures > 0) { console.log('plugin-hub-smoke: ' + failures + ' 项失败'); process.exit(1); }
+console.log('plugin-hub-smoke: 全部通过');

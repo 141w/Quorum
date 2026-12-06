@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir, platform } from 'node:os';
 import { join } from 'node:path';
+import { loadTrustedPlugins } from './plugins.js';
 
 export type CandidateKind = 'cli' | 'desktop';
 
@@ -35,6 +36,8 @@ export interface AgentCandidate {
   appPath?: string;
   bundleId?: string;
   version?: string;
+  /** 插件候选：注册时应使用该 runtime，而不是候选 id。 */
+  runtime?: string;
 }
 
 export interface HostScan {
@@ -219,32 +222,81 @@ export function scanCandidates(): AgentCandidate[] {
   ];
 }
 
-let cache: { at: number; scan: Omit<HostScan, 'defaultTerminal'> } | null = null;
+function hubHome(home?: string): string {
+  return home ?? process.env.AGENT_HUB_HOME ?? join(homedir(), '.agent-hub');
+}
+
+/** 插件 detect 候选：cli 走命令探测，desktop 走 .app / 配置目录证据。 */
+function pluginDetectCandidates(home?: string): AgentCandidate[] {
+  let plugins: ReturnType<typeof loadTrustedPlugins>;
+  try { plugins = loadTrustedPlugins(hubHome(home)); } catch { return []; }
+  const out: AgentCandidate[] = [];
+  for (const plugin of plugins) {
+    const detect = plugin.manifest.detect;
+    if (!detect) continue;
+    const id = plugin.manifest.id;
+    const name = plugin.manifest.displayName || id;
+    const runtime = plugin.manifest.runtime;
+    if (typeof detect.cli === 'string' && detect.cli.trim()) {
+      const probe = probeAgentCommand(detect.cli.trim());
+      out.push({ id, name, kind: 'cli', installed: probe.installed, ...(probe.version ? { version: probe.version } : {}), runtime });
+      continue;
+    }
+    const apps = Array.isArray(detect.apps) ? detect.apps : [];
+    const configDirs = Array.isArray(detect.configDirs) ? detect.configDirs : [];
+    const appPath = platform() === 'darwin'
+      ? appDirs().flatMap((d) => apps.map((app) => join(d, app))).find((p) => existsSync(p))
+      : undefined;
+    const configDir = configDirs.map((d) => join(homedir(), d)).find((p) => existsSync(p));
+    if (!appPath && !configDir) {
+      out.push({ id, name, kind: 'desktop', installed: false, runtime });
+      continue;
+    }
+    const nativeDesktop = (plugin.manifest.native as { desktop?: { bundleId?: string } } | undefined)?.desktop;
+    const meta = appPath ? readBundleMeta(appPath) : {};
+    out.push({
+      id, name, kind: 'desktop', installed: true, runtime,
+      ...(appPath ? { appPath } : {}),
+      ...(meta.bundleId ?? nativeDesktop?.bundleId ? { bundleId: meta.bundleId ?? nativeDesktop?.bundleId } : {}),
+      ...(meta.version ? { version: meta.version } : {}),
+    });
+  }
+  return out;
+}
+
+let cache: { at: number; home: string; scan: Omit<HostScan, 'defaultTerminal'> } | null = null;
 
 /** 全量扫描（带 30s 缓存）。defaultTerminal 由调用方按配置注入。 */
-export function scanHostsBase(): Omit<HostScan, 'defaultTerminal'> {
+export function scanHostsBase(home?: string): Omit<HostScan, 'defaultTerminal'> {
   const now = Date.now();
-  if (cache && now - cache.at < 30_000) return cache.scan;
+  const homeKey = hubHome(home);
+  if (cache && cache.home === homeKey && now - cache.at < 30_000) return cache.scan;
   const agents = scanAgents();
+  const builtInCandidates: AgentCandidate[] = [
+    ...agents.map((a) => ({
+      id: a.id,
+      name: a.id,
+      kind: 'cli' as const,
+      installed: a.installed,
+      ...(a.version ? { version: a.version } : {}),
+    })),
+    ...scanDesktopCandidates(),
+  ];
+  const seen = new Set(builtInCandidates.map((c) => c.id));
+  const candidates = [
+    ...builtInCandidates,
+    ...pluginDetectCandidates(home).filter((c) => !seen.has(c.id)),
+  ];
   const scan = {
     platform: process.platform,
     terminals: scanTerminals(),
     agents,
-    candidates: [
-      ...agents.map((a) => ({
-        id: a.id,
-        name: a.id,
-        kind: 'cli' as const,
-        installed: a.installed,
-        ...(a.version ? { version: a.version } : {}),
-      })),
-      ...scanDesktopCandidates(),
-    ],
+    candidates,
   };
-  cache = { at: now, scan };
+  cache = { at: now, home: homeKey, scan };
   return scan;
 }
 
-export function scanHosts(defaultTerminal: TerminalId): HostScan {
-  return { ...scanHostsBase(), defaultTerminal };
+export function scanHosts(defaultTerminal: TerminalId, home?: string): HostScan {
+  return { ...scanHostsBase(home), defaultTerminal };
 }

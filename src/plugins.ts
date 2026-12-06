@@ -7,6 +7,7 @@
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { WakeSpec } from './types.js';
 
 export interface PluginLockEntry {
   id: string;
@@ -63,7 +64,13 @@ export interface PluginManifestShape {
   version: string;
   capabilities: string[];
   entry?: { runtime: string; command?: string; targets?: Record<string, string> };
-  native?: { web?: { url?: string } };
+  native?: {
+    desktop?: { appName?: string; processName?: string; bundleId?: string };
+    terminal?: { command?: string };
+    web?: { url?: string };
+  };
+  detect?: PluginDetectSpec;
+  wake?: PluginWakeSpec;
   permissions?: Record<string, unknown>;
 }
 
@@ -158,4 +165,100 @@ export function removePlugin(home: string, id: string, options: { keepFiles?: bo
     if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
   }
   return next.length !== before;
+}
+export interface PluginDetectSpec {
+  cli?: string;
+  apps?: string[];
+  configDirs?: string[];
+}
+
+export interface PluginWakeSpec {
+  command?: string;
+  args?: string[];
+  stdinPrompt?: boolean;
+  parse?: string;
+}
+
+export interface TrustedPlugin {
+  manifest: PluginManifestShape & {
+    ui?: Record<string, unknown>;
+    native?: Record<string, unknown>;
+    detect?: PluginDetectSpec;
+    wake?: PluginWakeSpec;
+    engines?: Record<string, unknown>;
+  };
+  lock: PluginLockEntry;
+  dir: string;
+}
+
+function entryRel(manifest: PluginManifestShape): string | null {
+  if (!manifest.entry) return null;
+  const targets = manifest.entry.targets;
+  if (targets && Object.keys(targets).length > 0) {
+    const key = process.platform === 'darwin' ? 'darwin-' + (process.arch === 'arm64' ? 'arm64' : 'x64') : process.platform + '-' + process.arch;
+    return targets[key] ?? null;
+  }
+  return manifest.entry.command ?? null;
+}
+
+function permissionsSame(a: Record<string, unknown> | undefined, b: unknown): boolean {
+  if (b === undefined || b === null) return true;
+  const canon = (v: unknown): string => {
+    if (v === null || typeof v !== 'object') return JSON.stringify(v);
+    if (Array.isArray(v)) return '[' + v.map(canon).join(',') + ']';
+    return '{' + Object.keys(v as Record<string, unknown>).sort().map((k) => JSON.stringify(k) + ':' + canon((v as Record<string, unknown>)[k])).join(',') + '}';
+  };
+  return canon(a ?? {}) === canon(b);
+}
+
+/** 读取并校验已信任插件；供 /v1/plugins、detect、wake 消费。 */
+export function loadTrustedPlugins(home: string): TrustedPlugin[] {
+  const root = pluginRoot(home);
+  if (!existsSync(root)) return [];
+  const lock = readLock(home);
+  const byId = new Map(lock.plugins.map((entry) => [entry.id, entry]));
+  const out: TrustedPlugin[] = [];
+  for (const name of readdirSync(root)) {
+    if (!ID_PATTERN.test(name)) continue;
+    const dir = join(root, name);
+    try { if (!statSync(dir).isDirectory()) continue; } catch { continue; }
+    const manifestPath = join(dir, 'plugin.json');
+    if (!existsSync(manifestPath)) continue;
+    let manifest: PluginManifestShape;
+    try { manifest = readManifest(dir); } catch { continue; }
+    if (manifest.id !== name || !ID_PATTERN.test(manifest.runtime)) continue;
+    const locked = byId.get(manifest.id);
+    if (!locked || locked.version !== manifest.version) continue;
+    if (sha256File(manifestPath) !== locked.manifestSha256) continue;
+    const rel = entryRel(manifest);
+    if (rel) {
+      const entryPath = join(dir, rel);
+      if (!existsSync(entryPath) || sha256File(entryPath) !== locked.entrySha256) continue;
+    }
+    const webUrl = (manifest.native?.web as { url?: string } | undefined)?.url ?? '';
+    if (webUrl !== (locked.webUrl ?? '')) continue;
+    if (!permissionsSame(manifest.permissions, locked.permissions)) continue;
+    out.push({ manifest: manifest as TrustedPlugin['manifest'], lock: locked, dir });
+  }
+  out.sort((a, b) => {
+    const ao = a.lock.order ?? 0;
+    const bo = b.lock.order ?? 0;
+    return ao === bo ? a.manifest.id.localeCompare(b.manifest.id) : ao - bo;
+  });
+  return out;
+}
+export function pluginWakeFor(home: string, runtime: string): WakeSpec | undefined {
+  let plugins: TrustedPlugin[];
+  try { plugins = loadTrustedPlugins(home); } catch { return undefined; }
+  const plugin = plugins.find((p) => p.manifest.runtime === runtime);
+  const wake = plugin?.manifest.wake;
+  if (!wake || typeof wake.command !== 'string' || !wake.command.trim()) return undefined;
+  const args = Array.isArray(wake.args) ? wake.args.filter((a): a is string => typeof a === 'string') : [];
+  const parse = wake.parse === 'claude-json' ? 'claude-json' : 'raw';
+  return {
+    command: wake.command.trim(),
+    args,
+    stdinPrompt: wake.stdinPrompt !== false,
+    parse,
+  };
 }

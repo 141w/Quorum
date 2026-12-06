@@ -457,7 +457,14 @@ $AGENT_HUB_HOME/plugins/*/plugin.json + plugins-lock.json
 - `openAgentNative()` 支持插件 `native.web.url`、`native.desktop`（按 runtime 匹配）和插件 terminal runtime；
 - 新增 `scripts/plugin-meta-smoke.mjs`，覆盖信任锁、UI 字段、PNG data URL、desktop 索引、web 域名与篡改拒载。
 
-尚未实现：`GET /v1/plugins`、`detect/wake`、热重载事件、`plugin add` 复制安装、插件图标在设置页候选列表中的展示。
+追加实现（同一轮）：
+
+- `agent-hub` 新增 `GET /v1/plugins`，输出已信任插件的 `id/runtime/version/capabilities/ui/native/detect/wake/permissions`，供壳、设置页和外部工具消费；
+- `scanHostsBase(home)` 合并插件 `detect` 候选（CLI 命令、`.app`、配置目录），候选带 `runtime`，设置页注册时使用插件 runtime；
+- `POST /v1/agents` 在没有显式 `wake` 时使用插件 `wake` 模板，仍经 `makeAgent` / `hardenConsultWake` 兜底；
+- `scripts/plugin-hub-smoke.mjs`：真实启动 Hub，验证 `/v1/plugins`、`/v1/hosts` detect、`POST /v1/agents` wake 注入与篡改拒载。
+
+尚未实现：热重载事件、`plugin add` 复制安装、插件图标在设置页候选列表中的展示。
 
 ## 11. 为什么不现在做“Bun 插件宿主”
 

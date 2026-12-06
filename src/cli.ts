@@ -231,7 +231,7 @@ export async function runCli(argv: string[]): Promise<number> {
     case 'hosts': {
       // 本机探测：纯本地扫描，不连 Hub（--json 供壳层消费）
       const cfg = loadConfig(home);
-      const scan = scanHosts(cfg.shell?.defaultTerminal ?? 'warp');
+      const scan = scanHosts(cfg.shell?.defaultTerminal ?? 'warp', home);
       if (flagBool(flags, 'json')) {
         console.log(JSON.stringify(scan, null, 2));
         return 0;

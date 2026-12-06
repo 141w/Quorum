@@ -17,6 +17,7 @@ import { HubError } from './router.js';
 import { mcpInfoForAgent, mcpTargetForRuntime, isMcpInstalled, mcpEntryUrlConflict } from './mcp-info.js';
 import { installMcp, uninstallMcp, agentMcpKey } from './installers.js';
 import { isTerminalId, scanHosts, scanHostsBase, type AgentCandidate } from './host-discovery.js';
+import { loadTrustedPlugins, pluginWakeFor } from './plugins.js';
 import { normalizeShell } from './config.js';
 import { isCap, issueSession, looksLikeSessionToken, verifySession, type Cap } from './session.js';
 import type { DelegateInput, Orchestrator } from './orchestration.js';
@@ -231,7 +232,33 @@ async function handle(
   if (req.method === 'GET' && path === '/v1/hosts') {
     requireCap(auth, 'read');
     requireHuman(agent);
-    sendJson(res, 200, scanHosts(svc.cfg.shell?.defaultTerminal ?? 'warp'));
+    sendJson(res, 200, scanHosts(svc.cfg.shell?.defaultTerminal ?? 'warp', svc.cfg.home));
+    return;
+  }
+
+  // ---- 已信任插件元数据（只读，供壳 / 设置页 / 外部工具消费） ----
+  if (req.method === 'GET' && path === '/v1/plugins') {
+    requireCap(auth, 'read');
+    requireHuman(agent);
+    let plugins: ReturnType<typeof loadTrustedPlugins> = [];
+    try { plugins = loadTrustedPlugins(svc.cfg.home); } catch { /* 锁文件损坏 = 空表 */ }
+    sendJson(res, 200, {
+      plugins: plugins.map((p) => ({
+        id: p.manifest.id,
+        runtime: p.manifest.runtime,
+        version: p.manifest.version,
+        displayName: p.manifest.displayName,
+        capabilities: p.manifest.capabilities,
+        ui: p.manifest.ui ?? {},
+        native: p.manifest.native ?? {},
+        detect: p.manifest.detect ?? null,
+        wake: p.manifest.wake ?? null,
+        permissions: p.manifest.permissions ?? {},
+        overrideBuiltin: p.lock.overrideBuiltin === true,
+        order: p.lock.order ?? 0,
+        trusted: true,
+      })),
+    });
     return;
   }
 
@@ -263,7 +290,7 @@ async function handle(
     }
     saveConfig(svc.cfg);
     svc.router.setConfig(svc.cfg);
-    sendJson(res, 200, { ok: true, shell: svc.cfg.shell, limits: svc.cfg.limits, hosts: scanHosts(svc.cfg.shell.defaultTerminal) });
+    sendJson(res, 200, { ok: true, shell: svc.cfg.shell, limits: svc.cfg.limits, hosts: scanHosts(svc.cfg.shell.defaultTerminal, svc.cfg.home) });
     return;
   }
 
@@ -501,7 +528,8 @@ async function handle(
       cwd: body.cwd ? String(body.cwd) : undefined,
       skills: Array.isArray(body.skills) ? (body.skills as string[]) : undefined,
       wakeMode: body.wake_mode === 'manual' ? 'manual' : 'consult',
-      wake: body.wake as Agent['wake'] | undefined,
+      // 显式 wake 优先；否则用已信任插件的 wake 模板（仍由 makeAgent/hardenConsultWake 兜底）。
+      wake: (body.wake as Agent['wake'] | undefined) ?? pluginWakeFor(svc.cfg.home, runtime),
       role: body.role === 'quorum' || body.role === 'steward' ? 'quorum' : body.role === 'human' ? 'human' : 'member',
       dispatchable: typeof body.dispatchable === 'boolean' ? body.dispatchable : undefined,
       token: body.token ? String(body.token) : undefined,
