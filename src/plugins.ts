@@ -9,6 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { WakeSpec } from './types.js';
+import { satisfies } from './semver.js';
 
 export interface PluginLockEntry {
   id: string;
@@ -66,6 +67,7 @@ export interface PluginManifestShape {
   capabilities: string[];
   entry?: { runtime: string; command?: string; targets?: Record<string, string> };
   probe?: PluginProbeShape;
+  engines?: { quorum?: string; protocol?: number };
   native?: {
     desktop?: { appName?: string; processName?: string; bundleId?: string };
     terminal?: { command?: string };
@@ -126,12 +128,15 @@ export function listPlugins(home: string): PluginListRow[] {
   return rows;
 }
 
-export function trustPlugin(home: string, id: string, options: { overrideBuiltin?: boolean } = {}): PluginLockEntry {
+export function trustPlugin(home: string, id: string, options: { overrideBuiltin?: boolean; hubVersion?: string } = {}): PluginLockEntry {
   if (!ID_PATTERN.test(id)) throw new Error('插件 id 非法: ' + id);
   const dir = join(pluginRoot(home), id);
   if (!existsSync(join(dir, 'plugin.json'))) throw new Error('找不到插件: ' + dir);
   const manifest = readManifest(dir);
   if (manifest.id !== id) throw new Error('目录名与 plugin.json 的 id 不一致');
+  if (options.hubVersion && manifest.engines?.quorum && !satisfies(options.hubVersion, manifest.engines.quorum)) {
+    throw new Error('插件要求 Quorum ' + manifest.engines.quorum + '，当前 ' + options.hubVersion + ' 不满足');
+  }
   const rel = entryRelPath(manifest);
   let entryHash = '';
   if (manifest.capabilities.includes('status')) {
@@ -275,17 +280,17 @@ export function pluginWakeFor(home: string, runtime: string): WakeSpec | undefin
     parse,
   };
 }
-export function addPlugin(home: string, sourceDir: string, options: { force?: boolean; overrideBuiltin?: boolean } = {}): PluginLockEntry {
+export function addPlugin(home: string, sourceDir: string, options: { force?: boolean; overrideBuiltin?: boolean; hubVersion?: string } = {}): PluginLockEntry {
   const manifest = readManifest(sourceDir);
   if (!ID_PATTERN.test(manifest.id)) throw new Error('插件 id 非法: ' + manifest.id);
   const target = join(pluginRoot(home), manifest.id);
   const sourceResolved = sourceDir.replace(/\/+$/, '');
-  if (sourceResolved === target) return trustPlugin(home, manifest.id, { overrideBuiltin: options.overrideBuiltin });
+  if (sourceResolved === target) return trustPlugin(home, manifest.id, { overrideBuiltin: options.overrideBuiltin, hubVersion: options.hubVersion });
   if (existsSync(target) && !options.force) throw new Error('插件已存在: ' + target + '（用 --force 覆盖）');
   mkdirSync(pluginRoot(home), { recursive: true });
   if (existsSync(target)) rmSync(target, { recursive: true, force: true });
   cpSync(sourceDir, target, { recursive: true });
-  return trustPlugin(home, manifest.id, { overrideBuiltin: options.overrideBuiltin });
+  return trustPlugin(home, manifest.id, { overrideBuiltin: options.overrideBuiltin, hubVersion: options.hubVersion });
 }
 export interface PluginSignatureCheck {
   applicable: boolean;

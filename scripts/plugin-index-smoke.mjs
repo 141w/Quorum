@@ -1,0 +1,89 @@
+#!/usr/bin/env node
+/**
+ * plugin-index-smoke：远程索引 + 安装 + engines 兼容门禁。
+ * 使用本机 HTTP 镜像，QUORUM_PLUGIN_INDEX_INSECURE=1 仅测试用。
+ */
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { createServer } from 'node:http';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const cli = join(root, 'dist', 'main.js');
+let failures = 0;
+function check(name, cond, extra) {
+  if (cond) console.log('  ok  ' + name);
+  else { failures++; console.log('  FAIL ' + name + (extra !== undefined ? ' → ' + JSON.stringify(extra) : '')); }
+}
+function run(args, env) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [cli, ...args], { cwd: root, env: { ...process.env, ...env } });
+    let out = '';
+    child.stdout.on('data', (c) => { out += c; });
+    child.stderr.on('data', (c) => { out += c; });
+    const timer = setTimeout(() => { child.kill('SIGKILL'); }, 30000);
+    child.on('exit', (code) => { clearTimeout(timer); resolve({ code, out }); });
+  });
+}
+function freePort() { return new Promise((resolve) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); }); }
+
+const work = mkdtempSync(join(tmpdir(), 'quorum-index-'));
+const home = join(work, 'home');
+const src = join(work, 'src');
+mkdirSync(join(src, 'package'), { recursive: true });
+mkdirSync(home, { recursive: true });
+const plugin = {
+  schemaVersion: 1, id: 'demo-index', runtime: 'demo-index', displayName: 'Demo Index',
+  version: '0.1.0', capabilities: ['status'],
+  probe: { kind: 'json', path: '~/.demo-index/session.json', fields: { state: '$.status' } },
+  engines: { quorum: '>=0.2.0' },
+  permissions: { fs: ['~/.demo-index'], process: [], network: false },
+};
+writeFileSync(join(src, 'package', 'plugin.json'), JSON.stringify(plugin, null, 2) + '\n');
+const tarball = join(work, 'demo.tgz');
+const tar = spawnSync('/usr/bin/tar', ['-czf', tarball, '-C', src, 'package']);
+if (tar.status !== 0) { console.error('tar failed'); process.exit(1); }
+const sha = createHash('sha256').update(readFileSync(tarball)).digest('hex');
+const port = await freePort();
+const base = 'http://127.0.0.1:' + port;
+const index = {
+  schemaVersion: 1,
+  plugins: [
+    { id: 'demo-index', version: '0.1.0', runtime: 'demo-index', displayName: 'Demo Index', tarball: base + '/demo.tgz', sha256: sha, engines: { quorum: '>=0.2.0' } },
+    { id: 'demo-old', version: '0.1.0', runtime: 'demo-old', tarball: base + '/demo.tgz', sha256: sha, engines: { quorum: '>=9.0.0' } },
+  ],
+};
+const server = createServer((req, res) => {
+  if (req.url === '/index.json') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(index)); return; }
+  if (req.url === '/demo.tgz') { res.writeHead(200, { 'Content-Type': 'application/gzip' }); res.end(readFileSync(tarball)); return; }
+  res.writeHead(404); res.end();
+});
+await new Promise((r) => server.listen(port, '127.0.0.1', r));
+const env = { QUORUM_PLUGIN_INDEX_INSECURE: '1', AGENT_HUB_HOME: home };
+try {
+  const idx = await run(['plugin', 'index', base + '/index.json', '--home', home], env);
+  check('plugin index 拉取并缓存', idx.code === 0 && idx.out.includes('demo-index'), idx.out);
+  check('索引缓存写入', readFileSync(join(home, 'plugins-index.json'), 'utf8').includes('demo-index'));
+  const list = await run(['plugin', 'list', '--home', home], env);
+  check('安装前未信任', list.out.includes('untrusted') || list.out.includes('还没有安装插件'), list.out);
+  const install = await run(['plugin', 'install', 'demo-index', '--home', home], env);
+  check('plugin install 安装 probe 插件', install.code === 0 && install.out.includes('已安装并信任'), install.out);
+  check('插件文件已落盘', readFileSync(join(home, 'plugins', 'demo-index', 'plugin.json'), 'utf8').includes('demo-index'));
+  const doctor = await run(['plugin', 'doctor', '--home', home], env);
+  check('doctor 通过', doctor.code === 0, doctor.out);
+  const bad = await run(['plugin', 'install', 'demo-old', '--home', home], env);
+  check('engines 不兼容被拒绝', bad.code !== 0 && bad.out.includes('不兼容'), bad.out);
+  const home2 = join(work, 'home2');
+  mkdirSync(home2, { recursive: true });
+  const badHash = await run(['plugin', 'install', 'demo-index', '--home', home2], { ...env, AGENT_HUB_HOME: home2 });
+  // 没有索引缓存时应提示先 index；不依赖网络
+  check('无缓存时拒绝安装', badHash.code !== 0 && badHash.out.includes('索引缓存'), badHash.out);
+} finally {
+  server.close();
+  rmSync(work, { recursive: true, force: true });
+}
+if (failures > 0) { console.log('plugin-index-smoke: ' + failures + ' 项失败'); process.exit(1); }
+console.log('plugin-index-smoke: 全部通过');

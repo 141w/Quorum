@@ -341,3 +341,41 @@ func TestPluginHostWASISidecar(t *testing.T) {
 	cancel()
 	host.Close()
 }
+func TestSatisfiesRange(t *testing.T) {
+	cases := []struct {
+		current, rangeExpr string
+		want               bool
+	}{
+		{"0.2.0", ">=0.2.0", true},
+		{"0.2.0", ">=0.3.0", false},
+		{"0.2.5", "^0.2.0", true},
+		{"0.3.0", "^0.2.0", false},
+		{"0.2.9", "~0.2.0", true},
+		{"0.3.0", "~0.2.0", false},
+		{"1.5.0", ">=1.0.0 <2.0.0", true},
+		{"2.0.0", ">=1.0.0 <2.0.0", false},
+		{"0.2.0", "<0.1.0 || >=0.2.0", true},
+		{"0.2.0", "", true},
+	}
+	for _, c := range cases {
+		if got := satisfiesRange(c.current, c.rangeExpr); got != c.want {
+			t.Fatalf("satisfiesRange(%q, %q) = %v, want %v", c.current, c.rangeExpr, got, c.want)
+		}
+	}
+}
+
+func TestCheckEnginesRejectsIncompatible(t *testing.T) {
+	m := PluginManifest{Engines: PluginEngines{Quorum: ">=0.3.0"}}
+	if err := checkEngines(m, "0.2.0"); err == nil {
+		t.Fatal("expected incompatible rejection")
+	}
+	if err := checkEngines(m, "0.3.1"); err != nil {
+		t.Fatalf("expected compatible: %v", err)
+	}
+	if err := checkEngines(PluginManifest{}, "0.2.0"); err != nil {
+		t.Fatalf("empty range should pass: %v", err)
+	}
+	if err := checkEngines(m, "dev"); err != nil {
+		t.Fatalf("dev host should skip gate: %v", err)
+	}
+}

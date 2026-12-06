@@ -249,6 +249,7 @@ async function handle(
         version: p.manifest.version,
         displayName: p.manifest.displayName,
         capabilities: p.manifest.capabilities,
+        engines: p.manifest.engines ?? {},
         probe: p.manifest.probe ?? null,
         ui: p.manifest.ui ?? {},
         native: p.manifest.native ?? {},

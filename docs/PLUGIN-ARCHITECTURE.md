@@ -1,6 +1,6 @@
 # Quorum Agent 插件架构方案
 
-> 状态：P0 / P1 / P2 / P3 签名与 WASI 预览已实现（2026-12-06）
+> 状态：P0–P4 已实现（2026-12-06）；P4 含索引/安装与 engines 兼容门禁
 > 关联：[STATUS-ADAPTERS.md](STATUS-ADAPTERS.md)（现有内置状态 adapter 接入说明）
 
 ## 1. 目标与边界
@@ -545,6 +545,28 @@ Tier 1 已实现：Go `status/probe.go` 支持 json / jsonl / sqlite 只读探�
 - 示例：[examples/plugin-wasi](../examples/plugin-wasi)。
 
 尚未实现：`engines.quorum` 的完整 semver 兼容矩阵、WASI 只读目录预挂载、远程插件索引与签名分发。
+
+## 10.5 P4：远程索引与 engines 兼容矩阵（2026-12-06）
+
+### 索引
+
+- `agent-hub plugin index <https-url>`：拉取索引、校验 schema/重复项/https/tarball sha256，写入 `$AGENT_HUB_HOME/plugins-index.json`（0600）；
+- `agent-hub plugin install <id>[@<version>] [--index <url>] [--force]`：从缓存/指定索引选择兼容版本，下载 tarball、校验 sha256、解包、`plugin add` 并信任；
+- 索引项格式：`id/version/runtime/displayName/description/tarball/sha256/engines.quorum`；
+- 默认强制 https；`QUORUM_PLUGIN_INDEX_INSECURE=1` 只允许本地 `127.0.0.1/localhost` 测试镜像；
+- 安装仍走信任锁：索引只负责分发，不绕过 `plugins-lock.json`。
+
+### engines.quorum
+
+- 插件可声明 `engines.quorum`，支持 `>=`、`>`、`<=`、`<`、`=`、`^`、`~`、空格与集、`||` 或集；
+- `agent-hub plugin trust/add/install` 会用当前 `HUB_VERSION` 校验，不满足直接拒绝；
+- Go `PluginHost` 用同一套规则再做一次运行时门禁（防止旧锁/手工放置的插件绕过）；
+- 语义细节：
+  - `^0.2.0` → `>=0.2.0 <0.3.0`；`^1.2.0` → `>=1.2.0 <2.0.0`；
+  - `~0.2.0` → `>=0.2.0 <0.3.0`；
+  - 空范围 = 不限制；`dev` 版本跳过门禁（本地开发）。
+
+尚未实现：多平台 tarball 选择、索引签名、插件撤回/yank、依赖解析。
 
 ## 11. 为什么不现在做“Bun 插件宿主”
 

@@ -318,6 +318,10 @@ func goArchName(arch string) string {
 }
 
 func discoverPluginRecords(home string, allowDev bool) ([]PluginRecord, error) {
+	return discoverPluginRecordsVersion(home, allowDev, "")
+}
+
+func discoverPluginRecordsVersion(home string, allowDev bool, hostVersion string) ([]PluginRecord, error) {
 	lock, err := loadPluginLock(home)
 	if err != nil {
 		return nil, err
@@ -354,6 +358,11 @@ func discoverPluginRecords(home string, allowDev bool) ([]PluginRecord, error) {
 			continue
 		}
 		rec := PluginRecord{Manifest: m, Dir: dir}
+		if err := checkEngines(m, hostVersion); err != nil {
+			rec.Error = err.Error()
+			records = append(records, rec)
+			continue
+		}
 		if err := resolvePluginEntry(&rec); err != nil {
 			rec.Error = err.Error()
 			records = append(records, rec)

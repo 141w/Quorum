@@ -65,7 +65,7 @@ type PluginHost struct {
 }
 
 func NewPluginHost(home, version string, allowDev bool, builtins []string) (*PluginHost, error) {
-	records, err := discoverPluginRecords(home, allowDev)
+	records, err := discoverPluginRecordsVersion(home, allowDev, version)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +192,7 @@ func (h *PluginHost) reloadLocked() {
 		delete(h.runners, id)
 	}
 	h.states = map[string]pluginCached{}
-	records, err := discoverPluginRecords(h.home, h.allowDev)
+	records, err := discoverPluginRecordsVersion(h.home, h.allowDev, h.version)
 	if err == nil {
 		h.buildRecordsLocked(records)
 	} else {

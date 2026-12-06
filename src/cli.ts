@@ -2,7 +2,7 @@
  * CLI：serve / mcp / agents / ask / reply / threads / log / close / install / uninstall / rollback / stop
  * 无第三方依赖，手写参数解析。
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { defaultHome, defaultWakeSpec, HUB_VERSION, loadConfig, makeAgent, peekPort, saveConfig, resolveAgent, configPath } from './config.js';
@@ -12,6 +12,8 @@ import { buildLaunchAgentPlist, buildServiceSpec, installService, restartService
 import { runDoctor, type DoctorLevel } from './doctor.js';
 import { scanHosts } from './host-discovery.js';
 import { addPlugin, listPlugins, pluginRoot, readManifest, removePlugin, trustPlugin, verifyPluginSignature } from './plugins.js';
+import { downloadPluginTarball, fetchIndex, findManifestDir, loadIndexCache, saveIndexCache } from './plugin-index.js';
+import { satisfies } from './semver.js';
 import { join as joinPath } from 'node:path';
 
 /** doctor 输出前缀：查表而不是嵌套三元，避免新增 level 时静默落到 '[FAIL]' */
@@ -137,6 +139,14 @@ async function pokeReload(url: string, token: string): Promise<void> {
   } catch { /* 守护进程没开：忽略 */ }
 }
 
+function printIndex(url: string, fetchedAt: string, index: { plugins: Array<{ id: string; version: string; runtime: string; displayName?: string; engines?: { quorum?: string } }> }): void {
+  console.log('索引: ' + url);
+  console.log('拉取时间: ' + fetchedAt);
+  for (const p of index.plugins) {
+    console.log([p.id, p.version, p.runtime, satisfies(HUB_VERSION, p.engines?.quorum) ? 'compatible' : 'incompatible', p.engines?.quorum ?? '', p.displayName ?? ''].join('\t'));
+  }
+}
+
 export async function runCli(argv: string[]): Promise<number> {
   const { _, flags } = parseArgs(argv);
   const cmd = _[0] ?? 'help';
@@ -173,6 +183,49 @@ export async function runCli(argv: string[]): Promise<number> {
             row.trusted ? 'trusted  ' : 'untrusted',
             row.reason ? ' (' + row.reason + ')' : '',
           ].join(' '));
+        }
+        return 0;
+      }
+      if (sub === 'index') {
+        const url = _[2] ?? flagStr(flags, 'url');
+        if (!url) {
+          const cached = loadIndexCache(home);
+          if (!cached) throw new Error('用法: agent-hub plugin index <https-url>');
+          printIndex(cached.url, cached.fetchedAt, cached.index);
+          return 0;
+        }
+        const index = await fetchIndex(url);
+        saveIndexCache(home, url, index);
+        printIndex(url, new Date().toISOString(), index);
+        return 0;
+      }
+      if (sub === 'install') {
+        const target = _[2];
+        if (!target) throw new Error('用法: agent-hub plugin install <id>[@<version>] [--index <url>] [--force] [--override-builtin]');
+        const [id, wantedVersion] = target.split('@');
+        const cached = loadIndexCache(home);
+        const url = flagStr(flags, 'index');
+        const index = url ? await fetchIndex(url) : cached?.index;
+        if (!index) throw new Error('没有索引缓存，先运行 agent-hub plugin index <url>');
+        const candidates = index.plugins.filter((p) => p.id === id && (!wantedVersion || p.version === wantedVersion));
+        if (candidates.length === 0) throw new Error('索引里没有 ' + target);
+        const compatible = candidates.filter((p) => satisfies(HUB_VERSION, p.engines?.quorum));
+        if (compatible.length === 0) {
+          throw new Error('索引里的 ' + id + ' 都不兼容当前 Quorum ' + HUB_VERSION + '（要求 ' + candidates.map((c) => c.engines?.quorum ?? '未声明').join(', ') + '）');
+        }
+        const entry = compatible.slice().sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true })).pop() as typeof compatible[number];
+        console.log('安装 ' + entry.id + '@' + entry.version + '…');
+        const extractDir = await downloadPluginTarball(entry);
+        try {
+          const manifestDir = findManifestDir(extractDir);
+          const added = addPlugin(home, manifestDir, {
+            force: flagBool(flags, 'force'),
+            overrideBuiltin: flagBool(flags, 'override-builtin'),
+            hubVersion: HUB_VERSION,
+          });
+          console.log('已安装并信任 ' + added.id + ' ' + added.version);
+        } finally {
+          rmSync(extractDir, { recursive: true, force: true });
         }
         return 0;
       }
