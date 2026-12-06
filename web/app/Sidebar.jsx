@@ -2,7 +2,6 @@ import React from 'react';
 import {HStack, VStack, StackItem} from '@astryxdesign/core/Layout';
 import {Text} from '@astryxdesign/core/Text';
 import AgentHud from './AgentHud';
-import {IconButton} from '@astryxdesign/core/IconButton';
 import {Icon} from '@astryxdesign/core/Icon';
 import {Cog6ToothIcon, MagnifyingGlassIcon} from '@heroicons/react/24/outline';
 import {brandSrc, stateLabel} from './bridge';
@@ -92,19 +91,12 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
       <button className="resize-handle" type="button" aria-label="调整侧边栏宽度" onPointerDown={onResizeStart} />
 
       <VStack className="sidebar-foot" gap={0}>
-        <HStack className="foot-row" gap={2} vAlign="center">
+        <button className="foot-row" type="button" onClick={onSettings} aria-label="设置">
           <span className="status-dot online" />
-          <Text className="foot-label">设置</Text>
-          <StackItem size="fill" />
-          <IconButton
-            label="设置"
-            tooltip="设置：终端、Agent、群主与外观"
-            variant="ghost"
-            size="sm"
-            icon={<Icon icon={Cog6ToothIcon} />}
-            onClick={onSettings}
-          />
-        </HStack>
+          <span className="foot-label">设置</span>
+          <span className="foot-spacer" />
+          <Icon icon={Cog6ToothIcon} size="sm" className="foot-gear" />
+        </button>
       </VStack>
     </VStack>
   );

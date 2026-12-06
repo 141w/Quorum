@@ -116,9 +116,27 @@ body,
   display: block;
 }
 
-.foot-row .astryx-button,
-.foot-row button {
+.sidebar .foot-row {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
   -webkit-app-region: no-drag;
+}
+
+.sidebar .foot-row:hover {
+  background: var(--raised-hover);
+}
+
+.sidebar .foot-spacer {
+  flex: 1;
+}
+
+.sidebar .foot-gear {
+  color: var(--ink-secondary);
 }
 
 .sidebar .resize-handle {

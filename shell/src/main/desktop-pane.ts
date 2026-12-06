@@ -233,6 +233,12 @@ export class DesktopPaneHost {
     } catch {
       // 没有配置文件是正常情况
     }
+    // 兼容旧键：dsh-main 是历史配置里 DSH 桌面应用的 id，
+    // 而 Hub 里的 Agent id 是 dsh-desktop。两个键都指向同一份 spec，
+    // 否则点 DeepSeek 会落到「未配置桌面应用」的占位页。
+    if (apps['dsh-main'] && !apps['dsh-desktop']) {
+      apps['dsh-desktop'] = apps['dsh-main'];
+    }
     return apps;
   }
 
@@ -357,10 +363,10 @@ export class DesktopPaneHost {
     this.relative = null;
     this.bounds = null;
     this.error = null;
-    if (spec && original) {
+    const restore = spec && original
       // 离开面板时把目标窗口放回原处，避免它被永久缩成 FG 大小。
-      void this.applyBounds(spec.processName, original, false).catch(() => {});
-    }
+      ? this.applyBounds(spec.processName, original, false).catch(() => {})
+      : Promise.resolve();
     if (!this.win.isDestroyed()) {
       try { this.win.setVisibleOnAllWorkspaces(false); } catch { /* 窗口可能正在销毁 */ }
       // 目标 App 仍可能是最前台；只 focus 壳窗口不够，必须把整个 Electron
@@ -368,6 +374,14 @@ export class DesktopPaneHost {
       this.win.show();
       this.win.focus();
       app.focus({ steal: true });
+      // 还原目标窗口的 AppleScript 可能在 focus 之后才完成，并把目标 App
+      // 再次抬到前台；等它落定后再抢一次，保证切回页面时 OMB 是真前台。
+      void restore.then(() => {
+        if (this.win.isDestroyed()) return;
+        this.win.show();
+        this.win.focus();
+        app.focus({ steal: true });
+      });
     }
     this.emitState();
   }

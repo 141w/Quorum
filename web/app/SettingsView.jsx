@@ -325,27 +325,15 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
 
           <Section title="群主 Quorum 与模型">
             <div className="settings-row">
-              <span className="settings-status" role="status">凭据：{apiKeyMask ? '已保存 ' + apiKeyMask : '未保存'}</span>
-              <span className="settings-status" role="status">模型：{model || '未选择'}（{modelState}）</span>
-            </div>
-            <div className="settings-row">
-              <label htmlFor="quorumBaseUrl">BaseURL</label>
-              <input id="quorumBaseUrl" className="settings-input" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://api.openai.com/v1" />
-            </div>
-            <div className="settings-row">
-              <label htmlFor="quorumApiKey">API Key</label>
-              <input id="quorumApiKey" className="settings-input" type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder={apiKeyMask ? '已保存 ' + apiKeyMask + '，留空沿用' : '输入 API Key'} />
-            </div>
-            <div className="settings-row">
               <label htmlFor="quorumModel">模型</label>
-              <select id="quorumModel" className="settings-input" value={model} onChange={(e) => setModel(e.target.value)}>
-                {model ? <option value={model}>{model}</option> : <option value="">选择模型</option>}
-                {(models || []).filter((option) => option.value !== model).map((option, index) => (
-                  <option key={(option.value || option.label) + index} value={option.value}>{option.label || option.value}</option>
-                ))}
-              </select>
-              <button className="ctl-pill" type="button" onClick={() => void detectModels()}>检测模型</button>
-              <button className="ctl-pill" type="button" onClick={() => void saveModel()}>保存凭据</button>
+              <input
+                id="quorumModel"
+                className="settings-input"
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+                placeholder="例如 claude-sonnet-4"
+              />
+              <button className="ctl-pill" type="button" onClick={() => void saveModel()}>保存模型</button>
             </div>
           </Section>
 

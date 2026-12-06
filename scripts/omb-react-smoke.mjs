@@ -35,7 +35,7 @@ const installedAgentSection = settings.match(/<Section title="本机已探测的
 check('壳加载 React 入口 app.html', windowTs.includes('web/app.html'));
 check('app.html 加载 bundle 与数据桥', appHtml.includes('./dist/app.js') && appHtml.includes('./omb-data.js'));
 check('app.html 不再加载 legacy omb.js', !appHtml.includes('./omb.js'));
-check('设置按钮是 Astryx IconButton', sidebar.includes("from '@astryxdesign/core/IconButton'") && sidebar.includes('label="设置"'));
+check('设置行是整行按钮', sidebar.includes('className="foot-row"') && sidebar.includes('type="button"') && sidebar.includes('aria-label="设置"'));
 check('设置页使用 Astryx Grid', settings.includes("from '@astryxdesign/core/Grid'") && (settings.match(/<Grid/g) || []).length >= 2);
 check('支持的 Agent 在同一区域下方默认折叠', installedAgentSection.includes('Collapsible') && installedAgentSection.includes('defaultIsOpen={false}') && installedAgentSection.includes('trigger={<h3>支持的 Agent') && installedAgentSection.includes('settings-count') && !settings.includes('<section className="settings-section">\n            <Collapsible'));
 check('侧栏可拖拽且最小宽度放开到 96', app.includes('Math.max(96') && app.includes('startResize'));
@@ -43,8 +43,7 @@ check('窄侧栏进入 rail 只留头像', sidebar.includes('size < 168') && sid
 check('终端选择只列已安装项', settings.includes('installedTerminals') && settings.includes("terminal.installed !== false") && settings.includes('terminalSelect'));
 check('终端与 Agent 区共用重新扫描', settings.includes('scanHosts') && (settings.match(/重新扫描/g) || []).length >= 2);
 check('探测数量在加载时就显示', settings.includes("setProbeStatus('已探测：") && settings.includes("'已安装 ' + installedTerminalCount"));
-check('模型区显示凭据/模型状态并校验', settings.includes('modelState') && settings.includes('请先选择模型') && settings.includes('输入 API Key'));
-check('模型区有 BaseURL/Key/模型/掩码', settings.includes('quorumBaseUrl') && settings.includes('quorumApiKey') && settings.includes('quorumModel') && settings.includes('saveQuorumModel'));
+check('模型区只保留模型名输入与保存', settings.includes('quorumModel') && settings.includes('保存模型') && !settings.includes('quorumBaseUrl') && !settings.includes('quorumApiKey'));
 check('未安装 Agent 标注为未安装', settings.includes('未安装') && settings.includes('missingAgents'));
 check('设置页去掉说明文案', !settings.includes('CLI 类 Agent 会唤起') && !settings.includes('使用响应式 Grid 排列'));
 check('线程菜单为受控轻量菜单', chat.includes('thread-menu') && chat.includes('threadMenuOpen') && !chat.includes('@astryxdesign/core/DropdownMenu'));
@@ -60,6 +59,9 @@ check('设置页使用后端返回的 limits', settings.includes('setLimits(cfg?
 check('关闭 pane 后抑制 focus 守护', shellDesktopPane.includes('suppressUntil') && shellDesktopPane.includes('canReactivate'));
 check('关闭 pane 后抢回 Electron 前台', shellDesktopPane.includes('app.focus({ steal: true })'));
 check('点击会诊群等导航不激活 pane', app.includes('.roster-row, .sidebar-foot'));
+check('设置行整行可点且无齿轮提示', sidebar.includes('className="foot-row"') && sidebar.includes('foot-gear') && !sidebar.includes('tooltip="设置'));
+check('设置页不再回显凭据与模型列表', !settings.includes('quorumBaseUrl') && !settings.includes('quorumApiKey') && !settings.includes('检测模型'));
+check('DSH 桌面应用兼容旧键', shellDesktopPane.includes("apps['dsh-desktop'] = apps['dsh-main']"));
 check('窗口接受第一下点击', shellWindow.includes('acceptFirstMouse: true'));
 check('Agent 页可进入设置', app.includes('async function openSettings') && app.includes('await closeNativeView()') && app.includes('onSettings={() => void openSettings()}'));
 check('完成提醒由状态事件驱动', app.includes('onStatusEvent') && app.includes('agent.state_changed'));
