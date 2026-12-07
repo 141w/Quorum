@@ -22,7 +22,7 @@ function relTime(seconds) {
   return Math.floor(seconds / 86400) + ' 天前';
 }
 
-function AgentRow({agent, selected, onSelect, primary, rail, doneInfo}) {
+function AgentRow({agent, selected, onSelect, primary, rail, doneInfo, unread = 0}) {
   const [label, cls] = STATE_META[agent.state] || STATE_META.idle;
   const meta = primary ? '' : relTime(agent.last_event_age_s);
   return (
@@ -36,6 +36,7 @@ function AgentRow({agent, selected, onSelect, primary, rail, doneInfo}) {
         <span className="row-title">{agent.display_name || agent.id}</span>
         <span className="row-sub">{agent.last_thread_title || (primary ? '联合会诊 · 0 个进行中' : '')}</span>
         {agent.waiting_on_you ? <span className="row-badge">待你回复</span> : null}
+        {!agent.waiting_on_you && unread > 0 ? <span className="row-badge unread">{unread > 99 ? '99+' : unread} 条新消息</span> : null}
       </span>
       <span className="row-meta">
         {doneInfo && !agent.waiting_on_you
@@ -47,7 +48,7 @@ function AgentRow({agent, selected, onSelect, primary, rail, doneInfo}) {
   );
 }
 
-export default function Sidebar({quorum, members, selected, onSelect, onQuorum, onSettings, onMarket, filter, setFilter, size, onResizeStart, doneAgents = {}}) {
+export default function Sidebar({quorum, members, selected, onSelect, onQuorum, onSettings, onMarket, filter, setFilter, size, onResizeStart, doneAgents = {}, groupUnread = 0}) {
   const q = filter.trim().toLowerCase();
   const visible = members.filter((a) => !q || String(a.display_name || a.id).toLowerCase().includes(q) || String(a.id).toLowerCase().includes(q));
   const rail = size < 168;
@@ -80,6 +81,7 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
           onSelect={() => onQuorum?.()}
           primary
           rail={rail}
+          unread={groupUnread}
         />
         <Text className="roster-group-label">本机 Agent</Text>
         {visible.map((agent) => (

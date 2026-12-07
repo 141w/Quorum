@@ -18,6 +18,8 @@ export default function App({skin, setSkin}) {
   const [native, setNative] = useState(null);
   const [doneAgents, setDoneAgents] = useState({});
   const [selected, setSelected] = useState('quorum');
+  // 群聊有新消息、但人正停在 Agent 原生视图或设置页时，提示他切回会诊。
+  const [groupUnread, setGroupUnread] = useState(0);
   const membersRef = useRef(omb.members);
   membersRef.current = omb.members;
   const busyStartsRef = useRef({});
@@ -110,6 +112,26 @@ export default function App({skin, setSkin}) {
     });
     return () => off?.();
   }, [showToast]);
+
+  // 群聊新消息：只要人不在会诊页（原生 Agent 视图 / 设置 / 市场），就累计未读。
+  useEffect(() => {
+    const shell = window.shell;
+    if (!shell?.onEvent) return undefined;
+    const off = shell.onEvent((event) => {
+      if (!event) return;
+      const kind = String(event.kind || '');
+      if (kind !== 'group.message') return;
+      const from = String(event.detail?.from ?? '');
+      if (from === 'human') return;
+      setGroupUnread((count) => count + 1);
+    });
+    return () => off?.();
+  }, []);
+
+  const inGroup = !settingsOpen && !marketOpen && !native && selected === 'quorum';
+  useEffect(() => {
+    if (inGroup) setGroupUnread(0);
+  }, [inGroup]);
 
   useEffect(() => {
     if (!native) return;
@@ -244,7 +266,15 @@ export default function App({skin, setSkin}) {
         size={size}
         onResizeStart={startResize}
         doneAgents={doneAgents}
+        groupUnread={inGroup ? 0 : groupUnread}
       />
+      {groupUnread > 0 && !inGroup ? (
+        <button className="group-unread-bar" type="button" onClick={() => void selectQuorum()}>
+          <span className="group-unread-dot" />
+          <span>会诊群有 {groupUnread} 条新消息</span>
+          <span className="group-unread-action">回到会诊</span>
+        </button>
+      ) : null}
       <StackItem size="fill" className="omb-main" id="ombNativeHost">
         {settingsOpen ? (
           <SettingsView onBack={() => setSettingsOpen(false)} members={omb.members} refresh={omb.refresh} skin={skin} setSkin={setSkin} />
