@@ -60,7 +60,7 @@ function writeQuorumConfig(key, extra = {}) {
   delete raw.steward;
   raw[key] = {
     enabled: true, agentId: 'quorum', mode: 'auto', intervalS: 3600, debounceMs: 200,
-    reviewTimeoutS: 20, maxActions: 5, maxDispatchesPerHour: 20, dispatchCooldownS: 600,
+    reviewTimeoutS: 20, maxActions: 5, maxDispatchesPerHour: 20, maxReviewsPerHour: 100, dispatchCooldownS: 600,
     maxOpenThreads: 20, maxSnapshotThreads: 30,
     ...extra,
   };
@@ -97,6 +97,8 @@ async function main() {
   const cfg = JSON.parse(readFileSync(cfgPath, 'utf8'));
   const token = cfg.agents.find((a) => a.id === 'human').token;
   const H = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token };
+  // 本测试会触发多次自动巡检；给足额度，最后 9.6 再单独把上限压到 1 验证阻断。
+  await fetch(URL_BASE + '/v1/quorum/config', { method: 'POST', headers: H, body: JSON.stringify({ maxReviewsPerHour: 100 }) });
 
   console.log('1) 注册 worker 与假群主');
   const worker = await fetch(URL_BASE + '/v1/agents', {
@@ -327,6 +329,19 @@ async function main() {
   const afterSelf = (await (await fetch(URL_BASE + '/v1/events/history?since=0', { headers: H })).json()).events
     .filter((e) => e.kind === 'quorum.review_started').length;
   check('群主回复后没有自触发', afterSelf === beforeSelf, beforeSelf + ' -> ' + afterSelf);
+
+  console.log('5e) @成员会直接派发给该成员');
+  const sayMember = await fetch(URL_BASE + '/v1/group/messages', {
+    method: 'POST', headers: H, body: JSON.stringify({ text: '@worker 请回答一句' }),
+  });
+  check('@成员发言成功', sayMember.status === 201);
+  let memberReplied = false;
+  for (let i = 0; i < 50; i++) {
+    const gm = (await (await fetch(URL_BASE + '/v1/group/messages?limit=20', { headers: H })).json()).group_messages;
+    if (gm.some((m) => m.from === 'worker' && String(m.text).includes('worker answer'))) { memberReplied = true; break; }
+    await sleep(200);
+  }
+  check('@worker 的回答贴回了群聊', memberReplied);
 
   console.log('6) suggest 模式不执行派发');
   await waitIdle(H);
