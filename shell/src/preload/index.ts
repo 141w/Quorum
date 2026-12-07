@@ -34,6 +34,7 @@ contextBridge.exposeInMainWorld('shell', {
     ipcRenderer.invoke('shell:patchConfig', patch),
   saveQuorumModel: (input: Record<string, unknown>) =>
     ipcRenderer.invoke('shell:saveQuorumModel', input),
+  deleteQuorumProvider: (providerId: string) => ipcRenderer.invoke('shell:deleteQuorumProvider', providerId),
   refreshConnection: () => ipcRenderer.invoke('shell:refreshConnection'),
   toggleFullScreen: () => ipcRenderer.invoke('shell:toggleFullScreen'),
   notify: (payload: {title: string; body: string}) => ipcRenderer.invoke('shell:notify', payload),

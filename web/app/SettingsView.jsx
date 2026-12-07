@@ -71,6 +71,10 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   const [modelCatalog, setModelCatalog] = useState([]);
   const [modelConfigured, setModelConfigured] = useState(false);
   const [newModel, setNewModel] = useState('');
+  const [providers, setProviders] = useState([]);
+  const [showProviderForm, setShowProviderForm] = useState(false);
+  const [providerId, setProviderId] = useState('hub');
+  const [editingKeyMask, setEditingKeyMask] = useState('');
   const [limits, setLimits] = useState(null);
 
   const applyProbes = useCallback((hosts) => {
@@ -108,6 +112,8 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
     setDisplayName(current.displayName || '');
     setModelCatalog(Array.isArray(current.models) ? current.models : []);
     setModelConfigured(Boolean(current.configured));
+    setProviders(Array.isArray(quorum?.providers) ? quorum.providers : []);
+    setProviderId(current.providerId || 'hub');
     setLimits(cfg?.limits || null);
   }, [shell, applyProbes]);
 
@@ -191,6 +197,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
     setStatus('保存中…');
     try {
       const result = await shell?.saveQuorumModel?.({
+        providerId,
         baseUrl,
         apiKey: typedKey,
         model: selected,
@@ -200,10 +207,52 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
       });
       if (result && result.ok === false) throw new Error(result.error || '保存失败');
       setApiKey('');
+      setEditingKeyMask('');
+      setShowProviderForm(false);
       setStatus('已保存凭据与模型 ' + selected);
       await loadSettings();
       await refresh?.();
     } catch (err) { setStatus('保存失败：' + String(err?.message || err)); }
+  }
+
+  function startNewProvider() {
+    setProviderId('');
+    setDisplayName('');
+    setBaseUrl('');
+    setProtocol('openai-completions');
+    setApiKey('');
+    setEditingKeyMask('');
+    setModel('');
+    setModelCatalog([]);
+    setModelConfigured(false);
+    setShowProviderForm(true);
+  }
+
+  function startEditProvider(provider) {
+    setProviderId(provider.id);
+    setDisplayName(provider.displayName || '');
+    setBaseUrl(provider.baseUrl || '');
+    setProtocol(provider.api || 'openai-completions');
+    setApiKey('');
+    setEditingKeyMask(provider.apiKeyMask || '');
+    setModel(provider.active ? model : (provider.models?.[0] || ''));
+    setModelCatalog(Array.isArray(provider.models) ? provider.models : []);
+    setShowProviderForm(true);
+  }
+
+  async function deleteProvider(provider) {
+    if (!window.confirm('删除模型提供商 ' + (provider.displayName || provider.id) + '？')) return;
+    try {
+      await shell?.deleteQuorumProvider?.(provider.id);
+      setStatus('已删除提供商 ' + provider.id);
+      await loadSettings();
+      await refresh?.();
+    } catch (err) { setStatus('删除失败：' + String(err?.message || err)); }
+  }
+
+  function cancelProviderForm() {
+    setShowProviderForm(false);
+    void loadSettings();
   }
 
   function addModelToCatalog() {
@@ -359,9 +408,34 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
               <span className="settings-status" role="status">凭据：{apiKeyMask ? '已保存 ' + apiKeyMask : '未保存'}</span>
               <span className="settings-status" role="status">模型：{model || '未选择'}（{modelState}）</span>
             </div>
+            {!showProviderForm ? (
+              <div className="settings-provider-list">
+                {providers.map((provider) => (
+                  <div className="settings-provider-row" key={provider.id}>
+                    <span className={'settings-provider-dot ' + (provider.configured ? 'is-ok' : 'is-warn')} />
+                    <strong>{provider.displayName || provider.id}</strong>
+                    <span className="settings-badge">自定义</span>
+                    {provider.active ? <span className="settings-hint">当前</span> : null}
+                    <span className="settings-provider-spacer" />
+                    <button className="ctl-pill" type="button" onClick={() => startEditProvider(provider)}>编辑</button>
+                    <button className="ctl-pill ctl-danger" type="button" onClick={() => void deleteProvider(provider)}>删除</button>
+                  </div>
+                ))}
+                {!providers.length ? <span className="settings-hint">还没有模型提供商。</span> : null}
+                <button className="settings-add-provider" type="button" onClick={startNewProvider}>＋ 添加模型提供商</button>
+              </div>
+            ) : (
+              <>
             <div className="settings-row">
               <label htmlFor="quorumProvider">Provider ID</label>
-              <input id="quorumProvider" className="settings-input" value="hub" readOnly />
+              <input
+                id="quorumProvider"
+                className="settings-input"
+                value={providerId}
+                onChange={(e) => setProviderId(e.target.value)}
+                readOnly={providers.some((p) => p.id === providerId)}
+                placeholder="provider-id"
+              />
             </div>
             <div className="settings-row">
               <label htmlFor="quorumDisplayName">显示名称</label>
@@ -405,7 +479,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 type="password"
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
-                placeholder={apiKeyMask ? '已保存 ' + apiKeyMask + '，留空沿用' : '输入 API 密钥'}
+                placeholder={(editingKeyMask || apiKeyMask) ? '已保存 ' + (editingKeyMask || apiKeyMask) + '，留空沿用' : '输入 API 密钥'}
               />
             </div>
             <div className="settings-row">
@@ -448,8 +522,11 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 ))}
                 {(modelCatalog || []).map((id) => <option key={'catalog-' + id} value={id} />)}
               </datalist>
-              <button className="ctl-pill" type="button" onClick={() => void saveModel()}>保存凭据</button>
+              <button className="ctl-pill" type="button" onClick={cancelProviderForm}>取消</button>
+              <button className="ctl-pill" type="button" onClick={() => void saveModel()}>保存提供商</button>
             </div>
+              </>
+            )}
           </Section>
 
           <Section title="运行限制">

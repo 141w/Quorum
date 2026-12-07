@@ -12,7 +12,7 @@ import type { Router, EventSink } from './router.js';
 import type { Waker } from './waker.js';
 import type { Quorum } from './quorum.js';
 import { HUB_VERSION, loadConfig, saveConfig, makeAgent, resolveAgent, defaultQuorumConfig } from './config.js';
-import { applyQuorumConfig, PI_HUB_PROVIDER, PI_PROVIDERS, readQuorumModelSetup, syncBrowseOff, writeQuorumModelSetup } from './quorum.js';
+import { applyQuorumConfig, deleteQuorumProvider, listQuorumProviders, PI_HUB_PROVIDER, PI_PROVIDERS, readQuorumModelSetup, syncBrowseOff, writeQuorumModelSetup } from './quorum.js';
 import { HubError } from './router.js';
 import { mcpInfoForAgent, mcpTargetForRuntime, isMcpInstalled, mcpEntryUrlConflict } from './mcp-info.js';
 import { installMcp, uninstallMcp, agentMcpKey } from './installers.js';
@@ -619,7 +619,9 @@ async function handle(
     const setup = readQuorumModelSetup(svc.cfg);
     sendJson(res, 200, {
       options: PI_PROVIDERS.map((p) => ({ value: p.model, label: p.label + ' · ' + p.model })),
+      providers: listQuorumProviders(svc.cfg),
       current: {
+        providerId: setup.providerId,
         model: setup.model,
         provider: svc.cfg.quorum.provider ?? '',
         agentDir: setup.agentDir,
@@ -638,7 +640,9 @@ async function handle(
     requireCap(auth, 'orchestrate');
     requireHuman(agent);
     const body = await readJson(req);
+    const providerId = String(body.providerId ?? PI_HUB_PROVIDER).trim();
     const written = writeQuorumModelSetup(svc.cfg, {
+      providerId,
       baseUrl: String(body.baseUrl ?? ''),
       apiKey: String(body.apiKey ?? ''),
       model: String(body.model ?? ''),
@@ -653,18 +657,35 @@ async function handle(
       return;
     }
     // 模型与 provider 一起落进 hub.json，巡检时以 --model/--provider 传给 pi
-    svc.cfg.quorum.model = String(body.model ?? '').trim();
-    svc.cfg.quorum.provider = PI_HUB_PROVIDER;
+    if (body.activate !== false) {
+      svc.cfg.quorum.model = String(body.model ?? '').trim();
+      svc.cfg.quorum.provider = providerId;
+    }
     saveConfig(svc.cfg);
     svc.router.setConfig(svc.cfg);
     sendJson(res, 200, {
       ok: true,
       model: svc.cfg.quorum.model,
-      provider: PI_HUB_PROVIDER,
+      provider: svc.cfg.quorum.provider ?? PI_HUB_PROVIDER,
+      providerId,
       agentDir: written.setup.agentDir,
       status: svc.quorum.status(),
     });
     return;
+  }
+
+  if (req.method === 'DELETE' && path.startsWith('/v1/quorum/providers/')) {
+    requireCap(auth, 'orchestrate');
+    requireHuman(agent);
+    const providerId = decodeURIComponent(path.slice('/v1/quorum/providers/'.length));
+    if (!deleteQuorumProvider(svc.cfg, providerId)) return sendJson(res, 404, { ok: false, error: '提供商不存在' });
+    if ((svc.cfg.quorum.provider || PI_HUB_PROVIDER) === providerId) {
+      svc.cfg.quorum.provider = undefined;
+      svc.cfg.quorum.model = '';
+      saveConfig(svc.cfg);
+      svc.router.setConfig(svc.cfg);
+    }
+    return sendJson(res, 200, { ok: true, deleted: providerId });
   }
 
   // ---- 设置页：群主配置补丁（校验后落盘并热生效） ----

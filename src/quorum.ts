@@ -871,6 +871,7 @@ interface PiModelsFile {
 }
 
 export interface QuorumModelSetup {
+  providerId: string;
   baseUrl: string;
   apiKey: string;
   model: string;
@@ -887,8 +888,9 @@ function piModelsPath(agentDir: string): string {
 }
 
 /** 读隔离目录里的 models.json，返回脱敏信息（key 只给掩码） */
-export function readQuorumModelSetup(cfg: HubConfig): QuorumModelSetup {
+export function readQuorumModelSetup(cfg: HubConfig, providerId?: string): QuorumModelSetup {
   const agentDir = cfg.quorum.agentDir ?? join(cfg.home, 'pi');
+  const selectedProvider = providerId || cfg.quorum.provider || PI_HUB_PROVIDER;
   const model = cfg.quorum.model ?? '';
   let baseUrl = '';
   let apiKey = '';
@@ -899,7 +901,7 @@ export function readQuorumModelSetup(cfg: HubConfig): QuorumModelSetup {
   try {
     if (existsSync(piModelsPath(agentDir))) {
       const f = JSON.parse(readFileSync(piModelsPath(agentDir), 'utf8')) as PiModelsFile;
-      const p = f.providers?.[PI_HUB_PROVIDER];
+      const p = f.providers?.[selectedProvider];
       if (p) {
         baseUrl = p.baseUrl ?? '';
         apiKey = p.apiKey ?? '';
@@ -910,14 +912,16 @@ export function readQuorumModelSetup(cfg: HubConfig): QuorumModelSetup {
       }
     }
   } catch { /* 读不了就当没配 */ }
-  return { baseUrl, apiKey, model, api, displayName, models, agentDir, configured };
+  return { providerId: selectedProvider, baseUrl, apiKey, model, api, displayName, models, agentDir, configured };
 }
 
 /** 把 BaseURL + API Key + 模型写进隔离目录的 models.json（pi 原生自定义 provider） */
 export function writeQuorumModelSetup(
   cfg: HubConfig,
-  input: { baseUrl: string; apiKey: string; model: string; api?: string; displayName?: string; models?: string[]; contextWindow?: number; maxTokens?: number },
+  input: { providerId?: string; baseUrl: string; apiKey: string; model: string; api?: string; displayName?: string; models?: string[]; contextWindow?: number; maxTokens?: number },
 ): { setup: QuorumModelSetup; error?: string } {
+  const providerId = (input.providerId || PI_HUB_PROVIDER).trim();
+  if (!/^[a-z][a-z0-9-]*$/.test(providerId)) return { setup: readQuorumModelSetup(cfg, providerId), error: 'Provider ID 必须是小写字母开头的标识' };
   const baseUrl = String(input.baseUrl ?? '').trim();
   const typedApiKey = String(input.apiKey ?? '').trim();
   const model = String(input.model ?? '').trim();
@@ -931,7 +935,7 @@ export function writeQuorumModelSetup(
     if (existsSync(piModelsPath(agentDir))) file = JSON.parse(readFileSync(piModelsPath(agentDir), 'utf8')) as PiModelsFile;
   } catch { /* 覆盖写 */ }
   file.providers = file.providers ?? {};
-  const existing = file.providers[PI_HUB_PROVIDER];
+  const existing = file.providers[providerId];
   const apiKey = typedApiKey || existing?.apiKey || '';
   if (!apiKey) return { setup: readQuorumModelSetup(cfg), error: 'API Key 不能为空' };
   const allowedApis = new Set(['openai-completions', 'openai-responses', 'anthropic-messages', 'google-generative-ai']);
@@ -943,7 +947,7 @@ export function writeQuorumModelSetup(
     const old = existing?.models?.find((m) => m.id === id);
     return old ?? { id, name: id, contextWindow: input.contextWindow ?? 128000, maxTokens: input.maxTokens ?? 8192 };
   });
-  file.providers[PI_HUB_PROVIDER] = {
+  file.providers[providerId] = {
     baseUrl,
     api,
     apiKey,
@@ -952,7 +956,53 @@ export function writeQuorumModelSetup(
   };
   writeFileSync(piModelsPath(agentDir), JSON.stringify(file, null, 2) + '\n');
   try { chmodSync(piModelsPath(agentDir), 0o600); } catch { /* 忽略 */ }
-  return { setup: readQuorumModelSetup(cfg) };
+  return { setup: readQuorumModelSetup(cfg, providerId) };
+}
+
+export interface QuorumProviderSummary {
+  id: string;
+  displayName: string;
+  baseUrl: string;
+  api: string;
+  models: string[];
+  apiKeyMask: string;
+  configured: boolean;
+  active: boolean;
+}
+
+export function listQuorumProviders(cfg: HubConfig): QuorumProviderSummary[] {
+  const agentDir = cfg.quorum.agentDir ?? join(cfg.home, 'pi');
+  const activeId = cfg.quorum.provider || PI_HUB_PROVIDER;
+  let file: PiModelsFile = {};
+  try {
+    if (existsSync(piModelsPath(agentDir))) file = JSON.parse(readFileSync(piModelsPath(agentDir), 'utf8')) as PiModelsFile;
+  } catch { return []; }
+  return Object.entries(file.providers ?? {}).map(([id, p]) => {
+    const models = (p.models ?? []).map((m) => m.id).filter(Boolean);
+    return {
+      id,
+      displayName: p.name || id,
+      baseUrl: p.baseUrl ?? '',
+      api: p.api ?? 'openai-completions',
+      models,
+      apiKeyMask: p.apiKey ? '****' + p.apiKey.slice(-4) : '',
+      configured: Boolean(p.baseUrl && p.apiKey && models.length),
+      active: id === activeId,
+    };
+  });
+}
+
+export function deleteQuorumProvider(cfg: HubConfig, providerId: string): boolean {
+  const agentDir = cfg.quorum.agentDir ?? join(cfg.home, 'pi');
+  let file: PiModelsFile = {};
+  try {
+    if (existsSync(piModelsPath(agentDir))) file = JSON.parse(readFileSync(piModelsPath(agentDir), 'utf8')) as PiModelsFile;
+  } catch { return false; }
+  if (!file.providers?.[providerId]) return false;
+  delete file.providers[providerId];
+  writeFileSync(piModelsPath(agentDir), JSON.stringify(file, null, 2) + '\n');
+  try { chmodSync(piModelsPath(agentDir), 0o600); } catch { /* 忽略 */ }
+  return true;
 }
 
 /** 凭据检测：只看“有没有”，不读内容、不外泄 */

@@ -338,6 +338,12 @@ export class HubClient {
     });
   }
 
+  async deleteQuorumProvider(providerId: string): Promise<Record<string, unknown>> {
+    return this.request('/v1/quorum/providers/' + encodeURIComponent(providerId), {
+      method: 'DELETE',
+    });
+  }
+
   // ---------------------------------------------------------------- 内部
 
   private async loop(): Promise<void> {

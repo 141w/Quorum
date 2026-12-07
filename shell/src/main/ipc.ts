@@ -211,6 +211,9 @@ export function registerIpc(
   ipcMain.handle('shell:saveQuorumModel', (_evt, input: unknown) =>
     hub.saveQuorumModel((input ?? {}) as Record<string, unknown>));
 
+  ipcMain.handle('shell:deleteQuorumProvider', (_evt, providerId: unknown) =>
+    hub.deleteQuorumProvider(String(providerId ?? '')));
+
   ipcMain.handle('shell:refreshConnection', () => hub.restart());
 
   // 状态服务：二进制缺失时 snapshot 返回 null、state.available=false，
