@@ -128,6 +128,29 @@ export function registerIpc(
     });
   });
 
+  ipcMain.handle('shell:plugin-index-load', async (_event, rawUrl: unknown) => {
+    const url = String(rawUrl ?? '').trim();
+    if (!/^https:\/\//i.test(url)) return { ok: false, error: '索引地址必须是 https' };
+    const candidates = [
+      resolve(__dirname, '../../../dist/main.js'),
+      join(app.getAppPath(), 'dist/main.js'),
+      join(app.getAppPath(), '../dist/main.js'),
+    ];
+    const cli = candidates.find((path) => existsSync(path));
+    if (!cli) return { ok: false, error: '找不到 agent-hub CLI 入口' };
+    return await new Promise((resolvePromise) => {
+      const child = spawn(process.execPath, [cli, 'plugin', 'index', url, '--home', resolveHubHome()], {
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let output = '';
+      child.stdout.on('data', (chunk) => { output += chunk; });
+      child.stderr.on('data', (chunk) => { output += chunk; });
+      child.on('error', (err) => resolvePromise({ ok: false, error: err.message }));
+      child.on('exit', (code) => resolvePromise({ ok: code === 0, output, code }));
+    });
+  });
+
   ipcMain.handle('shell:plugin-index', () => {
     try {
       const raw = JSON.parse(readFileSync(join(resolveHubHome(), 'plugins-index.json'), 'utf8')) as { index?: { plugins?: unknown[] } };

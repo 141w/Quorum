@@ -39,6 +39,7 @@ check('app.html 加载 bundle 与数据桥', appHtml.includes('./dist/app.js') &
 check('app.html 不再加载 legacy omb.js', !appHtml.includes('./omb.js'));
 check('设置行是整行按钮', sidebar.includes('className="foot-row"') && sidebar.includes('type="button"') && sidebar.includes('aria-label="设置"'));
 check('插件市场是独立页面与侧栏入口', app.includes('PluginMarketView') && sidebar.includes('onMarket') && market.includes('搜索插件') && market.includes('pluginIndex'));
+check('市场支持在应用内加载索引', market.includes('loadPluginIndex') && market.includes('加载索引') && shellIpc.includes('shell:plugin-index-load'));
 check('插件元数据跨 IIFE 桥接', ombData.includes('window.__quorumPluginMeta') && ombData.includes('window.__quorumPluginMeta?.load'));
 check('原生面板打开后二次同步 slot 边界', app.includes('setDesktopPaneBounds') && app.includes('setTimeout(sync, 120)') && app.includes('setTimeout(sync, 400)'));
 check('桌面 pane 多实例按 pid 定位', shellDesktopPane.includes('targetPid') && shellDesktopPane.includes('resolveProcess') && shellDesktopPane.includes('first process whose unix id'));
@@ -50,6 +51,7 @@ check('终端选择只列已安装项', settings.includes('installedTerminals') 
 check('终端与 Agent 区共用重新扫描', settings.includes('scanHosts') && (settings.match(/重新扫描/g) || []).length >= 2);
 check('探测数量在加载时就显示', settings.includes("setProbeStatus('已探测：") && settings.includes("'已安装 ' + installedTerminalCount"));
 check('模型区保留 BaseURL/API Key/模型与检测', settings.includes('quorumBaseUrl') && settings.includes('quorumApiKey') && settings.includes('quorumModel') && settings.includes('检测模型') && settings.includes('保存凭据'));
+check('模型名支持手动输入', settings.includes('list="quorumModelOptions"') && settings.includes('<datalist') && settings.includes('选择或输入模型名'));
 check('未安装 Agent 标注为未安装', settings.includes('未安装') && settings.includes('missingAgents'));
 check('设置页去掉说明文案', !settings.includes('CLI 类 Agent 会唤起') && !settings.includes('使用响应式 Grid 排列'));
 check('聊天头移除线程菜单与巡检', !chat.includes('threadMenuOpen') && !chat.includes('thread-menu-wrap') && !chat.includes('巡检') && !chat.includes('quorumReview'));

@@ -20,6 +20,8 @@ export default function PluginMarketView({ onBack }) {
   const [plugins, setPlugins] = useState([]);
   const [installed, setInstalled] = useState(new Set());
   const [query, setQuery] = useState('');
+  const [indexUrl, setIndexUrl] = useState('');
+  const [loadingIndex, setLoadingIndex] = useState(false);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState('');
 
@@ -33,6 +35,26 @@ export default function PluginMarketView({ onBack }) {
   }, []);
 
   useEffect(() => { void refresh(); }, [refresh]);
+
+  async function loadIndex() {
+    const url = indexUrl.trim();
+    if (!/^https:\/\//i.test(url)) { setStatus('索引地址必须是 https'); return; }
+    setLoadingIndex(true);
+    setStatus('正在加载索引…');
+    try {
+      const result = await window.shell?.loadPluginIndex?.(url);
+      if (result?.ok) {
+        setStatus('索引已加载');
+        await refresh();
+      } else {
+        setStatus('索引加载失败：' + (result?.error || result?.output || '未知错误'));
+      }
+    } catch (err) {
+      setStatus('索引加载失败：' + (err?.message || String(err)));
+    } finally {
+      setLoadingIndex(false);
+    }
+  }
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -70,6 +92,19 @@ export default function PluginMarketView({ onBack }) {
         </VStack>
         <StackItem size="fill" />
         <button className="ctl-pill" type="button" onClick={() => void refresh()}>刷新</button>
+      </HStack>
+
+      <HStack className="market-source" gap={2} align="center">
+        <input
+          className="settings-input"
+          value={indexUrl}
+          onChange={(e) => setIndexUrl(e.target.value)}
+          placeholder="https://example.com/plugins.json"
+          aria-label="插件索引地址"
+        />
+        <button className="ctl-pill" type="button" disabled={loadingIndex} onClick={() => void loadIndex()}>
+          {loadingIndex ? '加载中…' : '加载索引'}
+        </button>
       </HStack>
 
       <HStack className="market-search" gap={2} align="center">

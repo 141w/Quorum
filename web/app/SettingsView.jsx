@@ -363,17 +363,19 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
             </div>
             <div className="settings-row">
               <label htmlFor="quorumModel">模型</label>
-              <select
+              <input
                 id="quorumModel"
                 className="settings-input"
+                list="quorumModelOptions"
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
-              >
-                {model ? <option value={model}>{model}</option> : <option value="">选择模型</option>}
-                {(models || []).filter((option) => option.value !== model).map((option, index) => (
+                placeholder="选择或输入模型名"
+              />
+              <datalist id="quorumModelOptions">
+                {(models || []).filter((option) => option.value).map((option, index) => (
                   <option key={(option.value || option.label) + index} value={option.value}>{option.label || option.value}</option>
                 ))}
-              </select>
+              </datalist>
               <button className="ctl-pill" type="button" onClick={() => void detectModels()}>检测模型</button>
               <button className="ctl-pill" type="button" onClick={() => void saveModel()}>保存凭据</button>
             </div>
