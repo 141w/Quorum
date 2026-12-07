@@ -300,6 +300,34 @@ async function main() {
   }
   check('@Quorum 触发了巡检', qTriggered);
 
+  console.log('5c) 普通群聊消息也能触发群主回复');
+  await waitIdle(H);
+  writeFileSync(DECISION, JSON.stringify({ say: '普通消息收到', actions: [] }));
+  const beforePlain = (await (await fetch(URL_BASE + '/v1/events/history?since=0', { headers: H })).json()).events
+    .filter((e) => e.kind === 'quorum.review_started').length;
+  const sayPlain = await fetch(URL_BASE + '/v1/group/messages', {
+    method: 'POST', headers: H, body: JSON.stringify({ text: '在吗，群主？' }),
+  });
+  check('普通群聊发言成功', sayPlain.status === 201);
+  let plainTriggered = false;
+  for (let i = 0; i < 30; i++) {
+    const ev = (await (await fetch(URL_BASE + '/v1/events/history?since=0', { headers: H })).json()).events;
+    if (ev.filter((e) => e.kind === 'quorum.review_started').length > beforePlain) { plainTriggered = true; break; }
+    await sleep(200);
+  }
+  check('普通群聊消息触发了巡检', plainTriggered);
+  await waitIdle(H);
+  const plainMsgs = (await (await fetch(URL_BASE + '/v1/group/messages?limit=10', { headers: H })).json()).group_messages;
+  check('群主在群里给出回复', plainMsgs.some((m) => m.from === 'quorum' && m.text.includes('普通消息收到')));
+
+  console.log('5d) 群主自己的消息不会触发自己');
+  const beforeSelf = (await (await fetch(URL_BASE + '/v1/events/history?since=0', { headers: H })).json()).events
+    .filter((e) => e.kind === 'quorum.review_started').length;
+  await sleep(1200);
+  const afterSelf = (await (await fetch(URL_BASE + '/v1/events/history?since=0', { headers: H })).json()).events
+    .filter((e) => e.kind === 'quorum.review_started').length;
+  check('群主回复后没有自触发', afterSelf === beforeSelf, beforeSelf + ' -> ' + afterSelf);
+
   console.log('6) suggest 模式不执行派发');
   await waitIdle(H);
   writeQuorumConfig('quorum', { mode: 'suggest' });

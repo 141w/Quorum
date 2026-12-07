@@ -191,9 +191,10 @@ export class Quorum {
     if (kind === 'consult.finished' && detail.ok !== false) return;
     if (kind === 'group.message') {
       const text = String(detail.text ?? '');
-      if (!mentionsQuorum(text)) return;
-      // 被 @ 时立即一点；消息本身已经落库
-      this.schedule('mention');
+      // 群主自己的回复不能再触发自己；人类发到群里的普通消息也要响应，
+      // 否则用户看到的是一间「发消息永远没人回」的会诊群。
+      if (quorum && String(detail.from ?? '') === quorum.id) return;
+      this.schedule(mentionsQuorum(text) ? 'mention' : 'group-message');
       return;
     }
     if (kind === 'message.created') {
