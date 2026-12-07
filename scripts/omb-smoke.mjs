@@ -79,7 +79,8 @@ function main() {
   check('macOS 背景透明以透出 vibrancy', win.includes("process.platform === 'darwin' ? '#00000000'"));
   // 只有左侧栏走毛玻璃；主体（舞台/设置页/原生视图/气泡/输入框）一律实色。
   check('应用外壳透明', css.includes('background:transparent'));
-  check('左侧栏半透明 + backdrop-filter', /\.sidebar\{[^}]*color-mix\(in srgb,var\(--panel\) 40%,transparent\)/.test(css) && /\.sidebar\{[^}]*backdrop-filter:blur\(/.test(css));
+  check('左侧栏半透明 + backdrop-filter', /\.sidebar\{[^}]*color-mix\(in srgb,var\(--panel\) 22%,transparent\)/.test(css) && /\.sidebar\{[^}]*backdrop-filter:blur\(/.test(css));
+  check('侧栏玻璃有可见的 theme 光晕底', css.includes('.omb-app::before') && css.includes('radial-gradient(85% 60% at 0% 0%') && /\.sidebar\{[^}]*z-index:1/.test(css));
   check('主体舞台保持实色', /\.stage\{[^}]*background:var\(--app\)[;}]/.test(css) && !/\.stage\{[^}]*backdrop-filter/.test(css));
   check('设置页与原生视图保持实色', /\.settings-view\{[^}]*background:var\(--app\)[;}]/.test(css) && /\.agent-native\{[^}]*background:var\(--app\)[;}]/.test(css));
   check('消息气泡与输入框保持实色', /\.bubble\{[^}]*background:var\(--card\)[;}]/.test(css) && /\.composer-shell\{[^}]*background:var\(--composer\)[;}]/.test(css));

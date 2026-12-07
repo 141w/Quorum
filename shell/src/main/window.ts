@@ -12,6 +12,9 @@ export function createMainWindow(preloadPath: string): BrowserWindow {
     // macOS：不能给实色 backgroundColor——它会盖死 vibrancy 的透景。
     // 非 macOS 没有 vibrancy 概念，用纯色兜底。
     backgroundColor: process.platform === 'darwin' ? '#00000000' : '#1d2022',
+    // 仅设 backgroundColor 的 alpha 在 macOS 上会被丢掉（getBackgroundColor 读到 #000000），
+    // 必须显式 transparent，窗口才是真透明，vibrancy 才透得出来。
+    ...(process.platform === 'darwin' ? { transparent: true } : {}),
     title: 'Agent Hub Shell',
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 14, y: 18 },
@@ -24,10 +27,11 @@ export function createMainWindow(preloadPath: string): BrowserWindow {
     fullscreenable: false,
     // macOS 原生毛玻璃（NEXT_PLAN Phase 1）：侧边栏与主舞台共享桌面背景；
     // 其它平台没有 vibrancy 概念，保持纯色背景。
-    // 只有左侧栏透出 vibrancy，主体是实色。这里用 'sidebar' 材质：
-    // 它比 under-window 通透、比 fullscreen-ui 稳重，最适合局部侧栏透景。
+    // 只有左侧栏透出 vibrancy，主体是实色。用 'under-window' 而不是 'sidebar'：
+    // 'sidebar' 材质在浅色主题下接近实色，会把桌面背景盖成一块平灰；
+    // 'under-window' 更通透，浅色/深色下都能看见背景的明暗与色相。
     ...(process.platform === 'darwin'
-      ? { vibrancy: 'sidebar' as const, visualEffectState: 'active' as const }
+      ? { vibrancy: 'under-window' as const, visualEffectState: 'active' as const }
       : {}),
     webPreferences: {
       preload: preloadPath,

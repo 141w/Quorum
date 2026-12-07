@@ -41,10 +41,21 @@
 *{box-sizing:border-box} html,body{height:100%;margin:0}
 body{font-family:var(--font-sans);font-weight:var(--fw-normal);letter-spacing:var(--tracking-ui);font-size:13px;background:transparent;color:var(--ink);overflow:hidden;-webkit-font-smoothing:antialiased}
 button,input,textarea{font:inherit;color:inherit} button{cursor:pointer;background:none;border:0}
-.omb-app{display:flex;width:100vw;height:100vh;height:100dvh;background:transparent}
+.omb-app{display:flex;width:100vw;height:100vh;height:100dvh;background:transparent;position:relative}
+/* 玻璃底：原生 vibrancy 遇到纯色背景时看不出磨砂感，给侧栏后面垫一层极淡的主题光晕，
+   让 backdrop-filter 始终有可模糊的内容；主体 .stage 实色覆盖，所以只在侧栏显现。 */
+.omb-app::before{content:"";position:absolute;inset:0;z-index:0;pointer-events:none;background:
+  radial-gradient(85% 60% at 0% 0%,color-mix(in srgb,var(--accent) 14%,transparent),transparent 72%),
+  radial-gradient(65% 50% at 0% 100%,color-mix(in srgb,var(--success) 9%,transparent),transparent 70%)}
+/* 深色主题：窗口原生底仍是浅色，必须加深覆盖色和光晕，否则侧栏会被衬成亮块。 */
+html[data-skin="midnight"] .sidebar{background:color-mix(in srgb,var(--panel) 72%,transparent)}
+html[data-skin="midnight"] .omb-app::before{background:
+  radial-gradient(85% 60% at 0% 0%,color-mix(in srgb,var(--accent) 20%,transparent),transparent 72%),
+  radial-gradient(65% 50% at 0% 100%,color-mix(in srgb,var(--success) 12%,transparent),transparent 70%),
+  color-mix(in srgb,var(--app) 85%,transparent)}
 
 /* ===== sidebar ===== */
-.sidebar{position:relative;flex:0 0 var(--sidebar-w);width:var(--sidebar-w);height:100%;background:color-mix(in srgb,var(--panel) 40%,transparent);backdrop-filter:blur(48px) saturate(220%);border-inline-end:0.5px solid var(--edge);display:flex;flex-direction:column;transition:width .24s cubic-bezier(.22,1,.36,1),flex-basis .24s cubic-bezier(.22,1,.36,1);overflow:hidden}
+.sidebar{position:relative;z-index:1;flex:0 0 var(--sidebar-w);width:var(--sidebar-w);height:100%;background:color-mix(in srgb,var(--panel) 22%,transparent);backdrop-filter:blur(48px) saturate(220%);border-inline-end:0.5px solid var(--edge);display:flex;flex-direction:column;transition:width .24s cubic-bezier(.22,1,.36,1),flex-basis .24s cubic-bezier(.22,1,.36,1);overflow:hidden}
 .sidebar[data-state="rail"]{width:var(--rail-w);flex-basis:var(--rail-w)}
 .sidebar[data-state="rail"] .roster-group-label,.sidebar[data-state="rail"] .foot-label,.sidebar[data-state="rail"] .foot-gear,.sidebar[data-state="rail"] .sidebar-search,.sidebar[data-state="rail"] .row-text,.sidebar[data-state="rail"] .row-meta,.sidebar[data-state="rail"] .row-chevron,.sidebar[data-state="rail"] .roster-submember{display:none}
 .sidebar[data-state="rail"] .roster-row,.sidebar[data-state="rail"] .foot-row{justify-content:center;padding-inline:0}
@@ -113,7 +124,7 @@ html[data-shell="1"] .traffic-row{padding-inline-start:72px}
 
 /* ===== main stage ===== */
 /* 主体（舞台区）保持实色：只有左侧栏走毛玻璃。 */
-.stage{position:relative;flex:1;min-width:0;height:100%;display:flex;flex-direction:column;background:var(--app);isolation:isolate}
+.stage{position:relative;z-index:1;flex:1;min-width:0;height:100%;display:flex;flex-direction:column;background:var(--app);isolation:isolate}
 .glass-top{position:absolute;top:0;left:0;right:0;height:60px;z-index:10;pointer-events:none;background:linear-gradient(to bottom,var(--app) 60%,transparent);}
 .glass-top::before{content:"";position:absolute;inset:0;background:var(--app);mask-image:linear-gradient(to bottom,#000 calc(100% - 20px),transparent)}
 .stage-head{position:relative;height:60px;display:flex;align-items:flex-start;justify-content:space-between;padding:12px 20px;pointer-events:none;-webkit-app-region:drag}

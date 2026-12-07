@@ -1,6 +1,6 @@
 {
   "name": "agent-hub",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "跨厂商 AI Agent 协作总线 — P0 最小 MVP：ask_agent / reply + 无头会诊实例",
   "type": "module",
   "license": "MIT",

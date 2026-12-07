@@ -1,6 +1,6 @@
 {
   "name": "agent-hub-shell",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "license": "MIT",
   "description": "Quorum 工作台壳（OpenMausBot 会诊页 + 原生视图路由 + 打包）",
