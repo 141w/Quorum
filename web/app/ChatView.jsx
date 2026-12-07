@@ -1,4 +1,4 @@
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {VStack, HStack, StackItem} from '@astryxdesign/core/Layout';
 import {Text} from '@astryxdesign/core/Text';
 import {brandSrc} from './bridge';
@@ -49,6 +49,8 @@ export default function ChatView({view, messages, quorum, members, threads, send
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [plusOpen, setPlusOpen] = useState(false);
+  const [mentionQuery, setMentionQuery] = useState(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
   const scrollRef = useRef(null);
   const inputRef = useRef(null);
   const thread = view.kind === 'thread' ? threads.find((t) => t.id === view.id) : null;
@@ -60,6 +62,41 @@ export default function ChatView({view, messages, quorum, members, threads, send
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages]);
+
+  // @ 提及：在光标前找到未闭合的 @token，弹出 Agent 列表；选中后把 @名字 写回输入框。
+  const mentionCandidates = useMemo(() => {
+    if (mentionQuery === null) return [];
+    const q = mentionQuery.toLowerCase();
+    return (members || []).filter((m) => {
+      const name = String(m.display_name || m.id || '');
+      return !q || name.toLowerCase().includes(q) || String(m.id || '').toLowerCase().includes(q);
+    }).slice(0, 6);
+  }, [mentionQuery, members]);
+
+  function syncMention(value, caret) {
+    const before = value.slice(0, caret);
+    const match = before.match(/(?:^|\s)@([^\s@]*)$/);
+    if (!match) { setMentionQuery(null); return; }
+    setMentionQuery(match[1]);
+    setMentionIndex(0);
+  }
+
+  function applyMention(member) {
+    const el = inputRef.current;
+    const caret = el ? el.selectionStart : draft.length;
+    const before = draft.slice(0, caret);
+    const after = draft.slice(caret);
+    const replaced = before.replace(/@([^\s@]*)$/, '@' + (member.display_name || member.id) + ' ');
+    const next = replaced + after;
+    setDraft(next);
+    setMentionQuery(null);
+    requestAnimationFrame(() => {
+      const input = inputRef.current;
+      if (!input) return;
+      input.focus();
+      input.setSelectionRange(replaced.length, replaced.length);
+    });
+  }
 
   async function submit() {
     const text = draft.trim();
@@ -74,9 +111,17 @@ export default function ChatView({view, messages, quorum, members, threads, send
   function insertTemplate(kind) {
     const fence = String.fromCharCode(96).repeat(3);
     const map = {mention: '@', code: fence + '\n\n' + fence, checklist: '- [ ] '};
-    setDraft((d) => d + (map[kind] || ''));
+    const insert = map[kind] || '';
+    setDraft((d) => d + insert);
     setPlusOpen(false);
-    inputRef.current?.focus();
+    requestAnimationFrame(() => {
+      const input = inputRef.current;
+      if (!input) return;
+      input.focus();
+      const caret = input.value.length;
+      input.setSelectionRange(caret, caret);
+      if (kind === 'mention') syncMention(input.value, caret);
+    });
   }
 
   // 消息按「谁说的」成组：同一位发言人连续多条只显示一次头像与名字，
@@ -124,12 +169,6 @@ export default function ChatView({view, messages, quorum, members, threads, send
             </span>
           )}
           <div className="msg-body">
-            {joined ? null : (
-              <div className="msg-meta">
-                <span className={'speaker-name ' + (speaker?.color || '')}>{name}</span>
-                {speaker?.meta ? <span className="speaker-meta">{speaker.meta}</span> : null}
-              </div>
-            )}
             <Bubble token={{...token, joined}} />
           </div>
         </div>
@@ -188,20 +227,55 @@ export default function ChatView({view, messages, quorum, members, threads, send
               <button className="plus-item" type="button" onClick={() => insertTemplate('checklist')}>任务清单模板</button>
             </div>
           ) : null}
+          {mentionQuery !== null && mentionCandidates.length ? (
+            <div className="mention-menu" role="listbox" aria-label="选择 Agent">
+              {mentionCandidates.map((member, index) => (
+                <button
+                  key={member.id}
+                  type="button"
+                  role="option"
+                  aria-selected={index === mentionIndex}
+                  className={'mention-item' + (index === mentionIndex ? ' is-active' : '')}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => applyMention(member)}
+                >
+                  <span className="mention-avatar"><img src={brandSrc(member.runtime || member.id)} alt="" /></span>
+                  <span className="mention-name">{member.display_name || member.id}</span>
+                  <span className="mention-id">{member.id}</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
           <textarea
             ref={inputRef}
             id="composerInput"
             className="composer-input"
             rows={1}
             value={draft}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              syncMention(e.target.value, e.target.selectionStart);
+            }}
+            onClick={(e) => syncMention(e.currentTarget.value, e.currentTarget.selectionStart)}
+            onBlur={() => setMentionQuery(null)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.isComposing && !e.shiftKey) {
+              if (e.isComposing) return;
+              if (mentionQuery !== null && mentionCandidates.length) {
+                if (e.key === 'ArrowDown') { e.preventDefault(); setMentionIndex((i) => (i + 1) % mentionCandidates.length); return; }
+                if (e.key === 'ArrowUp') { e.preventDefault(); setMentionIndex((i) => (i - 1 + mentionCandidates.length) % mentionCandidates.length); return; }
+                if (e.key === 'Escape') { e.preventDefault(); setMentionQuery(null); return; }
+                if (e.key === 'Enter' || e.key === 'Tab') {
+                  e.preventDefault();
+                  applyMention(mentionCandidates[mentionIndex] || mentionCandidates[0]);
+                  return;
+                }
+              }
+              if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
                 void submit();
               }
             }}
-            placeholder="Message Quorum…（支持 @Agent）"
+            placeholder="Message Quorum…（输入 @ 选择 Agent）"
             aria-label="发消息"
           />
           <div className="composer-actions">
