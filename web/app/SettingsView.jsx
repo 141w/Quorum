@@ -425,7 +425,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 <button className="settings-add-provider" type="button" onClick={startNewProvider}>＋ 添加模型提供商</button>
               </div>
             ) : (
-              <>
+              <div className="settings-provider-form">
             <div className="settings-row">
               <label htmlFor="quorumProvider">Provider ID</label>
               <input
@@ -482,9 +482,10 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 placeholder={(editingKeyMask || apiKeyMask) ? '已保存 ' + (editingKeyMask || apiKeyMask) + '，留空沿用' : '输入 API 密钥'}
               />
             </div>
-            <div className="settings-row">
+            <div className="settings-row settings-form-inline">
               <label>模型目录</label>
               <span className="settings-hint">目录外 ID 仍可直接填写</span>
+              <span className="settings-form-spacer" />
               <button className="ctl-pill" type="button" onClick={() => void detectModels()}>获取可用模型</button>
             </div>
             <div className="settings-model-catalog">
@@ -496,7 +497,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
               ))}
               {!modelCatalog.length && !model ? <span className="settings-hint">还没有模型，先添加一个。</span> : null}
             </div>
-            <div className="settings-row">
+            <div className="settings-row settings-form-inline">
               <input
                 className="settings-input"
                 value={newModel}
@@ -522,10 +523,12 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 ))}
                 {(modelCatalog || []).map((id) => <option key={'catalog-' + id} value={id} />)}
               </datalist>
+            </div>
+            <div className="settings-form-footer">
               <button className="ctl-pill" type="button" onClick={cancelProviderForm}>取消</button>
               <button className="ctl-pill" type="button" onClick={() => void saveModel()}>保存提供商</button>
             </div>
-              </>
+              </div>
             )}
           </Section>
 
