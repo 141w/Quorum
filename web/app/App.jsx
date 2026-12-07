@@ -10,6 +10,32 @@ import PluginMarketView from './PluginMarketView';
 import {useOmb} from './useOmb';
 import {closeNative, openNative} from './bridge';
 
+const LAST_SEEN_KEY = 'quorum.omb.groupLastSeen';
+
+function readLastSeen() {
+  try {
+    const raw = Number(window.localStorage.getItem(LAST_SEEN_KEY));
+    return Number.isFinite(raw) && raw > 0 ? raw : 0;
+  } catch { return 0; }
+}
+
+function writeLastSeen(ts) {
+  try { window.localStorage.setItem(LAST_SEEN_KEY, String(ts)); } catch { /* 隐私模式忽略 */ }
+}
+
+const VIEW_KEY = 'quorum.omb.lastView';
+
+function readLastView() {
+  try {
+    const raw = window.localStorage.getItem(VIEW_KEY);
+    return raw && raw !== 'quorum' ? raw : 'quorum';
+  } catch { return 'quorum'; }
+}
+
+function writeLastView(id) {
+  try { window.localStorage.setItem(VIEW_KEY, String(id || 'quorum')); } catch { /* 忽略 */ }
+}
+
 export default function App({skin, setSkin}) {
   const omb = useOmb();
   const showToast = useToast();
@@ -17,7 +43,7 @@ export default function App({skin, setSkin}) {
   const [marketOpen, setMarketOpen] = useState(false);
   const [native, setNative] = useState(null);
   const [doneAgents, setDoneAgents] = useState({});
-  const [selected, setSelected] = useState('quorum');
+  const [selected, setSelected] = useState(() => readLastView());
   // 群聊有新消息、但人正停在 Agent 原生视图或设置页时，提示他切回会诊。
   const [groupUnread, setGroupUnread] = useState(0);
   const membersRef = useRef(omb.members);
@@ -113,24 +139,56 @@ export default function App({skin, setSkin}) {
     return () => off?.();
   }, [showToast]);
 
-  // 群聊新消息：只要人不在会诊页（原生 Agent 视图 / 设置 / 市场），就累计未读。
+  // 重启后回到上次的视图：若上次停在某个 Agent，重新打开它的原生面板。
+  const restoredRef = useRef(false);
+  useEffect(() => {
+    if (restoredRef.current) return;
+    if (selected === 'quorum') { restoredRef.current = true; return; }
+    const agent = (omb.members || []).find((candidate) => candidate.id === selected);
+    if (!agent) { restoredRef.current = true; return; }
+    restoredRef.current = true;
+    void (async () => {
+      try {
+        const route = await openNative(agent);
+        if (route) setNative({agent, route});
+      } catch { /* 原生面板不可用时留在会诊页 */ }
+    })();
+  }, [selected, omb.members]);
+
+  // 未读持久化：只存「最后一次已读时间」，重启后按群消息时间重算，
+  // 这样不会把过期计数带回来，也不会漏掉停机期间的新消息。
   useEffect(() => {
     const shell = window.shell;
-    if (!shell?.onEvent) return undefined;
-    const off = shell.onEvent((event) => {
+    if (!shell) return undefined;
+    let alive = true;
+    const recount = async () => {
+      const since = readLastSeen();
+      const snap = await shell.snapshot?.().catch(() => null);
+      if (!alive) return;
+      const list = (snap && snap.groupMessages) || [];
+      const count = (Array.isArray(list) ? list : []).filter((m) => {
+        if (!m || m.from === 'human') return false;
+        const at = Date.parse(m.createdAt || '');
+        if (!Number.isFinite(at)) return false;
+        return at > since;
+      }).length;
+      setGroupUnread(count);
+    };
+    void recount();
+    const off = shell.onEvent?.((event) => {
       if (!event) return;
-      const kind = String(event.kind || '');
-      if (kind !== 'group.message') return;
-      const from = String(event.detail?.from ?? '');
-      if (from === 'human') return;
+      if (String(event.kind || '') !== 'group.message') return;
+      if (String(event.detail?.from ?? '') === 'human') return;
       setGroupUnread((count) => count + 1);
     });
-    return () => off?.();
+    return () => { alive = false; off?.(); };
   }, []);
 
   const inGroup = !settingsOpen && !marketOpen && !native && selected === 'quorum';
   useEffect(() => {
-    if (inGroup) setGroupUnread(0);
+    if (!inGroup) return;
+    writeLastSeen(Date.now());
+    setGroupUnread(0);
   }, [inGroup]);
 
   useEffect(() => {
@@ -210,6 +268,7 @@ export default function App({skin, setSkin}) {
   async function selectAgent(agent) {
     if (native) await closeNativeView();
     setSelected(agent.id);
+    writeLastView(agent.id);
     setSettingsOpen(false);
     setMarketOpen(false);
     setDoneAgents((previous) => {
@@ -245,6 +304,7 @@ export default function App({skin, setSkin}) {
 
   async function selectQuorum() {
     setSelected('quorum');
+    writeLastView('quorum');
     setSettingsOpen(false);
     setMarketOpen(false);
     await closeNativeView();
