@@ -195,7 +195,10 @@ export class Quorum {
         question: text,
         timeoutS: cfg.limits.consultTimeoutS,
       });
-      if (res.answer) {
+      if (res.status === 'failed') {
+        // 失败原因单独提示，别让半截输出或原始 JSON 冒充回答。
+        this.deps.router.postGroupMessage(target, res.answer || '本轮执行失败，没有产出可用回答。');
+      } else if (res.answer) {
         this.deps.router.postGroupMessage(target, res.answer);
       } else if (res.status !== 'pending') {
         this.deps.router.postGroupMessage(target, '[' + target.id + ' 没有返回内容：' + res.status + ']');

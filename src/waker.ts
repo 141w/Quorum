@@ -179,8 +179,10 @@ export class Waker {
 
     const elapsedMs = Date.now() - startedAt;
     const text = parseOutput(spec, stdout);
+    // 解析层把 claude 的错误 JSON 归一成「执行失败：…」，这类文本不算成功。
+    const failed = text.startsWith('执行失败：');
     return {
-      ok: !timedOut && exitCode === 0 && text.length > 0,
+      ok: !timedOut && exitCode === 0 && text.length > 0 && !failed,
       text,
       timedOut,
       exitCode,
@@ -220,9 +222,23 @@ export function parseOutput(spec: WakeSpec, stdout: string): string {
   if (!trimmed) return '';
   if (spec.parse === 'claude-json') {
     try {
-      const obj = JSON.parse(trimmed) as { result?: string; is_error?: boolean };
-      if (typeof obj.result === 'string') return obj.result;
-    } catch { /* 落到 raw */ }
+      const obj = JSON.parse(trimmed) as {
+        result?: string;
+        is_error?: boolean;
+        subtype?: string;
+        errors?: string[];
+        terminal_reason?: string;
+        num_turns?: number;
+        total_cost_usd?: number;
+      };
+      if (typeof obj.result === 'string' && obj.result.trim()) return obj.result;
+      if (obj.is_error || obj.subtype || (obj.errors && obj.errors.length)) {
+        const reason = (obj.errors && obj.errors[0]) || obj.subtype || obj.terminal_reason || '执行失败';
+        const cost = typeof obj.total_cost_usd === 'number' ? '（已花费 $' + obj.total_cost_usd.toFixed(3) + '）' : '';
+        const turns = typeof obj.num_turns === 'number' ? '，' + obj.num_turns + ' 轮' : '';
+        return '执行失败：' + reason + cost + turns;
+      }
+    } catch { /* 非 JSON：落到 raw */ }
   }
   if (spec.parse === 'jsonl') {
     const last: string[] = [];
