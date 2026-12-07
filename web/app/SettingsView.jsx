@@ -50,7 +50,7 @@ function Section({title, children, hidden = false}) {
   if (hidden) return null;
   return (
     <section className="settings-section">
-      <h2>{title}</h2>
+      {title ? <h2>{title}</h2> : null}
       {children}
     </section>
   );
@@ -561,17 +561,21 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
             )}
           </Section>
 
-          <Section title="运行限制" hidden={tab !== 'limits'}>
+          <Section title="" hidden={tab !== 'limits'}>
             {limits ? (
-              <Grid columns={{minWidth: 180, max: 3}} gap={2}>
-                <TextInput label="线程跳数上限" value={String(limits.maxHops ?? '')} onChange={(v) => updateLimit('maxHops', v)} />
-                <TextInput label="会诊超时（秒）" value={String(limits.consultTimeoutS ?? '')} onChange={(v) => updateLimit('consultTimeoutS', v)} />
-                <TextInput label="每分钟派发上限" value={String(limits.ratePerMin ?? '')} onChange={(v) => updateLimit('ratePerMin', v)} />
-                <TextInput label="线程 token 预算" value={String(limits.budgetTokens ?? '')} onChange={(v) => updateLimit('budgetTokens', v)} />
-                <TextInput label="每 Agent 并发" value={String(limits.maxConcurrentPerAgent ?? '')} onChange={(v) => updateLimit('maxConcurrentPerAgent', v)} />
-                <TextInput label="回复字数上限" value={String(limits.maxReplyChars ?? '')} onChange={(v) => updateLimit('maxReplyChars', v)} />
-                <button className="ctl-pill" type="button" onClick={() => void saveLimits()}>保存限制</button>
-              </Grid>
+              <>
+                <Grid columns={{minWidth: 180, max: 3}} gap={2}>
+                  <TextInput label="线程跳数上限" value={String(limits.maxHops ?? '')} onChange={(v) => updateLimit('maxHops', v)} />
+                  <TextInput label="会诊超时（秒）" value={String(limits.consultTimeoutS ?? '')} onChange={(v) => updateLimit('consultTimeoutS', v)} />
+                  <TextInput label="每分钟派发上限" value={String(limits.ratePerMin ?? '')} onChange={(v) => updateLimit('ratePerMin', v)} />
+                  <TextInput label="线程 token 预算" value={String(limits.budgetTokens ?? '')} onChange={(v) => updateLimit('budgetTokens', v)} />
+                  <TextInput label="每 Agent 并发" value={String(limits.maxConcurrentPerAgent ?? '')} onChange={(v) => updateLimit('maxConcurrentPerAgent', v)} />
+                  <TextInput label="回复字数上限" value={String(limits.maxReplyChars ?? '')} onChange={(v) => updateLimit('maxReplyChars', v)} />
+                </Grid>
+                <div className="settings-form-footer">
+                  <button className="ctl-pill" type="button" onClick={() => void saveLimits()}>保存限制</button>
+                </div>
+              </>
             ) : null}
           </Section>
 

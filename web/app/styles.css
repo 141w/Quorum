@@ -396,3 +396,6 @@ html[data-skin="daylight"] [data-astryx-theme] {
 .settings-nav-item:hover { background: var(--inset, rgba(127,127,127,.08)); }
 .settings-nav-item.is-active { background: var(--inset, rgba(127,127,127,.14)); font-weight: 600; }
 .settings-shell .settings-scroll { flex: 1; min-width: 0; }
+html[data-focus-modality="pointer"] .settings-view input:focus-visible,
+html[data-focus-modality="pointer"] .settings-view select:focus-visible,
+html[data-focus-modality="pointer"] .settings-view textarea:focus-visible { outline: none !important; box-shadow: none !important; }

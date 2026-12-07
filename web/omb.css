@@ -297,6 +297,11 @@ html[data-focus-modality="pointer"] .composer-shell:has(.composer-input:focus-vi
 .cred-input{font-family:var(--font-mono);font-size:12px;letter-spacing:0}
 .settings-input::placeholder{color:var(--ink-tertiary)}
 .settings-input:focus-visible{outline:none;box-shadow:0 0 0 2px var(--accent)}
+/* 鼠标点进输入框不画焦点环，只有键盘 Tab 进入才画（F12 策略）。 */
+html[data-focus-modality="pointer"] .settings-input:focus-visible { box-shadow: none; }
+html[data-focus-modality="pointer"] .settings-view input:focus-visible,
+html[data-focus-modality="pointer"] .settings-view select:focus-visible,
+html[data-focus-modality="pointer"] .settings-view textarea:focus-visible { outline: none; box-shadow: none; }
 #quorumSaveModel:disabled{opacity:.5;cursor:default}
 .switch-row{display:flex;align-items:center;gap:8px;cursor:pointer;min-height:24px}
 .settings-view select{font:inherit;font-size:13px;color:var(--ink);background:var(--inset);border:.5px solid var(--hairline);border-radius:8px;padding:6px 10px;min-height:32px}
