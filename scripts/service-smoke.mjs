@@ -200,6 +200,13 @@ try {
       wake: { command: 'claude', args: ['-p', '--disallowedTools', 'Bash'], stdinPrompt: true, parse: 'claude-json' },
     });
     assert.ok(!blockedOf(custom.wake.args).includes('Task'), '自定义实例不应被强制加固');
+    // 用户要求不设成本上限：默认 spec 和旧配置里的 --max-budget-usd 都要被清掉。
+    assert.ok(!defaultWakeSpec('claude').args.includes('--max-budget-usd'), '默认 spec 不应设置成本上限');
+    const legacyBudget = makeAgent({
+      id: 'legacy-budget', runtime: 'claude',
+      wake: { command: 'claude', args: ['-p', '--strict-mcp-config', '--max-budget-usd', '0.5', '--disallowedTools', 'Edit'], stdinPrompt: true, parse: 'claude-json' },
+    });
+    assert.ok(!legacyBudget.wake.args.includes('--max-budget-usd'), '旧配置里的成本上限应被迁移移除');
   });
 
   test('CLI service install --dry-run 输出 plist 且不写 plist', () => {

@@ -94,7 +94,6 @@ async function main() {
     '--mcp-config', mcpCfg,
     '--output-format', 'json',
     '--allowedTools', 'mcp__agenthub__ask_agent,mcp__agenthub__list_agents',
-    '--max-budget-usd', '0.5',
   ], { env: { ...process.env } });
   console.log('   claude exit=' + askRun.code + ' 总耗时=' + (Date.now() - t0) + 'ms');
   let askOut = askRun.out;

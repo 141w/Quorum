@@ -59,7 +59,6 @@ const child = spawn("claude", [
   "--output-format", "json",
   // 注意：不传 --mcp-config，让它读真实全局配置里安装的 agenthub 服务器
   "--allowedTools", "mcp__agenthub__list_agents,mcp__agenthub__ask_agent",
-  "--max-budget-usd", "1.0",
 ], { cwd: ROOT, stdio: ["pipe", "pipe", "pipe"] });
 
 let out = "", err = "";

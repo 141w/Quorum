@@ -99,7 +99,7 @@ export function defaultWakeSpec(runtime: Runtime): WakeSpec {
         // Task / ToolSearch 必须禁用：会诊实例拿不到 submit_output 时会去「找工具」
         // 或派生 Explore 子任务，实测能把 0.5 美元预算烧穿并让任务 failed。
         // 禁用后它只能走提示词里的 ```json 兜底路径。
-        args: ['-p', '--output-format', 'json', '--strict-mcp-config', '--disallowedTools', 'Edit,Write,NotebookEdit,Bash,WebFetch,WebSearch,Task,ToolSearch', '--max-budget-usd', '0.5'],
+        args: ['-p', '--output-format', 'json', '--strict-mcp-config', '--disallowedTools', 'Edit,Write,NotebookEdit,Bash,WebFetch,WebSearch,Task,ToolSearch'],
         stdinPrompt: true,
         parse: 'claude-json',
       };
@@ -148,7 +148,10 @@ const CONSULT_BLOCKED_TOOLS = ['Task', 'ToolSearch'];
  * 不写回文件；下次 saveConfig 时自然持久化。
  */
 function hardenConsultWake(wake: WakeSpec): WakeSpec {
-  const args = Array.isArray(wake.args) ? [...wake.args] : [];
+  let args = Array.isArray(wake.args) ? [...wake.args] : [];
+  // 用户要求不设成本上限：去掉旧的 --max-budget-usd，避免每次会诊被 0.5 美元截断。
+  const budgetIndex = args.indexOf('--max-budget-usd');
+  if (budgetIndex >= 0) args.splice(budgetIndex, budgetIndex + 1 < args.length ? 2 : 1);
   if (!args.includes('--strict-mcp-config')) return wake;
   const i = args.indexOf('--disallowedTools');
   if (i < 0 || i + 1 >= args.length) return wake;
