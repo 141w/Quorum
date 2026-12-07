@@ -66,6 +66,11 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   const [apiKeyMask, setApiKeyMask] = useState('');
   const [model, setModel] = useState('');
   const [models, setModels] = useState([]);
+  const [protocol, setProtocol] = useState('openai-completions');
+  const [displayName, setDisplayName] = useState('');
+  const [modelCatalog, setModelCatalog] = useState([]);
+  const [modelConfigured, setModelConfigured] = useState(false);
+  const [newModel, setNewModel] = useState('');
   const [limits, setLimits] = useState(null);
 
   const applyProbes = useCallback((hosts) => {
@@ -99,6 +104,10 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
     setApiKeyMask(current.apiKeyMask || '');
     setModel(current.model || '');
     setModels(Array.isArray(quorum?.options) ? quorum.options : []);
+    setProtocol(current.api || 'openai-completions');
+    setDisplayName(current.displayName || '');
+    setModelCatalog(Array.isArray(current.models) ? current.models : []);
+    setModelConfigured(Boolean(current.configured));
     setLimits(cfg?.limits || null);
   }, [shell, applyProbes]);
 
@@ -137,7 +146,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
     [probes],
   );
 
-  const modelState = !apiKeyMask ? '未配置' : (model ? '已配置' : '已保存凭据，未选择模型');
+  const modelState = modelConfigured ? '已配置' : (!apiKeyMask ? '未配置' : '已保存凭据，模型或协议未完成');
   const terminalValue = installedTerminals.some((terminal) => terminal.id === config?.shell?.defaultTerminal)
     ? config?.shell?.defaultTerminal
     : (installedTerminals[0]?.id || '');
@@ -177,27 +186,36 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   async function saveModel() {
     const typedKey = apiKey.trim();
     const selected = String(model || '').trim();
-    if (!selected) { setStatus('请先选择模型'); return; }
+    if (!selected) { setStatus('请先选择或填写模型'); return; }
     if (!typedKey && !apiKeyMask) { setStatus('请输入 API Key'); return; }
     setStatus('保存中…');
     try {
-      if (!typedKey && apiKeyMask) {
-        if (baseUrl && baseUrl !== storedBaseUrl) {
-          setStatus('改 BaseURL 需重新输入 API Key');
-          return;
-        }
-        await shell?.setQuorumConfig?.({ model: selected });
-        setStatus('已保存模型 ' + selected);
-      } else {
-        if (!typedKey) { setStatus('请输入 API Key'); return; }
-        const result = await shell?.saveQuorumModel?.({ baseUrl, apiKey: typedKey, model: selected });
-        if (result && result.ok === false) throw new Error(result.error || '保存失败');
-        setApiKey('');
-        setStatus('已保存：' + ((result && result.model) || selected || '未命名模型'));
-      }
+      const result = await shell?.saveQuorumModel?.({
+        baseUrl,
+        apiKey: typedKey,
+        model: selected,
+        api: protocol,
+        displayName,
+        models: modelCatalog,
+      });
+      if (result && result.ok === false) throw new Error(result.error || '保存失败');
+      setApiKey('');
+      setStatus('已保存凭据与模型 ' + selected);
       await loadSettings();
       await refresh?.();
     } catch (err) { setStatus('保存失败：' + String(err?.message || err)); }
+  }
+
+  function addModelToCatalog() {
+    const name = newModel.trim();
+    if (!name) return;
+    setModelCatalog((previous) => previous.includes(name) ? previous : [...previous, name]);
+    setNewModel('');
+    if (!model) setModel(name);
+  }
+
+  function removeModelFromCatalog(name) {
+    setModelCatalog((previous) => previous.filter((id) => id !== name));
   }
 
   async function detectModels() {
@@ -206,6 +224,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
       const ids = await shell?.fetchUpstreamModels?.(baseUrl, apiKey);
       const list = Array.isArray(ids) ? ids : [];
       setModels(list.map((id) => ({ value: id, label: id })));
+      setModelCatalog((previous) => Array.from(new Set([...previous, ...list])));
       if (list.length && !model) setModel(list[0]);
       setStatus(list.length ? '已检测到 ' + list.length + ' 个模型' : '未检测到模型');
     } catch (err) { setStatus('检测失败：' + String(err?.message || err)); }
@@ -341,28 +360,80 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
               <span className="settings-status" role="status">模型：{model || '未选择'}（{modelState}）</span>
             </div>
             <div className="settings-row">
-              <label htmlFor="quorumBaseUrl">BaseURL</label>
+              <label htmlFor="quorumProvider">Provider ID</label>
+              <input id="quorumProvider" className="settings-input" value="hub" readOnly />
+            </div>
+            <div className="settings-row">
+              <label htmlFor="quorumDisplayName">显示名称</label>
+              <input
+                id="quorumDisplayName"
+                className="settings-input"
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                placeholder="例如 StepFun / 自建网关"
+              />
+            </div>
+            <div className="settings-row">
+              <label htmlFor="quorumBaseUrl">API 地址</label>
               <input
                 id="quorumBaseUrl"
                 className="settings-input"
                 value={baseUrl}
                 onChange={(e) => setBaseUrl(e.target.value)}
-                placeholder="https://api.openai.com/v1"
+                placeholder="https://api.example.com/v1"
               />
             </div>
             <div className="settings-row">
-              <label htmlFor="quorumApiKey">API Key</label>
+              <label htmlFor="quorumProtocol">API 协议</label>
+              <select
+                id="quorumProtocol"
+                className="settings-input"
+                value={protocol}
+                onChange={(e) => setProtocol(e.target.value)}
+              >
+                <option value="openai-completions">OpenAI Chat Completions</option>
+                <option value="openai-responses">OpenAI Responses</option>
+                <option value="anthropic-messages">Anthropic Messages</option>
+                <option value="google-generative-ai">Google Generative AI</option>
+              </select>
+            </div>
+            <div className="settings-row">
+              <label htmlFor="quorumApiKey">API 密钥</label>
               <input
                 id="quorumApiKey"
                 className="settings-input"
                 type="password"
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
-                placeholder={apiKeyMask ? '已保存 ' + apiKeyMask + '，留空沿用' : '输入 API Key'}
+                placeholder={apiKeyMask ? '已保存 ' + apiKeyMask + '，留空沿用' : '输入 API 密钥'}
               />
             </div>
             <div className="settings-row">
-              <label htmlFor="quorumModel">模型</label>
+              <label>模型目录</label>
+              <span className="settings-hint">目录外 ID 仍可直接填写</span>
+              <button className="ctl-pill" type="button" onClick={() => void detectModels()}>获取可用模型</button>
+            </div>
+            <div className="settings-model-catalog">
+              {(modelCatalog.length ? modelCatalog : (model ? [model] : [])).map((id) => (
+                <span className="settings-model-chip" key={id}>
+                  {id}
+                  <button type="button" onClick={() => removeModelFromCatalog(id)} aria-label={'移除 ' + id}>×</button>
+                </span>
+              ))}
+              {!modelCatalog.length && !model ? <span className="settings-hint">还没有模型，先添加一个。</span> : null}
+            </div>
+            <div className="settings-row">
+              <input
+                className="settings-input"
+                value={newModel}
+                onChange={(e) => setNewModel(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.isComposing) addModelToCatalog(); }}
+                placeholder="输入模型 ID，例如 step-3.7-flash"
+              />
+              <button className="ctl-pill" type="button" onClick={addModelToCatalog}>添加模型</button>
+            </div>
+            <div className="settings-row">
+              <label htmlFor="quorumModel">当前模型</label>
               <input
                 id="quorumModel"
                 className="settings-input"
@@ -375,8 +446,8 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 {(models || []).filter((option) => option.value).map((option, index) => (
                   <option key={(option.value || option.label) + index} value={option.value}>{option.label || option.value}</option>
                 ))}
+                {(modelCatalog || []).map((id) => <option key={'catalog-' + id} value={id} />)}
               </datalist>
-              <button className="ctl-pill" type="button" onClick={() => void detectModels()}>检测模型</button>
               <button className="ctl-pill" type="button" onClick={() => void saveModel()}>保存凭据</button>
             </div>
           </Section>

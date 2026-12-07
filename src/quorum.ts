@@ -865,6 +865,7 @@ interface PiModelsFile {
     baseUrl?: string;
     api?: string;
     apiKey?: string;
+    name?: string;
     models?: Array<{ id: string; name?: string; contextWindow?: number; maxTokens?: number }>;
   }>;
 }
@@ -873,6 +874,9 @@ export interface QuorumModelSetup {
   baseUrl: string;
   apiKey: string;
   model: string;
+  api: string;
+  displayName: string;
+  models: string[];
   agentDir: string;
   /** 是否已在隔离目录里配好 */
   configured: boolean;
@@ -888,6 +892,9 @@ export function readQuorumModelSetup(cfg: HubConfig): QuorumModelSetup {
   const model = cfg.quorum.model ?? '';
   let baseUrl = '';
   let apiKey = '';
+  let api = 'openai-completions';
+  let displayName = '';
+  let models: string[] = [];
   let configured = false;
   try {
     if (existsSync(piModelsPath(agentDir))) {
@@ -896,23 +903,25 @@ export function readQuorumModelSetup(cfg: HubConfig): QuorumModelSetup {
       if (p) {
         baseUrl = p.baseUrl ?? '';
         apiKey = p.apiKey ?? '';
+        api = p.api ?? 'openai-completions';
+        displayName = p.name ?? '';
+        models = (p.models ?? []).map((m) => m.id).filter(Boolean);
         configured = Boolean(baseUrl && apiKey && p.models?.some((m) => m.id === model));
       }
     }
   } catch { /* 读不了就当没配 */ }
-  return { baseUrl, apiKey, model, agentDir, configured };
+  return { baseUrl, apiKey, model, api, displayName, models, agentDir, configured };
 }
 
 /** 把 BaseURL + API Key + 模型写进隔离目录的 models.json（pi 原生自定义 provider） */
 export function writeQuorumModelSetup(
   cfg: HubConfig,
-  input: { baseUrl: string; apiKey: string; model: string; contextWindow?: number; maxTokens?: number },
+  input: { baseUrl: string; apiKey: string; model: string; api?: string; displayName?: string; models?: string[]; contextWindow?: number; maxTokens?: number },
 ): { setup: QuorumModelSetup; error?: string } {
   const baseUrl = String(input.baseUrl ?? '').trim();
-  const apiKey = String(input.apiKey ?? '').trim();
+  const typedApiKey = String(input.apiKey ?? '').trim();
   const model = String(input.model ?? '').trim();
   if (!/^https?:\/\/.+/.test(baseUrl)) return { setup: readQuorumModelSetup(cfg), error: 'BaseURL 必须是 http(s) 地址' };
-  if (!apiKey) return { setup: readQuorumModelSetup(cfg), error: 'API Key 不能为空' };
   if (!model) return { setup: readQuorumModelSetup(cfg), error: '模型名不能为空' };
 
   const agentDir = cfg.quorum.agentDir ?? join(cfg.home, 'pi');
@@ -922,11 +931,24 @@ export function writeQuorumModelSetup(
     if (existsSync(piModelsPath(agentDir))) file = JSON.parse(readFileSync(piModelsPath(agentDir), 'utf8')) as PiModelsFile;
   } catch { /* 覆盖写 */ }
   file.providers = file.providers ?? {};
+  const existing = file.providers[PI_HUB_PROVIDER];
+  const apiKey = typedApiKey || existing?.apiKey || '';
+  if (!apiKey) return { setup: readQuorumModelSetup(cfg), error: 'API Key 不能为空' };
+  const allowedApis = new Set(['openai-completions', 'openai-responses', 'anthropic-messages', 'google-generative-ai']);
+  const api = input.api && allowedApis.has(input.api) ? input.api : (existing?.api ?? 'openai-completions');
+  const requestedModels = (input.models ?? []).map((id) => String(id).trim()).filter(Boolean);
+  const modelIds = requestedModels.length ? requestedModels : (existing?.models?.map((m) => m.id).filter(Boolean) ?? [model]);
+  if (!modelIds.includes(model)) modelIds.push(model);
+  const models = modelIds.map((id) => {
+    const old = existing?.models?.find((m) => m.id === id);
+    return old ?? { id, name: id, contextWindow: input.contextWindow ?? 128000, maxTokens: input.maxTokens ?? 8192 };
+  });
   file.providers[PI_HUB_PROVIDER] = {
     baseUrl,
-    api: 'openai-completions',
+    api,
     apiKey,
-    models: [{ id: model, name: model, contextWindow: input.contextWindow ?? 128000, maxTokens: input.maxTokens ?? 8192 }],
+    name: input.displayName?.trim() || existing?.name || '',
+    models,
   };
   writeFileSync(piModelsPath(agentDir), JSON.stringify(file, null, 2) + '\n');
   try { chmodSync(piModelsPath(agentDir), 0o600); } catch { /* 忽略 */ }

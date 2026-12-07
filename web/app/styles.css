@@ -352,3 +352,6 @@ html[data-skin="daylight"] [data-astryx-theme] {
 
 .market-source { max-width: 720px; margin-bottom: 10px; }
 .market-source .settings-input { flex: 1; }
+.settings-model-catalog { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 0 10px; }
+.settings-model-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px 5px 10px; border-radius: 8px; background: var(--color-fill-secondary, rgba(127,127,127,.10)); border: 1px solid var(--color-border, rgba(127,127,127,.18)); font-size: 12px; color: var(--color-text-primary); }
+.settings-model-chip button { border: 0; background: transparent; color: var(--color-text-secondary); cursor: pointer; font-size: 14px; line-height: 1; padding: 0; }
