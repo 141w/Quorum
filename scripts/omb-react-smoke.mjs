@@ -54,6 +54,7 @@ check('模型区保留 BaseURL/API Key/模型与检测', settings.includes('quor
 check('模型提供商列表可编辑删除新增', settings.includes('settings-provider-row') && settings.includes('startEditProvider') && settings.includes('deleteProvider') && settings.includes('添加模型提供商'));
 check('设置页使用左侧分类导航', settings.includes('settings-nav-item') && settings.includes('SETTINGS_TABS') && settings.includes("tab !== 'model'"));
 check('鼠标焦点不高亮输入框', main.includes('bindFocusModality') && css.includes('data-focus-modality="pointer"'));
+check('对话按发言人分组且自己靠右', chat.includes('msg-row from-user') && chat.includes('msg-row from-agent') && chat.includes('joined') && css.includes('.msg-row.from-user'));
 check('运行限制按钮独立于栅格', settings.includes('保存限制') && settings.includes('settings-form-footer'));
 check('模型名支持手动输入', settings.includes('list="quorumModelOptions"') && settings.includes('<datalist') && settings.includes('选择或输入模型名'));
 check('模型配置含协议与模型目录', settings.includes('quorumProtocol') && settings.includes('openai-completions') && settings.includes('settings-model-chip') && settings.includes('添加模型'));

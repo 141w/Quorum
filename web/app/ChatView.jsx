@@ -79,28 +79,61 @@ export default function ChatView({view, messages, quorum, members, threads, send
     inputRef.current?.focus();
   }
 
+  // 消息按「谁说的」成组：同一位发言人连续多条只显示一次头像与名字，
+  // 自己的消息靠右且不带头像，避免每条都出现一行「你」。
   const nodes = [];
+  let speaker = null;
+  let lastFrom = '';
   (messages || []).forEach((token, index) => {
     if (!token) return;
-    if (token.type === 'day') { nodes.push(<div className="day-separator" key={'d' + index}>{token.text}</div>); return; }
+    if (token.type === 'day') {
+      nodes.push(<div className="day-separator" key={'d' + index}>{token.text}</div>);
+      lastFrom = '';
+      return;
+    }
     if (token.type === 'speaker' || token.type === 'peer-label') {
-      nodes.push(
-        <div className="speaker" key={'s' + index}>
-          <span className="speaker-avatar" aria-hidden="true">
-            <img src={brandSrc(token.vendor || token.runtime || token.color || 'generic')} alt="" />
-          </span>
-          <span className={'speaker-name ' + (token.color || '')}>{token.name}</span>
-          <span className="speaker-meta">{token.meta || ''}</span>
-        </div>
-      );
+      speaker = token;
       return;
     }
     if (token.type === 'peer') {
       nodes.push(<button type="button" className="peer-row" key={'p' + index}><span>›</span><span>{token.text}</span></button>);
       return;
     }
-    if (token.type === 'bubble' || token.type === 'bubble-user') {
-      nodes.push(<Bubble key={'b' + index} token={token} />);
+    if (token.type === 'bubble-user') {
+      const joined = lastFrom === 'user';
+      lastFrom = 'user';
+      nodes.push(
+        <div className={'msg-row from-user' + (joined ? ' joined' : '')} key={'m' + index}>
+          <div className="msg-body">
+            <Bubble token={{...token, joined}} />
+          </div>
+        </div>
+      );
+      return;
+    }
+    if (token.type === 'bubble') {
+      const name = speaker?.name || 'Quorum';
+      const joined = lastFrom === name;
+      lastFrom = name;
+      const brand = speaker?.vendor || speaker?.runtime || speaker?.color || 'generic';
+      nodes.push(
+        <div className={'msg-row from-agent' + (joined ? ' joined' : '')} key={'m' + index}>
+          {joined ? <span className="msg-gutter" /> : (
+            <span className="msg-avatar" aria-hidden="true">
+              <img src={brandSrc(brand)} alt="" />
+            </span>
+          )}
+          <div className="msg-body">
+            {joined ? null : (
+              <div className="msg-meta">
+                <span className={'speaker-name ' + (speaker?.color || '')}>{name}</span>
+                {speaker?.meta ? <span className="speaker-meta">{speaker.meta}</span> : null}
+              </div>
+            )}
+            <Bubble token={{...token, joined}} />
+          </div>
+        </div>
+      );
       return;
     }
     if (token.type === 'approval') {

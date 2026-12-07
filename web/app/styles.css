@@ -396,6 +396,19 @@ html[data-skin="daylight"] [data-astryx-theme] {
 .settings-nav-item:hover { background: var(--inset, rgba(127,127,127,.08)); }
 .settings-nav-item.is-active { background: var(--inset, rgba(127,127,127,.14)); font-weight: 600; }
 .settings-shell .settings-scroll { flex: 1; min-width: 0; }
+.msg-row { display: flex; gap: 10px; align-items: flex-start; margin: 14px 0; }
+.msg-row.joined { margin-top: 4px; }
+.msg-row.from-user { justify-content: flex-end; }
+.msg-avatar { flex: 0 0 28px; width: 28px; height: 28px; border-radius: 50%; overflow: hidden; display: flex; align-items: center; justify-content: center; background: var(--raised, rgba(127,127,127,.14)); }
+.msg-avatar img { width: 20px; height: 20px; object-fit: contain; }
+.msg-gutter { flex: 0 0 28px; }
+.msg-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: min(680px, 78%); }
+.msg-row.from-user .msg-body { align-items: flex-end; }
+.msg-meta { display: flex; align-items: baseline; gap: 6px; font-size: 12px; }
+.msg-row .bubble { margin: 0; max-width: 100%; }
+.msg-row.joined .bubble { border-radius: 18px; }
+.msg-row.from-agent .bubble { align-self: flex-start; }
+.msg-row.from-user .bubble { align-self: flex-end; }
 html[data-focus-modality="pointer"] .settings-view input:focus-visible,
 html[data-focus-modality="pointer"] .settings-view select:focus-visible,
 html[data-focus-modality="pointer"] .settings-view textarea:focus-visible { outline: none !important; box-shadow: none !important; }
