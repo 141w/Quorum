@@ -542,29 +542,35 @@ export class DesktopPaneHost {
 
   /** 同名多实例时选真正有窗口的进程，避免 AppleScript 抓到无窗口的旧实例。 */
   private async resolveProcess(processName: string): Promise<number | null> {
-    try {
-      const out = await this.runAppleScript([
-        'tell application "System Events"',
-        '  set found to 0',
-        '  repeat with p in (every process whose name is ' + q(processName) + ')',
-        '    try',
-        '      if (count of windows of p) > 0 then set found to (unix id of p)',
-        '    end try',
-        '  end repeat',
-        '  return found as string',
-        'end tell',
-      ]);
-      const pid = Number(out);
-      return Number.isInteger(pid) && pid > 0 ? pid : null;
-    } catch {
-      return null;
+    for (const name of processCandidates(processName)) {
+      try {
+        const out = await this.runAppleScript([
+          'tell application "System Events"',
+          '  set found to 0',
+          '  repeat with p in (every process whose name is ' + q(name) + ')',
+          '    try',
+          '      if (count of windows of p) > 0 then set found to (unix id of p)',
+          '    end try',
+          '  end repeat',
+          '  return found as string',
+          'end tell',
+        ]);
+        const pid = Number(out);
+        if (Number.isInteger(pid) && pid > 0) return pid;
+      } catch { /* 换下一个候选名 */ }
     }
+    return null;
   }
 
   private async waitForWindow(processName: string): Promise<boolean> {
+    // 进程名不一定等于 .app 名（WarpOss → warp-oss）。逐个候选尝试，
+    // 避免某台机器上 catalog 的名字对不上时直接报「没找到窗口」。
+    const candidates = processCandidates(processName);
     for (let i = 0; i < 24; i++) {
-      const status = await this.hasWindow(processName);
-      if (status === 'OK') return true;
+      for (const name of candidates) {
+        const status = await this.hasWindow(name);
+        if (status === 'OK') return true;
+      }
       await sleep(250);
     }
     return false;
@@ -656,6 +662,24 @@ export class DesktopPaneHost {
     if (this.win.isDestroyed()) return;
     this.send('desktoppane:state', this.getDebugState());
   }
+}
+
+/**
+ * 同一个 App 在不同机器上的 System Events 进程名可能是 .app 名、小写连字符名或带空格名。
+ * 依次尝试，避免因为一个名字对不上就判定「没有窗口」。
+ */
+function processCandidates(processName: string): string[] {
+  const names = new Set<string>();
+  const push = (value: string) => { const v = value.trim(); if (v) names.add(v); };
+  const base = processName.replace(/\.app$/i, '');
+  push(processName);
+  push(base);
+  push(base.toLowerCase());
+  // WarpOss → warp-oss：驼峰边界插连字符，再小写
+  push(base.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase());
+  push(base.replace(/\s+/g, '-').toLowerCase());
+  push(base.replace(/-/g, ' '));
+  return [...names];
 }
 
 function q(value: string): string {

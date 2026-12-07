@@ -23,7 +23,7 @@
     "smoke:quorum": "node scripts/quorum-smoke.mjs",
     "smoke:service": "node scripts/service-smoke.mjs",
     "smoke:guard": "node scripts/guard-smoke.mjs",
-    "verify": "npm run build && npm run build:plugin-sdk && npm run test:plugin-sdk && npm run smoke:plugin-template && npm run build:web && npm run build:status && npm run test:status && npm run smoke:plugin && npm run smoke:plugin-hub && npm run smoke:plugin-index && npm run smoke:plugin-watch && npm run smoke && npm --prefix shell run build && npm run smoke:plugin-meta && npm --prefix shell run status-ipc-smoke && npm --prefix shell run status-smoke",
+    "verify": "npm run build && npm run build:plugin-sdk && npm run test:plugin-sdk && npm run smoke:plugin-template && npm run build:web && npm run build:status && npm run test:status && npm run smoke:plugin && npm run smoke:plugin-hub && npm run smoke:plugin-index && npm run smoke:plugin-watch && npm run smoke && npm --prefix shell run build && npm --prefix shell run pane-process-smoke && npm run smoke:plugin-meta && npm --prefix shell run status-ipc-smoke && npm --prefix shell run status-smoke",
     "build:pi": "npm --prefix vendor/pi install --ignore-scripts && npm --prefix vendor/pi run build:offline",
     "build:status": "node scripts/build-status.mjs",
     "test:status": "cd cmd/quorum-status && go test ./...",
