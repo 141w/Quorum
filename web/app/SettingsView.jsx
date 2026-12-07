@@ -9,7 +9,7 @@ import {IconButton} from '@astryxdesign/core/IconButton';
 import {Icon} from '@astryxdesign/core/Icon';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {SegmentedControl, SegmentedControlItem} from '@astryxdesign/core/SegmentedControl';
-import {ArrowLeftIcon, ComputerDesktopIcon, MoonIcon, SunIcon} from '@heroicons/react/24/outline';
+import {ArrowLeftIcon, ComputerDesktopIcon, CpuChipIcon, MoonIcon, PuzzlePieceIcon, ServerStackIcon, SunIcon, WrenchScrewdriverIcon} from '@heroicons/react/24/outline';
 import {brandSrc} from './bridge';
 
 const LIMIT_LABELS = {
@@ -20,6 +20,13 @@ const LIMIT_LABELS = {
   maxConcurrentPerAgent: '每 Agent 并发',
   maxReplyChars: '回复字数上限',
 };
+
+const SETTINGS_TABS = [
+  { id: 'general', label: '通用设置', icon: WrenchScrewdriverIcon },
+  { id: 'agents', label: 'Agent 预设', icon: CpuChipIcon },
+  { id: 'model', label: '模型', icon: ServerStackIcon },
+  { id: 'limits', label: '运行限制', icon: PuzzlePieceIcon },
+];
 
 function parseLimit(key, value) {
   if (String(value ?? '').trim() === '') return '';
@@ -39,7 +46,8 @@ function sanitizeLimits(source) {
   return result;
 }
 
-function Section({title, children}) {
+function Section({title, children, hidden = false}) {
+  if (hidden) return null;
   return (
     <section className="settings-section">
       <h2>{title}</h2>
@@ -72,6 +80,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   const [modelConfigured, setModelConfigured] = useState(false);
   const [newModel, setNewModel] = useState('');
   const [providers, setProviders] = useState([]);
+  const [tab, setTab] = useState('general');
   const [showProviderForm, setShowProviderForm] = useState(false);
   const [providerId, setProviderId] = useState('hub');
   const [editingKeyMask, setEditingKeyMask] = useState('');
@@ -313,17 +322,37 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
 
   return (
     <div className="settings-view">
-      <div className="settings-scroll">
-        <header className="settings-head">
-          <HStack gap={2} vAlign="center">
+      <div className="settings-shell">
+        <aside className="settings-nav">
+          <div className="settings-nav-head">
             <IconButton label="返回" tooltip="返回会诊" variant="ghost" icon={<Icon icon={ArrowLeftIcon} />} onClick={onBack} />
             <h1>设置</h1>
-          </HStack>
-          {status ? <p className="settings-head-note">{status}</p> : null}
-        </header>
+          </div>
+          <nav className="settings-nav-list">
+            {SETTINGS_TABS.map((item) => {
+              const NavIcon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={'settings-nav-item' + (tab === item.id ? ' is-active' : '')}
+                  onClick={() => setTab(item.id)}
+                >
+                  <Icon icon={NavIcon} size="sm" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </aside>
+        <div className="settings-scroll">
+          <header className="settings-head">
+            <h1>{SETTINGS_TABS.find((item) => item.id === tab)?.label || '设置'}</h1>
+            {status ? <p className="settings-head-note">{status}</p> : null}
+          </header>
 
-        <div className="settings-sections">
-          <section className="settings-section settings-appearance">
+          <div className="settings-sections">
+          <section className="settings-section settings-appearance" hidden={tab !== 'general'}>
             <div className="settings-row settings-appearance-row">
               <h2>外观</h2>
               <SegmentedControl key={skin} label="皮肤" value={skin} onChange={(value) => setSkin?.(value)} size="sm">
@@ -334,7 +363,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
             </div>
           </section>
 
-          <Section title="终端">
+          <Section title="终端" hidden={tab !== 'general'}>
             <div className="settings-row">
               <label htmlFor="terminalSelect">默认终端</label>
               <select
@@ -360,7 +389,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
             </div>
           </Section>
 
-          <Section title="本机已探测的 Agent">
+          <Section title="本机已探测的 Agent" hidden={tab !== 'agents'}>
             <div className="settings-row">
               <button className="ctl-pill" type="button" onClick={() => void scanHosts()}>重新扫描</button>
               {probeStatus ? <span className="settings-status" role="status">{probeStatus}</span> : null}
@@ -403,7 +432,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
             </Collapsible>
           </Section>
 
-          <Section title="群主 Quorum 与模型">
+          <Section title="群主 Quorum 与模型" hidden={tab !== 'model'}>
             <div className="settings-row">
               <span className="settings-status" role="status">凭据：{apiKeyMask ? '已保存 ' + apiKeyMask : '未保存'}</span>
               <span className="settings-status" role="status">模型：{model || '未选择'}（{modelState}）</span>
@@ -532,7 +561,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
             )}
           </Section>
 
-          <Section title="运行限制">
+          <Section title="运行限制" hidden={tab !== 'limits'}>
             {limits ? (
               <Grid columns={{minWidth: 180, max: 3}} gap={2}>
                 <TextInput label="线程跳数上限" value={String(limits.maxHops ?? '')} onChange={(v) => updateLimit('maxHops', v)} />
@@ -546,12 +575,13 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
             ) : null}
           </Section>
 
-          <section className="settings-section settings-danger">
+          <section className="settings-section settings-danger" hidden={tab !== 'general'}>
             <div className="settings-row settings-danger-row">
               <h2>恢复出厂设置</h2>
               <button className="ctl-pill ctl-danger" type="button" onClick={() => void reset()}>恢复出厂设置</button>
             </div>
           </section>
+          </div>
         </div>
       </div>
     </div>

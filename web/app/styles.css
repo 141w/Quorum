@@ -22,6 +22,17 @@ body,
   color: var(--color-text-primary, CanvasText);
 }
 
+/* 壳内（Electron + macOS vibrancy）必须让 body/#root 透明，
+   否则实色会盖死 window.ts 的 vibrancy:'sidebar'，左侧栏的
+   backdrop-filter 背后是纯色 → 毛玻璃退化成一块平灰。
+   主体区 .stage 自身是实色 var(--app)，所以只有左侧栏透出桌面。
+   浏览器里直接打开（无 window.shell）仍走上面的实色兜底。 */
+html[data-shell="1"],
+html[data-shell="1"] body,
+html[data-shell="1"] #root {
+  background: transparent;
+}
+
 .omb-sidebar {
   container-type: inline-size;
   container-name: omb-sidebar;
@@ -376,3 +387,12 @@ html[data-skin="daylight"] [data-astryx-theme] {
 .settings-form-spacer { flex: 1; }
 .settings-provider-form .settings-row.settings-form-inline .settings-input { flex: 1; width: auto; }
 .settings-form-footer { display: flex; justify-content: flex-end; gap: 8px; padding-top: 2px; }
+.settings-shell { display: flex; height: 100%; min-height: 0; }
+.settings-nav { flex: 0 0 208px; display: flex; flex-direction: column; gap: 10px; padding: 20px 12px; border-right: .5px solid var(--hairline, rgba(127,127,127,.2)); box-sizing: border-box; }
+.settings-nav-head { display: flex; align-items: center; gap: 8px; padding: 0 4px 8px; }
+.settings-nav-head h1 { font-size: 18px; font-weight: 600; margin: 0; }
+.settings-nav-list { display: flex; flex-direction: column; gap: 2px; }
+.settings-nav-item { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--ink, #1c1c1e); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.settings-nav-item:hover { background: var(--inset, rgba(127,127,127,.08)); }
+.settings-nav-item.is-active { background: var(--inset, rgba(127,127,127,.14)); font-weight: 600; }
+.settings-shell .settings-scroll { flex: 1; min-width: 0; }
