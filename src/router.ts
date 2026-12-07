@@ -282,7 +282,7 @@ export class Router {
   }
 
   /** 群聊频道发言（不属于任何线程）；Quorum 公告、人类插话都走这里 */
-  postGroupMessage(fromAgent: Agent, text: string): GroupMessage {
+  postGroupMessage(fromAgent: Agent, text: string, threadId?: string | null): GroupMessage {
     const body = (text ?? '').trim();
     if (!body) throw new HubError('text 不能为空', 'empty_text', 400);
     const msg: GroupMessage = {
@@ -290,6 +290,7 @@ export class Router {
       from: fromAgent.id,
       text: clamp(body, this.cfg.limits.maxReplyChars),
       createdAt: nowIso(),
+      threadId: threadId || undefined,
     };
     this.store.insertGroupMessage(msg);
     this.emit('group.message', null, fromAgent.id, { messageId: msg.id, text: msg.text, from: fromAgent.id });

@@ -147,6 +147,8 @@ export interface GroupMessage {
   from: string;
   text: string;
   createdAt: string;
+  /** 来源会诊线程（如果有）：前端据此显示「会诊详情」入口 */
+  threadId?: string;
 }
 
 /** 审计事件（也推给 Web UI / SSE） */

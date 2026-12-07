@@ -45,7 +45,7 @@ function Approval({token, onAnswer}) {
   );
 }
 
-export default function ChatView({view, messages, quorum, members, threads, send, onRefresh, onGroup, onOpenSettings, loading, error, model}) {
+export default function ChatView({view, messages, quorum, members, threads, send, onRefresh, onGroup, onOpenThread, onOpenSettings, loading, error, model}) {
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [plusOpen, setPlusOpen] = useState(false);
@@ -170,6 +170,16 @@ export default function ChatView({view, messages, quorum, members, threads, send
           )}
           <div className="msg-body">
             <Bubble token={{...token, joined}} />
+            {token.threadId ? (
+              <button
+                type="button"
+                className="bubble-source"
+                onClick={() => void onOpenThread?.(token.threadId)}
+                title="查看这条回复对应的会诊线程"
+              >
+                › 会诊详情
+              </button>
+            ) : null}
           </div>
         </div>
       );

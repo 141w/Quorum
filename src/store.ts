@@ -78,7 +78,8 @@ export class Store {
         id TEXT PRIMARY KEY,
         sender TEXT NOT NULL,
         text TEXT NOT NULL,
-        created_at TEXT NOT NULL
+        created_at TEXT NOT NULL,
+        thread_id TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_group_messages_created ON group_messages(created_at);
         `);
@@ -170,14 +171,17 @@ export class Store {
 
   // ---- 群聊频道 ----
   insertGroupMessage(m: GroupMessage): void {
-    this.db.prepare('INSERT INTO group_messages (id, sender, text, created_at) VALUES (?, ?, ?, ?)')
-      .run(m.id, m.from, m.text, m.createdAt);
+    this.ensureColumn('group_messages', 'thread_id', 'TEXT');
+    this.db.prepare('INSERT INTO group_messages (id, sender, text, created_at, thread_id) VALUES (?, ?, ?, ?, ?)')
+      .run(m.id, m.from, m.text, m.createdAt, m.threadId || null);
   }
 
   listGroupMessages(limit = 100): GroupMessage[] {
+    this.ensureColumn('group_messages', 'thread_id', 'TEXT');
     const rows = this.db.prepare('SELECT * FROM group_messages ORDER BY created_at DESC LIMIT ?').all(limit) as Record<string, unknown>[];
     return rows.map((r) => ({
       id: String(r.id), from: String(r.sender), text: String(r.text), createdAt: String(r.created_at),
+      ...(r.thread_id ? { threadId: String(r.thread_id) } : {}),
     })).reverse();
   }
 

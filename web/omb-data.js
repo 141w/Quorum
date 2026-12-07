@@ -255,20 +255,7 @@
             const runtime = (agents.find((x) => x.id === m.from) || {}).runtime || m.from;
             const color = COLOR[runtime] ? runtime : 'generic';
             out.push({ type: 'speaker', name: nameOf(m.from), color, meta: '', mark: MARK[runtime] || '•' });
-            out.push({ type: 'bubble', text: String(m.text || '') });
-          }
-        }
-        // 活跃会诊折叠条：有线程时补一行 PeerCompactRow
-        if (typeof s.threads === 'function') {
-          const threads = await s.threads().catch(() => []);
-          const live = (threads || []).filter((t) => t && t.id).slice(0, 3);
-          // 用已有的 peer 类型（omb.js 会渲染成 .peer-row 并点击开抽屉）
-          for (const t of live) {
-            out.push({
-              type: 'peer',
-              threadId: t.id,
-              text: (t.title || (t.fromAgent || '') + ' → ' + (t.toAgent || '')) + (t.status ? ' · ' + t.status : ''),
-            });
+            out.push({ type: 'bubble', text: String(m.text || ''), ...(m.threadId ? { threadId: m.threadId } : {}) });
           }
         }
         return out;

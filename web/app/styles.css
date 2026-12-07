@@ -397,6 +397,8 @@ html[data-skin="daylight"] [data-astryx-theme] {
 .settings-nav-item.is-active { background: var(--inset, rgba(127,127,127,.14)); font-weight: 600; }
 .settings-shell .settings-scroll { flex: 1; min-width: 0; }
 .row-badge.unread { background: var(--accent, #2f6fed); color: #fff; }
+.bubble-source { align-self: flex-start; border: 0; background: transparent; color: var(--ink-tertiary, #8b8f98); font: inherit; font-size: 11px; padding: 0 4px; cursor: pointer; }
+.bubble-source:hover { color: var(--accent, #2f6fed); }
 .group-unread-bar { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 30; display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-radius: 9999px; border: 1px solid var(--accent, #2f6fed); background: var(--raised, #1c1f26); color: var(--ink, #f5f6f8); font: inherit; font-size: 13px; cursor: pointer; box-shadow: 0 10px 28px rgba(0,0,0,.32); }
 .group-unread-bar:hover { background: var(--raised-hover, #242832); }
 .group-unread-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent, #2f6fed); }

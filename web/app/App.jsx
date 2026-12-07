@@ -352,6 +352,7 @@ export default function App({skin, setSkin}) {
             send={omb.send}
             onRefresh={omb.refresh}
             onGroup={omb.openGroup}
+            onOpenThread={omb.openThread}
             onSettings={() => void openSettings()}
             loading={omb.loading}
             error={omb.error}
