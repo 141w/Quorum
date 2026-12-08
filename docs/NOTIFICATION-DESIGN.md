@@ -2,8 +2,13 @@
 
 > 现状盘点 + 与 OMB 参考实现对比 + 统一方案。落点是「什么情况用什么提示」，
 > 不是「把所有提示都换成弹窗」。
+>
+> **2026-12-08 已全部实施完毕**，提交 `8e553f5`（P0）、`4a073f2`（P1/P2）。
+> §1 保留为改造前的历史记录，§6/§9 标注了每项的实际落点。
 
-## 1. 现状：三套并存，语义不清
+## 1. 改造前的现状：三套并存，语义不清
+
+> 本节是历史记录，说明为什么要改。改造后的实现见 §6。
 
 | 场景 | 当前实现 | 位置 | 问题 |
 |---|---|---|---|
@@ -43,7 +48,7 @@ OMB 的设计原则很明确：
 
 ## 3. 差异与取舍
 
-| 维度 | OMB | 当前 React 版 | 建议 |
+| 维度 | OMB | 改造前 | 已落地 |
 |---|---|---|---|
 | 反馈位置 | 就地 | 混用 | 就地为主，toast 为辅 |
 | 成功提示 | 控件文案变化 | 灰色小字 | 就地 + 短暂 toast |
@@ -120,15 +125,57 @@ ARIA：role="alert"
        └─ 是 → 档位 3（banner / 内联卡）
 ```
 
-## 6. 具体改造清单
+## 6. 改造清单（全部已完成）
 
-| 位置 | 现状 | 改为 |
-|---|---|---|
-| `App.jsx:134` Agent 完成/失败 | Toast ✓ | 保留，补 `uniqueID` 已有 |
-| `SettingsView` 25 处 `setStatus` | 灰色小字 | 档位 2：分成功/失败色 + ARIA |
-| `ChatView.jsx:239` error | `.settings-status` | 档位 3：`.app-banner.is-danger` |
-| `ChatView.jsx:221` 取消失败 | 仅 console | 档位 1：toast error |
-| `NativeView` 错误 | 裸文本 | 档位 3：banner |
+| 位置 | 改造前 | 已改为 | 提交 |
+|---|---|---|---|
+| `App.jsx:134` Agent 完成/失败 | Toast ✓ | 保留，已带 `uniqueID` 去重 | 原有 |
+| `SettingsView` 25 处 `setStatus` | 灰色小字，成功失败同色 | `statusTone()` 自动推断语气 → `.inline-status[data-tone]` + `role`/`aria-live` | `8e553f5` |
+| `ChatView` error | `.settings-status` 灰字 | `.app-banner[data-tone="danger"]` + `role="alert"` + 「重连」按钮 | `8e553f5` |
+| `ChatView` 取消失败 | 仅 `console.error` | `window.__quorumToast({type:'error'})` | `4a073f2` |
+| `NativeView` 错误 | `route.error` 裸文本 | `.app-banner` + `role="alert"` + 「返回会诊」按钮 | `4a073f2` |
+
+### 6.1 实现要点
+
+**设置页语气推断**（`SettingsView.jsx`）：
+
+```js
+function statusTone(text) {
+  const value = String(text || '');
+  if (!value) return 'idle';
+  if (/失败|错误|无法|不能|请先|请输入|请选择/.test(value)) return 'error';
+  if (/中…|中\.\.\.|正在/.test(value)) return 'busy';
+  return 'ok';
+}
+```
+
+用包装函数而不是逐个改 25 处调用点——以后新增的 `setStatus` 自动获得正确语气。
+
+渲染时按语气切换 ARIA：
+
+```jsx
+<p className="inline-status" data-tone={statusTone(status)}
+   role={tone === 'error' ? 'alert' : 'status'}
+   aria-live={tone === 'error' ? 'assertive' : 'polite'}>
+```
+
+**Toast 桥接**（`App.jsx`）：非 React 组件无法调 `useToast()`，通过 `window.__quorumToast` 暴露：
+
+```js
+const showToast = useToast();
+window.__quorumToast = showToast;
+```
+
+**样式落点**：`web/app/styles.css`（不是 `web/omb.css`——React 版只加载前者，冒烟测试会抓错）。
+
+### 6.2 实测结果
+
+| 场景 | tone | 颜色 | ARIA |
+|---|---|---|---|
+| 保存限制成功 | `ok` | `rgb(0,122,68)` 绿 | `role=status` / `polite` |
+| 未选模型就保存 | `error` | `rgb(205,40,52)` 红 | `role=alert` / `assertive` |
+| 聊天区错误 | `danger` | 红色文字 + 12% 红底 | `role=alert` |
+| 原生视图错误 | `danger` | 同上 | `role=alert` |
 
 ## 7. 样式约定
 
@@ -153,10 +200,22 @@ ARIA：role="alert"
 - **不把阻塞性错误做成 toast**：会 5 秒消失，用户没看到就卡住了。
 - **不追求全站统一成一个组件**：三档语义不同，强行统一会让「就地反馈」变成「满屏弹窗」，反而更差。
 
-## 9. 实施顺序建议
+## 9. 实施记录
 
-1. **P0**：`ChatView` 错误改用 banner（当前是语义错位）
-2. **P0**：设置页 `setStatus` 分色 + ARIA（25 处，影响面最大）
-3. **P1**：取消失败改 toast
-4. **P2**：NativeView 错误统一
+原计划的四项已全部完成：
+
+| 优先级 | 项 | 状态 | 提交 |
+|---|---|---|---|
+| P0 | `ChatView` 错误改用 banner | 完成 | `8e553f5` |
+| P0 | 设置页 `setStatus` 分色 + ARIA | 完成 | `8e553f5` |
+| P1 | 取消失败改 toast | 完成 | `4a073f2` |
+| P2 | `NativeView` 错误统一 | 完成 | `4a073f2` |
+
+验证：`omb-react-smoke` 80 passed / 0 failed（新增 4 条断言），`npm run verify` 全绿。
+
+### 后续可选项（未做）
+
+- **档位 2 的「3 秒淡出」**：当前成功提示会一直留到下次操作，没有自动淡出。需要的话加 `useEffect` + `setTimeout`。
+- **档位 3 的「关闭按钮」**：当前 banner 只有行动按钮（重连/返回），没有纯关闭。阻塞性问题关掉反而危险，所以暂不做。
+- **群聊新消息 toast**：已有 unread banner + 侧栏角标，再加 toast 会重复打扰。
 
