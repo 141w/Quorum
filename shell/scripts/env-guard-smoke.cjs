@@ -8,9 +8,9 @@
  *
  * 前置：Hub 必须在 127.0.0.1:7676 运行（npm run smoke 链里已有）。
  */
-const { readFileSync } = require('node:fs');
+const { readFileSync, writeFileSync, mkdirSync, rmSync } = require('node:fs');
 const { join } = require('node:path');
-const { homedir } = require('node:os');
+const { homedir, tmpdir } = require('node:os');
 
 const dist = join(__dirname, '..', 'dist-electron', 'main', 'hub-client.js');
 
@@ -65,7 +65,26 @@ async function main() {
   }
   check('明文 key 不触发信任边界', plainReachedNetwork);
 
-  // 5) 校验编译产物里确实存在三道防线（结构断言，不是行为断言）
+  // 5) <home>/env 真实加载：launchd 场景下这是唯一的凭据来源。
+  const home = join(tmpdir(), 'env-guard-home-' + process.pid);
+  try {
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, 'env'), 'QUORUM_TEST_ENV_PROBE=loaded\n', { mode: 0o600 });
+    const { execFileSync } = require('node:child_process');
+    const envMod = join(__dirname, '..', '..', 'dist', 'env.js');
+    const out = execFileSync(process.execPath, ['--input-type=module', '-e',
+      'const { loadHomeEnv } = await import(' + JSON.stringify('file://' + envMod) + ');\n' +
+      'const r = loadHomeEnv(' + JSON.stringify(home) + ');\n' +
+      'console.log(process.env.QUORUM_TEST_ENV_PROBE || (r.error ? "ERR:" + r.error : ""));'
+    ], { encoding: 'utf8' }).trim();
+    check('<home>/env 可被加载', out === 'loaded', JSON.stringify(out));
+  } catch (err) {
+    check('<home>/env 可被加载', false, String(err && err.message || err).slice(0, 160));
+  } finally {
+    try { rmSync(home, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+
+  // 6) 校验编译产物里确实存在三道防线（结构断言，作为补充）
   const src = readFileSync(dist, 'utf8');
   check('存在敏感变量黑名单', src.includes('isSensitiveEnvName'));
   check('存在 baseUrl 绑定校验', src.includes('registeredProviderBaseUrls'));

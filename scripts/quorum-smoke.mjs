@@ -726,7 +726,7 @@ async function main() {
   bothFile.providers['both-provider'] = {
     baseUrl: 'https://both.example.com/v1',
     api: 'openai-completions',
-    apiKey: '{{SECRET_jjm9kfza}}-both',
+    apiKey: 'plain-both-key',
     apiKeyEnv: 'BOTH_TOKEN',
     models: ['both-model'],
   };

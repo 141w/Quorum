@@ -93,7 +93,9 @@ async function main() {
     '-p', askPrompt,
     '--mcp-config', mcpCfg,
     '--output-format', 'json',
-    '--allowedTools', 'mcp__agenthub__ask_agent,mcp__agenthub__list_agents',
+    // ask_agent 是异步的：不授权 check_thread / thread_wait 就取不到答案，
+    // 脚本会一直等到超时，看起来像「Agent 不回话」。
+    '--allowedTools', 'mcp__agenthub__ask_agent,mcp__agenthub__list_agents,mcp__agenthub__check_thread,mcp__agenthub__thread_wait',
   ], { env: { ...process.env } });
   console.log('   claude exit=' + askRun.code + ' 总耗时=' + (Date.now() - t0) + 'ms');
   let askOut = askRun.out;

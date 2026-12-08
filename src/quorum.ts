@@ -20,7 +20,10 @@ import { isQuorumRole } from './types.js';
 import { clamp } from './util.js';
 
 const MEMBER_ALIASES: Record<string, string[]> = {
-  claude: ['claude code'],
+  // 注意：这里不要再给 claude 加 'claude code'。
+  // 当本机同时存在 claude 与 claude-code 两个 Agent 时，`@Claude Code`
+  // 会先被 claude 的别名抢走（长度相同、遍历更早），导致派错人。
+  claude: [],
   'dsh-desktop': ['deepseek', 'dsh desktop'],
 };
 
@@ -1571,7 +1574,8 @@ function jsonCandidates(raw: string): string[] {
 }
 
 /** 找出群聊文本里所有被 @ 的可派发成员；按名字长度降序去重，避免 @claude 命中 @claude-code-2。 */
-function mentionedMembers(cfg: HubConfig, text: string): Agent[] {
+/** 导出供测试：这是群聊路由最容易出错的纯函数（邮箱误命中、重复命中、词边界）。 */
+export function mentionedMembers(cfg: HubConfig, text: string): Agent[] {
   const hits: Array<{ agent: Agent; length: number; index: number }> = [];
   for (const agent of cfg.agents) {
     if (agent.role !== 'member' || !agent.dispatchable || agent.wakeMode !== 'consult') continue;
@@ -1609,8 +1613,8 @@ function mentionedMembers(cfg: HubConfig, text: string): Agent[] {
   return out;
 }
 
-/** 被 @ 到、但因为 manual 模式或未开启 dispatchable 而派不出去的成员。 */
-function mentionedButUndispatchable(cfg: HubConfig, text: string): Agent[] {
+/** 被 @ 到、但因为 manual 模式或未开启 dispatchable 而派不出去的成员。导出供测试。 */
+export function mentionedButUndispatchable(cfg: HubConfig, text: string): Agent[] {
   const out: Agent[] = [];
   for (const agent of cfg.agents) {
     if (agent.role !== 'member') continue;
