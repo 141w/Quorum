@@ -195,6 +195,7 @@ export function defaultConfig(home: string): HubConfig {
       maxHops: 4,
       budgetTokens: 200000,
       ratePerMin: 10,
+      humanMentionRatePerMin: 30,
       consultTimeoutS: 120,
       maxConcurrentPerAgent: 1,
       maxReplyChars: 20000,

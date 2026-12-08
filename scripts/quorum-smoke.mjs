@@ -584,9 +584,11 @@ async function main() {
   check('取消杀掉了运行中的实例', cancelBody.killed === 1, JSON.stringify(cancelBody));
   const canceledDetail = await (await fetch(URL_BASE + '/v1/threads/' + slowBody.threadId, { headers: H })).json();
   check('线程被标记为 canceled', canceledDetail.thread.status === 'canceled', JSON.stringify(canceledDetail.thread.status));
-  await sleep(1500);
-  const afterCancelMsgs = (await (await fetch(URL_BASE + '/v1/threads/' + slowBody.threadId, { headers: H })).json()).messages;
-  check('取消后没有迟到答案写入', !afterCancelMsgs.some((m) => String(m.text).includes('should-not-appear')), JSON.stringify(afterCancelMsgs.map((m) => m.type)));
+  // 等足够久让被杀的进程「迟到返回」，再确认它没有把线程改回 failed、也没有写入 answer。
+  await sleep(2500);
+  const afterCancel = (await (await fetch(URL_BASE + '/v1/threads/' + slowBody.threadId, { headers: H })).json());
+  check('取消后线程仍是 canceled', afterCancel.thread.status === 'canceled', JSON.stringify(afterCancel.thread.status));
+  check('取消后没有迟到答案写入', !afterCancel.messages.some((m) => m.type === 'answer'), JSON.stringify(afterCancel.messages.map((m) => m.type)));
   const cancelAgain = await fetch(URL_BASE + '/v1/threads/' + slowBody.threadId + '/cancel', { method: 'POST', headers: H });
   check('重复取消返回 400', cancelAgain.status === 400, String(cancelAgain.status));
 

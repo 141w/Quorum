@@ -574,7 +574,7 @@ async function handle(
       const raw = body.limits as Record<string, unknown>;
       const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
       const next = { ...svc.cfg.limits } as Record<string, number>;
-      const pairs: Array<[string, number, number]> = [['maxHops',1,20],['consultTimeoutS',10,600],['ratePerMin',1,120],['budgetTokens',1000,10000000],['maxConcurrentPerAgent',1,10],['maxReplyChars',200,200000]];
+      const pairs: Array<[string, number, number]> = [['maxHops',1,20],['consultTimeoutS',10,600],['ratePerMin',1,120],['humanMentionRatePerMin',1,300],['budgetTokens',1000,10000000],['maxConcurrentPerAgent',1,10],['maxReplyChars',200,200000]];
       for (const [key, lo, hi] of pairs) {
         const v = num(raw[key]);
         if (v === undefined) continue;

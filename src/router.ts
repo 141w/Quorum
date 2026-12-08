@@ -346,10 +346,15 @@ export class Router {
   cancelThread(fromAgent: Agent, threadId: string): { ok: true; killed: number } {
     const thread = this.store.getThread(threadId);
     if (!thread) throw new HubError('线程不存在: ' + threadId, 'thread_not_found', 404);
-    if (fromAgent.id !== thread.fromAgent && fromAgent.id !== thread.toAgent && fromAgent.wakeMode !== 'manual' && !isQuorumRole(fromAgent.role)) {
+    // 只有参与方、human 或 Quorum 能取消。这里不能用 wakeMode==='manual'：
+    // 任何注册成 manual 的 Agent 都能据此杀掉别人的进程，影响比 closeThread 大得多。
+    const isParticipant = fromAgent.id === thread.fromAgent || fromAgent.id === thread.toAgent;
+    if (!isParticipant && fromAgent.role !== 'human' && !isQuorumRole(fromAgent.role)) {
       throw new HubError('只有线程参与方或 Quorum 可以取消线程', 'not_participant', 403);
     }
-    if (thread.status === 'canceled' || thread.status === 'failed') {
+    // 只有运行中的线程才需要取消；completed 也必须拒绝，
+    // 否则一次成功的会诊会被覆盖成 canceled，结果丢失。
+    if (thread.status !== 'working' && thread.status !== 'submitted') {
       throw new HubError('线程已结束（' + thread.status + '），无需取消', 'already_closed', 400);
     }
     const killed = this.waker.stopThread(threadId);
@@ -402,8 +407,9 @@ export class Router {
     const now = Date.now();
     const win = (this.askWindow.get(agentId) ?? []).filter((t) => now - t < 60_000);
     // 人类在群聊里显式 @ 成员时放宽：那是人主动发起的，不该被「每分钟求助次数」拦下。
+    // 人类 @ 的放宽值走配置，运营可以调；未配置时回退到默认 30。
     const limit = opts?.humanMention
-      ? Math.max(this.cfg.limits.ratePerMin, HUMAN_MENTION_RATE_PER_MIN)
+      ? (this.cfg.limits.humanMentionRatePerMin ?? HUMAN_MENTION_RATE_PER_MIN)
       : this.cfg.limits.ratePerMin;
     if (win.length >= limit) {
       throw new HubError('触发频率限制（' + limit + ' 次/分钟），已挂起并通知人', 'rate_limit', 429);

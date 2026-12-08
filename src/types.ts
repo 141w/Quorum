@@ -248,6 +248,8 @@ export interface HubConfig {
     budgetTokens: number;
     /** 每个 Agent 每分钟求助次数上限，默认 10 */
     ratePerMin: number;
+    /** 人类在群聊里显式 @ 成员时的每分钟上限，默认 30（比 ratePerMin 宽松） */
+    humanMentionRatePerMin: number;
     /** 会诊实例默认超时（秒），默认 120 */
     consultTimeoutS: number;
     /** 每个 Agent 同时进行的会诊数上限，默认 1 */

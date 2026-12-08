@@ -207,7 +207,7 @@ export default function ChatView({view, messages, quorum, members, threads, send
                 <button type="button" onClick={onGroup} title="返回群聊频道" aria-label="返回群聊频道">×</button>
               </span>
             ) : null}
-            {thread && thread.status !== 'completed' && thread.status !== 'canceled' && thread.status !== 'failed' ? (
+            {thread && thread.state === 'busy' ? (
               <button
                 className="ctl-pill ctl-danger"
                 type="button"
@@ -218,7 +218,11 @@ export default function ChatView({view, messages, quorum, members, threads, send
                     await window.shell?.cancelThread?.(id);
                     // 取消后必须重新拉线程列表，否则按钮会停在「可取消」状态。
                     await onRefresh?.();
-                  } catch (err) { console.error('[omb] 取消失败:', err); }
+                  } catch (err) {
+                    console.error('[omb] 取消失败:', err);
+                    // 只打 console 用户会以为按钮没反应；失败必须可见。
+                    window.__quorumToast?.({ body: '取消失败：' + String(err?.message || err), type: 'error' });
+                  }
                 }}
                 title="中断这次会诊（杀掉运行中的实例）"
               >

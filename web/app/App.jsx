@@ -39,6 +39,8 @@ function writeLastView(id) {
 export default function App({skin, setSkin}) {
   const omb = useOmb();
   const showToast = useToast();
+  // 让非 React 组件（ChatView 等）也能弹 toast，避免各处只打 console。
+  window.__quorumToast = showToast;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [marketOpen, setMarketOpen] = useState(false);
   const [native, setNative] = useState(null);
