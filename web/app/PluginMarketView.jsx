@@ -3,6 +3,7 @@ import { HStack, StackItem, VStack } from '@astryxdesign/core/Layout';
 import { Card } from '@astryxdesign/core/Card';
 import { Icon } from '@astryxdesign/core/Icon';
 import { ArrowLeftIcon, MagnifyingGlassIcon, PuzzlePieceIcon } from '@heroicons/react/24/outline';
+import { statusTone, toneAria } from './status-tone.js';
 
 function MarketShot({ src }) {
   const [data, setData] = useState('');
@@ -112,7 +113,7 @@ export default function PluginMarketView({ onBack }) {
         <input className="settings-input" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索插件、runtime 或描述" />
       </HStack>
 
-      {status ? <div className="market-status">{status}</div> : null}
+      {status ? <div className="inline-status" data-tone={statusTone(status)} {...toneAria(statusTone(status))}>{status}</div> : null}
 
       {visible.length ? (
         <div className="market-grid">

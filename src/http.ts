@@ -645,6 +645,8 @@ async function handle(
         api: setup.api,
         displayName: setup.displayName,
         models: setup.models,
+        // DSH Step 1：模型元数据要让 UI 能展示 name/contextWindow/maxTokens/input。
+        modelDetails: setup.modelDetails,
         apiKeyMask: setup.apiKey ? '****' + setup.apiKey.slice(-4) : '',
         apiKeyEnv: setup.apiKeyEnv,
         configured: setup.configured,

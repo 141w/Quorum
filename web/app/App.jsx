@@ -42,6 +42,7 @@ export default function App({skin, setSkin}) {
   // 让非 React 组件（ChatView 等）也能弹 toast，避免各处只打 console。
   window.__quorumToast = showToast;
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState(null);
   const [marketOpen, setMarketOpen] = useState(false);
   const [native, setNative] = useState(null);
   const [doneAgents, setDoneAgents] = useState({});
@@ -299,9 +300,11 @@ export default function App({skin, setSkin}) {
     setNative(null);
   }
 
-  async function openSettings() {
+  async function openSettings(tab) {
     await closeNativeView();
     setMarketOpen(false);
+    // 顶栏模型胶囊点击时直接落到「模型」页，而不是让用户再点一次。
+    if (tab) setSettingsInitialTab(tab);
     setSettingsOpen(true);
   }
 
@@ -332,7 +335,7 @@ export default function App({skin, setSkin}) {
         selected={settingsOpen || marketOpen ? '' : selected}
         onSelect={selectAgent}
         onQuorum={selectQuorum}
-        onSettings={() => void openSettings()}
+        onOpenSettings={() => void openSettings()}
         onMarket={() => void openMarket()}
         filter={filter}
         setFilter={setFilter}
@@ -350,7 +353,15 @@ export default function App({skin, setSkin}) {
       ) : null}
       <StackItem size="fill" className="omb-main" id="ombNativeHost">
         {settingsOpen ? (
-          <SettingsView onBack={() => setSettingsOpen(false)} members={omb.members} refresh={omb.refresh} skin={skin} setSkin={setSkin} />
+          <SettingsView
+            onBack={() => setSettingsOpen(false)}
+            members={omb.members}
+            refresh={omb.refresh}
+            skin={skin}
+            setSkin={setSkin}
+            initialTab={settingsInitialTab}
+            onModelSaved={() => void omb.refresh()}
+          />
         ) : marketOpen ? (
           <PluginMarketView onBack={closeMarket} />
         ) : native ? (
@@ -366,7 +377,7 @@ export default function App({skin, setSkin}) {
             onRefresh={omb.refresh}
             onGroup={omb.openGroup}
             onOpenThread={omb.openThread}
-            onSettings={() => void openSettings()}
+            onOpenSettings={() => void openSettings()}
             loading={omb.loading}
             error={omb.error}
             model={model}

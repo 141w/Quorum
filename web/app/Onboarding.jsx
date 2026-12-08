@@ -2,6 +2,7 @@ import React, {useEffect, useState} from 'react';
 import {HStack, VStack} from '@astryxdesign/core/Layout';
 import {Button} from '@astryxdesign/core/Button';
 import {brandSrc} from './bridge';
+import {statusTone, toneAria} from './status-tone.js';
 
 const STEPS = ['群主模型', '扫描本机 Agent', '选择终端'];
 
@@ -209,7 +210,7 @@ export default function Onboarding({onDone}) {
         </div>
 
         <footer className="onboard-foot">
-          <span className="settings-status" role="status">{status}</span>
+          <span className="inline-status" data-tone={statusTone(status)} {...toneAria(statusTone(status))}>{status}</span>
           {step > 0 ? <button type="button" className="ctl-pill" onClick={() => setStep(step - 1)}>上一步</button> : null}
           <button type="button" className="ctl-pill" onClick={skip}>跳过引导</button>
           {step < 2 ? (

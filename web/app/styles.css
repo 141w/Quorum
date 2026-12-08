@@ -435,6 +435,11 @@ html[data-focus-modality="pointer"] .settings-view textarea:focus-visible { outl
 .settings-badge.kind-custom{color:var(--ink-tertiary)}
 .scroll-bottom{position:absolute;left:50%;bottom:96px;transform:translateX(-50%);padding:6px 14px;font-size:12px;border-radius:999px;border:.5px solid var(--hairline);background:var(--panel);color:var(--ink-secondary);cursor:pointer;box-shadow:0 2px 8px rgb(0 0 0 / 12%);z-index:5}
 .scroll-bottom:hover{color:var(--ink-primary);border-color:var(--accent)}
+.settings-model-chip{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.settings-model-name{font-weight:500}
+.settings-model-id{font-size:11px;color:var(--ink-tertiary);font-family:var(--font-mono)}
+.settings-model-meta{font-size:11px;color:var(--ink-secondary);padding:0 4px;border-radius:4px;background:color-mix(in srgb,var(--ink-tertiary) 12%,transparent)}
+.settings-model-mode{font-size:10px;text-transform:uppercase;letter-spacing:.04em;color:var(--accent);border:.5px solid color-mix(in srgb,var(--accent) 40%,transparent);border-radius:999px;padding:0 6px}
 .inline-status{font-size:12px;margin:6px 0 0}
 .inline-status[data-tone="ok"]{color:var(--success)}
 .inline-status[data-tone="error"]{color:var(--danger)}

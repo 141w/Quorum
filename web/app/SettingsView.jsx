@@ -12,13 +12,16 @@ import {SegmentedControl, SegmentedControlItem} from '@astryxdesign/core/Segment
 import {ArrowLeftIcon, ComputerDesktopIcon, CpuChipIcon, MoonIcon, PuzzlePieceIcon, ServerStackIcon, SunIcon, WrenchScrewdriverIcon} from '@heroicons/react/24/outline';
 import {brandSrc} from './bridge';
 
-/** 按文案推断语气：失败/请先… 算错误，中/正在… 算进行中，其余算成功。 */
-function statusTone(text) {
-  const value = String(text || '');
-  if (!value) return 'idle';
-  if (/失败|错误|无法|不能|请先|请输入|请填写|请选择|未登记|未设置/.test(value)) return 'error';
-  if (/中…|中\.\.\.|正在/.test(value)) return 'busy';
-  return 'ok';
+// 语气判断抽到共享模块：设置页 / 引导页 / 插件市场用同一套词表。
+import {statusTone, toneAria} from './status-tone.js';
+
+/** 128000 → 128K，便于在窄卡片里显示。 */
+function formatTokens(n) {
+  const value = Number(n);
+  if (!Number.isFinite(value) || value <= 0) return '';
+  if (value >= 1000000) return (value / 1000000).toFixed(value % 1000000 === 0 ? 0 : 1) + 'M';
+  if (value >= 1000) return Math.round(value / 1000) + 'K';
+  return String(value);
 }
 
 const KIND_LABEL = { builtin: '内置', 'third-party': '第三方', custom: '自定义' };
@@ -71,7 +74,7 @@ function candidateKind(candidate) {
   return candidate.kind === 'desktop' ? '桌面应用' : (candidate.version || '命令行');
 }
 
-export default function SettingsView({onBack, members, refresh, skin = 'auto', setSkin}) {
+export default function SettingsView({onBack, members, refresh, skin = 'auto', setSkin, initialTab = null, onModelSaved = null}) {
   const shell = window.shell;
   const [config, setConfig] = useState(null);
   const [terminals, setTerminals] = useState([]);
@@ -91,12 +94,21 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   const [protocol, setProtocol] = useState('openai-completions');
   const [displayName, setDisplayName] = useState('');
   const [modelCatalog, setModelCatalog] = useState([]);
+  // 模型元数据（name/contextWindow/maxTokens/input），与 modelCatalog 同 id 对应。
+  const [modelDetails, setModelDetails] = useState([]);
   const [modelConfigured, setModelConfigured] = useState(false);
   const [newModel, setNewModel] = useState('');
   const [providers, setProviders] = useState([]);
-  const [tab, setTab] = useState('general');
+  const [tab, setTab] = useState(initialTab || 'general');
+  // 外部（顶栏模型胶囊）指定了落点 tab 时跟随它。
+  useEffect(() => {
+    if (initialTab) setTab(initialTab);
+  }, [initialTab]);
   const [showProviderForm, setShowProviderForm] = useState(false);
   const [providerId, setProviderId] = useState('hub');
+  // 正在编辑已有 provider 时记它的 id；新建时为 null（ID 输入框始终可编辑）。
+  // 原来用「providers 里存在同 id」判断只读，输 'hub-2' 打到 'hub' 前缀就锁死。
+  const [editingProviderId, setEditingProviderId] = useState(null);
   const [editingKeyMask, setEditingKeyMask] = useState('');
   const [limits, setLimits] = useState(null);
 
@@ -136,6 +148,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
     setProtocol(current.api || 'openai-completions');
     setDisplayName(current.displayName || '');
     setModelCatalog(Array.isArray(current.models) ? current.models : []);
+    setModelDetails(Array.isArray(current.modelDetails) ? current.modelDetails : []);
     setModelConfigured(Boolean(current.configured));
     setProviders(Array.isArray(quorum?.providers) ? quorum.providers : []);
     setProviderId(current.providerId || 'hub');
@@ -238,6 +251,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
         api: protocol,
         displayName,
         models: modelCatalog,
+        modelDetails,
       });
       if (result && result.ok === false) throw new Error(result.error || '保存失败');
       setApiKey('');
@@ -245,12 +259,15 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
       setShowProviderForm(false);
       setStatus('已保存凭据与模型 ' + selected);
       await loadSettings();
+      // 通知 App 刷新顶栏模型胶囊：否则保存后顶栏还显示旧模型。
+      onModelSaved?.();
       await refresh?.();
     } catch (err) { setStatus('保存失败：' + String(err?.message || err)); }
   }
 
   function startNewProvider() {
     setProviderId('');
+    setEditingProviderId(null);
     setDisplayName('');
     setBaseUrl('');
     setProtocol('openai-completions');
@@ -261,12 +278,14 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
     setEditingKeyMask('');
     setModel('');
     setModelCatalog([]);
+    setModelDetails([]);
     setModelConfigured(false);
     setShowProviderForm(true);
   }
 
   function startEditProvider(provider) {
     setProviderId(provider.id);
+    setEditingProviderId(provider.id);
     setDisplayName(provider.displayName || '');
     setBaseUrl(provider.baseUrl || '');
     setProtocol(provider.api || 'openai-completions');
@@ -274,6 +293,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
     setEditingKeyMask(provider.apiKeyMask || '');
     setApiKeyEnv(provider.apiKeyEnv || '');
     setCurrentApiKeyEnv(provider.apiKeyEnv || '');
+    setModelDetails(Array.isArray(provider.modelDetails) ? provider.modelDetails : []);
     setKeySource(provider.apiKeySource === 'env' ? 'env' : 'plain');
     setModel(provider.active ? model : (provider.models?.[0] || ''));
     setModelCatalog(Array.isArray(provider.models) ? provider.models : []);
@@ -301,6 +321,11 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
     setModelCatalog((previous) => previous.includes(name) ? previous : [...previous, name]);
     setNewModel('');
     if (!model) setModel(name);
+  }
+
+  /** 取某个模型的元数据；没有就用 id 兜底。 */
+  function modelDetailOf(id) {
+    return (modelDetails || []).find((m) => m && m.id === id) || null;
   }
 
   function removeModelFromCatalog(name) {
@@ -487,7 +512,13 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
 
           <Section title="群主 Quorum 与模型" hidden={tab !== 'model'}>
             <div className="settings-row">
-              <span className="settings-status" role="status">凭据：{apiKeyMask ? '已保存 ' + apiKeyMask : '未保存'}</span>
+              <span className="settings-status" role="status">
+                凭据：{apiKeyMask
+                  ? '已保存 ' + apiKeyMask
+                  : currentApiKeyEnv
+                    ? '已保存环境变量 $' + currentApiKeyEnv
+                    : '未保存'}
+              </span>
               <span className="settings-status" role="status">模型：{model || '未选择'}（{modelState}）</span>
             </div>
             {!showProviderForm ? (
@@ -515,7 +546,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 className="settings-input"
                 value={providerId}
                 onChange={(e) => setProviderId(e.target.value)}
-                readOnly={providers.some((p) => p.id === providerId)}
+                readOnly={Boolean(editingProviderId) && providerId === editingProviderId}
                 placeholder="provider-id"
               />
             </div>
@@ -585,12 +616,22 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
               <button className="ctl-pill" type="button" onClick={() => void detectModels()}>获取可用模型</button>
             </div>
             <div className="settings-model-catalog">
-              {(modelCatalog.length ? modelCatalog : (model ? [model] : [])).map((id) => (
-                <span className="settings-model-chip" key={id}>
-                  {id}
-                  <button type="button" onClick={() => removeModelFromCatalog(id)} aria-label={'移除 ' + id}>×</button>
-                </span>
-              ))}
+              {(modelCatalog.length ? modelCatalog : (model ? [model] : [])).map((id) => {
+                // DSH Step 1：展示模型元数据（人读名 / 上下文窗口 / 最大输出 / 模态）。
+                const detail = modelDetailOf(id);
+                return (
+                  <span className="settings-model-chip" key={id}>
+                    <span className="settings-model-name">{detail?.name || id}</span>
+                    {detail?.name && detail.name !== id ? <span className="settings-model-id">{id}</span> : null}
+                    {detail?.contextWindow ? <span className="settings-model-meta">{formatTokens(detail.contextWindow)} 上下文</span> : null}
+                    {detail?.maxTokens ? <span className="settings-model-meta">{formatTokens(detail.maxTokens)} 输出</span> : null}
+                    {(detail?.input || []).map((mode) => (
+                      <span className="settings-model-mode" key={mode}>{mode}</span>
+                    ))}
+                    <button type="button" onClick={() => removeModelFromCatalog(id)} aria-label={'移除 ' + id}>×</button>
+                  </span>
+                );
+              })}
               {!modelCatalog.length && !model ? <span className="settings-hint">还没有模型，先添加一个。</span> : null}
             </div>
             <div className="settings-row settings-form-inline">

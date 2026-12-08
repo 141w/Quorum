@@ -221,9 +221,17 @@ export default function ChatView({view, messages, quorum, members, threads, send
     <VStack className="stage" gap={0}>
       <div className="glass-top" data-glass-bar="top">
         <div className="stage-head">
-          <button className="head-pill" type="button">
+          {/* 顶部胶囊是活按钮：点了回群聊顶部并打开设置「模型」页，
+              原来是个无动作的死按钮，用户点了没反应。 */}
+          <button
+            className="head-pill"
+            type="button"
+            onClick={() => { onGroup?.(); onOpenSettings?.('model'); }}
+            title={model ? '当前模型 ' + model + '，点击去设置' : '尚未选择模型，点击去设置'}
+          >
             <span className="quorum-mark"><img src="./assets/quorum-logo-256.png" alt="" /></span>
             <span className="head-title">{title}</span>
+            {model ? <span className="head-model">{model}</span> : null}
             <span className="head-chev">›</span>
           </button>
           <div className="head-controls">

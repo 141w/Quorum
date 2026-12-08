@@ -76,6 +76,15 @@ check('引导页 BaseURL 不预填旧配置', onboarding.includes("setBaseUrl(''
 check('引导页有真实终端/Agent/模型数据', onboarding.includes('listTerminals') && onboarding.includes('getHosts') && onboarding.includes('quorumModels') && onboarding.includes('扫描本机 Agent'));
 check('急停仅忙碌时显示', chat.includes("a.state === 'busy' || a.state === 'waiting'") && chat.includes('{busy ? <button className="ctl-pill ctl-danger"'));
 check('主侧栏过滤未注册 Agent', useOmb.includes('a.unregistered !== true') && useOmb.includes('a.registered !== false'));
+check('Provider ID 新建时可编辑', settings.includes('editingProviderId') && !settings.includes('readOnly={providers.some((p) => p.id === providerId)}'));
+check('凭据状态识别环境变量', settings.includes('已保存环境变量'));
+check('模型元数据有格式化展示', settings.includes('formatTokens') && settings.includes('settings-model-meta'));
+check('statusTone 抽成共享模块', read('web/app/status-tone.js').includes('export function statusTone'));
+check('引导页状态分语气', read('web/app/Onboarding.jsx').includes('statusTone'));
+check('插件市场状态分语气', read('web/app/PluginMarketView.jsx').includes('statusTone'));
+check('顶栏胶囊可点击去设置', chat.includes('onOpenSettings?.') && chat.includes('head-model'));
+check('openSettings 支持指定 tab', app.includes('setSettingsInitialTab'));
+check('模型保存后通知刷新', settings.includes('onModelSaved'));
 check('openGroup 先同步选中态再 await', useOmb.includes("selectedRef.current = {kind: 'group'}") && useOmb.includes("setView({kind: 'group'})"));
 check('轮询用请求序号丢弃过期响应', useOmb.includes('seqRef') && useOmb.includes('seq !== seqRef.current'));
 check('订阅 shell.onStatus 驱动在线态', useOmb.includes('shell.onStatus'));
@@ -101,7 +110,7 @@ check('市场无缓存显示空态而非示例卡片', !shellIpc.includes('sampl
 check('设置页不再包含插件市场区块', !settings.includes('title="插件市场"'));
 check('DSH 桌面应用兼容旧键', shellDesktopPane.includes("apps['dsh-desktop'] = apps['dsh-main']"));
 check('窗口接受第一下点击', shellWindow.includes('acceptFirstMouse: true'));
-check('Agent 页可进入设置', app.includes('async function openSettings') && app.includes('await closeNativeView()') && app.includes('onSettings={() => void openSettings()}'));
+check('Agent 页可进入设置', app.includes('async function openSettings') && app.includes('await closeNativeView()') && app.includes('onOpenSettings={() => void openSettings()}'));
 check('完成提醒由状态事件驱动', app.includes('onStatusEvent') && app.includes('agent.state_changed'));
 check('完成提醒有 toast 与系统通知', app.includes('useToast') && app.includes('showToast') && app.includes('shell.notify'));
 check('侧栏完成信息在右侧显示用时', sidebar.includes('doneInfo.durationS') && sidebar.includes('已用时') && css.includes('.row-state.st-done') && app.includes('busyStartsRef'));
