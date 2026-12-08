@@ -214,6 +214,8 @@ export class WebPaneHost {
     this.status = 'loading';
     this.title = '';
     this.error = null;
+    // 先给 bounds 再显示：反过来会先在新视图的默认位置闪一下再跳到位。
+    if (this.lastRect) this.applyBounds(this.lastRect);
     this.visible = true;
     view.setVisible(true);
     this.emitState();
@@ -272,6 +274,8 @@ export class WebPaneHost {
     this.target = null;
     this.visible = false;
     this.bounds = null;
+    // 清空 lastRect：否则下次 open 会先跳到上一次的旧位置。
+    this.lastRect = null;
     this.status = 'closed';
     this.title = '';
     this.error = null;

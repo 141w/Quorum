@@ -168,6 +168,9 @@ export default function App({skin, setSkin}) {
   const restoredRef = useRef(false);
   useEffect(() => {
     if (restoredRef.current) return;
+    // 必须等首次数据加载完成：首帧 omb.members 是 []，此时就锁死 restoredRef
+    // 会让「重启恢复上次 Agent」永远失败。
+    if (omb.loading) return;
     if (selected === 'quorum') { restoredRef.current = true; return; }
     const agent = (omb.members || []).find((candidate) => candidate.id === selected);
     if (!agent) { restoredRef.current = true; return; }
@@ -176,9 +179,12 @@ export default function App({skin, setSkin}) {
       try {
         const route = await openNative(agent);
         if (route) setNative({agent, route});
-      } catch { /* 原生面板不可用时留在会诊页 */ }
+      } catch (err) {
+        // 原生面板不可用时留在会诊页，并把原因交给 NativeView 显示。
+        setNative({agent, route: {mode: 'desktop', error: String(err?.message || err)}});
+      }
     })();
-  }, [selected, omb.members]);
+  }, [selected, omb.members, omb.loading]);
 
   // 未读持久化：只存「最后一次已读时间」，重启后按群消息时间重算，
   // 这样不会把过期计数带回来，也不会漏掉停机期间的新消息。
@@ -226,33 +232,61 @@ export default function App({skin, setSkin}) {
   }, [inGroup]);
 
   useEffect(() => {
-    if (!native) return;
+    if (!native) return undefined;
     const slot = document.getElementById('nativeSlot');
-    if (!slot) return;
-    const r = slot.getBoundingClientRect();
-    const rect = {x: r.x, y: r.y, width: r.width, height: r.height};
+    if (!slot) return undefined;
     const s = window.shell;
+    let raf = 0;
+    let pending = null;
+
+    /** 把当前槽位矩形同步给对应 pane；rAF 节流，拖拽时不会刷爆 IPC。 */
+    const syncBounds = () => {
+      raf = 0;
+      const current = document.getElementById('nativeSlot');
+      if (!current) return;
+      const r = current.getBoundingClientRect();
+      pending = {x: r.x, y: r.y, width: r.width, height: r.height};
+      if (native.route.mode === 'web') void s?.setWebPaneBounds?.(pending);
+      else void s?.setDesktopPaneBounds?.(pending);
+    };
+    const schedule = () => {
+      if (raf) return;
+      raf = window.requestAnimationFrame(syncBounds);
+    };
+
     void (async () => {
       try {
-        if (native.route.mode === 'terminal') await s?.setDesktopPaneBounds?.(rect);
-        else if (native.route.mode === 'web') {
+        const r = slot.getBoundingClientRect();
+        const rect = {x: r.x, y: r.y, width: r.width, height: r.height};
+        if (native.route.mode === 'terminal') {
+          await s?.setDesktopPaneBounds?.(rect);
+        } else if (native.route.mode === 'web') {
+          // 先给 bounds 再显示：反过来会先闪一下旧位置。
           await s?.setWebPaneBounds?.(rect);
           await s?.setWebPaneVisible?.(true);
         } else if (native.route.mode === 'desktop') {
-          await s?.openDesktopPane?.(native.route.desktopKey || native.agent.id, rect);
-          // NativeView 首帧布局稳定后 slot 会轻微移动；再同步一次真实矩形，
-          // 否则 DSH 这类外部窗口会落在旧 slot 的左上角。
-          const sync = () => {
-            const current = document.getElementById('nativeSlot');
-            if (!current) return;
-            const r = current.getBoundingClientRect();
-            void s?.setDesktopPaneBounds?.({ x: r.x, y: r.y, width: r.width, height: r.height });
-          };
-          window.setTimeout(sync, 120);
-          window.setTimeout(sync, 400);
+          const result = await s?.openDesktopPane?.(native.route.desktopKey || native.agent.id, rect);
+          // 打开失败（如缺辅助功能权限）要把原因显示出来，而不是留一块空白槽位。
+          if (result && result.ok === false) {
+            setNative((prev) => prev ? {...prev, route: {...prev.route, error: result.error || '原生面板打开失败'}} : prev);
+          }
         }
-      } catch { /* pane 不可用时保留页内视图 */ }
+      } catch (err) {
+        setNative((prev) => prev ? {...prev, route: {...prev.route, error: String(err?.message || err)}} : prev);
+      }
+      // 首帧布局稳定后再同步一次（字体/图标加载会轻微改变尺寸）。
+      schedule();
     })();
+
+    // 窗口缩放、侧栏拖拽、视图切换都走这里，不再靠固定 setTimeout 猜时机。
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null;
+    observer?.observe(slot);
+    window.addEventListener('resize', schedule);
+    return () => {
+      if (raf) window.cancelAnimationFrame(raf);
+      observer?.disconnect();
+      window.removeEventListener('resize', schedule);
+    };
   }, [native]);
 
   useEffect(() => {
@@ -260,7 +294,8 @@ export default function App({skin, setSkin}) {
     const keepPaneFront = (event) => {
       // 点击会诊群 / 设置 / 其他 Agent 时先按住 focus 守护：
       // 否则第一下点击只把 OMB 激活，随后 pane 又被拉回前台。
-      if (event.target instanceof Element && event.target.closest('.native-bar, .roster-row, .sidebar-foot')) {
+      // 未读条是独立浮层，点它不该把 pane 抢回前台。
+      if (event.target instanceof Element && event.target.closest('.native-bar, .roster-row, .sidebar-foot, .group-unread-bar')) {
         void window.shell?.suppressPaneFocusGuard?.(1200);
         return;
       }
@@ -275,6 +310,28 @@ export default function App({skin, setSkin}) {
     };
     document.addEventListener('pointerdown', keepPaneFront, true);
     return () => document.removeEventListener('pointerdown', keepPaneFront, true);
+  }, [native]);
+
+  // 订阅原生面板状态：缺辅助功能权限、外窗被关等错误要立刻反映到 NativeView 的红色 Banner。
+  useEffect(() => {
+    if (!native) return undefined;
+    const s = window.shell;
+    const onState = (state) => {
+      if (!state) return;
+      const err = state.error || (state.needsAccessibility ? '需要「辅助功能」权限：系统设置 → 隐私与安全性 → 辅助功能，勾选 Quorum 后重试' : '');
+      setNative((prev) => {
+        if (!prev) return prev;
+        const nextErr = err || (prev.route.error && !err ? prev.route.error : err);
+        if ((prev.route.error || '') === (nextErr || '')) return prev;
+        return {...prev, route: {...prev.route, error: nextErr || undefined, needsAccessibility: Boolean(state.needsAccessibility)}};
+      });
+    };
+    const offDesktop = s?.onDesktopPaneState?.(onState);
+    const offWeb = s?.onWebPaneState?.(onState);
+    return () => {
+      if (typeof offDesktop === 'function') offDesktop();
+      if (typeof offWeb === 'function') offWeb();
+    };
   }, [native]);
 
   function startResize(e) {
@@ -318,6 +375,10 @@ export default function App({skin, setSkin}) {
   async function closeNativeView() {
     await closeNative();
     setNative(null);
+    // 关闭原生视图要同步把选中态切回群聊：否则侧栏仍高亮那个 Agent，
+    // 而主区域显示的是会诊页，两者对不上。
+    setSelected('quorum');
+    writeLastView('quorum');
   }
 
   async function openSettings(tab) {

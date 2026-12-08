@@ -98,7 +98,10 @@ function openWindow(): BrowserWindow {
   win.on('closed', () => {
     webPane?.close();
     webPane = null;
+    // 必须 dispose 而不是只 close：close 只关窗，screen 的事件监听还挂着，
+    // 每次重建窗口都会多一份监听（内存与回调都泄漏）。
     desktopPane?.close();
+    desktopPane?.dispose();
     desktopPane = null;
       if (mainWindow === win) mainWindow = null;
   });

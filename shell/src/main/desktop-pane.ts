@@ -93,6 +93,10 @@ export class DesktopPaneHost {
   private lastContent: Rectangle | null = null;
   private positioning = false;
   private positionQueued = false;
+  /** 排队期间累积的激活意图，避免 position(true) 被吞掉。 */
+  private pendingActivate = false;
+  /** watchTick 并发守卫：防止 osascript 调用堆积。 */
+  private watchBusy = false;
   /** close() 之后抑制 focus 守护重新激活的时间点（epoch ms）。 */
   private suppressUntil = 0;
   /**
@@ -173,7 +177,7 @@ export class DesktopPaneHost {
     if (!systemPreferences.isTrustedAccessibilityClient(false)) {
       systemPreferences.isTrustedAccessibilityClient(true);
       this.needsAccessibility = true;
-      return this.fail('需要「辅助功能」权限：系统设置 → 隐私与安全性 → 辅助功能，勾选 Agent Hub Shell / Electron 后重试');
+      return this.fail('需要「辅助功能」权限：系统设置 → 隐私与安全性 → 辅助功能，勾选 Quorum 后重试');
     }
     this.needsAccessibility = false;
     this.target = { ...spec, agentId: key };
@@ -292,7 +296,7 @@ export class DesktopPaneHost {
     if (!systemPreferences.isTrustedAccessibilityClient(false)) {
       systemPreferences.isTrustedAccessibilityClient(true);
       this.needsAccessibility = true;
-      return this.fail('需要「辅助功能」权限：系统设置 → 隐私与安全性 → 辅助功能，勾选 Agent Hub Shell / Electron 后重试');
+      return this.fail('需要「辅助功能」权限：系统设置 → 隐私与安全性 → 辅助功能，勾选 Quorum 后重试');
     }
 
     this.needsAccessibility = false;
@@ -481,6 +485,19 @@ export class DesktopPaneHost {
 
   private async watchTick(): Promise<void> {
     if (!this.active || !this.target || this.win.isDestroyed()) return;
+    // 并发守卫：watchTick 每 600ms 一次，但里面的 osascript 可能更慢，
+    // 不挡住会越堆越多（实测能看到几十个 osascript 同时跑）。
+    if (this.watchBusy) return;
+    this.watchBusy = true;
+    try {
+      await this.watchTickInner();
+    } finally {
+      this.watchBusy = false;
+    }
+  }
+
+  private async watchTickInner(): Promise<void> {
+    if (!this.active || !this.target || this.win.isDestroyed()) return;
     const content = this.win.getContentBounds();
     // 壳自身几何变化必须跟随——这是「吸附」的语义，任何窗口模式下都要做。
     if (!this.lastContent || rectDiff(content, this.lastContent) > 1) {
@@ -510,6 +527,9 @@ export class DesktopPaneHost {
     if (!this.target || !this.relative) return;
     if (this.positioning) {
       this.positionQueued = true;
+      // 排队时保留激活意图：原来直接丢弃 activate=true，
+      // 导致「点了 Agent 但窗口没被抬到前台」。
+      this.pendingActivate = this.pendingActivate || activate;
       return;
     }
     this.positioning = true;
@@ -525,7 +545,9 @@ export class DesktopPaneHost {
       this.positioning = false;
       if (this.positionQueued) {
         this.positionQueued = false;
-        void this.position(activate);
+        const nextActivate = this.pendingActivate || activate;
+        this.pendingActivate = false;
+        void this.position(nextActivate);
       }
     }
   }
