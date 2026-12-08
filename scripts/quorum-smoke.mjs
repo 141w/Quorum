@@ -561,6 +561,54 @@ async function main() {
   await sleep(800);
   const fallbackMsgs = (await (await fetch(URL_BASE + '/v1/group/messages?limit=10', { headers: H })).json()).group_messages;
   check('空决策时仍有「已查看」回帖', fallbackMsgs.some((m) => m.from === 'quorum' && String(m.text).includes('已查看')), JSON.stringify(fallbackMsgs.slice(-3)));
+  console.log('9.9) 模型元数据（name/contextWindow/maxTokens/input）完整往返');
+  await waitIdle(H);
+  const metaSave = await fetch(URL_BASE + '/v1/quorum/model', {
+    method: 'POST', headers: H,
+    body: JSON.stringify({
+      providerId: 'meta-provider',
+      baseUrl: 'https://api.example.com/v1',
+      apiKey: 'sk-meta-test',
+      model: 'meta-model-1',
+      api: 'openai-completions',
+      displayName: '元数据测试',
+      models: ['meta-model-1'],
+      modelDetails: [
+        { id: 'meta-model-1', name: 'Meta Model 1', contextWindow: 200000, maxTokens: 16384, input: ['text', 'image'] },
+      ],
+    }),
+  });
+  const metaBody = await metaSave.json();
+  check('带元数据保存成功', metaSave.status === 200 && metaBody.ok === true, JSON.stringify(metaBody).slice(0, 300));
+
+  const modelsList = await (await fetch(URL_BASE + '/v1/quorum/models', { headers: H })).json();
+  const savedProv = (modelsList.providers || []).find((pp) => pp.id === 'meta-provider');
+  check('providers 列表含新 provider', Boolean(savedProv), JSON.stringify((modelsList.providers || []).map((pp) => pp.id)));
+  const metaDetail = savedProv && (savedProv.modelDetails || []).find((m) => m.id === 'meta-model-1');
+  check('modelDetails 带回 name', metaDetail && metaDetail.name === 'Meta Model 1', JSON.stringify(metaDetail));
+  check('modelDetails 带回 contextWindow', metaDetail && metaDetail.contextWindow === 200000, JSON.stringify(metaDetail));
+  check('modelDetails 带回 maxTokens', metaDetail && metaDetail.maxTokens === 16384, JSON.stringify(metaDetail));
+  check('modelDetails 带回 input 模态', metaDetail && Array.isArray(metaDetail.input) && metaDetail.input.includes('image'), JSON.stringify(metaDetail));
+  check('models 与 modelDetails 同序', savedProv && savedProv.models[0] === savedProv.modelDetails[0].id, JSON.stringify({ m: savedProv && savedProv.models, d: savedProv && savedProv.modelDetails }));
+
+  const legacyPath = join(HOME, 'pi', 'models.json');
+  const legacyFile = JSON.parse(readFileSync(legacyPath, 'utf8'));
+  legacyFile.providers['legacy-provider'] = {
+    baseUrl: 'https://legacy.example.com/v1',
+    api: 'openai-completions',
+    apiKey: 'sk-legacy',
+    models: ['legacy-model-a', 'legacy-model-b'],
+  };
+  writeFileSync(legacyPath, JSON.stringify(legacyFile, null, 2));
+  const afterLegacy = await (await fetch(URL_BASE + '/v1/quorum/models', { headers: H })).json();
+  const legacyProv = (afterLegacy.providers || []).find((pp) => pp.id === 'legacy-provider');
+  check('旧格式字符串数组仍可读', Boolean(legacyProv) && legacyProv.models.length === 2, JSON.stringify(legacyProv && legacyProv.models));
+  check('旧格式被归一化成对象', Boolean(legacyProv) && legacyProv.modelDetails.every((m) => typeof m === 'object' && m.id), JSON.stringify(legacyProv && legacyProv.modelDetails));
+
+  await fetch(URL_BASE + '/v1/quorum/providers/meta-provider', { method: 'DELETE', headers: H });
+  await fetch(URL_BASE + '/v1/quorum/providers/legacy-provider', { method: 'DELETE', headers: H });
+
+
   console.log('10) 取消正在进行的会诊');
   await waitIdle(H);
   writeFileSync(join(HOME, 'slow-worker.mjs'), "setTimeout(()=>{process.stdout.write('should-not-appear')},30000);");

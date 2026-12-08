@@ -968,13 +968,22 @@ export interface QuorumModelInfo {
 export const PI_HUB_PROVIDER = 'hub';
 
 /** 隔离目录里的 models.json 形态（pi 原生格式：baseUrl + apiKey + models[]） */
+interface PiModelEntry {
+  id: string;
+  name?: string;
+  contextWindow?: number;
+  maxTokens?: number;
+  /** 支持的输入模态：text / image */
+  input?: string[];
+}
+
 interface PiModelsFile {
   providers?: Record<string, {
     baseUrl?: string;
     api?: string;
     apiKey?: string;
     name?: string;
-    models?: Array<{ id: string; name?: string; contextWindow?: number; maxTokens?: number }>;
+    models?: PiModelEntry[];
   }>;
 }
 
@@ -986,6 +995,8 @@ export interface QuorumModelSetup {
   api: string;
   displayName: string;
   models: string[];
+  /** 模型的完整元数据（name/contextWindow/maxTokens/input），与 models 同序 */
+  modelDetails: PiModelEntry[];
   agentDir: string;
   /** 是否已在隔离目录里配好 */
   configured: boolean;
@@ -1005,6 +1016,7 @@ export function readQuorumModelSetup(cfg: HubConfig, providerId?: string): Quoru
   let api = 'openai-completions';
   let displayName = '';
   let models: string[] = [];
+  let modelDetails: PiModelEntry[] = [];
   let configured = false;
   try {
     if (existsSync(piModelsPath(agentDir))) {
@@ -1015,18 +1027,51 @@ export function readQuorumModelSetup(cfg: HubConfig, providerId?: string): Quoru
         apiKey = p.apiKey ?? '';
         api = p.api ?? 'openai-completions';
         displayName = p.name ?? '';
-        models = (p.models ?? []).map((m) => m.id).filter(Boolean);
-        configured = Boolean(baseUrl && apiKey && p.models?.some((m) => m.id === model));
+        modelDetails = normalizeModels(p.models);
+        models = modelDetails.map((m) => m.id);
+        configured = Boolean(baseUrl && apiKey && modelDetails.some((m) => m.id === model));
       }
     }
   } catch { /* 读不了就当没配 */ }
-  return { providerId: selectedProvider, baseUrl, apiKey, model, api, displayName, models, agentDir, configured };
+  return { providerId: selectedProvider, baseUrl, apiKey, model, api, displayName, models, modelDetails, agentDir, configured };
+}
+
+/** 兼容旧格式：models 里可能直接是字符串，也可能是对象。 */
+function normalizeModels(raw: unknown): PiModelEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PiModelEntry[] = [];
+  for (const item of raw) {
+    if (typeof item === 'string') {
+      if (item.trim()) out.push({ id: item.trim() });
+      continue;
+    }
+    if (item && typeof item === 'object') {
+      const obj = item as Record<string, unknown>;
+      const id = typeof obj.id === 'string' ? obj.id.trim() : '';
+      if (!id) continue;
+      out.push({
+        id,
+        ...(typeof obj.name === 'string' && obj.name ? { name: obj.name } : {}),
+        ...(typeof obj.contextWindow === 'number' ? { contextWindow: obj.contextWindow } : {}),
+        ...(typeof obj.maxTokens === 'number' ? { maxTokens: obj.maxTokens } : {}),
+        ...(Array.isArray(obj.input) ? { input: obj.input.filter((v): v is string => typeof v === 'string') } : {}),
+      });
+    }
+  }
+  return out;
 }
 
 /** 把 BaseURL + API Key + 模型写进隔离目录的 models.json（pi 原生自定义 provider） */
 export function writeQuorumModelSetup(
   cfg: HubConfig,
-  input: { providerId?: string; baseUrl: string; apiKey: string; model: string; api?: string; displayName?: string; models?: string[]; contextWindow?: number; maxTokens?: number },
+  input: {
+    providerId?: string; baseUrl: string; apiKey: string; model: string; api?: string;
+    displayName?: string; models?: string[]; contextWindow?: number; maxTokens?: number;
+    /** 支持 text / image；不传则沿用已有值 */
+    input?: string[];
+    /** 逐模型的元数据（优先级高于 contextWindow/maxTokens 的全局默认） */
+    modelDetails?: PiModelEntry[];
+  },
 ): { setup: QuorumModelSetup; error?: string } {
   const providerId = (input.providerId || PI_HUB_PROVIDER).trim();
   if (!/^[a-z][a-z0-9-]*$/.test(providerId)) return { setup: readQuorumModelSetup(cfg, providerId), error: 'Provider ID 必须是小写字母开头的标识' };
@@ -1051,9 +1096,23 @@ export function writeQuorumModelSetup(
   const requestedModels = (input.models ?? []).map((id) => String(id).trim()).filter(Boolean);
   const modelIds = requestedModels.length ? requestedModels : (existing?.models?.map((m) => m.id).filter(Boolean) ?? [model]);
   if (!modelIds.includes(model)) modelIds.push(model);
+  const allowedInput = new Set(['text', 'image']);
+  const inputModalities = Array.isArray(input.input)
+    ? input.input.map((v) => String(v).trim()).filter((v) => allowedInput.has(v))
+    : undefined;
+  const incoming = new Map((input.modelDetails ?? []).map((m) => [m.id, m]));
   const models = modelIds.map((id) => {
     const old = existing?.models?.find((m) => m.id === id);
-    return old ?? { id, name: id, contextWindow: input.contextWindow ?? 128000, maxTokens: input.maxTokens ?? 8192 };
+    const next = incoming.get(id);
+    const merged: PiModelEntry = {
+      id,
+      name: next?.name ?? old?.name ?? id,
+      contextWindow: next?.contextWindow ?? old?.contextWindow ?? input.contextWindow ?? 128000,
+      maxTokens: next?.maxTokens ?? old?.maxTokens ?? input.maxTokens ?? 8192,
+    };
+    const modal = next?.input ?? inputModalities ?? old?.input;
+    if (modal && modal.length) merged.input = modal;
+    return merged;
   });
   file.providers[providerId] = {
     baseUrl,
@@ -1073,6 +1132,8 @@ export interface QuorumProviderSummary {
   baseUrl: string;
   api: string;
   models: string[];
+  /** 模型的完整元数据，与 models 同序 */
+  modelDetails: PiModelEntry[];
   apiKeyMask: string;
   configured: boolean;
   active: boolean;
@@ -1086,13 +1147,15 @@ export function listQuorumProviders(cfg: HubConfig): QuorumProviderSummary[] {
     if (existsSync(piModelsPath(agentDir))) file = JSON.parse(readFileSync(piModelsPath(agentDir), 'utf8')) as PiModelsFile;
   } catch { return []; }
   return Object.entries(file.providers ?? {}).map(([id, p]) => {
-    const models = (p.models ?? []).map((m) => m.id).filter(Boolean);
+    const modelDetails = normalizeModels(p.models);
+    const models = modelDetails.map((m) => m.id);
     return {
       id,
       displayName: p.name || id,
       baseUrl: p.baseUrl ?? '',
       api: p.api ?? 'openai-completions',
       models,
+      modelDetails,
       apiKeyMask: p.apiKey ? '****' + p.apiKey.slice(-4) : '',
       configured: Boolean(p.baseUrl && p.apiKey && models.length),
       active: id === activeId,

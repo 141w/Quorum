@@ -651,6 +651,16 @@ async function handle(
       models: Array.isArray(body.models) ? body.models.map(String) : undefined,
       contextWindow: typeof body.contextWindow === 'number' ? body.contextWindow : undefined,
       maxTokens: typeof body.maxTokens === 'number' ? body.maxTokens : undefined,
+      input: Array.isArray(body.input) ? body.input.map(String) : undefined,
+      modelDetails: Array.isArray(body.modelDetails)
+        ? body.modelDetails.filter((m): m is Record<string, unknown> => Boolean(m) && typeof m === 'object').map((m) => ({
+            id: String(m.id ?? ''),
+            ...(typeof m.name === 'string' ? { name: m.name } : {}),
+            ...(typeof m.contextWindow === 'number' ? { contextWindow: m.contextWindow } : {}),
+            ...(typeof m.maxTokens === 'number' ? { maxTokens: m.maxTokens } : {}),
+            ...(Array.isArray(m.input) ? { input: m.input.map(String) } : {}),
+          })).filter((m) => m.id)
+        : undefined,
     });
     if (written.error) {
       sendJson(res, 400, { ok: false, error: written.error });
