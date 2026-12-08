@@ -14,13 +14,18 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+      # verify 链里有 go test 与 build:status，没有 Go 环境必挂。
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cmd/quorum-status/go.mod
+          cache-dependency-path: cmd/quorum-status/go.sum
       - name: Install Hub deps
         run: npm ci
       - name: Build vendored pi (dist is gitignored)
         run: npm run build:pi
-      - name: Install shell deps (includes node-pty Electron rebuild)
+      - name: Install shell deps
         run: npm --prefix shell ci
-      - name: Build + smoke + node-pty ABI
+      - name: Build + smoke
         run: npm run verify
 
   package:
@@ -32,12 +37,35 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cmd/quorum-status/go.mod
+          cache-dependency-path: cmd/quorum-status/go.sum
       - run: npm ci
       - run: npm run build:pi
       - run: npm --prefix shell ci
-      - run: npm --prefix shell run package:app
+      # 打包脚本依赖 dist/ 与 dist/status/：必须先构建，否则 packager 打空壳。
+      - name: Build hub + status + web
+        run: |
+          npm run build
+          npm run build:status
+          npm run build:web
+      - name: Package .app
+        env:
+          SKIP_DMG: '1'
+        run: npm --prefix shell run package:app:no-dmg
+      - name: Verify bundle is self-contained
+        run: |
+          APP="shell/dist-app/Quorum-darwin-arm64/Quorum.app"
+          test -x "$APP/Contents/MacOS/Quorum" || { echo "缺少主程序"; exit 1; }
+          test -f "$APP/Contents/Resources/hub/main.js" || { echo "缺少 hub/main.js"; exit 1; }
+          test -x "$APP/Contents/Resources/app.asar.unpacked/bin/quorum-status" || { echo "缺少 status 二进制"; exit 1; }
+          # Hub 依赖闭包必须能在脱离仓库的情况下解析
+          cd "$APP/Contents/Resources/hub"
+          node --input-type=module -e "await import('@modelcontextprotocol/sdk/server/mcp.js')"
+          echo "bundle ok"
       - uses: actions/upload-artifact@v4
         with:
-          name: agent-hub-dmg
-          path: shell/dist-app/*.dmg
+          name: quorum-app
+          path: shell/dist-app/Quorum-darwin-arm64/Quorum.app
           if-no-files-found: error
