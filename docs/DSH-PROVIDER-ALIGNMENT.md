@@ -137,6 +137,33 @@ interface PiModel {
 - **分类规则**：`BUILTIN_PROVIDERS` 名单 → builtin；`apiKeySource === 'env'` → third-party；其余 → custom
 - **UI 密钥来源切换**：明文输入用 `type=password`，环境变量用文本输入，提示语不同
 
+### 评审与修复记录
+
+三轮 OCR 评审的收敛过程：
+
+| 轮次 | 范围 | critical | high | medium |
+|---|---|---|---|---|
+| 1 | 第一步 `7925628` | 0 | 1 | 3 |
+| 2 | 第二三步 `6b45cdf` | 0 | 3 | 6 |
+| 3 | 首轮修复 `14e839a` | 0 | 1 | 4 |
+| 4 | 三项 medium `f31bd08` | 0 | 0 | 5 |
+| 5 | 五项修复 `850ecca` | 0 | 0 | 4 |
+
+修复提交链：`14e839a` → `adf41f3` → `f31bd08` → `850ecca`。
+
+关键修复：
+
+- **Pi 只认 `apiKey`**：环境变量必须写成 `apiKey: "$NAME"`，独立 `apiKeyEnv` 字段 Pi 不消费
+- **`$ENV` 展开的安全边界**：`shell:fetchUpstreamModels` 的参数来自渲染进程，只能解析 `models.json` 里已登记的变量名，否则注入脚本可外发 `$AGENT_HUB_TOKEN`
+- **旧格式 `models: ["id"]`**：写路径也必须 `normalizeModels`，否则保存一次就丢光模型
+
+### 已知遗留（不阻塞使用）
+
+- **非法变量名条目的状态不一致**：`apiKeyEnv: 'bad-name'` 被跳过迁移后，读取路径仍报 `configured: true`，但 Pi 无凭据
+- **读路径写文件**：`readQuorumModelSetup` 会迁移并整文件覆盖，未用 `config.ts` 的 tmp+rename 原子写
+- **编辑已有 provider 改 env 名**：探测守卫只覆盖新增场景
+- **`9.995` 的 setup 路径断言**：未真正把该 provider 设为当前，仍靠 `listQuorumProviders` 兜底
+
 ### 验证
 
 `quorum-smoke` 新增 16 条断言（第一步 9 条 + 第二三步 7 条）：
