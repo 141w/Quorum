@@ -112,6 +112,9 @@ export function registerIpc(
     // 首字符不允许 - 或 .：否则 `--home` 之类会被当成 CLI flag 注入。
     if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(id)) return { ok: false, error: '插件 id 非法' };
     const candidates = [
+      // 打包版：Hub 被放到 Contents/Resources/hub（extraResource），
+      // 不查这里的话打包后插件安装/索引 100% 失败。
+      join(process.resourcesPath, 'hub', 'main.js'),
       resolve(__dirname, '../../../dist/main.js'),
       join(app.getAppPath(), 'dist/main.js'),
       join(app.getAppPath(), '../dist/main.js'),
@@ -135,6 +138,9 @@ export function registerIpc(
     const url = String(rawUrl ?? '').trim();
     if (!/^https:\/\//i.test(url)) return { ok: false, error: '索引地址必须是 https' };
     const candidates = [
+      // 打包版：Hub 被放到 Contents/Resources/hub（extraResource），
+      // 不查这里的话打包后插件安装/索引 100% 失败。
+      join(process.resourcesPath, 'hub', 'main.js'),
       resolve(__dirname, '../../../dist/main.js'),
       join(app.getAppPath(), 'dist/main.js'),
       join(app.getAppPath(), '../dist/main.js'),

@@ -68,9 +68,15 @@ export async function runDoctor(home: string, _opts: { json?: boolean } = {}): P
   add('node', versionGte(node, MIN_NODE) ? 'ok' : 'fail', 'Node ' + node + '（要求 >= ' + MIN_NODE + '）');
 
   // 2. 构建产物与新鲜度
-  const distMain = join(root, 'dist', 'main.js');
+  // 打包版没有 dist/ 子目录：hub 自己就是资源根，各 js 平铺在旁边。
+  const here = dirname(fileURLToPath(import.meta.url));
+  const packagedMain = join(here, 'main.js');
+  const distMain = existsSync(join(root, 'dist', 'main.js')) ? join(root, 'dist', 'main.js') : packagedMain;
   if (!existsSync(distMain)) add('dist', 'fail', '缺少 dist/main.js，先运行 npm run build');
-  else {
+  else if (distMain === packagedMain) {
+    // 打包版没有 src/ 可比对，只要入口在就算正常。
+    add('dist', 'ok', '已打包布局：' + packagedMain);
+  } else {
     const srcNewest = newestMtime(join(root, 'src'));
     const distMtime = statSync(distMain).mtimeMs;
     if (srcNewest > distMtime + 1000) add('dist', 'warn', 'dist 比 src 旧，先 npm run build');
@@ -103,7 +109,10 @@ export async function runDoctor(home: string, _opts: { json?: boolean } = {}): P
   // 4. pi / guard
   const pi = piCliPath();
   add('pi', existsSync(pi) ? 'ok' : 'fail', existsSync(pi) ? 'vendor/pi 构建产物存在' : '找不到 pi：' + pi + '（运行 npm run build:pi）');
-  const guard = join(root, 'scripts', 'mcp-url-guard.mjs');
+  // 打包版里 guard 在 hub/scripts 下（与 main.js 同级），仓库布局则在 <repo>/scripts。
+  const here2 = dirname(fileURLToPath(import.meta.url));
+  const guardBeside = join(here2, 'scripts', 'mcp-url-guard.mjs');
+  const guard = existsSync(guardBeside) ? guardBeside : join(root, 'scripts', 'mcp-url-guard.mjs');
   add('guard', existsSync(guard) ? 'ok' : 'fail', existsSync(guard) ? '浏览器中继 wrapper 存在' : '缺少 scripts/mcp-url-guard.mjs');
 
   // 5. mcp.json 与 browse 开关一致性

@@ -236,6 +236,9 @@ export class StatusClient {
     env.QUORUM_STATUS_PORT = String(this.port);
     // 插件 node 入口的受控 Node 路径：优先用壳内置 Node（Electron + ELECTRON_RUN_AS_NODE）。
     if (!env.QUORUM_PLUGIN_NODE_BIN) env.QUORUM_PLUGIN_NODE_BIN = process.execPath;
+    // 显式告诉 Go 侧「这个 Node 是 Electron」：打包后二进制名是 Quorum，
+    // 靠名字猜会漏，插件就会弹出 GUI 窗口。
+    if (!env.QUORUM_PLUGIN_NODE_IS_ELECTRON) env.QUORUM_PLUGIN_NODE_IS_ELECTRON = '1';
 
     let stderrTail = '';
     // stdin 必须是 pipe：主进程崩溃或被 SIGKILL 时内核会关闭写端，

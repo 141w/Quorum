@@ -65,7 +65,19 @@ if (webBuild.status !== 0) {
   console.error('web 前端构建失败，停止打包');
   process.exit(1);
 }
-cpSync(join(repoRoot, 'web'), join(stage, 'web'), { recursive: true });
+// web/ 改白名单：只带运行时真正需要的，不再整目录拷贝
+// （web/app/ 源码、omb.html/omb.js/omb.css 旧入口、未引用的原图都在浪费体积）。
+const webStage = join(stage, 'web');
+mkdirSync(webStage, { recursive: true });
+const webWhitelist = ['app.html', 'dist', 'omb-data.js', 'omb-brand.js', 'omb-markdown.js', 'assets', 'vendor'];
+for (const name of webWhitelist) {
+  const from = join(repoRoot, 'web', name);
+  if (existsSync(from)) cpSync(from, join(webStage, name), { recursive: true });
+}
+// 旧入口即使存在也不带（它们引用 web/app/ 源码，打包后必然 404）。
+for (const legacy of ['omb.html', 'omb.js', 'omb.css', 'app']) {
+  rmSync(join(webStage, legacy), { recursive: true, force: true });
+}
 for (const name of required) {
   const from = join(shellRoot, 'node_modules', name);
   if (existsSync(from)) cpSync(from, join(stage, 'node_modules', name), { recursive: true });
@@ -78,8 +90,25 @@ for (const name of optional) {
 // 1b) Hub 运行时：让 /Applications/Quorum.app 自带 Hub，LaunchAgent 不必再依赖仓库。
 // 只拷 dist 的 .js（跳过 142MB 双架构 status 二进制，壳自带 arm64 那份）+ MCP SDK。
 const stageHub = require('./hub-bundle.cjs');
-const hubInfo = stageHub(repoRoot, stage);
-console.log('HUB staged: ' + hubInfo.jsCount + ' js files -> ' + hubInfo.hubDir);
+// 关键：输出到 stage 之外的独立目录。放 stage/hub 会让 packager 同时打进
+// app.asar（20MB 重复）和 Resources/hub，产物白白大一倍。
+// 目录名必须是 hub：extraResource 按 basename 复制到 Contents/Resources/。
+const hubResourceDir = join(out, 'hub');
+const hubInfo = stageHub(repoRoot, hubResourceDir);
+console.log('HUB staged: ' + hubInfo.jsCount + ' js · ' + hubInfo.depCount + ' deps · pi=' + hubInfo.piStaged + ' guard=' + hubInfo.guardStaged);
+
+// 3) status 守护进程二进制：不打进去，打包版的状态服务 100% 静默失效。
+const statusArch = process.arch === 'arm64' ? 'arm64' : 'amd64';
+const statusBin = join(repoRoot, 'dist', 'status', 'quorum-status-darwin-' + statusArch);
+if (!existsSync(statusBin)) {
+  console.error('缺少 ' + statusBin + '，先跑 npm run build:status');
+  process.exit(1);
+}
+const binDir = join(stage, 'bin');
+mkdirSync(binDir, { recursive: true });
+cpSync(statusBin, join(binDir, 'quorum-status'));
+const versionFile = join(repoRoot, 'dist', 'status', 'version.txt');
+if (existsSync(versionFile)) cpSync(versionFile, join(binDir, 'version.txt'));
 
 // 2. 最小 package.json（不把 postinstall / devDependencies 带进 app）
 const minimal = {
@@ -99,9 +128,18 @@ async function main() {
     arch,
     out,
     overwrite: true,
-    asar: true,
-    // hub/ 必须落在 Resources/ 平级（asar 内的文件没法作为 Node 入口直接执行）。
-    extraResource: existsSync(join(stage, 'hub')) ? [join(stage, 'hub')] : [],
+    // bin/ 必须 unpack：asar 内的二进制没法 exec。
+    // @electron/packager 的选项名是 unpackDir（不是 unpack），相对 stage 目录。
+    asar: { unpackDir: 'bin' },
+    // hub 必须落在 Resources/ 平级（asar 内的文件没法作为 Node 入口直接执行）。
+    // extraResource 会按目录 basename 复制，所以目录名要直接叫 hub。
+    extraResource: existsSync(join(hubResourceDir, 'main.js')) ? [hubResourceDir] : [],
+    // 正式 bundle id + Apple Events 用途说明（面板贴合需要控制终端/桌面窗口）。
+    appBundleId: 'com.quorum.app',
+    extendInfo: {
+      NSAppleEventsUsageDescription: 'Quorum 需要控制终端与桌面窗口，以便把 Agent 的原生面板贴合到主窗口。',
+      CFBundleIdentifier: 'com.quorum.app',
+    },
     prune: false,
     osxSign: false,
     ...(existsSync(iconPath) ? { icon: iconPath } : {}),
@@ -119,6 +157,7 @@ async function main() {
       join(bundle, 'Contents', 'MacOS', PRODUCT_NAME),
       join(bundle, 'Contents', 'Resources', 'app.asar'),
       join(bundle, 'Contents', 'Resources', 'hub', 'main.js'),
+      join(bundle, 'Contents', 'Resources', 'app.asar.unpacked', 'bin', 'quorum-status'),
     ];
     for (const p of checks) {
       if (!existsSync(p)) throw new Error('打包产物缺少 ' + p + '（.app 结构不完整，拒绝签名/出 dmg）');

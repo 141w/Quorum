@@ -151,10 +151,16 @@ export function loadTrustedPlugins(home: string): PluginMeta[] {
     let manifest: ManifestShape;
     try { manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as ManifestShape; } catch { continue; }
     if (!manifest.id || !manifest.runtime) continue;
-    if (manifest.id !== name) continue;
+    // 目录名可能是 `<id>` 或 `<id>@<version>`：多版本并存时按 installId 区分，
+    // 直接要求 manifest.id === name 会让带版本后缀的目录全部被跳过。
+    const dirId = name.includes('@') ? name.slice(0, name.indexOf('@')) : name;
+    if (manifest.id !== dirId) continue;
     if (!ID_PATTERN.test(manifest.id) || !ID_PATTERN.test(manifest.runtime)) continue;
     const locked = lock.get(manifest.id);
     if (!locked) continue;
+    // 锁文件里被禁用或标记为非 active 的插件不加载。
+    if ((locked as { disabled?: boolean }).disabled === true) continue;
+    if ((locked as { active?: boolean }).active === false) continue;
     if (revoked.has(manifest.id + '\u0000' + (manifest.version ?? '')) || revoked.has(manifest.id + '\u0000')) continue;
     if (locked.version !== manifest.version) continue;
     if (sha256File(manifestPath) !== locked.manifestSha256) continue;

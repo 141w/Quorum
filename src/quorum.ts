@@ -9,7 +9,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync, renameSync, unlinkSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Agent, ContextPackage, HubConfig, Message, QuorumBrowseConfig, QuorumConfig, Thread } from './types.js';
 import type { Store } from './store.js';
@@ -1411,6 +1411,11 @@ function repoRoot(): string {
 
 /** URL 白名单 wrapper 的绝对路径；不存在时浏览器中继必须保持关闭。 */
 function browseGuardPath(): string {
+  // 打包版里 hub 自己就是资源根，guard 在 hub/scripts 下；
+  // 仓库布局则要从 dist 上溯到仓库根。两种都要能找到。
+  const here = dirname(fileURLToPath(import.meta.url));
+  const beside = join(here, 'scripts', 'mcp-url-guard.mjs');
+  if (existsSync(beside)) return beside;
   return join(repoRoot(), 'scripts', 'mcp-url-guard.mjs');
 }
 

@@ -493,8 +493,10 @@ func startPluginProcess(rec PluginRecord) (*pluginProcess, error) {
 		cmd = exec.Command(rec.Entry, rec.EntryArgs...)
 	}
 	env := cleanPluginEnv()
-	if rec.EntryRun == "node" && strings.Contains(strings.ToLower(nodeBinPath()), "electron") {
-		// 壳用 Electron 内置 Node 跑脚本时，必须显式打开 ELECTRON_RUN_AS_NODE。
+	// 壳用 Electron 内置 Node 跑脚本时必须显式打开 ELECTRON_RUN_AS_NODE，
+	// 否则会走 Electron 主进程逻辑弹出一个新 GUI 窗口（打包版二进制名是 Quorum，
+	// 原来只匹配 "electron" 会漏掉，于是插件一跑就弹窗死循环）。
+	if rec.EntryRun == "node" && isElectronNodeBin(nodeBinPath()) {
 		env = append(env, "ELECTRON_RUN_AS_NODE=1")
 	}
 	cmd.Env = env
@@ -529,6 +531,16 @@ func nodeBinPath() string {
 		return found
 	}
 	return ""
+}
+
+// isElectronNodeBin 判断给定的 Node 可执行文件是不是 Electron。
+// 开发态叫 Electron，打包后叫 Quorum；环境变量是壳显式声明的第三条路径。
+func isElectronNodeBin(bin string) bool {
+	if strings.TrimSpace(os.Getenv("QUORUM_PLUGIN_NODE_IS_ELECTRON")) == "1" {
+		return true
+	}
+	lower := strings.ToLower(bin)
+	return strings.Contains(lower, "electron") || strings.Contains(lower, "quorum")
 }
 
 func cleanPluginEnv() []string {

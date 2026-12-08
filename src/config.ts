@@ -22,9 +22,14 @@ export function defaultHome(): string {
  */
 export function piCliPath(): string {
   if (process.env.AGENT_HUB_PI_CLI) return process.env.AGENT_HUB_PI_CLI;
-  // 编译后文件在 <repo>/dist/config.js，向上一级是仓库根
+  // 两种布局都要支持：
+  // - 仓库：<repo>/dist/config.js → 上一级是仓库根 → <repo>/vendor/pi/...
+  // - 打包：Contents/Resources/hub/config.js → 同级就是 hub → <hub>/vendor/pi/...
   const here = dirname(fileURLToPath(import.meta.url));
-  return join(here, '..', 'vendor', 'pi', 'packages', 'coding-agent', 'dist', 'bundle', 'cli.js');
+  const rel = join('vendor', 'pi', 'packages', 'coding-agent', 'dist', 'bundle', 'cli.js');
+  const beside = join(here, rel);
+  if (existsSync(beside)) return beside;
+  return join(here, '..', rel);
 }
 
 export function defaultQuorumConfig(home = defaultHome()): QuorumConfig {
