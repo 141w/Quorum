@@ -21,7 +21,8 @@
     "make:icon": "node scripts/make-icon.cjs",
     "hosts-bridge-test": "node scripts/hosts-bridge-test.cjs",
     "omb-hosts-e2e": "node scripts/omb-hosts-e2e.cjs",
-    "pane-process-smoke": "node scripts/pane-process-smoke.cjs"
+    "pane-process-smoke": "node scripts/pane-process-smoke.cjs",
+    "env-guard-smoke": "node scripts/env-guard-smoke.cjs"
   },
   "devDependencies": {
     "@electron/packager": "^20.3.0",

@@ -310,13 +310,42 @@ export class HubClient {
   }
 
   /** F16: 拉上游 OpenAI 兼容接口的模型清单（GET {base}/models），Key 可空。 */
+  /**
+   * 已登记的模型提供商密钥变量名。
+   * 只认 models.json 里 provider 的 apiKeyEnv 或 apiKey 的 $REF，
+   * 防止渲染进程用任意变量名把主进程环境里的秘密外发出去。
+   */
+  private async allowedProviderKeyEnvs(): Promise<Set<string>> {
+    const names = new Set<string>();
+    try {
+      const data = await this.request('/v1/quorum/models') as { providers?: Array<{ apiKeyEnv?: string }> };
+      for (const provider of data.providers ?? []) {
+        const name = String(provider?.apiKeyEnv ?? '').trim();
+        if (/^[A-Z][A-Z0-9_]*$/.test(name)) names.add(name);
+      }
+    } catch { /* Hub 不可用时不放行任何变量 */ }
+    return names;
+  }
+
   async fetchUpstreamModels(baseUrl: string, apiKey: string): Promise<string[]> {
     let base = baseUrl.trim();
     while (base.endsWith('/')) base = base.slice(0, -1);
     if (!(base.startsWith('http://') || base.startsWith('https://'))) throw new Error('BaseURL 需以 http(s):// 开头');
-    // 与 Pi 一致：$ENV / ${ENV} 表示从环境变量取密钥，而不是把字面量当 token。
+    // 与 Pi 一致：$ENV / ${ENV} 表示从环境变量取密钥。
+    // 安全边界：apiKey 由渲染进程传入，绝不能让它解析任意环境变量——
+    // 否则一段注入脚本就能把 $AGENT_HUB_TOKEN 之类发到任意主机。
+    // 只允许解析 models.json 里已登记的 provider 密钥变量。
     const envMatch = apiKey.trim().match(/^\$\{?([A-Z][A-Z0-9_]*)\}?$/);
-    const resolvedKey = envMatch ? (process.env[envMatch[1]] ?? '') : apiKey;
+    let resolvedKey = apiKey;
+    if (envMatch) {
+      const allowed = await this.allowedProviderKeyEnvs();
+      if (!allowed.has(envMatch[1])) {
+        throw new Error('环境变量 ' + envMatch[1] + ' 未登记为模型提供商密钥，拒绝读取');
+      }
+      const value = process.env[envMatch[1]];
+      if (!value) throw new Error('环境变量 ' + envMatch[1] + ' 未设置');
+      resolvedKey = value;
+    }
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), 12000);
     try {

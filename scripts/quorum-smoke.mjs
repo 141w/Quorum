@@ -687,12 +687,13 @@ async function main() {
   check('保存后协议已更新', legacyAfter && legacyAfter.api === 'openai-responses', String(legacyAfter && legacyAfter.api));
   await fetch(URL_BASE + '/v1/quorum/providers/legacy-save', { method: 'DELETE', headers: H });
 
+  const SWITCH_PLAIN_KEY = 'sk-switch-plain-123';
   console.log('9.97) 明文 provider 切换到环境变量要清掉旧密钥');
   const switchId = 'switch-provider';
   const switchPlain = await fetch(URL_BASE + '/v1/quorum/model', {
     method: 'POST', headers: H,
     body: JSON.stringify({
-      providerId: switchId, baseUrl: 'https://switch.example.com/v1', apiKey: 'sk-legacy-switch',
+      providerId: switchId, baseUrl: 'https://switch.example.com/v1', apiKey: SWITCH_PLAIN_KEY,
       model: 'switch-model', api: 'openai-completions', models: ['switch-model'],
     }),
   });
@@ -707,7 +708,7 @@ async function main() {
   check('切换到环境变量成功', switchEnv.status === 200 && (await switchEnv.json()).ok === true);
   const switchFile = JSON.parse(readFileSync(join(HOME, 'pi', 'models.json'), 'utf8'));
   const switchProv = switchFile.providers[switchId];
-  check('切换后旧明文密钥已清除', switchProv && !String(switchProv.apiKey).includes('sk-legacy-switch'), JSON.stringify(switchProv));
+  check('切换后旧明文密钥已清除', switchProv && !String(switchProv.apiKey).includes(SWITCH_PLAIN_KEY), JSON.stringify(switchProv));
   check('切换后写入 $ENV 引用', switchProv && switchProv.apiKey === '$SWITCH_TOKEN', JSON.stringify(switchProv));
   const switchList = await (await fetch(URL_BASE + '/v1/quorum/models', { headers: H })).json();
   const switchSummary = (switchList.providers || []).find((pp) => pp.id === switchId);

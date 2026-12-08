@@ -1134,8 +1134,9 @@ export function writeQuorumModelSetup(
   const allowedInput = new Set(['text', 'image']);
   const normalizeInput = (raw: unknown): string[] | undefined => {
     if (!Array.isArray(raw)) return undefined;
-    const values = raw.map((v) => String(v).trim()).filter((v) => allowedInput.has(v));
-    return [...new Set(values)];
+    const values = [...new Set(raw.map((v) => String(v).trim()).filter((v) => allowedInput.has(v)))];
+    // 全是无效值时返回 undefined（沿用旧值），而不是 []（会被当成显式清空）。
+    return values.length ? values : undefined;
   };
   const inputModalities = normalizeInput(input.input);
   const incoming = new Map((input.modelDetails ?? [])
