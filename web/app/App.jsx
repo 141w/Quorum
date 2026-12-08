@@ -420,7 +420,9 @@ export default function App({skin, setSkin}) {
         selected={settingsOpen || marketOpen ? '' : selected}
         onSelect={selectAgent}
         onQuorum={selectQuorum}
-        onOpenSettings={() => void openSettings()}
+        // Sidebar 接收的 prop 名是 onSettings；这里写成 onOpenSettings 会让
+        // 侧栏「设置」按钮点了完全没反应（T6 改 prop 名时漏改了这一处）。
+        onSettings={() => void openSettings()}
         onMarket={() => void openMarket()}
         filter={filter}
         setFilter={setFilter}
