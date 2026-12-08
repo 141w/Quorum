@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
@@ -15,10 +16,19 @@ type Server struct {
 	tokenFn func() string
 	version string
 	listen  string
+	// ctx 是服务生命周期信号：Shutdown 时取消，SSE 长连接据此立刻退出，
+	// 否则 srv.Shutdown(3s) 每次都要卡满超时。
+	ctx context.Context
 }
 
 func New(engine *status.Engine, tokenFn func() string, version, listen string) *Server {
-	return &Server{engine: engine, tokenFn: tokenFn, version: version, listen: listen}
+	return &Server{engine: engine, tokenFn: tokenFn, version: version, listen: listen, ctx: context.Background()}
+}
+
+// WithContext 绑定服务生命周期，供 SSE 长连接感知关闭。
+func (s *Server) WithContext(ctx context.Context) *Server {
+	s.ctx = ctx
+	return s
 }
 
 func (s *Server) Handler() http.Handler {
@@ -88,6 +98,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	for {
 		select {
 		case <-ctx.Done():
+			return
+		case <-s.ctx.Done():
+			// 服务正在关闭：立刻返回，让 Shutdown 在毫秒级完成。
 			return
 		case ev, ok := <-ch:
 			if !ok {

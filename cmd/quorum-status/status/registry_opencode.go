@@ -1,6 +1,7 @@
 package status
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -65,7 +66,9 @@ func opencodeRows(sqlite, db, table string) ([]opencodeRow, bool) {
 		"FROM " + table + " WHERE json_valid(data) " +
 		"AND json_extract(data,'$.role')='assistant' " +
 		"ORDER BY created DESC LIMIT 5;"
-	out, err := exec.Command(sqlite, "-readonly", "-json", db, query).Output()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, sqlite, "-readonly", "-json", db, query).Output()
 	if err != nil || len(out) == 0 {
 		return nil, false
 	}

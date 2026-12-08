@@ -3,6 +3,7 @@ package status
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -121,7 +122,10 @@ func readProbeSQLite(path, query string) (map[string]any, error) {
 	if err != nil {
 		return nil, nil
 	}
-	out, err := exec.Command(sqlite, "-readonly", "-json", path, query).Output()
+	// 加超时：库被写锁或损坏时 sqlite3 会一直挂住，拖死整个状态轮询。
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, sqlite, "-readonly", "-json", path, query).Output()
 	if err != nil || len(bytes.TrimSpace(out)) == 0 {
 		return nil, nil
 	}

@@ -31,7 +31,9 @@ func main() {
 	var allowDevPlugins bool
 	var requireSignedPlugins bool
 	var requireNotarizedPlugins bool
+	var standalone bool
 	flag.BoolVar(&showVersion, "version", false, "打印版本并退出")
+	flag.BoolVar(&standalone, "standalone", false, "独立运行：不因父进程退出而自杀（调试用）")
 	flag.IntVar(&portFlag, "port", 0, "监听端口（覆盖 QUORUM_STATUS_PORT）")
 	flag.BoolVar(&allowDevPlugins, "allow-dev-plugins", false, "允许未写入 plugins-lock.json 的本地插件（仅调试）")
 	flag.BoolVar(&requireSignedPlugins, "require-signed-plugins", false, "要求 Mach-O 二进制插件通过 codesign 校验")
@@ -58,6 +60,7 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	watchParent(ctx, stop, standalone)
 
 	client := upstream.NewClient(cfg.resolveHub)
 	engine := status.NewEngine()
@@ -84,7 +87,7 @@ func main() {
 	client.Run(ctx)
 	go refreshLoop(ctx, client, engine, cfg, listen)
 
-	srv := &http.Server{Handler: server.New(engine, client.Token, version, listen).Handler()}
+	srv := &http.Server{Handler: server.New(engine, client.Token, version, listen).WithContext(ctx).Handler()}
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -98,6 +101,46 @@ func main() {
 	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("serve: %v", err)
 	}
+}
+
+// watchParent：父进程死亡或 stdin 关闭时取消 ctx，避免 Electron 崩溃后留下孤儿进程。
+// 两条信号互补：stdin EOF 是「写端全部关闭」的即时信号；PPID==1 是 2 秒兜底，
+// 覆盖父进程被 SIGKILL（来不及关 fd）的情况。
+func watchParent(ctx context.Context, cancel context.CancelFunc, standalone bool) {
+	if standalone {
+		return
+	}
+	// stdin 是 pipe 时，父进程退出内核会关闭写端，这里读到 EOF。
+	if info, err := os.Stdin.Stat(); err == nil && info.Mode()&os.ModeCharDevice == 0 {
+		go func() {
+			buf := make([]byte, 64)
+			for {
+				_, err := os.Stdin.Read(buf)
+				if err != nil {
+					log.Printf("stdin 已关闭，父进程可能已退出，准备退出")
+					cancel()
+					return
+				}
+			}
+		}()
+	}
+	// PPID 兜底：被收养说明原父进程没了。
+	go func() {
+		ticker := time.NewTicker(2 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if os.Getppid() == 1 {
+					log.Printf("父进程已退出（PPID=1），准备退出")
+					cancel()
+					return
+				}
+			}
+		}
+	}()
 }
 
 // listenAny：壳传入端口优先；被占则回落自探测 7677..7687。
@@ -141,16 +184,32 @@ func refreshLoop(ctx context.Context, c *upstream.Client, e *status.Engine, cfg 
 	procTicker := time.NewTicker(2 * time.Second)
 	defer procTicker.Stop()
 	var debounce *time.Timer
+	var debounceC <-chan time.Time
 	for {
 		select {
 		case <-ctx.Done():
-			return
-		case ev := <-c.Events():
-			e.NoteEvent(ev)
 			if debounce != nil {
 				debounce.Stop()
 			}
-			debounce = time.AfterFunc(200*time.Millisecond, refresh)
+			return
+		case ev := <-c.Events():
+			e.NoteEvent(ev)
+			// 防抖在同一个 goroutine 里用 Timer 通道触发，避免 AfterFunc 的并发 refresh 乱序。
+			if debounce == nil {
+				debounce = time.NewTimer(200 * time.Millisecond)
+			} else {
+				if !debounce.Stop() {
+					select {
+					case <-debounce.C:
+					default:
+					}
+				}
+				debounce.Reset(200 * time.Millisecond)
+			}
+			debounceC = debounce.C
+		case <-debounceC:
+			debounceC = nil
+			refresh()
 		case <-c.Reconnects():
 			refresh()
 		case <-ticker.C:

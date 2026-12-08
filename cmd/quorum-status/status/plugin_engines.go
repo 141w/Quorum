@@ -100,8 +100,8 @@ func matchComparator(current semver, clause string) bool {
 	}
 	cmp := compareSemver(current, target)
 	switch operator {
-	case "":
-	case "=":
+	case "", "=":
+		// 无运算符等价于精确匹配：原来 case "": 是空实现，导致精确版本恒 false。
 		return cmp == 0
 	case ">":
 		return cmp > 0

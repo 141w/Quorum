@@ -108,6 +108,8 @@ export class StatusClient {
   private binary = '';
   private expectedVersion: string | null = null;
   private stopController = new AbortController();
+  /** 单飞 stop：重入调用共用同一个 Promise，避免双 stop 竞态漏杀子进程。 */
+  private stopPromise: Promise<void> | null = null;
   private runPromise: Promise<void> | null = null;
   private lastSeq = 0;
   private state: StatusServiceState = {
@@ -143,12 +145,26 @@ export class StatusClient {
     });
   }
 
+  /**
+   * 停止服务。单飞幂等：多次调用共用同一个 Promise。
+   * 原来第二次调用会因为 this.child 已被置 null 而跳过 terminate，
+   * 导致 quit 时子进程残留成孤儿（PPID=1）。
+   */
   async stop(): Promise<void> {
+    if (this.stopPromise) return this.stopPromise;
+    this.stopPromise = this.doStop();
+    return this.stopPromise;
+  }
+
+  private async doStop(): Promise<void> {
     this.closed = true;
     this.stopController.abort();
     const child = this.child;
-    this.child = null;
-    if (child) await terminate(child);
+    if (child) {
+      // 先等子进程真的死掉，再清引用；否则重入调用会以为「已经没有子进程」。
+      await terminate(child);
+      this.child = null;
+    }
     const running = this.runPromise;
     this.runPromise = null;
     if (running) {
@@ -222,7 +238,9 @@ export class StatusClient {
     if (!env.QUORUM_PLUGIN_NODE_BIN) env.QUORUM_PLUGIN_NODE_BIN = process.execPath;
 
     let stderrTail = '';
-    const child = spawn(this.binary, [], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+    // stdin 必须是 pipe：主进程崩溃或被 SIGKILL 时内核会关闭写端，
+    // Go 侧读到 EOF 自杀，不会留下 PPID=1 的孤儿。
+    const child = spawn(this.binary, [], { env, stdio: ['pipe', 'ignore', 'pipe'] });
     this.child = child;
     child.stderr?.on('data', (chunk: Buffer) => {
       stderrTail = (stderrTail + chunk.toString()).slice(-500);
@@ -257,6 +275,12 @@ export class StatusClient {
     } finally {
       this.stopController.signal.removeEventListener('abort', onAbort);
       session.abort();
+      // 子进程还活着但这一轮已经失败（waitReady 超时 / SSE 抛错）：
+      // 必须显式杀掉，否则 supervise() 会 await exitPromise 永久挂起（离线卡死）。
+      if (!this.closed && this.child === child) {
+        await terminate(child);
+        this.child = null;
+      }
     }
 
     if (this.closed) return { healthy, detail: '' };

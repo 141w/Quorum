@@ -127,7 +127,8 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
   hub?.stop();
-  void status?.stop();
+  // 这里不再直接 void status.stop()：它会与 before-quit 的串行 stop 竞争，
+  // 第二次调用因 child 已置空而跳过 terminate，留下孤儿。统一交给 before-quit。
   app.quit();
 });
 

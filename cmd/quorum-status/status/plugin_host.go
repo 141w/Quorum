@@ -104,10 +104,14 @@ func (h *PluginHost) buildRecordsLocked(records []PluginRecord) {
 			continue
 		}
 		if idx, ok := choiceByRuntime[runtimeID]; ok {
+			// 冲突时记「真正被淘汰的那个」ID：默认保留先到的，
+			// 只有当新来的声明 active 且已在位的不 active 时才换人。
 			if rec.Lock.Active && !chosen[idx].Lock.Active {
+				h.disabled[chosen[idx].Manifest.ID] = "runtime_conflict"
 				chosen[idx] = rec
+			} else {
+				h.disabled[rec.Manifest.ID] = "runtime_conflict"
 			}
-			h.disabled[rec.Manifest.ID] = "runtime_conflict"
 			continue
 		}
 		choiceByRuntime[runtimeID] = len(chosen)

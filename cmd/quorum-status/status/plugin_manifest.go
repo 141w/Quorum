@@ -406,6 +406,12 @@ func discoverPluginRecordsVersion(home string, allowDev bool, hostVersion string
 			records = append(records, rec)
 			continue
 		}
+		// 锁文件里显式禁用（disabled: true）的插件必须跳过，不能当成已信任加载。
+		if locked.Disabled {
+			rec.Error = "在 plugins-lock.json 中被禁用"
+			records = append(records, rec)
+			continue
+		}
 		if locked.Version != m.Version {
 			rec.Error = "版本与信任锁不一致"
 			records = append(records, rec)
@@ -495,7 +501,11 @@ func validatePluginProbe(p PluginProbe, allowed []string) error {
 	if err != nil {
 		return err
 	}
-	if len(allowed) > 0 && !probePathAllowed(resolved, allowed) {
+	// permissions.fs 为空表示未声明任何可读路径：此时必须拒绝，而不是放行。
+	if len(allowed) == 0 {
+		return fmt.Errorf("probe.path 需要 permissions.fs 显式声明可读目录")
+	}
+	if !probePathAllowed(resolved, allowed) {
 		return fmt.Errorf("probe.path 超出 permissions.fs 声明范围")
 	}
 	fields := p.Fields
@@ -520,18 +530,38 @@ func resolveProbePath(raw string) (string, error) {
 	if !filepath.IsAbs(path) {
 		return "", fmt.Errorf("probe.path 必须是绝对路径或 ~ 前缀")
 	}
-	return filepath.Clean(path), nil
+	cleaned := filepath.Clean(path)
+	// 解析符号链接后再做 containment 校验，否则 /tmp/link -> /etc 能绕过前缀检查。
+	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {
+		return resolved, nil
+	}
+	// 目标还不存在（尚未创建的状态文件）时，解析父目录的链接。
+	if dir, err := filepath.EvalSymlinks(filepath.Dir(cleaned)); err == nil {
+		return filepath.Join(dir, filepath.Base(cleaned)), nil
+	}
+	return cleaned, nil
 }
 
 func probePathAllowed(path string, allowed []string) bool {
+	// 两侧都解析符号链接再比较：macOS 上 /var 是 /private/var 的链接，
+	// 只解析一侧会让 t.TempDir() 这类合法路径被误判为越界。
+	target := resolveLinks(path)
 	for _, raw := range allowed {
-		root, err := resolveProbePath(raw)
-		if err != nil {
-			continue
-		}
-		if path == root || strings.HasPrefix(path, root+string(filepath.Separator)) {
+		if target == resolveLinks(strings.TrimSpace(raw)) || strings.HasPrefix(target, resolveLinks(strings.TrimSpace(raw))+string(os.PathSeparator)) {
 			return true
 		}
 	}
 	return false
 }
+
+// resolveLinks 尽力解析符号链接；路径不存在时回退原值。
+func resolveLinks(p string) string {
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		return resolved
+	}
+	if dir, err := filepath.EvalSymlinks(filepath.Dir(p)); err == nil {
+		return filepath.Join(dir, filepath.Base(p))
+	}
+	return p
+}
+
