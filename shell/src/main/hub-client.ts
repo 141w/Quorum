@@ -278,6 +278,11 @@ export class HubClient {
     return this.request('/v1/agents', { method: 'POST', body: JSON.stringify(spec) });
   }
 
+  /** F28：删除 Agent，Hub 会一并摘掉它的 MCP 接入。 */
+  async removeAgent(id: string): Promise<Record<string, unknown>> {
+    return this.request('/v1/agents/' + encodeURIComponent(id), { method: 'DELETE' });
+  }
+
   async getThreads(): Promise<HubThread[]> {
     const data = await this.request<{ threads: HubThread[] }>('/v1/threads?limit=100');
     return data.threads ?? [];

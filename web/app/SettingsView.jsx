@@ -77,6 +77,14 @@ function candidateKind(candidate) {
 export default function SettingsView({onBack, members, refresh, skin = 'auto', setSkin, initialTab = null, onModelSaved = null}) {
   const shell = window.shell;
   const [config, setConfig] = useState(null);
+  // 群主行为（F11）：开关、运行模式与两档配额。
+  const [quorumEnabled, setQuorumEnabled] = useState(true);
+  const [quorumMode, setQuorumMode] = useState('auto');
+  const [maxReviews, setMaxReviews] = useState(12);
+  const [maxMentions, setMaxMentions] = useState(30);
+  // F1：选择性清理历史（默认全选数据类，不动配置）。
+  const [purgeScope, setPurgeScope] = useState({messages: true, threads: true, events: true, delegations: false});
+  const [keepAgentsOnReset, setKeepAgentsOnReset] = useState(true);
   const [terminals, setTerminals] = useState([]);
   const [probes, setProbes] = useState([]);
   const [probeStatus, setProbeStatus] = useState('');
@@ -134,6 +142,12 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
     const probeList = applyProbes(hosts);
     const installedProbeCount = probeList.filter((candidate) => candidate && candidate.installed !== false).length;
     setConfig(cfg);
+    // 群主行为回填
+    const q = cfg?.quorum || {};
+    setQuorumEnabled(q.enabled !== false);
+    setQuorumMode(q.mode === 'suggest' ? 'suggest' : 'auto');
+    setMaxReviews(Number(q.maxReviewsPerHour ?? 12));
+    setMaxMentions(Number(q.maxMentionsPerHour ?? 30));
     setTerminals(terminalList);
     setTerminalStatus(installedTerminalCount ? '已安装 ' + installedTerminalCount + ' 个终端' : '未检测到已安装终端');
     setProbeStatus('已探测：' + installedProbeCount + ' 个已安装，' + (probeList.length - installedProbeCount) + ' 个未安装');
@@ -225,6 +239,81 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
       await loadSettings();
       await refresh?.();
     } catch (err) { setStatus('添加失败：' + String(err?.message || err)); }
+  }
+
+  // F25：Esc 关闭设置页。表单展开时先收起表单，再按一次才退出——
+  // 直接退出会让正在填的表单白填。
+  useEffect(() => {
+    function onKeyDown(e) {
+      if (e.key !== 'Escape') return;
+      const tag = String(e.target?.tagName || '').toLowerCase();
+      // 输入框里的 Esc 交给浏览器（如清除下拉），不劫持。
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (showProviderForm) {
+        e.preventDefault();
+        setShowProviderForm(false);
+        setStatus('已取消编辑');
+        return;
+      }
+      e.preventDefault();
+      onBack?.();
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showProviderForm, onBack]);
+
+  /** F1：按勾选项清理历史数据，不影响 Agent 注册与凭据。 */
+  async function purgeSelected() {
+    const scope = Object.fromEntries(Object.entries(purgeScope).filter(([, on]) => on));
+    if (Object.keys(scope).length === 0) {
+      setStatus('请先勾选要清理的数据');
+      return;
+    }
+    if (!window.confirm('清理选中的历史数据？此操作不可恢复。')) return;
+    setStatus('清理中…');
+    try {
+      const result = await shell?.purgeHistory?.(scope);
+      const done = result && result.done ? result.done : {};
+      const summary = Object.entries(done).map(([k, v]) => k + ' ' + v).join('、');
+      setStatus('已清理：' + (summary || '无数据'));
+      await refresh?.();
+    } catch (err) {
+      setStatus('清理失败：' + String(err?.message || err));
+    }
+  }
+
+  /** F11：保存群主行为。走 shell.setQuorumConfig，成功后就地回填并提示。 */
+  async function saveQuorum(patch) {
+    setStatus('保存中…');
+    try {
+      const result = await shell?.setQuorumConfig?.(patch);
+      if (result && result.ok === false) throw new Error(result.error || '保存失败');
+      if (typeof patch.enabled === 'boolean') setQuorumEnabled(patch.enabled);
+      if (typeof patch.mode === 'string') setQuorumMode(patch.mode);
+      if (typeof patch.maxReviewsPerHour === 'number') setMaxReviews(patch.maxReviewsPerHour);
+      if (typeof patch.maxMentionsPerHour === 'number') setMaxMentions(patch.maxMentionsPerHour);
+      setStatus('已保存群主设置');
+      await loadSettings();
+    } catch (err) {
+      setStatus('保存失败：' + String(err?.message || err));
+    }
+  }
+
+  /** F28：移除已添加的 Agent（二次确认，Hub 会连带卸载 MCP 接入）。 */
+  async function removeAgent(candidate) {
+    const id = candidate.agentId || candidate.id;
+    if (!id) return;
+    if (!window.confirm('移除 Agent「' + (candidate.name || id) + '」？会同时卸载它的 MCP 接入。')) return;
+    try {
+      const result = await shell?.removeAgent?.(id);
+      const mcp = result && result.mcp;
+      const suffix = mcp && mcp.removed ? '（已卸载 MCP 接入）' : '';
+      setStatus('已移除 ' + (candidate.name || id) + suffix);
+      await loadSettings();
+      await refresh?.();
+    } catch (err) {
+      setStatus('移除失败：' + String(err?.message || err));
+    }
   }
 
   async function saveModel() {
@@ -379,10 +468,13 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   }
 
   async function reset() {
-    if (!window.confirm('恢复出厂设置会清空 Agent、线程与会诊记录，确定继续？')) return;
+    const keep = keepAgentsOnReset;
+    if (!window.confirm(keep
+      ? '恢复出厂设置会清空线程与会诊记录，但保留已添加的 Agent。确定继续？'
+      : '恢复出厂设置会清空 Agent、线程与会诊记录，确定继续？')) return;
     setStatus('重置中…');
     try {
-      await shell?.factoryReset?.({keepAgents: false});
+      await shell?.factoryReset?.({keepAgents: keep});
       await loadSettings();
       setStatus('已重置');
       await refresh?.();
@@ -484,7 +576,14 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                         <span className="row-sub">{candidate.version || (candidate.kind === 'desktop' ? '桌面应用' : '命令行')}</span>
                       </VStack>
                       <StackItem size="fill" />
-                      {added ? <span className="row-state st-done">已添加</span> : <Button label="添加" size="sm" variant="secondary" onClick={() => void addAgent(candidate)} />}
+                      {added ? (
+                        <>
+                          <span className="row-state st-done">已添加</span>
+                          <Button label="移除" size="sm" variant="secondary" onClick={() => void removeAgent(candidate)} />
+                        </>
+                      ) : (
+                        <Button label="添加" size="sm" variant="secondary" onClick={() => void addAgent(candidate)} />
+                      )}
                     </HStack>
                   </Card>
                 );
@@ -508,6 +607,60 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 ))}
               </Grid>
             </Collapsible>
+          </Section>
+
+          <Section title="群主行为" hidden={tab !== 'model'}>
+            <div className="settings-row settings-form-inline">
+              <label htmlFor="quorumEnabled">启用群主</label>
+              <input
+                id="quorumEnabled"
+                type="checkbox"
+                checked={Boolean(quorumEnabled)}
+                onChange={(e) => void saveQuorum({ enabled: e.target.checked })}
+              />
+              <span className="settings-hint">关闭后 @成员 仍可直接派发，只是不再自动巡检</span>
+            </div>
+            <div className="settings-row">
+              <label htmlFor="quorumMode">运行模式</label>
+              <select
+                id="quorumMode"
+                className="settings-input"
+                value={quorumMode}
+                onChange={(e) => void saveQuorum({ mode: e.target.value })}
+              >
+                <option value="auto">auto —— 自动派发与收尾</option>
+                <option value="suggest">suggest —— 只给建议不自动派发</option>
+              </select>
+            </div>
+            <div className="settings-row settings-form-inline">
+              <label htmlFor="maxReviews">巡检配额</label>
+              <input
+                id="maxReviews"
+                className="settings-input"
+                type="number"
+                min="1"
+                max="120"
+                value={maxReviews}
+                onChange={(e) => setMaxReviews(e.target.value)}
+                onBlur={(e) => void saveQuorum({ maxReviewsPerHour: Number(e.target.value) })}
+              />
+              <span className="settings-hint">次 / 小时</span>
+            </div>
+            <div className="settings-row settings-form-inline">
+              <label htmlFor="maxMentions">@提及配额</label>
+              <input
+                id="maxMentions"
+                className="settings-input"
+                type="number"
+                min="1"
+                max="300"
+                value={maxMentions}
+                onChange={(e) => setMaxMentions(e.target.value)}
+                onBlur={(e) => void saveQuorum({ maxMentionsPerHour: Number(e.target.value) })}
+              />
+              <span className="settings-hint">次 / 小时（与巡检独立）</span>
+            </div>
+            <p className="inline-status" data-tone={statusTone(status)} {...toneAria(statusTone(status))}>{status}</p>
           </Section>
 
           <Section title="群主 Quorum 与模型" hidden={tab !== 'model'}>
@@ -687,10 +840,39 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
             ) : null}
           </Section>
 
+          <section className="settings-section" hidden={tab !== 'general'}>
+            <h2>清理历史数据</h2>
+            <p className="settings-hint">只清数据，不动 Agent 注册与模型凭据。</p>
+            <div className="settings-row settings-form-inline">
+              <label htmlFor="purgeMessages">群聊消息</label>
+              <input id="purgeMessages" type="checkbox" checked={purgeScope.messages} onChange={(e) => setPurgeScope({...purgeScope, messages: e.target.checked})} />
+            </div>
+            <div className="settings-row settings-form-inline">
+              <label htmlFor="purgeThreads">会诊线程</label>
+              <input id="purgeThreads" type="checkbox" checked={purgeScope.threads} onChange={(e) => setPurgeScope({...purgeScope, threads: e.target.checked})} />
+            </div>
+            <div className="settings-row settings-form-inline">
+              <label htmlFor="purgeEvents">事件日志</label>
+              <input id="purgeEvents" type="checkbox" checked={purgeScope.events} onChange={(e) => setPurgeScope({...purgeScope, events: e.target.checked})} />
+            </div>
+            <div className="settings-row settings-form-inline">
+              <label htmlFor="purgeDelegations">委派记录</label>
+              <input id="purgeDelegations" type="checkbox" checked={purgeScope.delegations} onChange={(e) => setPurgeScope({...purgeScope, delegations: e.target.checked})} />
+            </div>
+            <div className="settings-row">
+              <button className="ctl-pill" type="button" onClick={() => void purgeSelected()}>清理选中的数据</button>
+            </div>
+            <p className="inline-status" data-tone={statusTone(status)} {...toneAria(statusTone(status))}>{status}</p>
+          </section>
+
           <section className="settings-section settings-danger" hidden={tab !== 'general'}>
             <div className="settings-row settings-danger-row">
               <h2>恢复出厂设置</h2>
               <button className="ctl-pill ctl-danger" type="button" onClick={() => void reset()}>恢复出厂设置</button>
+            </div>
+            <div className="settings-row settings-form-inline">
+              <label htmlFor="keepAgents">保留已添加的 Agent</label>
+              <input id="keepAgents" type="checkbox" checked={keepAgentsOnReset} onChange={(e) => setKeepAgentsOnReset(e.target.checked)} />
             </div>
           </section>
           </div>

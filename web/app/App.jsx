@@ -59,13 +59,33 @@ export default function App({skin, setSkin}) {
   const [size, setSize] = useState(() => {
     try {
       const saved = Number(window.localStorage.getItem('quorum.omb.sidebarWidth'));
-      // 旧 OMB 的最小宽度是 200；迁移后默认用 280，避免一进来文本就被截断。
-      return Number.isFinite(saved) && saved >= 260 ? saved : 280;
+      // 允许 88（rail 折叠态）与 >= 260（展开态）：原来只认 >= 260，
+      // 折叠后重启会被重置回 280，用户按 ⌘B 收起的意图丢失。
+      if (!Number.isFinite(saved)) return 280;
+      if (saved === 88) return 88;
+      return saved >= 260 ? saved : 280;
     } catch { return 280; }
   });
   const [onboarded, setOnboarded] = useState(() => {
     try { return window.localStorage.getItem('quorum.omb.onboarded') === '1'; } catch { return true; }
   });
+
+  // F25：⌘B / Ctrl+B 在展开(280)与 rail(88)之间切换，并记住宽度。
+  useEffect(() => {
+    function onKeyDown(e) {
+      if (!(e.metaKey || e.ctrlKey) || String(e.key).toLowerCase() !== 'b') return;
+      const tag = String(e.target?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea') return;
+      e.preventDefault();
+      setSize((prev) => {
+        const next = prev < 168 ? 280 : 88;
+        try { window.localStorage.setItem('quorum.omb.sidebarWidth', String(next)); } catch { /* 隐私模式忽略 */ }
+        return next;
+      });
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   useEffect(() => {
     window.shell?.getConfig?.().then((cfg) => setModel(cfg?.quorum?.model || '')).catch(() => {});

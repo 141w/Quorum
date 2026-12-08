@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('shell', {
   addAgent: (spec: unknown) => ipcRenderer.invoke('shell:addAgent', spec),
   setLimits: (patch: unknown) => ipcRenderer.invoke('shell:setLimits', patch),
   purgeHistory: (scope: unknown) => ipcRenderer.invoke('shell:purgeHistory', scope),
+  removeAgent: (id: string) => ipcRenderer.invoke('shell:removeAgent', id),
   factoryReset: (options: unknown) => ipcRenderer.invoke('shell:factoryReset', options),
   patchConfig: (patch: Record<string, unknown>) =>
     ipcRenderer.invoke('shell:patchConfig', patch),

@@ -30,6 +30,8 @@ function AgentRow({agent, selected, onSelect, primary, rail, doneInfo, unread = 
       type="button"
       className={'roster-row' + (selected ? ' selected' : '')}
       onClick={() => onSelect?.(agent)}
+      // rail 态只剩头像，用 title 补回名称与状态（悬停可见）。
+      title={(agent.display_name || agent.id) + ' · ' + label}
       aria-pressed={selected}>
       <AgentHud agent={agent} rail={rail} label={agent.display_name || agent.id} />
       <span className="row-text">
@@ -57,7 +59,9 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
       className="sidebar"
       data-state={rail ? 'rail' : 'expanded'}
       gap={0}
-      style={{width: size, flexBasis: size}}>
+      // rail 态不写行内宽度：否则会压过 CSS 里 .sidebar[data-state="rail"] 的 88px，
+      // 折叠后侧栏仍然占着拖动时的旧宽度。
+      style={rail ? undefined : {width: size, flexBasis: size}}>
       <HStack className="traffic-row" gap={2}>
         <span className="dot red" /><span className="dot yellow" /><span className="dot green" />
       </HStack>

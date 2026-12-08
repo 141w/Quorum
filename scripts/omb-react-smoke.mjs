@@ -85,6 +85,15 @@ check('插件市场状态分语气', read('web/app/PluginMarketView.jsx').includ
 check('顶栏胶囊可点击去设置', chat.includes('onOpenSettings?.') && chat.includes('head-model'));
 check('openSettings 支持指定 tab', app.includes('setSettingsInitialTab'));
 check('模型保存后通知刷新', settings.includes('onModelSaved'));
+check('设置页有群主开关与模式', settings.includes('quorumEnabled') && settings.includes('quorumMode') && settings.includes('setQuorumConfig'));
+check('设置页可移除 Agent', settings.includes('removeAgent') && settings.includes('shell?.removeAgent'));
+check('设置页有选择性清理历史', settings.includes('purgeSelected') && settings.includes('purgeScope'));
+check('恢复出厂可保留 Agent', settings.includes('keepAgentsOnReset'));
+check('设置页支持 Escape 关闭', settings.includes("e.key !== 'Escape'"));
+check('支持 ⌘B 切换侧栏', app.includes("toLowerCase() !== 'b'"));
+check('rail 宽度可持久化', app.includes('saved === 88'));
+check('rail 态不写行内宽度', read('web/app/Sidebar.jsx').includes('rail ? undefined'));
+check('rail 态有悬停提示', read('web/app/Sidebar.jsx').includes('title={(agent.display_name'));
 check('openGroup 先同步选中态再 await', useOmb.includes("selectedRef.current = {kind: 'group'}") && useOmb.includes("setView({kind: 'group'})"));
 check('轮询用请求序号丢弃过期响应', useOmb.includes('seqRef') && useOmb.includes('seq !== seqRef.current'));
 check('订阅 shell.onStatus 驱动在线态', useOmb.includes('shell.onStatus'));
