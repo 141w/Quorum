@@ -428,3 +428,15 @@ html[data-skin="daylight"] [data-astryx-theme] {
 html[data-focus-modality="pointer"] .settings-view input:focus-visible,
 html[data-focus-modality="pointer"] .settings-view select:focus-visible,
 html[data-focus-modality="pointer"] .settings-view textarea:focus-visible { outline: none !important; box-shadow: none !important; }
+
+/* 应用内提示：就地状态与横幅（见 docs/NOTIFICATION-DESIGN.md） */
+.inline-status{font-size:12px;margin:6px 0 0}
+.inline-status[data-tone="ok"]{color:var(--success)}
+.inline-status[data-tone="error"]{color:var(--danger)}
+.inline-status[data-tone="busy"]{color:var(--ink-secondary)}
+.app-banner{display:flex;align-items:center;gap:8px;padding:8px 16px;font-size:13px;border-bottom:.5px solid color-mix(in srgb,var(--danger) 30%,transparent)}
+.app-banner[data-tone="danger"]{background:color-mix(in srgb,var(--danger) 12%,transparent);color:var(--danger)}
+.app-banner[data-tone="warning"]{background:color-mix(in srgb,var(--warning) 12%,transparent);color:var(--warning)}
+.app-banner-text{flex:1;min-width:0}
+.app-banner-action{border:.5px solid currentColor;background:transparent;color:inherit;font:inherit;font-size:12px;padding:2px 10px;border-radius:999px;cursor:pointer}
+.app-banner-action:hover{background:color-mix(in srgb,currentColor 12%,transparent)}

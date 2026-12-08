@@ -60,6 +60,9 @@ check('群聊新消息有切回提示', app.includes('groupUnread') && app.inclu
 check('未读数与上次视图重启后保留', app.includes('quorum.omb.groupLastSeen') && app.includes('quorum.omb.lastView') && app.includes('readLastView') && app.includes('writeLastSeen'));
 check('群聊不再有 peer 折叠条且回复带会诊详情入口', !ombData.includes("type: 'peer'") && chat.includes('bubble-source') && chat.includes('onOpenThread') && css.includes('.bubble-source'));
 check('线程视图提供取消会诊入口', chat.includes('cancelThread') && chat.includes('取消会诊') && chat.includes("thread.state === 'busy'"));
+check('聊天区错误用 banner 而不是 settings-status', chat.includes('app-banner') && chat.includes('role="alert"') && !chat.includes('settings-status'));
+check('设置页状态分语气并带 ARIA', settings.includes('statusTone') && settings.includes('inline-status') && settings.includes('aria-live'));
+check('提示样式有 ok/error/danger 三态', css.includes('.inline-status[data-tone="ok"]') && css.includes('.inline-status[data-tone="error"]') && css.includes('.app-banner[data-tone="danger"]'));
 check('Agent 消息不显示名字行', !chat.includes('msg-meta'));
 check('运行限制按钮独立于栅格', settings.includes('保存限制') && settings.includes('settings-form-footer'));
 check('模型名支持手动输入', settings.includes('list="quorumModelOptions"') && settings.includes('<datalist') && settings.includes('选择或输入模型名'));

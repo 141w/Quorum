@@ -240,7 +240,12 @@ export default function ChatView({view, messages, quorum, members, threads, send
         </div>
       </div>
 
-      {error ? <div className="settings-status" style={{padding: '8px 24px'}}>{error}</div> : null}
+      {error ? (
+        <div className="app-banner" data-tone="danger" role="alert">
+          <span className="app-banner-text">{error}</span>
+          <button className="app-banner-action" type="button" onClick={() => void window.shell?.refreshConnection?.()}>重连</button>
+        </div>
+      ) : null}
 
       <div className="chat-scroll" ref={scrollRef} id="chatScroll">
         <div className="chat-column" role="log">

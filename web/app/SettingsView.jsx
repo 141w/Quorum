@@ -12,6 +12,15 @@ import {SegmentedControl, SegmentedControlItem} from '@astryxdesign/core/Segment
 import {ArrowLeftIcon, ComputerDesktopIcon, CpuChipIcon, MoonIcon, PuzzlePieceIcon, ServerStackIcon, SunIcon, WrenchScrewdriverIcon} from '@heroicons/react/24/outline';
 import {brandSrc} from './bridge';
 
+/** 按文案推断语气：失败/请先… 算错误，中/正在… 算进行中，其余算成功。 */
+function statusTone(text) {
+  const value = String(text || '');
+  if (!value) return 'idle';
+  if (/失败|错误|无法|不能|请先|请输入|请选择/.test(value)) return 'error';
+  if (/中…|中\.\.\.|正在/.test(value)) return 'busy';
+  return 'ok';
+}
+
 const LIMIT_LABELS = {
   maxHops: '线程跳数上限',
   consultTimeoutS: '会诊超时',
@@ -348,7 +357,16 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
         <div className="settings-scroll">
           <header className="settings-head">
             <h1>{SETTINGS_TABS.find((item) => item.id === tab)?.label || '设置'}</h1>
-            {status ? <p className="settings-head-note">{status}</p> : null}
+            {status ? (
+              <p
+                className="inline-status"
+                data-tone={statusTone(status)}
+                role={statusTone(status) === 'error' ? 'alert' : 'status'}
+                aria-live={statusTone(status) === 'error' ? 'assertive' : 'polite'}
+              >
+                {status}
+              </p>
+            ) : null}
           </header>
 
           <div className="settings-sections">
