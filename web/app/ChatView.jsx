@@ -3,22 +3,24 @@ import {VStack, HStack, StackItem} from '@astryxdesign/core/Layout';
 import {Text} from '@astryxdesign/core/Text';
 import {brandSrc} from './bridge';
 
-function Bubble({token}) {
+const Bubble = React.memo(function Bubble({type, text, joined}) {
   const ref = useRef(null);
   useEffect(() => {
     if (!ref.current) return;
     // 渲染到游离节点，再整体搬入 React 容器：保留链接/复制按钮的事件监听器，
     // 同时避免 Markdown 渲染器直接清空 React 管理的 DOM。
     const host = document.createElement('div');
-    if (token.type === 'bubble' && window.OmbMarkdown) {
-      window.OmbMarkdown.render(host, token.text);
+    if (type === 'bubble' && window.OmbMarkdown) {
+      window.OmbMarkdown.render(host, text);
     } else {
-      host.textContent = String(token.text ?? '');
+      host.textContent = String(text ?? '');
     }
     ref.current.replaceChildren(...Array.from(host.childNodes));
-  }, [token]);
-  return <div ref={ref} className={'bubble ' + (token.type === 'bubble-user' ? 'user' : 'agent') + (token.joined ? ' joined' : '')} />;
-}
+    // 只在内容真的变了才重建：原来依赖整个 token 对象，5 秒轮询换新引用
+    // 就会把全部气泡 DOM 清空重建，选中文本被清掉、滚动位置被拉回底部。
+  }, [type, text]);
+  return <div ref={ref} className={'bubble ' + (type === 'bubble-user' ? 'user' : 'agent') + (joined ? ' joined' : '')} />;
+}, (prev, next) => prev.type === next.type && prev.text === next.text && prev.joined === next.joined);
 
 function Approval({token, onAnswer}) {
   return (
@@ -58,16 +60,41 @@ export default function ChatView({view, messages, quorum, members, threads, send
   const subtitle = thread ? (thread.last_thread_title || '线程') : '联合会诊 · 0 个进行中';
   const busy = (members || []).some((a) => a.state === 'busy' || a.state === 'waiting');
 
+  // 智能跟随：只有原本就贴着底部（≤96px）时才自动滚到底。
+  // 原来无条件拉底，用户上滚看历史每 5 秒被拽回来一次。
+  const stickRef = useRef(true);
+  const [atBottom, setAtBottom] = useState(true);
+
   useEffect(() => {
     const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    if (stickRef.current) el.scrollTop = el.scrollHeight;
   }, [messages]);
+
+  function onScroll() {
+    const el = scrollRef.current;
+    if (!el) return;
+    const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+    stickRef.current = gap <= 96;
+    setAtBottom(gap <= 96);
+  }
+
+  function scrollToBottom() {
+    const el = scrollRef.current;
+    if (!el) return;
+    stickRef.current = true;
+    setAtBottom(true);
+    el.scrollTop = el.scrollHeight;
+  }
 
   // @ 提及：在光标前找到未闭合的 @token，弹出 Agent 列表；选中后把 @名字 写回输入框。
   const mentionCandidates = useMemo(() => {
     if (mentionQuery === null) return [];
     const q = mentionQuery.toLowerCase();
-    return (members || []).filter((m) => {
+    // 群主置顶：@Quorum 是最常用的一条，但 members 里不包含它（它在侧栏单独展示）。
+    const quorumEntry = { id: 'quorum', display_name: 'Quorum', runtime: 'quorum', role: 'quorum' };
+    const pool = [quorumEntry, ...(members || [])];
+    return pool.filter((m) => {
       const name = String(m.display_name || m.id || '');
       return !q || name.toLowerCase().includes(q) || String(m.id || '').toLowerCase().includes(q);
     }).slice(0, 6);
@@ -150,7 +177,7 @@ export default function ChatView({view, messages, quorum, members, threads, send
       nodes.push(
         <div className={'msg-row from-user' + (joined ? ' joined' : '')} key={'m' + index}>
           <div className="msg-body">
-            <Bubble token={{...token, joined}} />
+            <Bubble type={token.type} text={token.text} joined={joined} />
           </div>
         </div>
       );
@@ -169,7 +196,7 @@ export default function ChatView({view, messages, quorum, members, threads, send
             </span>
           )}
           <div className="msg-body">
-            <Bubble token={{...token, joined}} />
+            <Bubble type={token.type} text={token.text} joined={joined} />
             {token.threadId ? (
               <button
                 type="button"
@@ -247,13 +274,18 @@ export default function ChatView({view, messages, quorum, members, threads, send
         </div>
       ) : null}
 
-      <div className="chat-scroll" ref={scrollRef} id="chatScroll">
+      <div className="chat-scroll" ref={scrollRef} id="chatScroll" onScroll={onScroll}>
         <div className="chat-column" role="log">
           {loading && nodes.length === 0 ? <div className="day-separator">正在加载…</div> : null}
           {!loading && nodes.length === 0 ? <div className="day-separator">还没有消息。在下面输入内容，开始第一次会诊。</div> : null}
           {nodes}
         </div>
       </div>
+      {!atBottom ? (
+        <button type="button" className="scroll-bottom" id="scrollBottom" onClick={scrollToBottom}>
+          ↓ 回到最新
+        </button>
+      ) : null}
 
       <div className="composer-dock">
         <div className="composer-shell">

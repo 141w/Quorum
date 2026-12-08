@@ -48,6 +48,8 @@ export default function App({skin, setSkin}) {
   const [selected, setSelected] = useState(() => readLastView());
   // 群聊有新消息、但人正停在 Agent 原生视图或设置页时，提示他切回会诊。
   const [groupUnread, setGroupUnread] = useState(0);
+  // effect 里的事件回调需要读到最新值，用 ref 避免闭包捕获旧的 inGroup。
+  const inGroupRef = useRef(false);
   const membersRef = useRef(omb.members);
   membersRef.current = omb.members;
   const busyStartsRef = useRef({});
@@ -181,13 +183,22 @@ export default function App({skin, setSkin}) {
       if (!event) return;
       if (String(event.kind || '') !== 'group.message') return;
       if (String(event.detail?.from ?? '') === 'human') return;
+      // 正停在群聊上时只推进 lastSeen，不累加未读：
+      // 否则切走再切回会瞬间弹出一条「N 条新消息」的假提醒。
+      if (inGroupRef.current) {
+        writeLastSeen(Date.now());
+        return;
+      }
       setGroupUnread((count) => count + 1);
     });
     return () => { alive = false; off?.(); };
   }, []);
 
-  const inGroup = !settingsOpen && !marketOpen && !native && selected === 'quorum';
+  // 只有真的停在群聊视图才算「在看群聊」：打开了某个会诊线程时
+  // 新消息仍然是未读，不能因为 selected === 'quorum' 就清零。
+  const inGroup = !settingsOpen && !marketOpen && !native && selected === 'quorum' && omb.view?.kind === 'group';
   useEffect(() => {
+    inGroupRef.current = inGroup;
     if (!inGroup) return;
     writeLastSeen(Date.now());
     setGroupUnread(0);

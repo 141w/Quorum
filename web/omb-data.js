@@ -155,11 +155,13 @@
   async function loadAgents() {
     await loadPluginMeta();
     const s = shell();
-    if (!s) return [...MOCK_AGENTS];
+    // 有 shell 就说明是真实环境：断连时返回空列表并保留断连状态，
+    // 回落假 Agent 会让用户以为本机真的装了 6 个。
+    if (!s) return [];
     const [snap, hosts] = await Promise.all([shellCall(s, 'statusSnapshot'), shellCall(s, 'getHosts', { optional: true })]);
     const rawAgents = snap && Array.isArray(snap.agents) ? snap.agents : [];
     const probes = hosts && Array.isArray(hosts.agents) ? hosts.agents.filter((p) => p && p.installed === true && p.id) : [];
-    if ((!snap || rawAgents.length === 0) && probes.length === 0) return [...MOCK_AGENTS];
+    if ((!snap || rawAgents.length === 0) && probes.length === 0) return [];
 
     const openThreads = Number(snap && snap.hub && snap.hub.open_threads) || 0;
     const quorum = {
@@ -247,7 +249,8 @@
         for (const m of gm) {
           const label = dayLabel(m.createdAt);
           if (label && label !== lastDay) { out.push({ type: 'day', text: label }); lastDay = label; }
-          const isUser = m.from === 'human' || m.from === 'claude-main' || m.from === 'dsh-main';
+          // 只有 human 是本机用户；claude-main / dsh-main 是 Agent，靠右显示会把对话看反。
+          const isUser = m.from === 'human';
           if (isUser) {
             out.push({ type: 'speaker', name: '你', color: '', meta: '', mark: '●' });
             out.push({ type: 'bubble-user', text: String(m.text || '') });
@@ -278,7 +281,8 @@
       for (const m of msgs) {
         const label = dayLabel(m.createdAt);
         if (label && label !== lastDay) { out.push({ type: 'day', text: label }); lastDay = label; }
-        const isUser = m.from === 'human' || m.from === 'claude-main' || m.from === 'dsh-main';
+        // 只有 human 是本机用户；claude-main / dsh-main 是 Agent，靠右显示会把对话看反。
+        const isUser = m.from === 'human';
         if (isUser) {
           out.push({ type:'speaker', name:'你', color:'', meta:'', mark:'●' });
           out.push({ type:'bubble-user', text:String(m.text || '') });

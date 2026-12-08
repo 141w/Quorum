@@ -69,7 +69,8 @@ function main() {
   try { data = readFileSync(join(WEB, 'omb-data.js'), 'utf8'); } catch { check('读取 omb-data.js', false); }
   check('omb.html 先加载 omb-data.js', html.includes('omb-data.js') && html.includes('omb.js') && html.indexOf('omb-data.js') < html.indexOf('omb.js'));
   for (const kw of ['loadAgents','loadMessages','sendGroupMessage','statusSnapshot','window.shell']) check('适配器含 ' + kw, data.includes(kw));
-  check('浏览器回落 mock（无 shell 时，浅拷贝防污染）', data.includes('return [...MOCK_AGENTS]'));
+  // T5 收紧：有 shell 时绝不回落 Mock（断连就是断连，不能伪造 6 个本机 Agent）。
+  check('有 shell 时不回落 mock Agent', !data.includes('return [...MOCK_AGENTS]'));
   check('omb.js 用适配器渲染 roster', js.includes('window.__ombData.loadAgents'));
   check('omb.js 发送走 shell.sendGroupMessage', js.includes('window.__ombData.send'));
   let win = '';

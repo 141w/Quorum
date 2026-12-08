@@ -433,6 +433,8 @@ html[data-focus-modality="pointer"] .settings-view textarea:focus-visible { outl
 .settings-badge.kind-builtin{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 40%,transparent)}
 .settings-badge.kind-third-party{color:var(--warning);border-color:color-mix(in srgb,var(--warning) 40%,transparent)}
 .settings-badge.kind-custom{color:var(--ink-tertiary)}
+.scroll-bottom{position:absolute;left:50%;bottom:96px;transform:translateX(-50%);padding:6px 14px;font-size:12px;border-radius:999px;border:.5px solid var(--hairline);background:var(--panel);color:var(--ink-secondary);cursor:pointer;box-shadow:0 2px 8px rgb(0 0 0 / 12%);z-index:5}
+.scroll-bottom:hover{color:var(--ink-primary);border-color:var(--accent)}
 .inline-status{font-size:12px;margin:6px 0 0}
 .inline-status[data-tone="ok"]{color:var(--success)}
 .inline-status[data-tone="error"]{color:var(--danger)}
