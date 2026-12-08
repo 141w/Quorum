@@ -1,6 +1,6 @@
 # 群聊消息路由方案
 
-> 第 1–8 节描述当前实现（不是设想），已与 `src/quorum.ts` 的 `onEvent()` / `answerMention()` / `review()` / `schedule()` 和 `src/router.ts` 的 `ask()` 对照核实。第 9 节是待办的改进计划，按优先级排列；每完成一项，把对应条目移入上文并把「已知差异」里的对应项删掉。
+> 第 1–8 节描述当前实现（不是设想），已与 `src/quorum.ts` 的 `onEvent()` / `answerMention()` / `review()` / `schedule()` 和 `src/router.ts` 的 `ask()` 对照核实。第 9 节记录已完成的改进与实施结果，原计划项已全部落地。
 
 ## 1. 一句话概括
 
@@ -188,10 +188,6 @@ schedule(reason)         // 防抖 3s（debounceMs，最小 200ms）
 | `mentionedMember` 词边界 + 多 @ | 完成 | `mentionedMembers()` 正则词边界；按 `maxActions` 并行派发 |
 | 别名表进配置 | 完成 | `quorum.aliases`，回退内置表 |
 | 文案修整 | 完成 | 去 @前缀、stderr 不进正文、`mentionsQuorum` 收紧 |
-
-### 仍未做（后续可选）
-
-- **`@成员` 的取消**：已实现，见下方 §10。
 
 ### 补充：取消与限流（2026-12-08 追加）
 
