@@ -1023,10 +1023,11 @@ export function readQuorumModelSetup(cfg: HubConfig, providerId?: string): Quoru
   let models: string[] = [];
   let modelDetails: PiModelEntry[] = [];
   let configured = false;
-  let needsEnvMigration = false;
   try {
     if (existsSync(piModelsPath(agentDir))) {
       const f = JSON.parse(readFileSync(piModelsPath(agentDir), 'utf8')) as PiModelsFile;
+      // 就地迁移：复用已读入的 f，不重复读文件。
+      if (migrateLegacyApiKeyEnv(f, selectedProvider)) persistModelsFile(agentDir, f);
       const p = f.providers?.[selectedProvider];
       if (p) {
         baseUrl = p.baseUrl ?? '';
@@ -1034,8 +1035,6 @@ export function readQuorumModelSetup(cfg: HubConfig, providerId?: string): Quoru
         // 独立 apiKeyEnv 字段仅作为旧数据/元数据兼容读取。
         apiKeyEnv = parseEnvKey(p.apiKey ?? '', p.apiKeyEnv);
         apiKey = apiKeyEnv ? '' : (p.apiKey ?? '');
-        // 旧版本只写了 apiKeyEnv、没写 apiKey：Pi 读不到凭据，需要写回迁移。
-        if (apiKeyEnv && !String(p.apiKey ?? '').trim()) needsEnvMigration = true;
         api = p.api ?? 'openai-completions';
         displayName = p.name ?? '';
         modelDetails = normalizeModels(p.models);
@@ -1044,18 +1043,6 @@ export function readQuorumModelSetup(cfg: HubConfig, providerId?: string): Quoru
       }
     }
   } catch { /* 读不了就当没配 */ }
-  // 旧条目只有 apiKeyEnv、Pi 读不到凭据：顺手把 $NAME 写回 apiKey，一次迁移到位。
-  if (needsEnvMigration && apiKeyEnv) {
-    try {
-      const file = JSON.parse(readFileSync(piModelsPath(agentDir), 'utf8')) as PiModelsFile;
-      const target = file.providers?.[selectedProvider];
-      if (target && !String(target.apiKey ?? '').trim()) {
-        target.apiKey = '$' + apiKeyEnv;
-        writeFileSync(piModelsPath(agentDir), JSON.stringify(file, null, 2) + '\n');
-        try { chmodSync(piModelsPath(agentDir), 0o600); } catch { /* 忽略 */ }
-      }
-    } catch { /* 迁移失败不影响读取 */ }
-  }
   return { providerId: selectedProvider, baseUrl, apiKey, apiKeyEnv, model, api, displayName, models, modelDetails, agentDir, configured };
 }
 
@@ -1071,6 +1058,36 @@ function parseEnvKey(apiKey: string, explicitEnv?: string): string {
   // 此时 Pi 实际用的是明文，不能误报成 env 来源。
   if (raw) return '';
   return String(explicitEnv || '').trim();
+}
+
+/**
+ * 旧条目只写了 apiKeyEnv、没写 apiKey：Pi 读不到凭据，补成 $NAME。
+ * 只在变量名合法时迁移——非法名会被当成明文 Key 发出去，换回一个难以定位的 401。
+ * 返回是否发生了迁移（调用方据此决定是否写盘）。
+ */
+function migrateLegacyApiKeyEnv(file: PiModelsFile, providerId?: string): boolean {
+  let migrated = false;
+  const targets = providerId
+    ? [file.providers?.[providerId]].filter(Boolean)
+    : Object.values(file.providers ?? {});
+  for (const entry of targets) {
+    if (!entry) continue;
+    const envName = String(entry.apiKeyEnv ?? '').trim();
+    if (!envName || String(entry.apiKey ?? '').trim()) continue;
+    // 非法变量名不迁移：否则会被当明文 Key 发出去，只换回一个 401。
+    if (!/^[A-Z][A-Z0-9_]*$/.test(envName)) continue;
+    entry.apiKey = '$' + envName;
+    migrated = true;
+  }
+  return migrated;
+}
+
+/** 把 models.json 写回磁盘（0600）。失败不抛，迁移属尽力而为。 */
+function persistModelsFile(agentDir: string, file: PiModelsFile): void {
+  try {
+    writeFileSync(piModelsPath(agentDir), JSON.stringify(file, null, 2) + '\n');
+    chmodSync(piModelsPath(agentDir), 0o600);
+  } catch { /* 迁移失败不影响读取 */ }
 }
 
 /** 兼容旧格式：models 里可能直接是字符串，也可能是对象。 */
@@ -1219,21 +1236,8 @@ export function listQuorumProviders(cfg: HubConfig): QuorumProviderSummary[] {
   try {
     if (existsSync(piModelsPath(agentDir))) file = JSON.parse(readFileSync(piModelsPath(agentDir), 'utf8')) as PiModelsFile;
   } catch { return []; }
-  // 旧条目只有 apiKeyEnv、Pi 读不到凭据：列一次就顺手补上 $NAME，一次迁移到位。
-  let migrated = false;
-  for (const entry of Object.values(file.providers ?? {})) {
-    const envName = String(entry.apiKeyEnv ?? '').trim();
-    if (envName && !String(entry.apiKey ?? '').trim()) {
-      entry.apiKey = '$' + envName;
-      migrated = true;
-    }
-  }
-  if (migrated) {
-    try {
-      writeFileSync(piModelsPath(agentDir), JSON.stringify(file, null, 2) + '\n');
-      chmodSync(piModelsPath(agentDir), 0o600);
-    } catch { /* 迁移失败不影响展示 */ }
-  }
+  // 旧条目只有 apiKeyEnv、Pi 读不到凭据：列一次就顺手补上 $NAME。
+  if (migrateLegacyApiKeyEnv(file)) persistModelsFile(agentDir, file);
   return Object.entries(file.providers ?? {}).map(([id, p]) => {
     const modelDetails = normalizeModels(p.models);
     const models = modelDetails.map((m) => m.id);

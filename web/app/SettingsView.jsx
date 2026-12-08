@@ -16,7 +16,7 @@ import {brandSrc} from './bridge';
 function statusTone(text) {
   const value = String(text || '');
   if (!value) return 'idle';
-  if (/失败|错误|无法|不能|请先|请输入|请选择/.test(value)) return 'error';
+  if (/失败|错误|无法|不能|请先|请输入|请填写|请选择|未登记|未设置/.test(value)) return 'error';
   if (/中…|中\.\.\.|正在/.test(value)) return 'busy';
   return 'ok';
 }
@@ -311,7 +311,13 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
     // env 模式下变量名为空会拼出字面量 "$"，Shell 不认，只会换回一个莫名其妙的 401。
     const probeEnv = String(apiKeyEnv || currentApiKeyEnv || '').trim();
     if (keySource === 'env' && !/^[A-Z][A-Z0-9_]*$/.test(probeEnv)) {
-      setStatus('请填写环境变量名（大写字母/数字/下划线）');
+      setStatus('请输入环境变量名（大写字母/数字/下划线）');
+      return;
+    }
+    // 新增 provider 时变量还没落盘，主进程白名单查不到，探测必然报「未登记」。
+    // 先存一次再探测，避免用户看到自相矛盾的错误。
+    if (keySource === 'env' && !currentApiKeyEnv) {
+      setStatus('请先保存该提供商，再获取可用模型');
       return;
     }
     setStatus('正在检测上游模型…');

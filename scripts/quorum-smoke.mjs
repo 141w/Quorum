@@ -755,6 +755,34 @@ async function main() {
   await fetch(URL_BASE + '/v1/quorum/providers/legacy-env-only', { method: 'DELETE', headers: H });
 
 
+  console.log('9.995) 迁移边界：非法变量名不迁移、setup 路径也能迁移');
+  const migPath = join(HOME, 'pi', 'models.json');
+  const migFile = JSON.parse(readFileSync(migPath, 'utf8'));
+  // 非法变量名：不能迁移成 $bad-name（那会被当明文 Key 发出去）
+  migFile.providers['bad-env-only'] = {
+    baseUrl: 'https://bad-env.example.com/v1',
+    api: 'openai-completions',
+    apiKeyEnv: 'bad-name',
+    models: ['bad-env-model'],
+  };
+  // 合法变量名 + 设为当前 provider：验证 setup 路径独立可用
+  migFile.providers['setup-mig'] = {
+    baseUrl: 'https://setup-mig.example.com/v1',
+    api: 'openai-completions',
+    apiKeyEnv: 'SETUP_TOKEN',
+    models: ['setup-model'],
+  };
+  writeFileSync(migPath, JSON.stringify(migFile, null, 2));
+
+  await fetch(URL_BASE + '/v1/quorum/models', { headers: H });
+  const afterMig = JSON.parse(readFileSync(migPath, 'utf8'));
+  check('非法变量名不被迁移成 $NAME', !afterMig.providers['bad-env-only'].apiKey, JSON.stringify(afterMig.providers['bad-env-only'] && afterMig.providers['bad-env-only'].apiKey));
+  check('合法变量名迁移成 $NAME', afterMig.providers['setup-mig'].apiKey === '$SETUP_TOKEN', JSON.stringify(afterMig.providers['setup-mig'] && afterMig.providers['setup-mig'].apiKey));
+
+  await fetch(URL_BASE + '/v1/quorum/providers/bad-env-only', { method: 'DELETE', headers: H });
+  await fetch(URL_BASE + '/v1/quorum/providers/setup-mig', { method: 'DELETE', headers: H });
+
+
   console.log('10) 取消正在进行的会诊');
   await waitIdle(H);
   writeFileSync(join(HOME, 'slow-worker.mjs'), "setTimeout(()=>{process.stdout.write('should-not-appear')},30000);");
