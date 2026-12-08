@@ -719,6 +719,42 @@ async function main() {
   await fetch(URL_BASE + '/v1/quorum/providers/plain-provider', { method: 'DELETE', headers: H });
 
 
+  console.log('9.99) 剩余边界：明文优先、旧 apiKeyEnv 迁移、env 名校验');
+  // 1) 明文 Key 与 apiKeyEnv 同时存在时，必须按明文（Pi 实际用的那个）判定。
+  const bothPath = join(HOME, 'pi', 'models.json');
+  const bothFile = JSON.parse(readFileSync(bothPath, 'utf8'));
+  bothFile.providers['both-provider'] = {
+    baseUrl: 'https://both.example.com/v1',
+    api: 'openai-completions',
+    apiKey: '{{SECRET_jjm9kfza}}-both',
+    apiKeyEnv: 'BOTH_TOKEN',
+    models: ['both-model'],
+  };
+  writeFileSync(bothPath, JSON.stringify(bothFile, null, 2));
+  const bothList = await (await fetch(URL_BASE + '/v1/quorum/models', { headers: H })).json();
+  const bothSummary = (bothList.providers || []).find((pp) => pp.id === 'both-provider');
+  check('明文与 apiKeyEnv 并存时判为明文', bothSummary && bothSummary.apiKeySource === 'plain', JSON.stringify(bothSummary && bothSummary.apiKeySource));
+  check('并存时不误报 env 分类', bothSummary && bothSummary.kind === 'custom', String(bothSummary && bothSummary.kind));
+
+  // 2) 旧版本只写 apiKeyEnv 的条目，读取时自动补上 $NAME。
+  const oldPath = join(HOME, 'pi', 'models.json');
+  const oldFile = JSON.parse(readFileSync(oldPath, 'utf8'));
+  oldFile.providers['legacy-env-only'] = {
+    baseUrl: 'https://legacy-env.example.com/v1',
+    api: 'openai-completions',
+    apiKeyEnv: 'LEGACY_TOKEN',
+    models: ['legacy-env-model'],
+  };
+  writeFileSync(oldPath, JSON.stringify(oldFile, null, 2));
+  await fetch(URL_BASE + '/v1/quorum/models', { headers: H });
+  const migratedFile = JSON.parse(readFileSync(oldPath, 'utf8'));
+  const migratedProv = migratedFile.providers['legacy-env-only'];
+  check('旧 apiKeyEnv 条目自动补上 $NAME', migratedProv && migratedProv.apiKey === '$LEGACY_TOKEN', JSON.stringify(migratedProv && migratedProv.apiKey));
+
+  await fetch(URL_BASE + '/v1/quorum/providers/both-provider', { method: 'DELETE', headers: H });
+  await fetch(URL_BASE + '/v1/quorum/providers/legacy-env-only', { method: 'DELETE', headers: H });
+
+
   console.log('10) 取消正在进行的会诊');
   await waitIdle(H);
   writeFileSync(join(HOME, 'slow-worker.mjs'), "setTimeout(()=>{process.stdout.write('should-not-appear')},30000);");

@@ -308,9 +308,15 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   }
 
   async function detectModels() {
+    // env 模式下变量名为空会拼出字面量 "$"，Shell 不认，只会换回一个莫名其妙的 401。
+    const probeEnv = String(apiKeyEnv || currentApiKeyEnv || '').trim();
+    if (keySource === 'env' && !/^[A-Z][A-Z0-9_]*$/.test(probeEnv)) {
+      setStatus('请填写环境变量名（大写字母/数字/下划线）');
+      return;
+    }
     setStatus('正在检测上游模型…');
     try {
-      const probeKey = keySource === 'env' ? '$' + (apiKeyEnv || currentApiKeyEnv || '') : apiKey;
+      const probeKey = keySource === 'env' ? '$' + probeEnv : apiKey;
       const ids = await shell?.fetchUpstreamModels?.(baseUrl, probeKey);
       const list = Array.isArray(ids) ? ids : [];
       setModels(list.map((id) => ({ value: id, label: id })));
