@@ -1,9 +1,11 @@
 import React, {useEffect, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Theme} from '@astryxdesign/core/theme';
+import {LayerProvider} from '@astryxdesign/core/Layer';
 import {themes, defaultThemeSlug} from './astryx-themes';
 import './styles.css';
 import App from './App';
+import ErrorBoundary from './ErrorBoundary';
 
 const SKIN_KEY = 'quorum.omb.skin';
 
@@ -58,9 +60,15 @@ function Root() {
 
   const mode = resolveSkin(skin, dark) === 'midnight' ? 'dark' : 'light';
   return (
-    <Theme theme={themes[defaultThemeSlug]} mode={mode}>
-      <App skin={skin} setSkin={setSkin} />
-    </Theme>
+    <ErrorBoundary>
+      <Theme theme={themes[defaultThemeSlug]} mode={mode}>
+        {/* LayerProvider 统一承载 Toast 与浮层：不包会让 Toast 脱离 #root 自挂载，
+            bottomEnd / maxVisible:3 等配置全部失效，控制台还会报 LayerProvider 警告。 */}
+        <LayerProvider toast={{position: 'bottomEnd', maxVisible: 3}}>
+          <App skin={skin} setSkin={setSkin} />
+        </LayerProvider>
+      </Theme>
+    </ErrorBoundary>
   );
 }
 

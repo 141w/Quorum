@@ -104,6 +104,18 @@ check('DesktopPane 排队保留激活意图', read('shell/src/main/desktop-pane.
 check('WebPane 先设 bounds 再显示', read('shell/src/main/web-pane.ts').includes('if (this.lastRect) this.applyBounds(this.lastRect)'));
 check('WebPane close 清空 lastRect', read('shell/src/main/web-pane.ts').includes('this.lastRect = null'));
 check('DesktopPane 提示文案为 Quorum', !read('shell/src/main/desktop-pane.ts').includes('Agent Hub Shell / Electron'));
+check('接入 LayerProvider', read('web/app/main.jsx').includes('LayerProvider') && read('web/app/main.jsx').includes('maxVisible'));
+check('有 ErrorBoundary 兜底', read('web/app/main.jsx').includes('ErrorBoundary') && read('web/app/ErrorBoundary.jsx').includes('getDerivedStateFromError'));
+check('toast 全局在 effect 中赋值', app.includes('window.__quorumToast = showToast;') && app.includes('useEffect'));
+check('取消失败 toast 带 uniqueID', chat.includes("uniqueID: 'cancel-failed'"));
+check('CSS 无未定义 --color-* 引用', !read('web/app/styles.css').includes('var(--color-'));
+check('项目 token 已显式定义', read('web/app/styles.css').includes('--panel-hover:') && read('web/app/styles.css').includes('--hairline:'));
+check('build-web 自动版本戳', read('scripts/build-web.mjs').includes('createHash') && read('scripts/build-web.mjs').includes('stamp'));
+check('build-web 默认压缩', read('scripts/build-web.mjs').includes('minify'));
+check('brandSrc 剥离 -desktop', read('web/app/bridge.js').includes('-desktop'));
+check('Sidebar 用真实进行中计数', read('web/app/Sidebar.jsx').includes('busyCount'));
+check('Sidebar 区分空列表与无匹配', read('web/app/Sidebar.jsx').includes('还没有已注册的 Agent'));
+check('Agent 气泡有读屏发言者', chat.includes('sr-only') && read('web/app/styles.css').includes('.sr-only'));
 check('openGroup 先同步选中态再 await', useOmb.includes("selectedRef.current = {kind: 'group'}") && useOmb.includes("setView({kind: 'group'})"));
 check('轮询用请求序号丢弃过期响应', useOmb.includes('seqRef') && useOmb.includes('seq !== seqRef.current'));
 check('订阅 shell.onStatus 驱动在线态', useOmb.includes('shell.onStatus'));

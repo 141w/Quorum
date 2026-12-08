@@ -39,8 +39,12 @@ function writeLastView(id) {
 export default function App({skin, setSkin}) {
   const omb = useOmb();
   const showToast = useToast();
-  // 让非 React 组件（ChatView 等）也能弹 toast，避免各处只打 console。
-  window.__quorumToast = showToast;
+  // 兼容旧调用点（少量非组件路径仍读全局）。在 effect 里写而不是 render 期：
+  // render 期改全局属于副作用，并发渲染下会被重复执行。
+  useEffect(() => {
+    window.__quorumToast = showToast;
+    return () => { if (window.__quorumToast === showToast) delete window.__quorumToast; };
+  }, [showToast]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState(null);
   const [marketOpen, setMarketOpen] = useState(false);
@@ -459,6 +463,7 @@ export default function App({skin, setSkin}) {
             onGroup={omb.openGroup}
             onOpenThread={omb.openThread}
             onOpenSettings={() => void openSettings()}
+            onToast={showToast}
             loading={omb.loading}
             error={omb.error}
             model={model}

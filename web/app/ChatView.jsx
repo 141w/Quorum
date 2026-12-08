@@ -47,7 +47,7 @@ function Approval({token, onAnswer}) {
   );
 }
 
-export default function ChatView({view, messages, quorum, members, threads, send, onRefresh, onGroup, onOpenThread, onOpenSettings, loading, error, model}) {
+export default function ChatView({view, messages, quorum, members, threads, send, onRefresh, onGroup, onOpenThread, onOpenSettings, loading, error, model, onToast}) {
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [plusOpen, setPlusOpen] = useState(false);
@@ -196,6 +196,8 @@ export default function ChatView({view, messages, quorum, members, threads, send
             </span>
           )}
           <div className="msg-body">
+            {/* 头像对读屏是隐藏的，用 sr-only 补出发言者，否则分不清谁在说话。 */}
+            <span className="sr-only">{name || 'Agent'}：</span>
             <Bubble type={token.type} text={token.text} joined={joined} />
             {token.threadId ? (
               <button
@@ -256,7 +258,9 @@ export default function ChatView({view, messages, quorum, members, threads, send
                   } catch (err) {
                     console.error('[omb] 取消失败:', err);
                     // 只打 console 用户会以为按钮没反应；失败必须可见。
-                    window.__quorumToast?.({ body: '取消失败：' + String(err?.message || err), type: 'error' });
+                    // uniqueID 去重：连点取消不会堆出一排一样的 toast。
+                    const notify = onToast || window.__quorumToast;
+                    notify?.({ body: '取消失败：' + String(err?.message || err), type: 'error', uniqueID: 'cancel-failed' });
                   }
                 }}
                 title="中断这次会诊（杀掉运行中的实例）"

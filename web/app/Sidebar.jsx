@@ -22,7 +22,7 @@ function relTime(seconds) {
   return Math.floor(seconds / 86400) + ' 天前';
 }
 
-function AgentRow({agent, selected, onSelect, primary, rail, doneInfo, unread = 0}) {
+function AgentRow({agent, selected, onSelect, primary, rail, doneInfo, unread = 0, busyCount = 0}) {
   const [label, cls] = STATE_META[agent.state] || STATE_META.idle;
   const meta = primary ? '' : relTime(agent.last_event_age_s);
   return (
@@ -36,7 +36,7 @@ function AgentRow({agent, selected, onSelect, primary, rail, doneInfo, unread = 
       <AgentHud agent={agent} rail={rail} label={agent.display_name || agent.id} />
       <span className="row-text">
         <span className="row-title">{agent.display_name || agent.id}</span>
-        <span className="row-sub">{agent.last_thread_title || (primary ? '联合会诊 · 0 个进行中' : '')}</span>
+        <span className="row-sub">{agent.last_thread_title || (primary ? '联合会诊 · ' + (busyCount || 0) + ' 个进行中' : '')}</span>
         {agent.waiting_on_you ? <span className="row-badge">待你回复</span> : null}
         {!agent.waiting_on_you && unread > 0 ? <span className="row-badge unread">{unread > 99 ? '99+' : unread} 条新消息</span> : null}
       </span>
@@ -54,6 +54,8 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
   const q = filter.trim().toLowerCase();
   const visible = members.filter((a) => !q || String(a.display_name || a.id).toLowerCase().includes(q) || String(a.id).toLowerCase().includes(q));
   const rail = size < 168;
+  // 真实进行中数量：之前写死 0，和实际状态对不上。
+  const busyCount = members.filter((a) => a.state === 'busy' || a.state === 'waiting').length;
   return (
     <VStack
       className="sidebar"
@@ -86,12 +88,17 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
           primary
           rail={rail}
           unread={groupUnread}
+          busyCount={busyCount}
         />
         <Text className="roster-group-label">本机 Agent</Text>
         {visible.map((agent) => (
           <AgentRow key={agent.id} agent={agent} selected={selected === agent.id} onSelect={onSelect} rail={rail} doneInfo={doneAgents[agent.id]} />
         ))}
-        {visible.length === 0 ? <Text className="row-sub" style={{padding: '8px'}}>没有匹配的 Agent</Text> : null}
+        {visible.length === 0 ? (
+          <Text className="row-sub" style={{padding: '8px'}}>
+            {filter.trim() ? '没有匹配的 Agent' : '还没有已注册的 Agent'}
+          </Text>
+        ) : null}
       </VStack>
 
       <button className="resize-handle" type="button" aria-label="调整侧边栏宽度" onPointerDown={onResizeStart} />

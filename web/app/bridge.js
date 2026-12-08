@@ -43,7 +43,11 @@ export function subscribe(cb) {
 }
 
 export function brandSrc(runtime) {
-  const key = String(runtime || 'generic').replace(/-(consult|main|web|cli|agent)$/, '');
+  // 剥掉常见后缀：dsh-desktop 要落到 dsh 的图标，否则会显示成 Quorum 默认 logo。
+  const raw = String(runtime || 'generic');
+  const key = raw
+    .replace(/-(consult|main|web|cli|agent|desktop)$/, '')
+    .replace(/^dsh-desktop$/, 'dsh');
   const pluginIcons = (typeof window !== 'undefined' && window.__quorumPluginIcons) || {};
   const plugin = pluginIcons[key];
   if (plugin) {
