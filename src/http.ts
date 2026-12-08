@@ -630,6 +630,7 @@ async function handle(
         displayName: setup.displayName,
         models: setup.models,
         apiKeyMask: setup.apiKey ? '****' + setup.apiKey.slice(-4) : '',
+        apiKeyEnv: setup.apiKeyEnv,
         configured: setup.configured,
       },
     });
@@ -645,6 +646,7 @@ async function handle(
       providerId,
       baseUrl: String(body.baseUrl ?? ''),
       apiKey: String(body.apiKey ?? ''),
+      apiKeyEnv: body.apiKeyEnv ? String(body.apiKeyEnv) : undefined,
       model: String(body.model ?? ''),
       api: body.api ? String(body.api) : undefined,
       displayName: body.displayName ? String(body.displayName) : undefined,

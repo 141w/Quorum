@@ -21,6 +21,8 @@ function statusTone(text) {
   return 'ok';
 }
 
+const KIND_LABEL = { builtin: '内置', 'third-party': '第三方', custom: '自定义' };
+
 const LIMIT_LABELS = {
   maxHops: '线程跳数上限',
   consultTimeoutS: '会诊超时',
@@ -80,7 +82,10 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   const [baseUrl, setBaseUrl] = useState('');
   const [storedBaseUrl, setStoredBaseUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
+  const [apiKeyEnv, setApiKeyEnv] = useState('');
+  const [keySource, setKeySource] = useState('plain');
   const [apiKeyMask, setApiKeyMask] = useState('');
+  const [currentApiKeyEnv, setCurrentApiKeyEnv] = useState('');
   const [model, setModel] = useState('');
   const [models, setModels] = useState([]);
   const [protocol, setProtocol] = useState('openai-completions');
@@ -124,6 +129,8 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
     setBaseUrl(current.baseUrl || '');
     setStoredBaseUrl(current.baseUrl || '');
     setApiKeyMask(current.apiKeyMask || '');
+    setCurrentApiKeyEnv(current.apiKeyEnv || '');
+    if (current.apiKeyEnv && !current.apiKeyMask) setKeySource('env');
     setModel(current.model || '');
     setModels(Array.isArray(quorum?.options) ? quorum.options : []);
     setProtocol(current.api || 'openai-completions');
@@ -211,13 +218,22 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
     const typedKey = apiKey.trim();
     const selected = String(model || '').trim();
     if (!selected) { setStatus('请先选择或填写模型'); return; }
-    if (!typedKey && !apiKeyMask) { setStatus('请输入 API Key'); return; }
+    const envName = String(apiKeyEnv || '').trim();
+    const usingEnv = keySource === 'env';
+    if (usingEnv) {
+      if (!envName && !currentApiKeyEnv) { setStatus('请填写环境变量名'); return; }
+      if (envName && !/^[A-Z][A-Z0-9_]*$/.test(envName)) { setStatus('环境变量名必须是大写字母/数字/下划线'); return; }
+    } else if (!typedKey && !apiKeyMask) {
+      setStatus('请输入 API Key');
+      return;
+    }
     setStatus('保存中…');
     try {
       const result = await shell?.saveQuorumModel?.({
         providerId,
         baseUrl,
-        apiKey: typedKey,
+        apiKey: usingEnv ? '' : typedKey,
+        apiKeyEnv: usingEnv ? envName : '',
         model: selected,
         api: protocol,
         displayName,
@@ -239,6 +255,8 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
     setBaseUrl('');
     setProtocol('openai-completions');
     setApiKey('');
+    setApiKeyEnv('');
+    setKeySource('plain');
     setEditingKeyMask('');
     setModel('');
     setModelCatalog([]);
@@ -253,6 +271,8 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
     setProtocol(provider.api || 'openai-completions');
     setApiKey('');
     setEditingKeyMask(provider.apiKeyMask || '');
+    setApiKeyEnv(provider.apiKeyEnv || '');
+    setKeySource(provider.apiKeySource === 'env' ? 'env' : 'plain');
     setModel(provider.active ? model : (provider.models?.[0] || ''));
     setModelCatalog(Array.isArray(provider.models) ? provider.models : []);
     setShowProviderForm(true);
@@ -461,7 +481,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                   <div className="settings-provider-row" key={provider.id}>
                     <span className={'settings-provider-dot ' + (provider.configured ? 'is-ok' : 'is-warn')} />
                     <strong>{provider.displayName || provider.id}</strong>
-                    <span className="settings-badge">自定义</span>
+                    <span className={'settings-badge kind-' + (provider.kind || 'custom')}>{KIND_LABEL[provider.kind] || '自定义'}</span>
                     {provider.active ? <span className="settings-hint">当前</span> : null}
                     <span className="settings-provider-spacer" />
                     <button className="ctl-pill" type="button" onClick={() => startEditProvider(provider)}>编辑</button>
@@ -523,11 +543,25 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
               <input
                 id="quorumApiKey"
                 className="settings-input"
-                type="password"
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder={(editingKeyMask || apiKeyMask) ? '已保存 ' + (editingKeyMask || apiKeyMask) + '，留空沿用' : '输入 API 密钥'}
+                type={keySource === 'env' ? 'text' : 'password'}
+                value={keySource === 'env' ? apiKeyEnv : apiKey}
+                onChange={(e) => (keySource === 'env' ? setApiKeyEnv(e.target.value) : setApiKey(e.target.value))}
+                placeholder={keySource === 'env'
+                  ? '环境变量名，如 MAGPIE_GATEWAY_KEY'
+                  : ((editingKeyMask || apiKeyMask) ? '已保存 ' + (editingKeyMask || apiKeyMask) + '，留空沿用' : '输入 API 密钥')}
               />
+            </div>
+            <div className="settings-row settings-form-inline">
+              <label>密钥来源</label>
+              <select
+                className="settings-input"
+                value={keySource}
+                onChange={(e) => setKeySource(e.target.value)}
+              >
+                <option value="plain">直接填写密钥</option>
+                <option value="env">引用环境变量</option>
+              </select>
+              <span className="settings-hint">{keySource === 'env' ? '密钥不落盘，运行时从环境变量读取' : '密钥写入 models.json（权限 0600）'}</span>
             </div>
             <div className="settings-row settings-form-inline">
               <label>模型目录</label>

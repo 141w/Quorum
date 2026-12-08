@@ -609,6 +609,62 @@ async function main() {
   await fetch(URL_BASE + '/v1/quorum/providers/legacy-provider', { method: 'DELETE', headers: H });
 
 
+  console.log('9.95) 密钥可用环境变量（不落盘明文）');
+  await waitIdle(H);
+  const envSave = await fetch(URL_BASE + '/v1/quorum/model', {
+    method: 'POST', headers: H,
+    body: JSON.stringify({
+      providerId: 'env-provider',
+      baseUrl: 'https://gateway.example.com/v1',
+      apiKey: '',
+      apiKeyEnv: 'GATEWAY_TOKEN',
+      model: 'env-model',
+      api: 'openai-completions',
+      displayName: '网关测试',
+      models: ['env-model'],
+    }),
+  });
+  const envBody = await envSave.json();
+  check('用环境变量保存成功', envSave.status === 200 && envBody.ok === true, JSON.stringify(envBody).slice(0, 300));
+
+  const envFile = JSON.parse(readFileSync(join(HOME, 'pi', 'models.json'), 'utf8'));
+  const envProv = envFile.providers['env-provider'];
+  check('models.json 记录了 apiKeyEnv', envProv && envProv.apiKeyEnv === 'GATEWAY_TOKEN', JSON.stringify(envProv));
+  check('models.json 不含明文 apiKey', envProv && !envProv.apiKey, JSON.stringify(envProv));
+
+  const envList = await (await fetch(URL_BASE + '/v1/quorum/models', { headers: H })).json();
+  const envSummary = (envList.providers || []).find((pp) => pp.id === 'env-provider');
+  check('summary 标记密钥来源为 env', envSummary && envSummary.apiKeySource === 'env', JSON.stringify(envSummary && envSummary.apiKeySource));
+  check('summary 带回环境变量名', envSummary && envSummary.apiKeyEnv === 'GATEWAY_TOKEN', JSON.stringify(envSummary && envSummary.apiKeyEnv));
+  check('env 来源也算已配置', envSummary && envSummary.configured === true, JSON.stringify(envSummary && envSummary.configured));
+
+  const badEnv = await fetch(URL_BASE + '/v1/quorum/model', {
+    method: 'POST', headers: H,
+    body: JSON.stringify({
+      providerId: 'bad-env', baseUrl: 'https://x.example.com/v1', apiKey: '', apiKeyEnv: 'bad-name',
+      model: 'm', api: 'openai-completions', models: ['m'],
+    }),
+  });
+  check('非法环境变量名被拒绝', badEnv.status === 400, String(badEnv.status));
+
+  console.log('9.96) provider 分类标签');
+  const plainSave = await fetch(URL_BASE + '/v1/quorum/model', {
+    method: 'POST', headers: H,
+    body: JSON.stringify({
+      providerId: 'plain-provider', baseUrl: 'https://plain.example.com/v1', apiKey: 'sk-plain',
+      model: 'plain-model', api: 'openai-completions', models: ['plain-model'],
+    }),
+  });
+  check('明文 provider 保存成功', plainSave.status === 200);
+  const kindList = await (await fetch(URL_BASE + '/v1/quorum/models', { headers: H })).json();
+  const kindOf = (id) => ((kindList.providers || []).find((pp) => pp.id === id) || {}).kind;
+  check('环境变量 provider 归类 third-party', kindOf('env-provider') === 'third-party', String(kindOf('env-provider')));
+  check('明文自建 provider 归类 custom', kindOf('plain-provider') === 'custom', String(kindOf('plain-provider')));
+
+  await fetch(URL_BASE + '/v1/quorum/providers/env-provider', { method: 'DELETE', headers: H });
+  await fetch(URL_BASE + '/v1/quorum/providers/plain-provider', { method: 'DELETE', headers: H });
+
+
   console.log('10) 取消正在进行的会诊');
   await waitIdle(H);
   writeFileSync(join(HOME, 'slow-worker.mjs'), "setTimeout(()=>{process.stdout.write('should-not-appear')},30000);");

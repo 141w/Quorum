@@ -982,6 +982,8 @@ interface PiModelsFile {
     baseUrl?: string;
     api?: string;
     apiKey?: string;
+    /** 密钥来自环境变量时填变量名；与 apiKey 二选一，优先 apiKey */
+    apiKeyEnv?: string;
     name?: string;
     models?: PiModelEntry[];
   }>;
@@ -997,6 +999,8 @@ export interface QuorumModelSetup {
   models: string[];
   /** 模型的完整元数据（name/contextWindow/maxTokens/input），与 models 同序 */
   modelDetails: PiModelEntry[];
+  /** 密钥来自环境变量时的变量名（此时 apiKey 为空） */
+  apiKeyEnv: string;
   agentDir: string;
   /** 是否已在隔离目录里配好 */
   configured: boolean;
@@ -1013,6 +1017,7 @@ export function readQuorumModelSetup(cfg: HubConfig, providerId?: string): Quoru
   const model = cfg.quorum.model ?? '';
   let baseUrl = '';
   let apiKey = '';
+  let apiKeyEnv = '';
   let api = 'openai-completions';
   let displayName = '';
   let models: string[] = [];
@@ -1025,15 +1030,17 @@ export function readQuorumModelSetup(cfg: HubConfig, providerId?: string): Quoru
       if (p) {
         baseUrl = p.baseUrl ?? '';
         apiKey = p.apiKey ?? '';
+        apiKeyEnv = p.apiKeyEnv ?? '';
         api = p.api ?? 'openai-completions';
         displayName = p.name ?? '';
         modelDetails = normalizeModels(p.models);
         models = modelDetails.map((m) => m.id);
-        configured = Boolean(baseUrl && apiKey && modelDetails.some((m) => m.id === model));
+        // 明文密钥或环境变量名，任一存在即算已配置凭据。
+        configured = Boolean(baseUrl && (apiKey || apiKeyEnv) && modelDetails.some((m) => m.id === model));
       }
     }
   } catch { /* 读不了就当没配 */ }
-  return { providerId: selectedProvider, baseUrl, apiKey, model, api, displayName, models, modelDetails, agentDir, configured };
+  return { providerId: selectedProvider, baseUrl, apiKey, apiKeyEnv, model, api, displayName, models, modelDetails, agentDir, configured };
 }
 
 /** 兼容旧格式：models 里可能直接是字符串，也可能是对象。 */
@@ -1065,7 +1072,7 @@ function normalizeModels(raw: unknown): PiModelEntry[] {
 export function writeQuorumModelSetup(
   cfg: HubConfig,
   input: {
-    providerId?: string; baseUrl: string; apiKey: string; model: string; api?: string;
+    providerId?: string; baseUrl: string; apiKey: string; apiKeyEnv?: string; model: string; api?: string;
     displayName?: string; models?: string[]; contextWindow?: number; maxTokens?: number;
     /** 支持 text / image；不传则沿用已有值 */
     input?: string[];
@@ -1089,8 +1096,14 @@ export function writeQuorumModelSetup(
   } catch { /* 覆盖写 */ }
   file.providers = file.providers ?? {};
   const existing = file.providers[providerId];
+  const typedApiKeyEnv = String(input.apiKeyEnv ?? '').trim();
+  // 密钥二选一：明文 apiKey 优先，其次环境变量名。两者都没有才报错。
   const apiKey = typedApiKey || existing?.apiKey || '';
-  if (!apiKey) return { setup: readQuorumModelSetup(cfg), error: 'API Key 不能为空' };
+  const apiKeyEnv = typedApiKeyEnv || (apiKey ? '' : (existing?.apiKeyEnv ?? ''));
+  if (!apiKey && !apiKeyEnv) return { setup: readQuorumModelSetup(cfg), error: 'API Key 不能为空（或填一个环境变量名）' };
+  if (apiKeyEnv && !/^[A-Z][A-Z0-9_]*$/.test(apiKeyEnv)) {
+    return { setup: readQuorumModelSetup(cfg), error: '环境变量名必须是大写字母/数字/下划线，如 MAGPIE_GATEWAY_KEY' };
+  }
   const allowedApis = new Set(['openai-completions', 'openai-responses', 'anthropic-messages', 'google-generative-ai']);
   const api = input.api && allowedApis.has(input.api) ? input.api : (existing?.api ?? 'openai-completions');
   const requestedModels = (input.models ?? []).map((id) => String(id).trim()).filter(Boolean);
@@ -1117,7 +1130,8 @@ export function writeQuorumModelSetup(
   file.providers[providerId] = {
     baseUrl,
     api,
-    apiKey,
+    ...(apiKey ? { apiKey } : {}),
+    ...(apiKeyEnv ? { apiKeyEnv } : {}),
     name: input.displayName?.trim() || existing?.name || '',
     models,
   };
@@ -1135,6 +1149,12 @@ export interface QuorumProviderSummary {
   /** 模型的完整元数据，与 models 同序 */
   modelDetails: PiModelEntry[];
   apiKeyMask: string;
+  /** 密钥来源：plain=明文，env=环境变量 */
+  apiKeySource: 'plain' | 'env' | 'none';
+  /** 环境变量名（apiKeySource=env 时有值） */
+  apiKeyEnv: string;
+  /** 分类：builtin=内置官方，third-party=第三方网关，custom=自定义 */
+  kind: 'builtin' | 'third-party' | 'custom';
   configured: boolean;
   active: boolean;
 }
@@ -1149,6 +1169,9 @@ export function listQuorumProviders(cfg: HubConfig): QuorumProviderSummary[] {
   return Object.entries(file.providers ?? {}).map(([id, p]) => {
     const modelDetails = normalizeModels(p.models);
     const models = modelDetails.map((m) => m.id);
+    const apiKey = p.apiKey ?? '';
+    const apiKeyEnv = p.apiKeyEnv ?? '';
+    const apiKeySource: 'plain' | 'env' | 'none' = apiKey ? 'plain' : apiKeyEnv ? 'env' : 'none';
     return {
       id,
       displayName: p.name || id,
@@ -1156,11 +1179,29 @@ export function listQuorumProviders(cfg: HubConfig): QuorumProviderSummary[] {
       api: p.api ?? 'openai-completions',
       models,
       modelDetails,
-      apiKeyMask: p.apiKey ? '****' + p.apiKey.slice(-4) : '',
-      configured: Boolean(p.baseUrl && p.apiKey && models.length),
+      apiKeyMask: apiKey ? '****' + apiKey.slice(-4) : '',
+      apiKeySource,
+      apiKeyEnv,
+      kind: providerKind(id, apiKeySource),
+      configured: Boolean(p.baseUrl && (apiKey || apiKeyEnv) && models.length),
       active: id === activeId,
     };
   });
+}
+
+/** 已知的内置官方 provider（走官方端点，不是自建网关）。 */
+const BUILTIN_PROVIDERS = new Set(['magpie', 'deepseek', 'openai', 'anthropic', 'google']);
+
+/**
+ * provider 分类：
+ * - builtin：内置官方名单里的
+ * - third-party：用环境变量取密钥（说明是走网关/代理，密钥由外部注入）
+ * - custom：其余（用户自己填 BaseURL + 明文 Key）
+ */
+function providerKind(id: string, apiKeySource: 'plain' | 'env' | 'none'): 'builtin' | 'third-party' | 'custom' {
+  if (BUILTIN_PROVIDERS.has(id)) return 'builtin';
+  if (apiKeySource === 'env') return 'third-party';
+  return 'custom';
 }
 
 export function deleteQuorumProvider(cfg: HubConfig, providerId: string): boolean {

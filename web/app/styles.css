@@ -430,6 +430,9 @@ html[data-focus-modality="pointer"] .settings-view select:focus-visible,
 html[data-focus-modality="pointer"] .settings-view textarea:focus-visible { outline: none !important; box-shadow: none !important; }
 
 /* 应用内提示：就地状态与横幅（见 docs/NOTIFICATION-DESIGN.md） */
+.settings-badge.kind-builtin{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 40%,transparent)}
+.settings-badge.kind-third-party{color:var(--warning);border-color:color-mix(in srgb,var(--warning) 40%,transparent)}
+.settings-badge.kind-custom{color:var(--ink-tertiary)}
 .inline-status{font-size:12px;margin:6px 0 0}
 .inline-status[data-tone="ok"]{color:var(--success)}
 .inline-status[data-tone="error"]{color:var(--danger)}
