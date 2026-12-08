@@ -314,9 +314,9 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
       setStatus('请输入环境变量名（大写字母/数字/下划线）');
       return;
     }
-    // 新增 provider 时变量还没落盘，主进程白名单查不到，探测必然报「未登记」。
-    // 先存一次再探测，避免用户看到自相矛盾的错误。
-    if (keySource === 'env' && !currentApiKeyEnv) {
+    // 主进程白名单只认 models.json 里已落盘的变量名。
+    // 新增 provider、或编辑时改了变量名，探测都会报「未登记」——先存一次再来。
+    if (keySource === 'env' && probeEnv !== String(currentApiKeyEnv || '').trim()) {
       setStatus('请先保存该提供商，再获取可用模型');
       return;
     }

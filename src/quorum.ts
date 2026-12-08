@@ -8,7 +8,7 @@
  * - 兼容：@Quorum / @steward / 群主 都可以唤起它；steward 作为旧名在配置、CLI、HTTP、事件名各处均仍被接受。
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync, renameSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Agent, ContextPackage, HubConfig, Message, QuorumBrowseConfig, QuorumConfig, Thread } from './types.js';
@@ -1057,7 +1057,10 @@ function parseEnvKey(apiKey: string, explicitEnv?: string): string {
   // 明文 Key 优先于独立 apiKeyEnv 字段：手工编辑过的 models.json 可能两个都有，
   // 此时 Pi 实际用的是明文，不能误报成 env 来源。
   if (raw) return '';
-  return String(explicitEnv || '').trim();
+  // 非法变量名（如 bad-name）不能当成有效凭据：迁移会跳过它，Pi 也读不到，
+  // 这里返回空串让 configured 如实为 false，而不是显示「已配置」却跑不通。
+  const envName = String(explicitEnv || '').trim();
+  return /^[A-Z][A-Z0-9_]*$/.test(envName) ? envName : '';
 }
 
 /**
@@ -1082,12 +1085,22 @@ function migrateLegacyApiKeyEnv(file: PiModelsFile, providerId?: string): boolea
   return migrated;
 }
 
-/** 把 models.json 写回磁盘（0600）。失败不抛，迁移属尽力而为。 */
+/**
+ * 把 models.json 写回磁盘（0600），用「临时文件 + rename」原子写。
+ * 直接 writeFileSync 覆盖的话，写一半崩溃或与 writeQuorumModelSetup 并发，
+ * 会截断文件把所有 provider 和密钥一起丢掉。
+ * 失败不抛：迁移属尽力而为，不能因为迁移失败挡住读取。
+ */
 function persistModelsFile(agentDir: string, file: PiModelsFile): void {
+  const target = piModelsPath(agentDir);
+  const tmp = target + '.tmp-' + process.pid + '-' + Date.now();
   try {
-    writeFileSync(piModelsPath(agentDir), JSON.stringify(file, null, 2) + '\n');
-    chmodSync(piModelsPath(agentDir), 0o600);
-  } catch { /* 迁移失败不影响读取 */ }
+    writeFileSync(tmp, JSON.stringify(file, null, 2) + '\n');
+    renameSync(tmp, target);
+    chmodSync(target, 0o600);
+  } catch {
+    try { unlinkSync(tmp); } catch { /* 清理失败不阻塞 */ }
+  }
 }
 
 /** 兼容旧格式：models 里可能直接是字符串，也可能是对象。 */

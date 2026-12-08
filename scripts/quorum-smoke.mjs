@@ -755,7 +755,7 @@ async function main() {
   await fetch(URL_BASE + '/v1/quorum/providers/legacy-env-only', { method: 'DELETE', headers: H });
 
 
-  console.log('9.995) 迁移边界：非法变量名不迁移、setup 路径也能迁移');
+  console.log('9.995) 迁移边界：非法变量名不迁移、setup 路径独立可用');
   const migPath = join(HOME, 'pi', 'models.json');
   const migFile = JSON.parse(readFileSync(migPath, 'utf8'));
   // 非法变量名：不能迁移成 $bad-name（那会被当明文 Key 发出去）
@@ -765,22 +765,48 @@ async function main() {
     apiKeyEnv: 'bad-name',
     models: ['bad-env-model'],
   };
-  // 合法变量名 + 设为当前 provider：验证 setup 路径独立可用
-  migFile.providers['setup-mig'] = {
-    baseUrl: 'https://setup-mig.example.com/v1',
-    api: 'openai-completions',
-    apiKeyEnv: 'SETUP_TOKEN',
-    models: ['setup-model'],
-  };
   writeFileSync(migPath, JSON.stringify(migFile, null, 2));
 
   await fetch(URL_BASE + '/v1/quorum/models', { headers: H });
   const afterMig = JSON.parse(readFileSync(migPath, 'utf8'));
   check('非法变量名不被迁移成 $NAME', !afterMig.providers['bad-env-only'].apiKey, JSON.stringify(afterMig.providers['bad-env-only'] && afterMig.providers['bad-env-only'].apiKey));
-  check('合法变量名迁移成 $NAME', afterMig.providers['setup-mig'].apiKey === '$SETUP_TOKEN', JSON.stringify(afterMig.providers['setup-mig'] && afterMig.providers['setup-mig'].apiKey));
+
+  // 非法变量名条目的状态必须如实为「未配置」，不能显示已配置却跑不通。
+  const badList = await (await fetch(URL_BASE + '/v1/quorum/models', { headers: H })).json();
+  const badSummary = (badList.providers || []).find((pp) => pp.id === 'bad-env-only');
+  check('非法变量名条目不算已配置', badSummary && badSummary.configured === false, JSON.stringify(badSummary && { c: badSummary.configured, s: badSummary.apiKeySource }));
+
+  // setup 路径独立验证：把只有 apiKeyEnv 的条目设为当前 provider，再单独读 setup。
+  const setupFile = JSON.parse(readFileSync(migPath, 'utf8'));
+  setupFile.providers['setup-mig'] = {
+    baseUrl: 'https://setup-mig.example.com/v1',
+    api: 'openai-completions',
+    apiKeyEnv: 'SETUP_TOKEN',
+    models: ['setup-model'],
+  };
+  writeFileSync(migPath, JSON.stringify(setupFile, null, 2));
+  // activate:true 让 hub.json 的 quorum.provider 指向它，readQuorumModelSetup 才会读到它。
+  const activate = await fetch(URL_BASE + '/v1/quorum/model', {
+    method: 'POST', headers: H,
+    body: JSON.stringify({
+      providerId: 'setup-mig', baseUrl: 'https://setup-mig.example.com/v1',
+      apiKey: '', apiKeyEnv: 'SETUP_TOKEN', model: 'setup-model', api: 'openai-completions', models: ['setup-model'],
+    }),
+  });
+  check('setup-mig 设为当前 provider', activate.status === 200, String(activate.status));
+  // 再手工清掉 apiKey，只留 apiKeyEnv，模拟旧版本数据。
+  const stripFile = JSON.parse(readFileSync(migPath, 'utf8'));
+  delete stripFile.providers['setup-mig'].apiKey;
+  writeFileSync(migPath, JSON.stringify(stripFile, null, 2));
+  // 这条 GET 会先走 readQuorumModelSetup（当前 provider 就是 setup-mig）。
+  await fetch(URL_BASE + '/v1/quorum/models', { headers: H });
+  const afterSetupMig = JSON.parse(readFileSync(migPath, 'utf8'));
+  check('setup 路径也迁移成 $NAME', afterSetupMig.providers['setup-mig'].apiKey === '$SETUP_TOKEN', JSON.stringify(afterSetupMig.providers['setup-mig'] && afterSetupMig.providers['setup-mig'].apiKey));
 
   await fetch(URL_BASE + '/v1/quorum/providers/bad-env-only', { method: 'DELETE', headers: H });
   await fetch(URL_BASE + '/v1/quorum/providers/setup-mig', { method: 'DELETE', headers: H });
+
+
 
 
   console.log('10) 取消正在进行的会诊');
