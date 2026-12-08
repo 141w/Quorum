@@ -144,6 +144,22 @@ async function handle(
       if (!tool) { rpcError(-32602, '未知工具: ' + name); return; }
       try {
         requireCap(auth, tool.cap);
+        // pending_request 的 read/respond 权限不同：respond 是写操作，
+        // 静态只声明 cap:'read' 会让只读 token 也能代答，必须按 action 提权。
+        const args = (params.arguments ?? {}) as { action?: unknown; thread_id?: unknown };
+        if (name === 'pending_request' && String(args.action ?? '') === 'respond') {
+          requireCap(auth, 'submit');
+        }
+        // 会话令牌绑定了线程：跨线程调 thread_send / delegate_task 必须拒绝，
+        // 否则一个子任务的令牌能操作别人的线程。
+        const boundThread = auth.sessionClaims?.thread ?? null;
+        if (boundThread && (name === 'thread_send' || name === 'delegate_task')) {
+          const target = String(args.thread_id ?? '');
+          if (target && target !== boundThread) {
+            rpcError(-32000, '会话令牌绑定线程 ' + boundThread + '，不能操作 ' + target);
+            return;
+          }
+        }
       } catch (err) {
         rpcError(-32000, (err as HubError).message);
         return;
@@ -1072,11 +1088,14 @@ async function handle(
       return;
     }
     if (action === 'cancel') {
+      // 写操作必须显式 POST：否则一个 GET 链接就能取消任务（CSRF 面）。
+      if (req.method !== 'POST') return sendJson(res, 405, { error: 'cancel 只接受 POST' });
       requireCap(auth, 'orchestrate');
       sendJson(res, 200, svc.orchestrator.taskCancel(taskId));
       return;
     }
     if (action === 'output') {
+      if (req.method !== 'POST') return sendJson(res, 405, { error: 'output 只接受 POST' });
       requireCap(auth, 'submit');
       const body = await readJson(req);
       const r = svc.orchestrator.submitOutput(taskId, body.output ?? body);
@@ -1084,6 +1103,7 @@ async function handle(
       return;
     }
     if (action === 'pending') {
+      if (req.method !== 'POST') return sendJson(res, 405, { error: 'pending 只接受 POST' });
       const body = await readJson(req);
       const act = body.action === 'respond' ? 'respond' : 'read';
       requireCap(auth, act === 'respond' ? 'submit' : 'read');
@@ -1254,9 +1274,20 @@ function authenticate(svc: HubServices, req: IncomingMessage): AuthContext | und
   return agent ? { agent, caps: 'all' } : undefined;
 }
 
+// 请求体上限：没有上限时一个超大 body 就能把 Hub 内存吃光（DoS）。
+const MAX_JSON_BYTES = 8 * 1024 * 1024;
+
 async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
-  for await (const c of req) chunks.push(c as Buffer);
+  let total = 0;
+  for await (const c of req) {
+    const buf = c as Buffer;
+    total += buf.length;
+    if (total > MAX_JSON_BYTES) {
+      throw new HubError('请求体超过 ' + MAX_JSON_BYTES + ' 字节上限', 'body_too_large', 413);
+    }
+    chunks.push(buf);
+  }
   const raw = Buffer.concat(chunks).toString('utf8').trim();
   if (!raw) return {};
   try {

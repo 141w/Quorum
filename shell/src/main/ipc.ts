@@ -91,7 +91,9 @@ export function registerIpc(
         const bytes = readFileSync(path);
         return 'data:image/*;base64,' + bytes.toString('base64');
       }
-      const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(5000) });
+      // 不跟随重定向：否则 302 能把请求带到内网地址（SSRF）。
+      const res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
+      if (res.status >= 300 && res.status < 400) return '';
       if (!res.ok) return '';
       const type = res.headers.get('content-type') || '';
       if (!/^image\//i.test(type)) return '';
@@ -107,7 +109,8 @@ export function registerIpc(
 
   ipcMain.handle('shell:plugin-install', async (_event, rawId: unknown) => {
     const id = String(rawId ?? '');
-    if (!/^[a-zA-Z0-9._-]+$/.test(id)) return { ok: false, error: '插件 id 非法' };
+    // 首字符不允许 - 或 .：否则 `--home` 之类会被当成 CLI flag 注入。
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(id)) return { ok: false, error: '插件 id 非法' };
     const candidates = [
       resolve(__dirname, '../../../dist/main.js'),
       join(app.getAppPath(), 'dist/main.js'),

@@ -1095,7 +1095,9 @@ function persistModelsFile(agentDir: string, file: PiModelsFile): void {
   const target = piModelsPath(agentDir);
   const tmp = target + '.tmp-' + process.pid + '-' + Date.now();
   try {
-    writeFileSync(tmp, JSON.stringify(file, null, 2) + '\n');
+    // 临时文件一开始就按 0600 创建：默认 0644 落盘再 chmod 会有一个
+    // 同目录可读的权限窗口，密钥可能被别人读到。
+    writeFileSync(tmp, JSON.stringify(file, null, 2) + '\n', { mode: 0o600 });
     renameSync(tmp, target);
     chmodSync(target, 0o600);
   } catch {
@@ -1218,8 +1220,8 @@ export function writeQuorumModelSetup(
     name: input.displayName?.trim() || existing?.name || '',
     models,
   };
-  writeFileSync(piModelsPath(agentDir), JSON.stringify(file, null, 2) + '\n');
-  try { chmodSync(piModelsPath(agentDir), 0o600); } catch { /* 忽略 */ }
+  // 原子写：临时文件 + rename，避免写一半崩溃把全部 provider 和密钥截断。
+  persistModelsFile(agentDir, file);
   return { setup: readQuorumModelSetup(cfg, providerId) };
 }
 
@@ -1297,8 +1299,7 @@ export function deleteQuorumProvider(cfg: HubConfig, providerId: string): boolea
   } catch { return false; }
   if (!file.providers?.[providerId]) return false;
   delete file.providers[providerId];
-  writeFileSync(piModelsPath(agentDir), JSON.stringify(file, null, 2) + '\n');
-  try { chmodSync(piModelsPath(agentDir), 0o600); } catch { /* 忽略 */ }
+  persistModelsFile(agentDir, file);
   return true;
 }
 

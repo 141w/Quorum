@@ -133,8 +133,13 @@ export class WebPaneHost {
     view.webContents.setUserAgent(CHROME_UA);
 
     view.webContents.setWindowOpenHandler(({ url: popupUrl }) => {
-      // 登录/OAuth 弹窗：允许 https 子窗口，沿用同一分区；其它协议拒绝。
+      // 登录/OAuth 弹窗：只允许 https 且非环回/私网，沿用同一分区。
       if (!/^https:\/\//i.test(popupUrl)) return { action: 'deny' };
+      try {
+        if (isBlockedHost(new URL(popupUrl).hostname)) return { action: 'deny' };
+      } catch {
+        return { action: 'deny' };
+      }
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
@@ -152,7 +157,16 @@ export class WebPaneHost {
     });
 
     view.webContents.on('will-navigate', (event, targetUrl) => {
-      if (!/^https?:\/\//i.test(targetUrl)) event.preventDefault();
+      // 只放行 https：http:// 明文与 file:// 等一律拦下，防止降级与本地文件读取。
+      if (!/^https:\/\//i.test(targetUrl)) {
+        event.preventDefault();
+        return;
+      }
+      try {
+        if (isBlockedHost(new URL(targetUrl).hostname)) event.preventDefault();
+      } catch {
+        event.preventDefault();
+      }
     });
 
     view.webContents.on('did-start-loading', () => {
@@ -299,7 +313,13 @@ function parseInitialUrl(rawUrl: string): URL {
 }
 
 /** 环回 / 私网 / link-local：插件声明的域名同样不允许。 */
-function isBlockedHost(host: string): boolean {
+/** 去掉 IPv6 的方括号：URL.hostname 会返回 [fe80::1] 这种形式。 */
+function stripIpv6Brackets(host: string): string {
+  return host.replace(/^\[|\]$/g, '').toLowerCase();
+}
+
+function isBlockedHost(rawHost: string): boolean {
+  const host = stripIpv6Brackets(rawHost);
   if (host === 'localhost' || host.endsWith('.localhost')) return true;
   const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
   if (ipv4) {
@@ -310,8 +330,14 @@ function isBlockedHost(host: string): boolean {
     if (a === 169 && b === 254) return true;
     return false;
   }
-  if (host === '[::1]' || host === '::1') return true;
-  if (host.startsWith('fe80:') || host.startsWith('fc') || host.startsWith('fd')) return true;
+  if (host === '::1' || host === '::') return true;
+  // 链路本地 fe80::/10、唯一本地 fc00::/7、以及 IPv4 映射地址。
+  if (/^fe[89ab][0-9a-f]:/.test(host)) return true;
+  if (/^f[cd][0-9a-f]{2}:/.test(host)) return true;
+  if (host.startsWith('::ffff:')) {
+    const mapped = host.slice('::ffff:'.length);
+    return isBlockedHost(mapped);
+  }
   return false;
 }
 

@@ -42,6 +42,13 @@ export function createMainWindow(preloadPath: string): BrowserWindow {
     },
   });
 
+  // 主窗口只承载本地 UI：禁止任何外部导航与弹窗，
+  // 否则页面里一个链接就能把壳导航到远端页面（且仍带着 preload 的能力）。
+  win.webContents.on('will-navigate', (event, targetUrl) => {
+    if (!targetUrl.startsWith('file://')) event.preventDefault();
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+
   // __dirname = shell/dist-electron/main。
   // 开发时 web/ 在仓库根；打包时 package-app 把 web/ 放进 app 根，路径要同时兼容。
   // 壳级路由：只加载 React/Astryx 入口 app.html（旧 OMB 已迁移，legacy 文件仅留作 smoke 夹具）。

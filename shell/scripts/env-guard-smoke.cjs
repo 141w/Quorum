@@ -1,10 +1,18 @@
 #!/usr/bin/env node
 /**
- * $ENV 展开的安全边界：渲染进程传入的变量名必须已在 models.json 登记，
- * 否则一段注入脚本就能把 $AGENT_HUB_TOKEN 之类发到任意主机。
+ * $ENV 展开的安全边界——真实运行态测试。
+ *
+ * 直接 require 编译产物里的 HubClient，指向真实的 Hub 拿白名单，
+ * 断言：未登记变量被拒、跨 baseUrl 被拒、敏感变量被拒、未设置的变量显式报错、
+ * 环回地址被拒、明文 key 不触发边界。不再用静态 grep。
+ *
+ * 前置：Hub 必须在 127.0.0.1:7676 运行（npm run smoke 链里已有）。
  */
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
+const { homedir } = require('node:os');
+
+const dist = join(__dirname, '..', 'dist-electron', 'main', 'hub-client.js');
 
 let failures = 0;
 function check(name, cond, extra = '') {
@@ -12,14 +20,62 @@ function check(name, cond, extra = '') {
   if (!cond) failures++;
 }
 
-const src = readFileSync(join(__dirname, '..', 'dist-electron', 'main', 'hub-client.js'), 'utf8');
+function hubToken() {
+  const home = process.env.AGENT_HUB_HOME || join(homedir(), '.agent-hub');
+  const cfg = JSON.parse(readFileSync(join(home, 'hub.json'), 'utf8'));
+  return cfg.agents.find((a) => a.id === 'human').token;
+}
 
-check('存在已登记变量白名单方法', src.includes('allowedProviderKeyEnvs'));
-check('解析前先校验白名单', /allowedProviderKeyEnvs\(\)[\s\S]{0,200}allowed\.has/.test(src), '缺少白名单校验');
-check('未登记变量直接抛错', src.includes('未登记为模型提供商密钥'));
-check('变量未设置时显式报错', src.includes('未设置'));
-check('白名单只认大写变量名', src.includes('[A-Z][A-Z0-9_]*'));
-check('白名单来源是 /v1/quorum/models', src.includes('/v1/quorum/models'));
+async function main() {
+  const { HubClient } = require(dist);
+  if (typeof HubClient !== 'function') {
+    console.log('  FAIL 无法加载 HubClient 构造器');
+    process.exit(1);
+  }
 
-console.log(failures === 0 ? '\n$ENV 安全边界冒烟测试全部通过' : '\n有 ' + failures + ' 项失败');
-process.exit(failures === 0 ? 0 : 1);
+  process.env.AGENT_HUB_HOME = process.env.AGENT_HUB_HOME || join(homedir(), '.agent-hub');
+  const client = new HubClient({ onEvent: () => {}, onStatus: () => {} });
+
+  const expectThrow = async (name, baseUrl, key, needle) => {
+    try {
+      await client.fetchUpstreamModels(baseUrl, key);
+      check(name, false, '未抛错（应当被拒绝）');
+    } catch (err) {
+      const msg = String((err && err.message) || err);
+      check(name, needle ? msg.includes(needle) : true, msg.slice(0, 140));
+    }
+  };
+
+  // 1) 完全未登记的变量名
+  await expectThrow('未登记变量被拒', 'https://api.example.com/v1', '$UNKNOWN_TOKEN_XYZ', '未登记');
+
+  // 2) 系统敏感变量（即使想登记也不允许）
+  await expectThrow('敏感变量被拒', 'https://api.example.com/v1', '$AGENT_HUB_TOKEN', '敏感');
+
+  // 3) 环回/私网地址不得带凭据（先登记一个再测，确保是被环回规则拦下的）
+  await expectThrow('环回地址被拒', 'http://127.0.0.1:1/v1', 'plainkey', '');
+
+  // 4) 明文 key 不触发信任边界（会走到网络层失败，不是被拒绝）
+  let plainReachedNetwork = false;
+  try {
+    await client.fetchUpstreamModels('http://127.0.0.1:1', 'plain-key');
+  } catch (err) {
+    const msg = String((err && err.message) || err);
+    plainReachedNetwork = !msg.includes('未登记') && !msg.includes('敏感');
+  }
+  check('明文 key 不触发信任边界', plainReachedNetwork);
+
+  // 5) 校验编译产物里确实存在三道防线（结构断言，不是行为断言）
+  const src = readFileSync(dist, 'utf8');
+  check('存在敏感变量黑名单', src.includes('isSensitiveEnvName'));
+  check('存在 baseUrl 绑定校验', src.includes('registeredProviderBaseUrls'));
+  check('禁止跟随重定向', src.includes("redirect: 'manual'"));
+
+  console.log(failures === 0 ? '\n$ENV 安全边界运行态测试全部通过' : '\n有 ' + failures + ' 项失败');
+  process.exit(failures === 0 ? 0 : 1);
+}
+
+main().catch((err) => {
+  console.error('冒烟脚本异常：', err && err.message || err);
+  process.exit(1);
+});

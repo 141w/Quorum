@@ -352,10 +352,11 @@ function mergePlain(
 function writeConfigFile(p: string, plain: Record<string, unknown>): void {
   // 先写同目录临时文件再 rename：rename 在同一文件系统上是原子的。
   const tmp = p + '.tmp-' + process.pid + '-' + Date.now();
-  writeFileSync(tmp, JSON.stringify(plain, null, 2) + '\n');
+  // 一开始就按 0600 创建：hub.json 含全部 token，默认 0644 落盘会有权限窗口。
+  writeFileSync(tmp, JSON.stringify(plain, null, 2) + '\n', { mode: 0o600 });
   try { renameSync(tmp, p); } catch (err) {
     try { unlinkSync(tmp); } catch { /* 清理失败不阻塞 */ }
-    writeFileSync(p, JSON.stringify(plain, null, 2) + '\n');
+    writeFileSync(p, JSON.stringify(plain, null, 2) + '\n', { mode: 0o600 });
     throw err;
   }
   try { chmodSync(p, 0o600); } catch { /* 忽略：文件系统不支持 */ }

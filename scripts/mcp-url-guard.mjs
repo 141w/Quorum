@@ -151,13 +151,22 @@ process.stdin.on('data', (chunk) => {
       }
       continue;
     }
-    if (msg && typeof msg === 'object' && msg.method === 'tools/call' && msg.id !== undefined) {
+    // 所有 tools/call 都要过 judge，包括没有 id 的通知帧：
+    // 只判有 id 的请求会让 {"method":"tools/call"} 直接透传到下游。
+    if (msg && typeof msg === 'object' && msg.method === 'tools/call') {
       const verdict = judge(msg);
       if (verdict) {
-        verdict.id = msg.id;
-        process.stdout.write(JSON.stringify(verdict) + NL);
+        audit('tools/call', String(msg.params?.name ?? '-'), false, 'denied');
+        if (msg.id !== undefined) {
+          verdict.id = msg.id;
+          process.stdout.write(JSON.stringify(verdict) + NL);
+        }
         continue;
       }
+    }
+    if (!msg || typeof msg !== 'object') {
+      audit('malformed', '-', false, 'not-an-object');
+      continue;
     }
     child.stdin.write(JSON.stringify(msg) + NL);
   }

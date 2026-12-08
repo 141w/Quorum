@@ -116,6 +116,43 @@ export class HubRequestError extends Error {
 const MAX_EVENTS = 500;
 const REPLAY_BATCH = 500;
 
+
+/** 系统敏感变量：绝不用于模型探测，避免把宿主机密钥发给第三方。 */
+const SENSITIVE_ENV_PATTERNS = [
+  /^AGENT_HUB_/, /^QUORUM_/, /^AWS_/, /^GH_/, /^GITHUB_/, /^OPENAI_API_KEY$/,
+  /^ANTHROPIC_API_KEY$/, /^AZURE_/, /^GOOGLE_APPLICATION/, /^SSH_/, /^NPM_TOKEN$/,
+];
+
+function isSensitiveEnvName(name: string): boolean {
+  return SENSITIVE_ENV_PATTERNS.some((re) => re.test(name));
+}
+
+/** 归一化 baseUrl 用于比较（去尾斜杠、小写 host）。 */
+function normalizeBaseUrl(raw: string): string {
+  try {
+    const u = new URL(raw.trim());
+    const path = u.pathname.replace(/\/+$/, '');
+    return u.protocol.toLowerCase() + '//' + u.host.toLowerCase() + path;
+  } catch {
+    return raw.trim().toLowerCase();
+  }
+}
+
+/** 环回 / 私网 / 链路本地 / 元数据端点：探测请求不得携带凭据发往这些地址。 */
+function isBlockedProbeHost(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (host === 'localhost' || host === '::1' || host === '::') return true;
+  if (/^127\./.test(host)) return true;
+  if (/^10\./.test(host)) return true;
+  if (/^192\.168\./.test(host)) return true;
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(host)) return true;
+  if (/^169\.254\./.test(host)) return true;
+  if (/^fe80:/i.test(host)) return true;
+  if (/^f[cd][0-9a-f]{2}:/i.test(host)) return true;
+  if (/^::ffff:(127\.|10\.|192\.168\.|169\.254\.)/i.test(host)) return true;
+  return false;
+}
+
 export class HubClient {
   private cfg: ResolvedConfig = {
     home: join(homedir(), '.agent-hub'),
@@ -327,32 +364,70 @@ export class HubClient {
     return names;
   }
 
+  /**
+   * 解析 provider 凭据，并绑定到它自己的 baseUrl。
+   * 安全边界（渲染进程可传任意参数，绝不能成为外发跳板）：
+   * 1. 变量名必须已在 models.json 登记，且登记它的 provider 的 baseUrl 与本次目标一致；
+   * 2. 目标主机不得是环回/私网/链路本地（169.254.169.254 元数据端点）；
+   * 3. 不跟随重定向（Authorization 不能被 302 带到别的主机）。
+   */
+  private async resolveProviderKey(baseUrl: string, apiKey: string): Promise<string> {
+    const envMatch = apiKey.trim().match(/^\$\{?([A-Z][A-Z0-9_]*)\}?$/);
+    if (!envMatch) return apiKey;
+
+    const envName = envMatch[1]!;
+    if (isSensitiveEnvName(envName)) {
+      throw new Error('环境变量 ' + envName + ' 属于系统敏感变量，禁止用于模型探测');
+    }
+    const registered = await this.registeredProviderBaseUrls();
+    const allowedBase = registered.get(envName);
+    if (!allowedBase) {
+      throw new Error('环境变量 ' + envName + ' 未登记为模型提供商密钥，拒绝读取');
+    }
+    if (normalizeBaseUrl(allowedBase) !== normalizeBaseUrl(baseUrl)) {
+      throw new Error('环境变量 ' + envName + ' 绑定的提供商地址与本次探测目标不一致，拒绝发送凭据');
+    }
+    if (isBlockedProbeHost(new URL(baseUrl).hostname)) {
+      throw new Error('拒绝向环回/私网/链路本地地址发送凭据：' + baseUrl);
+    }
+    const value = process.env[envName];
+    if (!value) throw new Error('环境变量 ' + envName + ' 未设置');
+    return value;
+  }
+
+  /** 已登记 provider 的 变量名 → baseUrl 映射。 */
+  private async registeredProviderBaseUrls(): Promise<Map<string, string>> {
+    const map = new Map<string, string>();
+    try {
+      const data = await this.request('/v1/quorum/models') as {
+        providers?: Array<{ apiKeyEnv?: string; baseUrl?: string }>;
+      };
+      for (const p of data.providers ?? []) {
+        const name = String(p?.apiKeyEnv ?? '').trim();
+        const base = String(p?.baseUrl ?? '').trim();
+        if (/^[A-Z][A-Z0-9_]*$/.test(name) && base) map.set(name, base);
+      }
+    } catch { /* Hub 不可用：不登记任何变量 */ }
+    return map;
+  }
+
   async fetchUpstreamModels(baseUrl: string, apiKey: string): Promise<string[]> {
     let base = baseUrl.trim();
     while (base.endsWith('/')) base = base.slice(0, -1);
     if (!(base.startsWith('http://') || base.startsWith('https://'))) throw new Error('BaseURL 需以 http(s):// 开头');
-    // 与 Pi 一致：$ENV / ${ENV} 表示从环境变量取密钥。
-    // 安全边界：apiKey 由渲染进程传入，绝不能让它解析任意环境变量——
-    // 否则一段注入脚本就能把 $AGENT_HUB_TOKEN 之类发到任意主机。
-    // 只允许解析 models.json 里已登记的 provider 密钥变量。
-    const envMatch = apiKey.trim().match(/^\$\{?([A-Z][A-Z0-9_]*)\}?$/);
-    let resolvedKey = apiKey;
-    if (envMatch) {
-      const allowed = await this.allowedProviderKeyEnvs();
-      if (!allowed.has(envMatch[1])) {
-        throw new Error('环境变量 ' + envMatch[1] + ' 未登记为模型提供商密钥，拒绝读取');
-      }
-      const value = process.env[envMatch[1]];
-      if (!value) throw new Error('环境变量 ' + envMatch[1] + ' 未设置');
-      resolvedKey = value;
-    }
+    const resolvedKey = await this.resolveProviderKey(base, apiKey);
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), 12000);
     try {
       const res = await fetch(base + '/models', {
         headers: resolvedKey ? { Authorization: 'Bearer ' + resolvedKey } : {},
+        // 不跟随重定向：否则 302 能把 Authorization 带到任意主机。
+        redirect: 'manual',
         signal: ac.signal,
       });
+      if (res.status >= 300 && res.status < 400) {
+        throw new Error('上游返回重定向（HTTP ' + res.status + '），已拒绝跟随以免凭据外泄');
+      }
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const data = (await res.json()) as { data?: Array<{ id?: string }> };
       return (Array.isArray(data.data) ? data.data : [])
