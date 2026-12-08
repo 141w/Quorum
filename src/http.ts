@@ -656,7 +656,7 @@ async function handle(
       input: Array.isArray(body.input) ? body.input.map(String) : undefined,
       modelDetails: Array.isArray(body.modelDetails)
         ? body.modelDetails.filter((m): m is Record<string, unknown> => Boolean(m) && typeof m === 'object').map((m) => ({
-            id: String(m.id ?? ''),
+            id: typeof m.id === 'string' ? m.id.trim() : '',
             ...(typeof m.name === 'string' ? { name: m.name } : {}),
             ...(typeof m.contextWindow === 'number' ? { contextWindow: m.contextWindow } : {}),
             ...(typeof m.maxTokens === 'number' ? { maxTokens: m.maxTokens } : {}),

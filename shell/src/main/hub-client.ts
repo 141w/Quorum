@@ -314,11 +314,14 @@ export class HubClient {
     let base = baseUrl.trim();
     while (base.endsWith('/')) base = base.slice(0, -1);
     if (!(base.startsWith('http://') || base.startsWith('https://'))) throw new Error('BaseURL 需以 http(s):// 开头');
+    // 与 Pi 一致：$ENV / ${ENV} 表示从环境变量取密钥，而不是把字面量当 token。
+    const envMatch = apiKey.trim().match(/^\$\{?([A-Z][A-Z0-9_]*)\}?$/);
+    const resolvedKey = envMatch ? (process.env[envMatch[1]] ?? '') : apiKey;
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), 12000);
     try {
       const res = await fetch(base + '/models', {
-        headers: apiKey ? { Authorization: 'Bearer ' + apiKey } : {},
+        headers: resolvedKey ? { Authorization: 'Bearer ' + resolvedKey } : {},
         signal: ac.signal,
       });
       if (!res.ok) throw new Error('HTTP ' + res.status);

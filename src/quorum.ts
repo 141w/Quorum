@@ -1029,18 +1029,28 @@ export function readQuorumModelSetup(cfg: HubConfig, providerId?: string): Quoru
       const p = f.providers?.[selectedProvider];
       if (p) {
         baseUrl = p.baseUrl ?? '';
-        apiKey = p.apiKey ?? '';
-        apiKeyEnv = p.apiKeyEnv ?? '';
+        // Pi 只认 apiKey；$NAME 表示运行时从环境变量取密钥。
+        // 独立 apiKeyEnv 字段仅作为旧数据/元数据兼容读取。
+        apiKeyEnv = parseEnvKey(p.apiKey ?? '', p.apiKeyEnv);
+        apiKey = apiKeyEnv ? '' : (p.apiKey ?? '');
         api = p.api ?? 'openai-completions';
         displayName = p.name ?? '';
         modelDetails = normalizeModels(p.models);
         models = modelDetails.map((m) => m.id);
-        // 明文密钥或环境变量名，任一存在即算已配置凭据。
         configured = Boolean(baseUrl && (apiKey || apiKeyEnv) && modelDetails.some((m) => m.id === model));
       }
     }
   } catch { /* 读不了就当没配 */ }
   return { providerId: selectedProvider, baseUrl, apiKey, apiKeyEnv, model, api, displayName, models, modelDetails, agentDir, configured };
+}
+
+/** Pi 运行时只认 apiKey，并用 $ENV / ${ENV} 引用环境变量。 */
+function parseEnvKey(apiKey: string, explicitEnv?: string): string {
+  const raw = String(apiKey || '').trim();
+  // apiKey 里的 $REF 是 Pi 真正消费的形式，优先级最高。
+  const match = raw.match(/^\$\{?([A-Z][A-Z0-9_]*)\}?$/);
+  if (match) return match[1];
+  return explicitEnv || '';
 }
 
 /** 兼容旧格式：models 里可能直接是字符串，也可能是对象。 */
@@ -1097,9 +1107,20 @@ export function writeQuorumModelSetup(
   file.providers = file.providers ?? {};
   const existing = file.providers[providerId];
   const typedApiKeyEnv = String(input.apiKeyEnv ?? '').trim();
-  // 密钥二选一：明文 apiKey 优先，其次环境变量名。两者都没有才报错。
-  const apiKey = typedApiKey || existing?.apiKey || '';
-  const apiKeyEnv = typedApiKeyEnv || (apiKey ? '' : (existing?.apiKeyEnv ?? ''));
+  // 显式提交的字段就是来源切换：传了 apiKeyEnv 就清掉明文 Key，传了 apiKey 就清掉环境变量。
+  // 两者都没传时，沿用已有 provider 的来源（兼容 UI「留空沿用」）。
+  const existingEnv = parseEnvKey(existing?.apiKey ?? '', existing?.apiKeyEnv);
+  let apiKeyEnv = '';
+  let apiKey = '';
+  if (typedApiKeyEnv) {
+    apiKeyEnv = typedApiKeyEnv;
+  } else if (typedApiKey) {
+    apiKey = typedApiKey;
+  } else if (existingEnv) {
+    apiKeyEnv = existingEnv;
+  } else {
+    apiKey = existing?.apiKey ?? '';
+  }
   if (!apiKey && !apiKeyEnv) return { setup: readQuorumModelSetup(cfg), error: 'API Key 不能为空（或填一个环境变量名）' };
   if (apiKeyEnv && !/^[A-Z][A-Z0-9_]*$/.test(apiKeyEnv)) {
     return { setup: readQuorumModelSetup(cfg), error: '环境变量名必须是大写字母/数字/下划线，如 MAGPIE_GATEWAY_KEY' };
@@ -1107,30 +1128,41 @@ export function writeQuorumModelSetup(
   const allowedApis = new Set(['openai-completions', 'openai-responses', 'anthropic-messages', 'google-generative-ai']);
   const api = input.api && allowedApis.has(input.api) ? input.api : (existing?.api ?? 'openai-completions');
   const requestedModels = (input.models ?? []).map((id) => String(id).trim()).filter(Boolean);
-  const modelIds = requestedModels.length ? requestedModels : (existing?.models?.map((m) => m.id).filter(Boolean) ?? [model]);
+  // 旧格式（models 为字符串数组）必须和读取路径一样归一化，否则 save 一次就丢模型。
+  const modelIds = requestedModels.length ? requestedModels : (normalizeModels(existing?.models).map((m) => m.id) ?? [model]);
   if (!modelIds.includes(model)) modelIds.push(model);
   const allowedInput = new Set(['text', 'image']);
-  const inputModalities = Array.isArray(input.input)
-    ? input.input.map((v) => String(v).trim()).filter((v) => allowedInput.has(v))
-    : undefined;
-  const incoming = new Map((input.modelDetails ?? []).map((m) => [m.id, m]));
+  const normalizeInput = (raw: unknown): string[] | undefined => {
+    if (!Array.isArray(raw)) return undefined;
+    const values = raw.map((v) => String(v).trim()).filter((v) => allowedInput.has(v));
+    return [...new Set(values)];
+  };
+  const inputModalities = normalizeInput(input.input);
+  const incoming = new Map((input.modelDetails ?? [])
+    .filter((m) => m && typeof m.id === 'string' && m.id.trim())
+    .map((m) => [m.id.trim(), { ...m, id: m.id.trim() }]));
+  const oldModels = normalizeModels(existing?.models);
   const models = modelIds.map((id) => {
-    const old = existing?.models?.find((m) => m.id === id);
+    const old = oldModels.find((m) => m.id === id);
     const next = incoming.get(id);
+    const nextInput = normalizeInput(next?.input);
     const merged: PiModelEntry = {
       id,
       name: next?.name ?? old?.name ?? id,
       contextWindow: next?.contextWindow ?? old?.contextWindow ?? input.contextWindow ?? 128000,
       maxTokens: next?.maxTokens ?? old?.maxTokens ?? input.maxTokens ?? 8192,
     };
-    const modal = next?.input ?? inputModalities ?? old?.input;
-    if (modal && modal.length) merged.input = modal;
+    // modal 为 undefined 表示本次没指定，沿用旧值；显式空数组表示清除 input。
+    const modal = nextInput ?? inputModalities ?? old?.input;
+    if (modal === undefined) delete merged.input;
+    else merged.input = modal;
     return merged;
   });
   file.providers[providerId] = {
     baseUrl,
     api,
-    ...(apiKey ? { apiKey } : {}),
+    // Pi 只消费 apiKey：$NAME / ${NAME} 会在运行时解析为环境变量。
+    ...(apiKey ? { apiKey } : apiKeyEnv ? { apiKey: '$' + apiKeyEnv } : {}),
     ...(apiKeyEnv ? { apiKeyEnv } : {}),
     name: input.displayName?.trim() || existing?.name || '',
     models,
@@ -1169,9 +1201,9 @@ export function listQuorumProviders(cfg: HubConfig): QuorumProviderSummary[] {
   return Object.entries(file.providers ?? {}).map(([id, p]) => {
     const modelDetails = normalizeModels(p.models);
     const models = modelDetails.map((m) => m.id);
-    const apiKey = p.apiKey ?? '';
-    const apiKeyEnv = p.apiKeyEnv ?? '';
-    const apiKeySource: 'plain' | 'env' | 'none' = apiKey ? 'plain' : apiKeyEnv ? 'env' : 'none';
+    const apiKeyEnv = parseEnvKey(p.apiKey ?? '', p.apiKeyEnv);
+    const apiKey = apiKeyEnv ? '' : (p.apiKey ?? '');
+    const apiKeySource: 'plain' | 'env' | 'none' = apiKeyEnv ? 'env' : apiKey ? 'plain' : 'none';
     return {
       id,
       displayName: p.name || id,

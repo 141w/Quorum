@@ -130,7 +130,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
     setStoredBaseUrl(current.baseUrl || '');
     setApiKeyMask(current.apiKeyMask || '');
     setCurrentApiKeyEnv(current.apiKeyEnv || '');
-    if (current.apiKeyEnv && !current.apiKeyMask) setKeySource('env');
+    setKeySource(current.apiKeyEnv && !current.apiKeyMask ? 'env' : 'plain');
     setModel(current.model || '');
     setModels(Array.isArray(quorum?.options) ? quorum.options : []);
     setProtocol(current.api || 'openai-completions');
@@ -233,7 +233,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
         providerId,
         baseUrl,
         apiKey: usingEnv ? '' : typedKey,
-        apiKeyEnv: usingEnv ? envName : '',
+        apiKeyEnv: usingEnv ? (envName || currentApiKeyEnv) : '',
         model: selected,
         api: protocol,
         displayName,
@@ -256,6 +256,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
     setProtocol('openai-completions');
     setApiKey('');
     setApiKeyEnv('');
+    setCurrentApiKeyEnv('');
     setKeySource('plain');
     setEditingKeyMask('');
     setModel('');
@@ -272,6 +273,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
     setApiKey('');
     setEditingKeyMask(provider.apiKeyMask || '');
     setApiKeyEnv(provider.apiKeyEnv || '');
+    setCurrentApiKeyEnv(provider.apiKeyEnv || '');
     setKeySource(provider.apiKeySource === 'env' ? 'env' : 'plain');
     setModel(provider.active ? model : (provider.models?.[0] || ''));
     setModelCatalog(Array.isArray(provider.models) ? provider.models : []);
@@ -308,7 +310,8 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   async function detectModels() {
     setStatus('正在检测上游模型…');
     try {
-      const ids = await shell?.fetchUpstreamModels?.(baseUrl, apiKey);
+      const probeKey = keySource === 'env' ? '$' + (apiKeyEnv || currentApiKeyEnv || '') : apiKey;
+      const ids = await shell?.fetchUpstreamModels?.(baseUrl, probeKey);
       const list = Array.isArray(ids) ? ids : [];
       setModels(list.map((id) => ({ value: id, label: id })));
       setModelCatalog((previous) => Array.from(new Set([...previous, ...list])));
