@@ -186,6 +186,10 @@ export interface QuorumConfig {
   maxDispatchesPerHour: number;
   /** 每小时最多自动巡检次数；手动 review 不受阻断（仍计入窗口） */
   maxReviewsPerHour: number;
+  /** 每小时最多 @Quorum 唤醒次数；单独计量，避免被群聊配额挤掉 */
+  maxMentionsPerHour: number;
+  /** 群聊 @ 别名表：agentId → 额外可命中的名字（改配置即可生效，无需重新构建） */
+  aliases?: Record<string, string[]>;
   /** 同一目标 + 相近问题的派发冷却（秒） */
   dispatchCooldownS: number;
   /** 群内未结束线程超过这个数就不再派发，先让人处理 */

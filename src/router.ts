@@ -27,6 +27,8 @@ export interface AskInput {
   threadId?: string;
   /** 是否阻塞等待会诊结果；false 时立即返回 pending 并后台执行 */
   wait?: boolean;
+  /** 线程创建后立刻回调（用于先发占位消息再等答案） */
+  onThreadCreated?: (threadId: string) => void;
 }
 
 export interface AskResult {
@@ -114,6 +116,8 @@ export class Router {
       };
       this.store.insertThread(thread);
       this.emit('thread.created', thread.id, fromAgent.id, { to: target.id, title: thread.title });
+      // 线程已经落库，可以让调用方先发一条占位消息（带 threadId），再去等答案。
+      try { input.onThreadCreated?.(thread.id); } catch { /* 回调失败不影响会诊 */ }
     }
 
     const ctx = normalizeContext(input.context, question);
@@ -183,7 +187,12 @@ export class Router {
       return { threadId: thread.id, status: 'expired', answer: null, from: target.id, elapsedMs: res.elapsedMs, tokensEstimated: res.tokensEstimated, messageId: msg.id };
     }
 
-    const answer = clamp(res.text || ('[会诊实例无输出] exit=' + String(res.exitCode) + ' stderr=' + res.stderrTail.slice(0, 300)), this.cfg.limits.maxReplyChars);
+    // 无输出时不要把 stderr 拼进正文：stderr 可能很长、含路径或密钥片段，
+    // 正文只给一句人能看懂的话，细节留给事件日志与会诊详情。
+    const answer = clamp(
+      res.text || ('执行失败（exit=' + String(res.exitCode) + '），详情见会诊。'),
+      this.cfg.limits.maxReplyChars,
+    );
     const answerMsg: Message = {
       id: shortId('msg'),
       threadId: thread.id,

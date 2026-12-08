@@ -302,25 +302,47 @@ async function main() {
   }
   check('@Quorum 触发了巡检', qTriggered);
 
-  console.log('5c) 普通群聊消息也能触发群主回复');
+  console.log('5c) 普通群聊消息默认静默（不惊动群主）');
   await waitIdle(H);
-  writeFileSync(DECISION, JSON.stringify({ say: '普通消息收到', actions: [] }));
+  writeFileSync(DECISION, JSON.stringify({ say: '不该出现的回复', actions: [] }));
   const beforePlain = (await (await fetch(URL_BASE + '/v1/events/history?since=0', { headers: H })).json()).events
     .filter((e) => e.kind === 'quorum.review_started').length;
   const sayPlain = await fetch(URL_BASE + '/v1/group/messages', {
-    method: 'POST', headers: H, body: JSON.stringify({ text: '在吗，群主？' }),
+    method: 'POST', headers: H, body: JSON.stringify({ text: '今天天气不错' }),
   });
   check('普通群聊发言成功', sayPlain.status === 201);
-  let plainTriggered = false;
+  await sleep(1500);
+  const afterPlain = (await (await fetch(URL_BASE + '/v1/events/history?since=0', { headers: H })).json()).events
+    .filter((e) => e.kind === 'quorum.review_started').length;
+  check('无未结束线程时普通消息不触发巡检', afterPlain === beforePlain, beforePlain + ' -> ' + afterPlain);
+  const plainMsgs = (await (await fetch(URL_BASE + '/v1/group/messages?limit=10', { headers: H })).json()).group_messages;
+  check('普通消息没有被群主回复', !plainMsgs.some((m) => m.text.includes('不该出现的回复')));
+
+  console.log('5c2) 「群主」出现在句中不再算呼叫');
+  const midQuorum = await fetch(URL_BASE + '/v1/group/messages', {
+    method: 'POST', headers: H, body: JSON.stringify({ text: '我想知道这个群主是谁' }),
+  });
+  check('句中提及群主发言成功', midQuorum.status === 201);
+  await sleep(1500);
+  const afterMid = (await (await fetch(URL_BASE + '/v1/events/history?since=0', { headers: H })).json()).events
+    .filter((e) => e.kind === 'quorum.review_started').length;
+  check('句中「群主」不触发巡检', afterMid === afterPlain, afterPlain + ' -> ' + afterMid);
+
+  console.log('5c3) 句首「群主」仍算呼叫');
+  await waitIdle(H);
+  writeFileSync(DECISION, JSON.stringify({ say: '收到', actions: [] }));
+  const beforeHead = (await (await fetch(URL_BASE + '/v1/events/history?since=0', { headers: H })).json()).events
+    .filter((e) => e.kind === 'quorum.review_started').length;
+  await fetch(URL_BASE + '/v1/group/messages', {
+    method: 'POST', headers: H, body: JSON.stringify({ text: '群主 现在什么情况' }),
+  });
+  let headTriggered = false;
   for (let i = 0; i < 30; i++) {
     const ev = (await (await fetch(URL_BASE + '/v1/events/history?since=0', { headers: H })).json()).events;
-    if (ev.filter((e) => e.kind === 'quorum.review_started').length > beforePlain) { plainTriggered = true; break; }
+    if (ev.filter((e) => e.kind === 'quorum.review_started').length > beforeHead) { headTriggered = true; break; }
     await sleep(200);
   }
-  check('普通群聊消息触发了巡检', plainTriggered);
-  await waitIdle(H);
-  const plainMsgs = (await (await fetch(URL_BASE + '/v1/group/messages?limit=10', { headers: H })).json()).group_messages;
-  check('群主在群里给出回复', plainMsgs.some((m) => m.from === 'quorum' && m.text.includes('普通消息收到')));
+  check('句首「群主」触发巡检', headTriggered);
 
   console.log('5d) 群主自己的消息不会触发自己');
   const beforeSelf = (await (await fetch(URL_BASE + '/v1/events/history?since=0', { headers: H })).json()).events
@@ -343,6 +365,40 @@ async function main() {
   }
   check('@worker 的回答贴回了群聊', memberReplied);
 
+  console.log('5f) @成员会先发「会诊中」占位消息');
+  const gmPlaceholder = (await (await fetch(URL_BASE + '/v1/group/messages?limit=30', { headers: H })).json()).group_messages;
+  const holder = gmPlaceholder.find((m) => m.from === 'quorum' && String(m.text).includes('会诊中'));
+  check('群里出现占位消息', Boolean(holder), JSON.stringify(gmPlaceholder.slice(-4)));
+  check('占位消息带 threadId（可点会诊详情）', Boolean(holder && holder.threadId), JSON.stringify(holder));
+  check('占位消息写的是被派的成员名', Boolean(holder && String(holder.text).includes('worker')), holder && holder.text);
+
+  console.log('5g) 成员收到的 question 不带 @前缀');
+  const thrList = await (await fetch(URL_BASE + '/v1/threads?limit=20', { headers: H })).json();
+  const memberThread = thrList.threads.find((t) => t.fromAgent === 'human' && t.toAgent === 'worker');
+  if (memberThread) {
+    const det = await (await fetch(URL_BASE + '/v1/threads/' + memberThread.id, { headers: H })).json();
+    const q = det.messages.find((m) => m.type === 'question');
+    check('question 去掉了 @worker 前缀', Boolean(q && !String(q.text).startsWith('@')), q && q.text);
+  } else {
+    check('question 去掉了 @worker 前缀', false, '未找到 human -> worker 线程');
+  }
+
+  console.log('5h) @名字带后缀不会被误命中');
+  const threadsBeforeSuffix = (await (await fetch(URL_BASE + '/v1/threads?limit=50', { headers: H })).json()).threads
+    .filter((t) => t.toAgent === 'worker').length;
+  const beforeSuffix = (await (await fetch(URL_BASE + '/v1/events/history?since=0', { headers: H })).json()).events
+    .filter((e) => e.kind === 'quorum.review_started').length;
+  await fetch(URL_BASE + '/v1/group/messages', {
+    method: 'POST', headers: H, body: JSON.stringify({ text: '@worker2 这不是给 worker 的' }),
+  });
+  await sleep(1500);
+  const afterSuffix = (await (await fetch(URL_BASE + '/v1/events/history?since=0', { headers: H })).json()).events
+    .filter((e) => e.kind === 'quorum.review_started').length;
+  const threadsAfterSuffix = (await (await fetch(URL_BASE + '/v1/threads?limit=50', { headers: H })).json()).threads
+    .filter((t) => t.toAgent === 'worker').length;
+  check('@worker2 没有新建派给 worker 的线程', threadsAfterSuffix === threadsBeforeSuffix, threadsBeforeSuffix + ' -> ' + threadsAfterSuffix);
+  check('@worker2 也没有触发巡检（词边界生效）', afterSuffix === beforeSuffix, beforeSuffix + ' -> ' + afterSuffix);
+
   console.log('6) suggest 模式不执行派发');
   await waitIdle(H);
   writeQuorumConfig('quorum', { mode: 'suggest' });
@@ -361,7 +417,8 @@ async function main() {
 
   console.log('7) CLI 与 HTTP 兼容层（旧名 steward）');
   writeQuorumConfig('quorum'); // 恢复 auto，供 CLI 调用
-  const chatOut = spawnSync(process.execPath, [join(ROOT, 'dist', 'main.js'), 'chat', '--home', HOME, '--url', URL_BASE, '--limit', '10'], { encoding: 'utf8' });
+  // 本测试会写入多条群消息；limit 要给足，否则早期公告会被挤出窗口。
+  const chatOut = spawnSync(process.execPath, [join(ROOT, 'dist', 'main.js'), 'chat', '--home', HOME, '--url', URL_BASE, '--limit', '100'], { encoding: 'utf8' });
   check('agent-hub chat 能读到群主公告', chatOut.status === 0 && chatOut.stdout.includes('我先分诊'), chatOut.stdout + chatOut.stderr);
   check('agent-hub chat 显示群主对外名称 Quorum', chatOut.status === 0 && chatOut.stdout.includes('Quorum'), chatOut.stdout.slice(0, 400));
   const statusOut = spawnSync(process.execPath, [join(ROOT, 'dist', 'main.js'), 'quorum', 'status', '--home', HOME, '--url', URL_BASE], { encoding: 'utf8' });
@@ -470,6 +527,40 @@ async function main() {
   const budgetReview = await fetch(URL_BASE + '/v1/quorum/review', { method: 'POST', headers: H, body: JSON.stringify({ wait: true, reason: 'interval' }) });
   const budgetBody = await budgetReview.json();
   check('巡检小时上限阻断自动巡检', budgetBody.ok === false && String(budgetBody.skipped || '').includes('上限'), JSON.stringify(budgetBody).slice(0, 240));
+
+  console.log('9.7) @Quorum 用独立配额，不被群聊配额挤掉');
+  await waitIdle(H);
+  // 把普通巡检配额压到 0，@Quorum 仍必须能跑。
+  await fetch(URL_BASE + '/v1/quorum/config', { method: 'POST', headers: H, body: JSON.stringify({ maxReviewsPerHour: 1, maxMentionsPerHour: 30 }) });
+  writeFileSync(DECISION, JSON.stringify({ say: '我在', actions: [] }));
+  const stQuota = (await (await fetch(URL_BASE + '/v1/quorum/status', { headers: H })).json());
+  check('status 暴露 mention 配额', typeof stQuota.mentions_last_hour === 'number' && typeof stQuota.max_mentions_per_hour === 'number', JSON.stringify({ m: stQuota.mentions_last_hour, max: stQuota.max_mentions_per_hour }));
+  const beforeMentionQuota = (await (await fetch(URL_BASE + '/v1/events/history?since=0', { headers: H })).json()).events
+    .filter((e) => e.kind === 'quorum.review_started').length;
+  await fetch(URL_BASE + '/v1/group/messages', {
+    method: 'POST', headers: H, body: JSON.stringify({ text: '@Quorum 配额测试' }),
+  });
+  let mentionQuotaRan = false;
+  for (let i = 0; i < 40; i++) {
+    const ev = (await (await fetch(URL_BASE + '/v1/events/history?since=0', { headers: H })).json()).events;
+    if (ev.filter((e) => e.kind === 'quorum.review_started').length > beforeMentionQuota) { mentionQuotaRan = true; break; }
+    await sleep(200);
+  }
+  check('普通配额用尽后 @Quorum 仍能巡检', mentionQuotaRan);
+  await waitIdle(H);
+  const mentionSay = (await (await fetch(URL_BASE + '/v1/group/messages?limit=10', { headers: H })).json()).group_messages;
+  check('@Quorum 必定有回帖', mentionSay.some((m) => m.from === 'quorum' && String(m.text).includes('我在')), JSON.stringify(mentionSay.slice(-3)));
+
+  console.log('9.8) 模型沉默时 @Quorum 仍有兜底回帖');
+  await waitIdle(H);
+  writeFileSync(DECISION, JSON.stringify({ say: '', actions: [] }));
+  await fetch(URL_BASE + '/v1/group/messages', {
+    method: 'POST', headers: H, body: JSON.stringify({ text: '@Quorum 今晚吃什么' }),
+  });
+  await waitIdle(H);
+  await sleep(800);
+  const fallbackMsgs = (await (await fetch(URL_BASE + '/v1/group/messages?limit=10', { headers: H })).json()).group_messages;
+  check('空决策时仍有「已查看」回帖', fallbackMsgs.some((m) => m.from === 'quorum' && String(m.text).includes('已查看')), JSON.stringify(fallbackMsgs.slice(-3)));
   serve.kill('SIGTERM');
   await sleep(400);
   console.log(failures === 0 ? '\n群主 Quorum 冒烟测试全部通过' : '\n有 ' + failures + ' 项失败');

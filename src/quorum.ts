@@ -160,6 +160,10 @@ export class Quorum {
   private browseTimes: number[] = [];
   /** 自动巡检时间戳滑窗（每小时上限 maxReviewsPerHour） */
   private reviewTimes: number[] = [];
+  /** @Quorum 唤醒时间戳滑窗（每小时上限 maxMentionsPerHour，独立于巡检配额） */
+  private mentionTimes: number[] = [];
+  /** 巡检进行中收到的 @Quorum：不丢弃，等本轮结束后补跑一次 */
+  private pendingMention = false;
 
   constructor(private readonly deps: QuorumDeps) {}
 
@@ -183,17 +187,41 @@ export class Quorum {
     this.debounceTimer = null;
   }
 
+  /** 一条消息 @ 了多个成员：全部派发（受 maxActions 约束），超出的由群主说明。 */
+  private async answerMentions(targets: Agent[], text: string): Promise<void> {
+    const cfg = this.deps.getConfig();
+    const limit = Math.max(1, Math.min(10, cfg.quorum.maxActions));
+    const chosen = targets.slice(0, limit);
+    const dropped = targets.slice(limit);
+    const quorum = this.findQuorum(cfg);
+    if (dropped.length && quorum) {
+      this.deps.router.postGroupMessage(
+        quorum,
+        '还有 ' + dropped.length + ' 个成员未被派发（单次最多 ' + limit + ' 个）：' + dropped.map((a) => '@' + (a.displayName || a.id)).join(' '),
+      );
+    }
+    await Promise.all(chosen.map((target) => this.answerMention(target, text)));
+  }
+
   /** 群聊里明确 @ 某个成员时，直接把问题派给该成员，并把回答贴回群。 */
   private async answerMention(target: Agent, text: string): Promise<void> {
     const cfg = this.deps.getConfig();
     const human = cfg.agents.find((a) => a.role === 'human');
     const quorum = this.findQuorum(cfg);
-    if (!human) return;
+    if (!human || !quorum) return;
     try {
+      // 先建线程再等答案：线程一落库就发占位消息，用户 1 秒内能看到「会诊中」，
+      // 而不是对着空白等满 120 秒。
+      let placeholderSent = false;
       const res = await this.deps.router.ask(human, {
         to: target.id,
-        question: text,
+        // 去掉开头的 @名字：成员不需要看到寻址前缀，只保留真正的问题。
+        question: stripMentionPrefix(text, target),
         timeoutS: cfg.limits.consultTimeoutS,
+        onThreadCreated: (threadId) => {
+          placeholderSent = true;
+          this.deps.router.postGroupMessage(quorum, '已派给 ' + (target.displayName || target.id) + '，会诊中…', threadId);
+        },
       });
       if (res.status === 'failed') {
         // 失败原因单独提示，别让半截输出或原始 JSON 冒充回答。
@@ -202,6 +230,9 @@ export class Quorum {
         this.deps.router.postGroupMessage(target, res.answer, res.threadId);
       } else if (res.status !== 'pending') {
         this.deps.router.postGroupMessage(target, '[' + target.id + ' 没有返回内容：' + res.status + ']', res.threadId);
+      } else if (!placeholderSent) {
+        // 后台执行（pending）时占位消息是唯一的即时反馈；回调没触发也要补一条。
+        this.deps.router.postGroupMessage(quorum, '已派给 ' + (target.displayName || target.id) + '，会诊中…', res.threadId);
       }
     } catch (err) {
       const message = err instanceof HubError ? err.message : String(err);
@@ -220,16 +251,21 @@ export class Quorum {
     if (quorum && agentId === quorum.id) return;
     // 正常完成的会诊不需要群主再跑一次；只有失败/超时才值得介入。
     if (kind === 'consult.finished' && detail.ok !== false) return;
+    // 人自己派的活（@成员）不需要群主再看一遍：决策权在人，群主只在失败时介入。
+    if (kind === 'thread.created' && agentId === 'human') return;
     if (kind === 'group.message') {
       const text = String(detail.text ?? '');
       const from = String(detail.from ?? '');
       // 只处理人的群聊发言，Agent 的回复不能再触发群主或再次派发。
       if (from !== 'human') return;
-      // 明确 @ 某个成员：直接派给该成员，回答贴回群聊。
-      const target = mentionedMember(cfg, text);
-      if (target) { void this.answerMention(target, text); return; }
-      // 普通消息或 @Quorum：交给群主巡检判断。
-      this.schedule(mentionsQuorum(text) ? 'mention' : 'group-message');
+      // 明确 @ 了成员：直接派给这些成员，回答贴回群聊。
+      const targets = mentionedMembers(cfg, text);
+      if (targets.length) { void this.answerMentions(targets, text); return; }
+      // @Quorum：走巡检，且用独立配额。
+      if (mentionsQuorum(text)) { this.schedule('mention'); return; }
+      // 普通闲聊默认不惊动群主；只有存在未结束线程时才巡检——
+      // 那时人可能在说「算了不用了」，需要群主去收尾。
+      if (this.openThreads().length > 0) this.schedule('group-message');
       return;
     }
     if (kind === 'message.created') {
@@ -259,6 +295,8 @@ export class Quorum {
       dispatches_last_hour: this.dispatchTimes.length,
       reviews_last_hour: this.reviewTimes.length,
       max_reviews_per_hour: cfg.quorum.maxReviewsPerHour,
+      mentions_last_hour: this.mentionTimes.length,
+      max_mentions_per_hour: cfg.quorum.maxMentionsPerHour,
       browse: {
         enabled: browse.enabled,
         allow_hosts: browse.allowHosts,
@@ -288,7 +326,13 @@ export class Quorum {
     if (!cfg.quorum.enabled) return skipped('Quorum 未启用（hub.json 的 quorum.enabled=false）');
     if (this.running) return skipped('上一次巡检仍在进行');
     this.pruneReviewWindow();
-    if (reason !== 'manual' && this.reviewTimes.length >= cfg.quorum.maxReviewsPerHour) {
+    this.pruneMentionWindow();
+    // @Quorum 用独立配额：群聊闲聊再多，也不该把「叫群主」的额度吃掉。
+    if (reason === 'mention') {
+      if (this.mentionTimes.length >= cfg.quorum.maxMentionsPerHour) {
+        return skipped('本小时 @Quorum 次数已达上限 ' + cfg.quorum.maxMentionsPerHour);
+      }
+    } else if (reason !== 'manual' && this.reviewTimes.length >= cfg.quorum.maxReviewsPerHour) {
       return skipped('本小时巡检次数已达上限 ' + cfg.quorum.maxReviewsPerHour + '（自动巡检暂停，手动 review 仍可执行）');
     }
     const quorum = this.findQuorum(cfg);
@@ -299,7 +343,8 @@ export class Quorum {
       return skipped('没有需要处理的线程或群消息');
     }
 
-    this.reviewTimes.push(Date.now());
+    if (reason === 'mention') this.mentionTimes.push(Date.now());
+    else this.reviewTimes.push(Date.now());
     this.running = true;
 
     try {
@@ -337,7 +382,7 @@ export class Quorum {
       });
 
       const runAgent = this.prepareAgent(quorum, cfg, agentDir, cwd, { browse: browseOn });
-      const prompt = this.buildPrompt(cfg, snapshot, browseOn ? browseCfg : null);
+      const prompt = this.buildPrompt(cfg, snapshot, browseOn ? browseCfg : null, reason);
       const timeoutS = Math.max(10, cfg.quorum.reviewTimeoutS);
       const res = await this.deps.waker.run(runAgent, prompt, timeoutS, 'quorum-review');
       if (!res.ok) {
@@ -366,6 +411,9 @@ export class Quorum {
       const actions = parsed.actions.slice(0, maxActions);
       if (parsed.say) {
         this.say(quorum, parsed.say, cfg);
+      } else if (reason === 'mention' && actions.length === 0) {
+        // @Quorum 是明确呼叫：模型没给话也没动作时，至少回一句，避免群里「没人理」。
+        this.say(quorum, '收到，已查看当前群状态；暂时没有需要我派发或处理的动作。', cfg);
       }
       for (const action of actions) {
         const result = await this.executeAction(action, quorum, cfg, snapshot);
@@ -413,6 +461,11 @@ export class Quorum {
       this.running = false;
       // 失败也要推进巡检时钟，避免无凭据/模型故障时每 15 秒重试一次。
       this.lastReviewAt = Date.now();
+      // 巡检期间收到的 @Quorum 补跑一次（只补一次，避免刷屏）。
+      if (this.pendingMention) {
+        this.pendingMention = false;
+        this.schedule('mention');
+      }
     }
   }
 
@@ -430,7 +483,12 @@ export class Quorum {
 
   private schedule(reason: string): void {
     const cfg = this.deps.getConfig();
-    if (!cfg.quorum.enabled || this.running) return;
+    if (!cfg.quorum.enabled) return;
+    // 巡检进行中：@Quorum 不能丢，记下来等本轮结束后补跑；其它原因可按旧行为丢弃。
+    if (this.running) {
+      if (reason === 'mention') this.pendingMention = true;
+      return;
+    }
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
     const delay = Math.max(200, cfg.quorum.debounceMs);
     this.debounceTimer = setTimeout(() => {
@@ -546,7 +604,7 @@ export class Quorum {
     return view;
   }
 
-  private buildPrompt(cfg: HubConfig, snapshot: Snapshot, browse: QuorumBrowseConfig | null): string {
+  private buildPrompt(cfg: HubConfig, snapshot: Snapshot, browse: QuorumBrowseConfig | null, reason = ''): string {
     const maxActions = Math.max(1, Math.min(10, cfg.quorum.maxActions));
     const lines = [
       '你是 Quorum，Agent Hub 的群主（旧名 steward，仍可作为别名），负责让这个多 Agent 群聊里的协作继续推进。',
@@ -604,6 +662,13 @@ export class Quorum {
       '当前群状态（JSON）：',
       JSON.stringify(snapshot, null, 2),
     );
+    if (reason === 'mention') {
+      lines.push(
+        '',
+        '【有人正在明确呼叫你】',
+        'say 不能为空：即使没有可派发的动作，也要说明你打算怎么处理（例如「这个问题我不需要派发，建议直接问 @claude」）。',
+      );
+    }
     return lines.join('\n');
   }
 
@@ -770,6 +835,11 @@ export class Quorum {
     this.reviewTimes = this.reviewTimes.filter((t) => t > cutoff);
   }
 
+  private pruneMentionWindow(): void {
+    const cutoff = Date.now() - 3_600_000;
+    this.mentionTimes = this.mentionTimes.filter((t) => t > cutoff);
+  }
+
   /** 读 wrapper 审计文件尾部（每次巡检后调用，供事件与壳侧时间线使用） */
   private readBrowseAudit(): string {
     const file = join(this.deps.home, 'browse-audit.log');
@@ -793,6 +863,7 @@ const QUORUM_NUMERIC_BOUNDS: Record<string, [number, number]> = {
   maxActions: [1, 10],
   maxDispatchesPerHour: [1, 200],
   maxReviewsPerHour: [1, 200],
+  maxMentionsPerHour: [1, 200],
   dispatchCooldownS: [0, 86400],
   maxOpenThreads: [1, 200],
   maxSnapshotThreads: [1, 200],
@@ -1274,24 +1345,53 @@ function jsonCandidates(raw: string): string[] {
   return out;
 }
 
-/** 找出群聊文本里明确 @ 的可派发成员；显示名优先于 id，长名字优先。 */
-function mentionedMember(cfg: HubConfig, text: string): Agent | null {
-  const lower = text.toLowerCase();
-  let best: { agent: Agent; length: number } | null = null;
+/** 找出群聊文本里所有被 @ 的可派发成员；按名字长度降序去重，避免 @claude 命中 @claude-code-2。 */
+function mentionedMembers(cfg: HubConfig, text: string): Agent[] {
+  const hits: Array<{ agent: Agent; length: number }> = [];
   for (const agent of cfg.agents) {
     if (agent.role !== 'member' || !agent.dispatchable || agent.wakeMode !== 'consult') continue;
-    const names = [agent.displayName, agent.id, agent.runtime, ...(MEMBER_ALIASES[agent.id] || [])].filter((name): name is string => Boolean(name));
+    // 别名优先读配置（hub.json 的 quorum.aliases），回退到内置表，改配置不用重新构建。
+    const extra = cfg.quorum.aliases?.[agent.id] ?? MEMBER_ALIASES[agent.id] ?? [];
+    const names = [agent.displayName, agent.id, agent.runtime, ...extra].filter((name): name is string => Boolean(name));
+    let best = 0;
     for (const name of names) {
-      if (!lower.includes('@' + name.toLowerCase())) continue;
-      if (!best || name.length > best.length) best = { agent, length: name.length };
+      // 词边界：@ 后面必须紧跟完整名字，且名字后面不能再接字母数字或连字符。
+      const pattern = new RegExp('@' + escapeRegExp(name) + '(?![\\w-])', 'i');
+      if (pattern.test(text) && name.length > best) best = name.length;
     }
+    if (best > 0) hits.push({ agent, length: best });
   }
-  return best ? best.agent : null;
+  // 长名字优先：@Claude Code 已经覆盖了 @claude 的语义，避免重复派发。
+  hits.sort((a, b) => b.length - a.length);
+  const seen = new Set<string>();
+  const out: Agent[] = [];
+  for (const hit of hits) {
+    if (seen.has(hit.agent.id)) continue;
+    seen.add(hit.agent.id);
+    out.push(hit.agent);
+  }
+  return out;
 }
 
-/** 文本是否在呼叫群主：@Quorum / @steward / @群主，或直接写“群主” */
+/** 去掉消息开头的 @名字（可能多个），保留真正的问题正文。 */
+function stripMentionPrefix(text: string, target: Agent): string {
+  const names = [target.displayName, target.id, target.runtime].filter((n): n is string => Boolean(n));
+  let out = text.trim();
+  for (const name of names) {
+    const pattern = new RegExp('^@' + escapeRegExp(name) + '[\\s,，:：]*', 'i');
+    out = out.replace(pattern, '');
+  }
+  return out.trim() || text.trim();
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** 文本是否在呼叫群主：@Quorum / @steward / @群主，或句首写「群主」 */
 function mentionsQuorum(text: string): boolean {
-  return /@(?:quorum|steward|群主)/i.test(text) || /群主/.test(text);
+  // 裸匹配「群主」会把「这个群主是谁」也当成呼叫，改成必须带 @ 或出现在句首。
+  return /@(?:quorum|steward|群主)/i.test(text) || /^\s*群主/.test(text);
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
