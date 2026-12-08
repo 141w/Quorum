@@ -1276,11 +1276,13 @@ function serveStatic(req: IncomingMessage, res: ServerResponse, pathname: string
     const webDir = candidateDirs.find((d) => existsSync(d));
     if (!webDir) return false;
 
-    let targetFile = pathname === '/' ? 'omb.html' : pathname.replace(/^\/+/, '');
+    // 入口是 React 版 app.html；omb.html 已废弃，仅作历史回落。
+    const SPA_ENTRY = 'app.html';
+    let targetFile = pathname === '/' ? SPA_ENTRY : pathname.replace(/^\/+/, '');
     let fullPath = join(webDir, targetFile);
 
     if (!existsSync(fullPath) || statSync(fullPath).isDirectory()) {
-      fullPath = join(webDir, 'omb.html');
+      fullPath = join(webDir, SPA_ENTRY);
       if (!existsSync(fullPath)) return false;
     }
 

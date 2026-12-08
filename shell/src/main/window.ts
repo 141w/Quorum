@@ -15,7 +15,7 @@ export function createMainWindow(preloadPath: string): BrowserWindow {
     // 仅设 backgroundColor 的 alpha 在 macOS 上会被丢掉（getBackgroundColor 读到 #000000），
     // 必须显式 transparent，窗口才是真透明，vibrancy 才透得出来。
     ...(process.platform === 'darwin' ? { transparent: true } : {}),
-    title: 'Agent Hub Shell',
+    title: 'Quorum',
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 14, y: 18 },
     // 原生 pane 在终端/桌面 App 上时，OMB 常不是前台窗口。macOS 默认会

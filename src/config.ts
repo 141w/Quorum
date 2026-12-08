@@ -10,7 +10,7 @@ import { newToken, nowIso } from './util.js';
 import type { Agent, AgentRole, HubConfig, QuorumBrowseConfig, QuorumConfig, Runtime, WakeSpec } from './types.js';
 import { isTerminalId, type TerminalId } from './host-discovery.js';
 
-export const HUB_VERSION = '0.2.0';
+export const HUB_VERSION = '0.3.0';
 
 export function defaultHome(): string {
   return process.env.AGENT_HUB_HOME ?? join(homedir(), '.agent-hub');
@@ -223,6 +223,23 @@ export function peekPort(home: string): number {
     return Number.isInteger(n) && n > 0 && n <= 65535 ? n : fallback;
   } catch {
     return fallback;
+  }
+}
+
+/**
+ * 只读读取配置：文件不存在时返回 null，不创建目录也不写文件。
+ * doctor 这类诊断路径必须用它——否则「检查空 home」这个动作本身就会创建 hub.json。
+ */
+export function peekConfig(home: string): HubConfig | null {
+  const p = configPath(home);
+  if (!existsSync(p)) return null;
+  let text = '';
+  try { text = readFileSync(p, 'utf8'); } catch { return null; }
+  if (!text.trim()) return null;
+  try {
+    return loadConfig(home);
+  } catch {
+    return null;
   }
 }
 

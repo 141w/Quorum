@@ -9,7 +9,7 @@ function subscribe(channel: string, cb: EventCallback): () => void {
 }
 
 contextBridge.exposeInMainWorld('shell', {
-  version: '0.1.0',
+  version: '0.3.0',
   snapshot: () => ipcRenderer.invoke('shell:snapshot'),
   getThread: (id: string) => ipcRenderer.invoke('shell:thread', id),
   threads: () => ipcRenderer.invoke('shell:threads'),

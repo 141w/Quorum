@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { configPath, HUB_VERSION, loadConfig, piCliPath, resolveAgent } from './config.js';
+import { configPath, HUB_VERSION, loadConfig, peekConfig, piCliPath, resolveAgent } from './config.js';
 import { fetchHealth, isPortOpen, isServiceLoaded, servicePaths } from './service.js';
 import { readQuorumModelSetup } from './quorum.js';
 
@@ -83,9 +83,12 @@ export async function runDoctor(home: string, _opts: { json?: boolean } = {}): P
   let cfg: ReturnType<typeof loadConfig> | null = null;
   const hadConfigFile = existsSync(configPath(home));
   try {
-    cfg = loadConfig(home);
-    if (!hadConfigFile) add('config', 'warn', 'hub.json 尚未创建（serve 首次启动会自动创建）');
-    else {
+    // 用只读的 peekConfig：loadConfig 在文件缺失时会创建 hub.json，
+    // 诊断动作不该产生副作用（否则空 home 检查完就多出一个 0644 的文件）。
+    cfg = hadConfigFile ? peekConfig(home) : null;
+    if (!hadConfigFile || !cfg) {
+      add('config', 'warn', 'hub.json 尚未创建（serve 首次启动会自动创建）');
+    } else {
       const mode = statSync(configPath(home)).mode & 0o777;
       add('config', mode === 0o600 ? 'ok' : 'warn', 'hub.json 权限 ' + mode.toString(8) + (mode === 0o600 ? '' : '（建议 0600）'));
       const human = resolveAgent(cfg, 'human');
@@ -159,7 +162,9 @@ export async function runDoctor(home: string, _opts: { json?: boolean } = {}): P
     const hasEnvKey = (key: string): boolean => (typeof process.env[key] === 'string' && process.env[key] !== '') || new RegExp('^' + key + '=', 'm').test(envText);
     for (const a of cfg.agents) {
       const args = a.wake?.args ?? [];
-      const provider = args[args.indexOf('--provider') + 1];
+      // indexOf 未命中时返回 -1，args[-1+1] 会误读 args[0]（通常是 -p 或子命令）。
+      const idx = args.indexOf('--provider');
+      const provider = idx >= 0 ? args[idx + 1] : undefined;
       if (provider === 'openrouter' && !hasEnvKey('OPENROUTER_API_KEY')) {
         add('agent-' + a.id + '-key', 'warn', 'Agent ' + a.id + ' 使用 openrouter，但 env 文件没有 OPENROUTER_API_KEY；launchd 下会失败');
       }

@@ -3,6 +3,7 @@
  * /mcp（HTTP JSON-RPC）与 mcp-shim（stdio）共用同一份目录与分发逻辑，
  * 保证「同一个工具、两条传输、一样的行为」。
  */
+import { HUB_VERSION } from './config.js';
 import { isQuorumRole } from './types.js';
 import type { Agent, HubConfig } from './types.js';
 import type { Store } from './store.js';
@@ -192,7 +193,7 @@ export async function callMcpTool(ctx: McpContext, name: string, args: Record<st
       }
       case 'orchestrator_capabilities': {
         const caps = {
-          hub: { version: '0.2.0', home: ctx.cfg.home },
+          hub: { version: HUB_VERSION, home: ctx.cfg.home },
           agents: ctx.cfg.agents
             .filter((a) => !isQuorumRole(a.role))
             .map((a) => ({
