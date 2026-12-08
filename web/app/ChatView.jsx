@@ -207,6 +207,24 @@ export default function ChatView({view, messages, quorum, members, threads, send
                 <button type="button" onClick={onGroup} title="返回群聊频道" aria-label="返回群聊频道">×</button>
               </span>
             ) : null}
+            {thread && thread.status !== 'completed' && thread.status !== 'canceled' && thread.status !== 'failed' ? (
+              <button
+                className="ctl-pill ctl-danger"
+                type="button"
+                onClick={async () => {
+                  const id = thread.id;
+                  if (!id) return;
+                  try {
+                    await window.shell?.cancelThread?.(id);
+                    // 取消后必须重新拉线程列表，否则按钮会停在「可取消」状态。
+                    await onRefresh?.();
+                  } catch (err) { console.error('[omb] 取消失败:', err); }
+                }}
+                title="中断这次会诊（杀掉运行中的实例）"
+              >
+                ■ 取消会诊
+              </button>
+            ) : null}
             <span className="ctl-pill">{model || '模型未配置'}</span>
             <HStack className="member-faces" gap={0}>
               {(members || []).slice(0, 3).map((m) => (

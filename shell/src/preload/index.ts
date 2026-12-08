@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('shell', {
   snapshot: () => ipcRenderer.invoke('shell:snapshot'),
   getThread: (id: string) => ipcRenderer.invoke('shell:thread', id),
   threads: () => ipcRenderer.invoke('shell:threads'),
+  cancelThread: (id: string) => ipcRenderer.invoke('shell:cancelThread', id),
   sendGroupMessage: (text: string) => ipcRenderer.invoke('shell:sendGroupMessage', text),
   replyThread: (threadId: string, text: string) =>
     ipcRenderer.invoke('shell:replyThread', threadId, text),

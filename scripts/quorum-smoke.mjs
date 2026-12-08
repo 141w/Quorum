@@ -561,6 +561,67 @@ async function main() {
   await sleep(800);
   const fallbackMsgs = (await (await fetch(URL_BASE + '/v1/group/messages?limit=10', { headers: H })).json()).group_messages;
   check('空决策时仍有「已查看」回帖', fallbackMsgs.some((m) => m.from === 'quorum' && String(m.text).includes('已查看')), JSON.stringify(fallbackMsgs.slice(-3)));
+  console.log('10) 取消正在进行的会诊');
+  await waitIdle(H);
+  writeFileSync(join(HOME, 'slow-worker.mjs'), "setTimeout(()=>{process.stdout.write('should-not-appear')},30000);");
+  const slow = await fetch(URL_BASE + '/v1/agents', {
+    method: 'POST', headers: H,
+    body: JSON.stringify({
+      id: 'slow-worker', runtime: 'generic', wake_mode: 'consult', cwd: ROOT,
+      wake: { command: process.execPath, args: [join(HOME, 'slow-worker.mjs')], stdinPrompt: true, parse: 'raw' },
+    }),
+  });
+  check('慢 worker 注册成功', slow.status === 201, await slow.text());
+  const slowAsk = await fetch(URL_BASE + '/v1/ask', {
+    method: 'POST', headers: H,
+    body: JSON.stringify({ to: 'slow-worker', question: '慢任务', wait: false, timeoutS: 60 }),
+  });
+  const slowBody = await slowAsk.json();
+  check('慢任务已提交', slowAsk.status === 200 && Boolean(slowBody.threadId), JSON.stringify(slowBody));
+  const cancelRes = await fetch(URL_BASE + '/v1/threads/' + slowBody.threadId + '/cancel', { method: 'POST', headers: H });
+  const cancelBody = await cancelRes.json();
+  check('取消接口返回成功', cancelRes.status === 200 && cancelBody.ok === true, JSON.stringify(cancelBody));
+  check('取消杀掉了运行中的实例', cancelBody.killed === 1, JSON.stringify(cancelBody));
+  const canceledDetail = await (await fetch(URL_BASE + '/v1/threads/' + slowBody.threadId, { headers: H })).json();
+  check('线程被标记为 canceled', canceledDetail.thread.status === 'canceled', JSON.stringify(canceledDetail.thread.status));
+  await sleep(1500);
+  const afterCancelMsgs = (await (await fetch(URL_BASE + '/v1/threads/' + slowBody.threadId, { headers: H })).json()).messages;
+  check('取消后没有迟到答案写入', !afterCancelMsgs.some((m) => String(m.text).includes('should-not-appear')), JSON.stringify(afterCancelMsgs.map((m) => m.type)));
+  const cancelAgain = await fetch(URL_BASE + '/v1/threads/' + slowBody.threadId + '/cancel', { method: 'POST', headers: H });
+  check('重复取消返回 400', cancelAgain.status === 400, String(cancelAgain.status));
+
+  console.log('11) 人类 @ 成员的限流比普通求助宽松');
+  await waitIdle(H);
+  // 前面的用例已经用过 human 的 ask 额度；重启一个干净窗口不可行，改用新 agent 避免干扰。
+  const rateWorker = await fetch(URL_BASE + '/v1/agents', {
+    method: 'POST', headers: H,
+    body: JSON.stringify({
+      id: 'rate-worker', runtime: 'generic', wake_mode: 'consult', cwd: ROOT,
+      wake: { command: process.execPath, args: [join(HOME, 'fake-worker.mjs')], stdinPrompt: true, parse: 'raw' },
+    }),
+  });
+  check('限流测试 worker 注册成功', rateWorker.status === 201, await rateWorker.text());
+  // 直接验证 humanMention 放宽逻辑：把普通配额压到 1，再连发两次 @。
+  await fetch(URL_BASE + '/v1/config', { method: 'PATCH', headers: H, body: JSON.stringify({ limits: { ratePerMin: 1 } }) });
+  const gm1 = await fetch(URL_BASE + '/v1/group/messages', {
+    method: 'POST', headers: H, body: JSON.stringify({ text: '@rate-worker 放宽一' }),
+  });
+  check('第一次 @ 发言成功', gm1.status === 201);
+  await sleep(1200);
+  const gm2 = await fetch(URL_BASE + '/v1/group/messages', {
+    method: 'POST', headers: H, body: JSON.stringify({ text: '@rate-worker 放宽二' }),
+  });
+  check('第二次 @ 发言成功', gm2.status === 201);
+  let bothWent = false;
+  for (let i = 0; i < 40; i++) {
+    const gm = (await (await fetch(URL_BASE + '/v1/group/messages?limit=30', { headers: H })).json()).group_messages;
+    const hits = gm.filter((m) => m.from === 'rate-worker' && String(m.text).includes('worker answer'));
+    if (hits.length >= 2) { bothWent = true; break; }
+    await sleep(250);
+  }
+  check('两次 @ 都没有被普通限流拦截', bothWent);
+  await fetch(URL_BASE + '/v1/config', { method: 'PATCH', headers: H, body: JSON.stringify({ limits: { ratePerMin: 10 } }) });
+
   serve.kill('SIGTERM');
   await sleep(400);
   console.log(failures === 0 ? '\n群主 Quorum 冒烟测试全部通过' : '\n有 ' + failures + ' 项失败');

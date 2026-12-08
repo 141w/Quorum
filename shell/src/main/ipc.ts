@@ -184,6 +184,10 @@ export function registerIpc(
     hub.deleteThread(String(id ?? '')),
   );
 
+  ipcMain.handle('shell:cancelThread', (_evt, id: unknown) =>
+    hub.cancelThread(String(id ?? '')),
+  );
+
   ipcMain.handle('shell:clearGroupMessages', () => hub.clearGroupMessages());
 
   ipcMain.handle('shell:emergencyStop', () => hub.stopAll());

@@ -218,6 +218,7 @@ export class Quorum {
         // 去掉开头的 @名字：成员不需要看到寻址前缀，只保留真正的问题。
         question: stripMentionPrefix(text, target),
         timeoutS: cfg.limits.consultTimeoutS,
+        humanMention: true,
         onThreadCreated: (threadId) => {
           placeholderSent = true;
           this.deps.router.postGroupMessage(quorum, '已派给 ' + (target.displayName || target.id) + '，会诊中…', threadId);

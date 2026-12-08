@@ -18,6 +18,9 @@ export class HubError extends Error {
   }
 }
 
+/** 人类显式 @ 成员时的每分钟上限：比 ratePerMin 宽松，避免连点几个 Agent 就被拒。 */
+const HUMAN_MENTION_RATE_PER_MIN = 30;
+
 export interface AskInput {
   to: string;
   question: string;
@@ -29,6 +32,8 @@ export interface AskInput {
   wait?: boolean;
   /** 线程创建后立刻回调（用于先发占位消息再等答案） */
   onThreadCreated?: (threadId: string) => void;
+  /** 人类在群聊里显式 @ 成员：放宽每分钟限流 */
+  humanMention?: boolean;
 }
 
 export interface AskResult {
@@ -144,7 +149,7 @@ export class Router {
     }
 
     // 频率限制（每 Agent 每分钟）
-    this.checkRate(fromAgent.id);
+    this.checkRate(fromAgent.id, { humanMention: input.humanMention === true });
 
     // 模式 C：人工转发（网页版 AI 等）——不阻塞，等人/其他 Agent  reply
     if (target.wakeMode === 'manual') {
@@ -185,6 +190,17 @@ export class Router {
       this.store.updateThread(thread.id, { status: 'failed', updatedAt: nowIso() });
       this.emit('consult.timeout', thread.id, target.id, { timeoutS });
       return { threadId: thread.id, status: 'expired', answer: null, from: target.id, elapsedMs: res.elapsedMs, tokensEstimated: res.tokensEstimated, messageId: msg.id };
+    }
+
+    // 线程可能已被用户取消：取消是终态，迟到的结果不能把它改回 failed/completed，
+    // 也不该再往线程里写答案（否则会诊详情里会出现一条「取消后」的幽灵回答）。
+    const latest = this.store.getThread(thread.id);
+    if (latest && latest.status === 'canceled') {
+      this.store.updateMessageStatus(msg.id, 'expired');
+      return {
+        threadId: thread.id, status: 'canceled', answer: null, from: target.id,
+        elapsedMs: res.elapsedMs, tokensEstimated: res.tokensEstimated, messageId: msg.id,
+      };
     }
 
     // 无输出时不要把 stderr 拼进正文：stderr 可能很长、含路径或密钥片段，
@@ -322,6 +338,26 @@ export class Router {
     return { ok: true };
   }
 
+  /**
+   * 取消正在进行的会诊：杀掉子进程、吊销临时会话、把线程标为 canceled。
+   * 与 closeThread 的区别：closeThread 只改状态，运行中的实例会继续跑到结束再回写；
+   * cancelThread 会真正中断，避免「点了取消却还在烧 token」。
+   */
+  cancelThread(fromAgent: Agent, threadId: string): { ok: true; killed: number } {
+    const thread = this.store.getThread(threadId);
+    if (!thread) throw new HubError('线程不存在: ' + threadId, 'thread_not_found', 404);
+    if (fromAgent.id !== thread.fromAgent && fromAgent.id !== thread.toAgent && fromAgent.wakeMode !== 'manual' && !isQuorumRole(fromAgent.role)) {
+      throw new HubError('只有线程参与方或 Quorum 可以取消线程', 'not_participant', 403);
+    }
+    if (thread.status === 'canceled' || thread.status === 'failed') {
+      throw new HubError('线程已结束（' + thread.status + '），无需取消', 'already_closed', 400);
+    }
+    const killed = this.waker.stopThread(threadId);
+    this.store.updateThread(threadId, { status: 'canceled', resolution: 'canceled-by-user', updatedAt: nowIso() });
+    this.emit('thread.canceled', threadId, fromAgent.id, { killed });
+    return { ok: true, killed };
+  }
+
   // ---------------------------------------------------------------- 删除（不可恢复）
 
   /**
@@ -362,11 +398,15 @@ export class Router {
     this.emit('limit.hit', thread.id, thread.fromAgent, { reason, maxHops: this.cfg.limits.maxHops, budgetTokens: this.cfg.limits.budgetTokens });
   }
 
-  private checkRate(agentId: string): void {
+  private checkRate(agentId: string, opts?: { humanMention?: boolean }): void {
     const now = Date.now();
     const win = (this.askWindow.get(agentId) ?? []).filter((t) => now - t < 60_000);
-    if (win.length >= this.cfg.limits.ratePerMin) {
-      throw new HubError('触发频率限制（' + this.cfg.limits.ratePerMin + ' 次/分钟），已挂起并通知人', 'rate_limit', 429);
+    // 人类在群聊里显式 @ 成员时放宽：那是人主动发起的，不该被「每分钟求助次数」拦下。
+    const limit = opts?.humanMention
+      ? Math.max(this.cfg.limits.ratePerMin, HUMAN_MENTION_RATE_PER_MIN)
+      : this.cfg.limits.ratePerMin;
+    if (win.length >= limit) {
+      throw new HubError('触发频率限制（' + limit + ' 次/分钟），已挂起并通知人', 'rate_limit', 429);
     }
     win.push(now);
     this.askWindow.set(agentId, win);

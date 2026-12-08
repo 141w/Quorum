@@ -59,6 +59,7 @@ check('输入 @ 弹出 Agent 选择器', chat.includes('mention-menu') && chat.i
 check('群聊新消息有切回提示', app.includes('groupUnread') && app.includes('group-unread-bar') && sidebar.includes('unread') && css.includes('.row-badge.unread'));
 check('未读数与上次视图重启后保留', app.includes('quorum.omb.groupLastSeen') && app.includes('quorum.omb.lastView') && app.includes('readLastView') && app.includes('writeLastSeen'));
 check('群聊不再有 peer 折叠条且回复带会诊详情入口', !ombData.includes("type: 'peer'") && chat.includes('bubble-source') && chat.includes('onOpenThread') && css.includes('.bubble-source'));
+check('线程视图提供取消会诊入口', chat.includes('cancelThread') && chat.includes('取消会诊'));
 check('Agent 消息不显示名字行', !chat.includes('msg-meta'));
 check('运行限制按钮独立于栅格', settings.includes('保存限制') && settings.includes('settings-form-footer'));
 check('模型名支持手动输入', settings.includes('list="quorumModelOptions"') && settings.includes('<datalist') && settings.includes('选择或输入模型名'));

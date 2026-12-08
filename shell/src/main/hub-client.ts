@@ -262,6 +262,11 @@ export class HubClient {
     return this.request('/v1/threads/' + encodeURIComponent(threadId), { method: 'DELETE' });
   }
 
+  /** 取消正在进行的会诊：真正杀掉子进程并标记线程为 canceled */
+  async cancelThread(threadId: string): Promise<{ ok: boolean; killed: number }> {
+    return this.request('/v1/threads/' + encodeURIComponent(threadId) + '/cancel', { method: 'POST' });
+  }
+
   /** 清空群聊频道消息（不可恢复） */
   async clearGroupMessages(): Promise<{ ok: boolean; cleared: number }> {
     return this.request('/v1/group/messages/clear', { method: 'POST' });

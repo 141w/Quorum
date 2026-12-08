@@ -763,6 +763,14 @@ async function handle(
     return;
   }
 
+  if (req.method === 'POST' && path.startsWith('/v1/threads/') && path.endsWith('/cancel')) {
+    requireCap(auth, 'write');
+    const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/cancel'.length));
+    const r = svc.router.cancelThread(agent, id);
+    sendJson(res, 200, r);
+    return;
+  }
+
   if (req.method === 'GET' && path === '/v1/threads') {
     requireCap(auth, 'read');
     const limit = Number(url.searchParams.get('limit') ?? 50);
