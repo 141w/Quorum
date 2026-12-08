@@ -157,13 +157,6 @@ interface PiModel {
 - **`$ENV` 展开的安全边界**：`shell:fetchUpstreamModels` 的参数来自渲染进程，只能解析 `models.json` 里已登记的变量名，否则注入脚本可外发 `$AGENT_HUB_TOKEN`
 - **旧格式 `models: ["id"]`**：写路径也必须 `normalizeModels`，否则保存一次就丢光模型
 
-### 已知遗留（不阻塞使用）
-
-- **非法变量名条目的状态不一致**：`apiKeyEnv: 'bad-name'` 被跳过迁移后，读取路径仍报 `configured: true`，但 Pi 无凭据
-- **读路径写文件**：`readQuorumModelSetup` 会迁移并整文件覆盖，未用 `config.ts` 的 tmp+rename 原子写
-- **编辑已有 provider 改 env 名**：探测守卫只覆盖新增场景
-- **`9.995` 的 setup 路径断言**：未真正把该 provider 设为当前，仍靠 `listQuorumProviders` 兜底
-
 ### 验证
 
 `quorum-smoke` 新增 16 条断言（第一步 9 条 + 第二三步 7 条）：
