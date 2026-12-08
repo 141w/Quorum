@@ -33,9 +33,10 @@ export function merkleProof(leaves: string[], index: number): { root: string; st
   const steps: MerkleProofStep[] = [];
   while (level.length > 1) {
     const sibling = idx % 2 === 0 ? idx + 1 : idx - 1;
-    if (sibling < level.length) {
-      steps.push({ hash: level[sibling], position: idx % 2 === 0 ? 'right' : 'left' });
-    }
+    // 奇数末尾节点没有兄弟：上一层是用「自哈希」补的，证明里也必须推入
+    // 自哈希作为兄弟，否则 verifyMerkleProof 少算一步、永远返回 false。
+    const siblingHash = sibling < level.length ? level[sibling] : level[idx];
+    steps.push({ hash: siblingHash, position: idx % 2 === 0 ? 'right' : 'left' });
     const next: string[] = [];
     for (let i = 0; i < level.length; i += 2) next.push(sha256Hex(level[i] + (level[i + 1] ?? level[i])));
     level = next;

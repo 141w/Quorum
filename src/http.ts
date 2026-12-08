@@ -11,7 +11,7 @@ import type { Store } from './store.js';
 import type { Router, EventSink } from './router.js';
 import type { Waker } from './waker.js';
 import type { Quorum } from './quorum.js';
-import { HUB_VERSION, loadConfig, saveConfig, makeAgent, resolveAgent, defaultQuorumConfig } from './config.js';
+import { HUB_VERSION, loadConfig, saveConfig, makeAgent, resolveAgent, defaultConfig, defaultQuorumConfig } from './config.js';
 import { applyQuorumConfig, deleteQuorumProvider, listQuorumProviders, PI_HUB_PROVIDER, PI_PROVIDERS, readQuorumModelSetup, syncBrowseOff, writeQuorumModelSetup } from './quorum.js';
 import { HubError } from './router.js';
 import { mcpInfoForAgent, mcpTargetForRuntime, isMcpInstalled, mcpEntryUrlConflict } from './mcp-info.js';
@@ -879,17 +879,26 @@ async function handle(
     if (!/^[a-zA-Z0-9._-]+$/.test(id)) return sendJson(res, 400, { error: 'id 只能包含字母数字 . _ -' });
     if (resolveAgent(svc.cfg, id)) return sendJson(res, 409, { error: 'Agent 已存在: ' + id });
     const runtime = String(body.runtime ?? 'generic') as Runtime;
+    // 桌面应用（dsh-desktop 等）没有 wake.command，注册成 consult 会让
+    // 群聊 @它 时必报错。没有可执行 wake 的一律归正为 manual + 不可派发。
+    const wakeCfg = (body.wake as Agent['wake'] | undefined) ?? pluginWakeFor(svc.cfg.home, runtime);
+    const hasWakableCommand = Boolean(String(wakeCfg?.command ?? '').trim());
+    const requestedManual = body.wake_mode === 'manual';
+    const wakeMode: Agent['wakeMode'] = requestedManual || !hasWakableCommand ? 'manual' : 'consult';
     const a = makeAgent({
       id,
       runtime,
       displayName: body.display_name ? String(body.display_name) : undefined,
       cwd: body.cwd ? String(body.cwd) : undefined,
       skills: Array.isArray(body.skills) ? (body.skills as string[]) : undefined,
-      wakeMode: body.wake_mode === 'manual' ? 'manual' : 'consult',
+      wakeMode,
       // 显式 wake 优先；否则用已信任插件的 wake 模板（仍由 makeAgent/hardenConsultWake 兜底）。
-      wake: (body.wake as Agent['wake'] | undefined) ?? pluginWakeFor(svc.cfg.home, runtime),
+      wake: wakeCfg,
       role: body.role === 'quorum' || body.role === 'steward' ? 'quorum' : body.role === 'human' ? 'human' : 'member',
-      dispatchable: typeof body.dispatchable === 'boolean' ? body.dispatchable : undefined,
+      // 没有可执行 wake 的一律不可派发，避免注册出一个「@它必失败」的成员。
+      dispatchable: hasWakableCommand
+        ? (typeof body.dispatchable === 'boolean' ? body.dispatchable : undefined)
+        : false,
       token: body.token ? String(body.token) : undefined,
     });
     svc.cfg.agents.push(a);
@@ -973,11 +982,22 @@ async function handle(
     const body = await readJson(req);
     const scope = (body.scope ?? {}) as { messages?: unknown; threads?: unknown; delegations?: unknown; events?: unknown };
     const done: Record<string, number> = {};
+    // 先杀掉运行中的实例：否则它们会在数据清空后继续写回，purge 看起来「没清干净」。
+    if (scope.threads === true) {
+      const aborted = svc.orchestrator.abortAll();
+      done.killed = aborted.killed;
+    }
     if (scope.messages === true) { const r = svc.router.clearGroupMessages(agent); done.messages = (r && typeof r.cleared === 'number') ? r.cleared : 0; }
     if (scope.threads === true) {
-      const all = svc.store.listThreads(1000);
+      // 循环删到空：单次 listThreads(1000) 的硬截断会让超过 1000 条的线程残留。
       let n = 0;
-      for (const t of all) { if (svc.store.deleteThread(t.id)) n++; }
+      for (;;) {
+        const batch = svc.store.listThreads(500);
+        if (batch.length === 0) break;
+        let deleted = 0;
+        for (const t of batch) { if (svc.store.deleteThread(t.id)) { n++; deleted++; } }
+        if (deleted === 0) break;
+      }
       done.threads = n;
     }
     if (scope.delegations === true) done.delegations = svc.store.clearDelegations();
@@ -1016,14 +1036,12 @@ async function handle(
       ...(prevQuorum.agentDir ? { agentDir: prevQuorum.agentDir } : {}),
     };
     svc.cfg.shell = normalizeShell({ defaultTerminal: 'warp' });
+    // 用默认值重置，但显式保留 humanMentionRatePerMin：
+    // 硬编码字面量会把这个后来新增的字段一起抹掉，重置后 @成员 限流回落到代码常量。
     svc.cfg.limits = {
-      maxHops: 4,
-      budgetTokens: 200000,
-      ratePerMin: 10,
-      consultTimeoutS: 120,
-      maxConcurrentPerAgent: 1,
-      maxReplyChars: 20000,
-    } as typeof svc.cfg.limits;
+      ...defaultConfig(svc.cfg.home).limits,
+      humanMentionRatePerMin: svc.cfg.limits.humanMentionRatePerMin,
+    };
     if (!keepAgents) svc.cfg.agents = [];
     // browse 中继的 mcp.json 条目必须显式断开：只把 cfg 改回 false 会留下
     // 「开关显示关闭、只读闸门实际还开着」的不一致（见 quorum.ts 的 syncBrowseOff 不变量）。

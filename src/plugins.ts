@@ -187,12 +187,23 @@ export function activatePlugin(home: string, installId: string): PluginLockEntry
   return target;
 }
 
-export function removePlugin(home: string, id: string, options: { keepFiles?: boolean } = {}): boolean {
+export function removePlugin(
+  home: string,
+  id: string,
+  options: { keepFiles?: boolean; installId?: string } = {},
+): boolean {
   const lock = readLock(home);
   const before = lock.plugins.length;
-  const next = lock.plugins.filter((row) => row.id !== id);
+  // 同一个 id 可能有多条记录（多版本并存，靠 installId 区分）。
+  // 传了 installId 就只删那一条；只传 id 时删该 id 的全部记录。
+  const next = lock.plugins.filter((row) => {
+    if (row.id !== id) return true;
+    if (!options.installId) return false;
+    return (row as { installId?: string }).installId !== options.installId;
+  });
   if (next.length !== before) writeLock(home, { version: 1, plugins: next });
-  if (!options.keepFiles) {
+  // 只有该 id 已无任何记录时才删目录，否则会把并存版本的文件一起删掉。
+  if (!options.keepFiles && !next.some((row) => row.id === id)) {
     const dir = join(pluginRoot(home), id);
     if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
   }

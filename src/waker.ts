@@ -139,7 +139,10 @@ export class Waker {
       detached: true,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
-    const key = agent.id + ':' + threadId;
+    // key 必须唯一：maxConcurrentPerAgent > 1 时同一 agent 可能同时跑多个实例，
+    // 只用 agent:thread 会在并发下互相覆盖，丢掉句柄导致子进程泄漏。
+    let key = agent.id + ':' + threadId;
+    for (let n = 2; this.running.has(key); n++) key = agent.id + ':' + threadId + '#' + n;
     this.running.set(key, { agentId: agent.id, threadId, child, startedAt, steerable: opts?.keepStdinOpen === true, ...(opts?.tempToken ? { tempToken: opts.tempToken } : {}) });
 
     let stdout = '';

@@ -216,7 +216,7 @@ export class Quorum {
       const res = await this.deps.router.ask(human, {
         to: target.id,
         // 去掉开头的 @名字：成员不需要看到寻址前缀，只保留真正的问题。
-        question: stripMentionPrefix(text, target),
+        question: stripMentionPrefix(text, [target], cfg),
         timeoutS: cfg.limits.consultTimeoutS,
         humanMention: true,
         onThreadCreated: (threadId) => {
@@ -244,12 +244,22 @@ export class Quorum {
   /** 来自 Hub 事件流的触发；群主自己的动作不会再次触发自己 */
   onEvent(kind: string, agentId: string | null, detail: Record<string, unknown>): void {
     const cfg = this.deps.getConfig();
-    if (!cfg.quorum.enabled) return;
     // 自己的动作不再次触发自己：quorum.* 为主，steward.* 是旧事件名，同样忽略
     if (kind.startsWith('quorum.') || kind.startsWith('steward.')) return;
     if (!TRIGGER_KINDS.has(kind)) return;
     const quorum = this.findQuorum(cfg);
     if (quorum && agentId === quorum.id) return;
+    // 人类显式 @成员 是「人派的活」，与群主自动巡检开关无关：
+    // 即使 quorum.enabled=false，也应当直接派发。
+    if (kind === 'group.message') {
+      const text = String(detail.text ?? '');
+      const from = String(detail.from ?? '');
+      if (from === 'human') {
+        const targets = mentionedMembers(cfg, text);
+        if (targets.length) { void this.answerMentions(targets, text); return; }
+      }
+    }
+    if (!cfg.quorum.enabled) return;
     // 正常完成的会诊不需要群主再跑一次；只有失败/超时才值得介入。
     if (kind === 'consult.finished' && detail.ok !== false) return;
     // 人自己派的活（@成员）不需要群主再看一遍：决策权在人，群主只在失败时介入。
@@ -261,7 +271,26 @@ export class Quorum {
       if (from !== 'human') return;
       // 明确 @ 了成员：直接派给这些成员，回答贴回群聊。
       const targets = mentionedMembers(cfg, text);
-      if (targets.length) { void this.answerMentions(targets, text); return; }
+      if (targets.length) {
+        void this.answerMentions(targets, text);
+        // 同时 @ 了群主：两条路径都要走，不能因为派给了成员就吞掉群主那一份。
+        if (mentionsQuorum(text)) this.schedule('mention');
+        return;
+      }
+      // @ 了但派不出去的成员（manual / 桌面应用 / 未开启 dispatchable）：给出可读提示，
+      // 否则用户看到的是「发了消息什么都没发生」。
+      const undispatchable = mentionedButUndispatchable(cfg, text);
+      if (undispatchable.length) {
+        const quorum = this.findQuorum(cfg);
+        if (quorum) {
+          this.deps.router.postGroupMessage(
+            quorum,
+            undispatchable.map((a) => '@' + (a.displayName || a.id)).join(' ') +
+              ' 是手动/桌面模式，不支持自动会诊派发；请直接在对应应用里对话。',
+          );
+        }
+        return;
+      }
       // @Quorum：走巡检，且用独立配额。
       if (mentionsQuorum(text)) { this.schedule('mention'); return; }
       // 普通闲聊默认不惊动群主；只有存在未结束线程时才巡检——
@@ -1538,39 +1567,76 @@ function jsonCandidates(raw: string): string[] {
 
 /** 找出群聊文本里所有被 @ 的可派发成员；按名字长度降序去重，避免 @claude 命中 @claude-code-2。 */
 function mentionedMembers(cfg: HubConfig, text: string): Agent[] {
-  const hits: Array<{ agent: Agent; length: number }> = [];
+  const hits: Array<{ agent: Agent; length: number; index: number }> = [];
   for (const agent of cfg.agents) {
     if (agent.role !== 'member' || !agent.dispatchable || agent.wakeMode !== 'consult') continue;
     // 别名优先读配置（hub.json 的 quorum.aliases），回退到内置表，改配置不用重新构建。
     const extra = cfg.quorum.aliases?.[agent.id] ?? MEMBER_ALIASES[agent.id] ?? [];
     const names = [agent.displayName, agent.id, agent.runtime, ...extra].filter((name): name is string => Boolean(name));
     let best = 0;
+    let bestIndex = -1;
     for (const name of names) {
-      // 词边界：@ 后面必须紧跟完整名字，且名字后面不能再接字母数字或连字符。
-      const pattern = new RegExp('@' + escapeRegExp(name) + '(?![\\w-])', 'i');
-      if (pattern.test(text) && name.length > best) best = name.length;
+      // 三条约束：
+      // 1) @ 前必须是行首或空白——排除 user@claude.com 这类邮箱；
+      // 2) 名字后不能接字母数字或连字符——@worker2 不算 @worker；
+      // 3) 取最长命中——@Claude Code 不应同时触发 @claude。
+      const pattern = new RegExp('(^|[\\s])@' + escapeRegExp(name) + '(?![\\w-])', 'i');
+      const m = pattern.exec(text);
+      if (m && name.length > best) {
+        best = name.length;
+        bestIndex = m.index + (m[1] ? m[1].length : 0);
+      }
     }
-    if (best > 0) hits.push({ agent, length: best });
+    if (best > 0) hits.push({ agent, length: best, index: bestIndex });
   }
-  // 长名字优先：@Claude Code 已经覆盖了 @claude 的语义，避免重复派发。
-  hits.sort((a, b) => b.length - a.length);
-  const seen = new Set<string>();
+  // 长名字优先：@Claude Code 已经覆盖了 @claude 的语义。
+  hits.sort((a, b) => b.length - a.length || a.index - b.index);
+  // 用已命中区间做掩码：短名字若落在长名字的区间内，就不再算一次命中。
+  const covered: Array<[number, number]> = [];
   const out: Agent[] = [];
   for (const hit of hits) {
-    if (seen.has(hit.agent.id)) continue;
-    seen.add(hit.agent.id);
+    const start = hit.index;
+    const end = start + 1 + hit.length;
+    if (covered.some(([s, e]) => start >= s && end <= e)) continue;
+    covered.push([start, end]);
     out.push(hit.agent);
   }
   return out;
 }
 
-/** 去掉消息开头的 @名字（可能多个），保留真正的问题正文。 */
-function stripMentionPrefix(text: string, target: Agent): string {
-  const names = [target.displayName, target.id, target.runtime].filter((n): n is string => Boolean(n));
+/** 被 @ 到、但因为 manual 模式或未开启 dispatchable 而派不出去的成员。 */
+function mentionedButUndispatchable(cfg: HubConfig, text: string): Agent[] {
+  const out: Agent[] = [];
+  for (const agent of cfg.agents) {
+    if (agent.role !== 'member') continue;
+    const dispatchable = agent.dispatchable && agent.wakeMode === 'consult';
+    if (dispatchable) continue;
+    const extra = cfg.quorum.aliases?.[agent.id] ?? MEMBER_ALIASES[agent.id] ?? [];
+    const names = [agent.displayName, agent.id, agent.runtime, ...extra].filter((n): n is string => Boolean(n));
+    const hit = names.some((name) => new RegExp('(^|[\\s])@' + escapeRegExp(name) + '(?![\\w-])', 'i').test(text));
+    if (hit) out.push(agent);
+  }
+  return out;
+}
+
+/** 去掉消息开头的 @名字（可能多个，含别名），保留真正的问题正文。 */
+function stripMentionPrefix(text: string, targets: Agent[], cfg: HubConfig): string {
   let out = text.trim();
-  for (const name of names) {
-    const pattern = new RegExp('^@' + escapeRegExp(name) + '[\\s,，:：]*', 'i');
-    out = out.replace(pattern, '');
+  for (const target of targets) {
+    const extra = cfg.quorum.aliases?.[target.id] ?? MEMBER_ALIASES[target.id] ?? [];
+    const names = [target.displayName, target.id, target.runtime, ...extra].filter((n): n is string => Boolean(n));
+    // 循环剥离：同一 Agent 可能被连写两次（@claude @Claude Code）。
+    for (let guard = 0; guard < 5; guard++) {
+      let stripped = false;
+      for (const name of names) {
+        const pattern = new RegExp('^@' + escapeRegExp(name) + '(?![\\w-])[\\s,，:：]*', 'i');
+        if (pattern.test(out)) {
+          out = out.replace(pattern, '');
+          stripped = true;
+        }
+      }
+      if (!stripped) break;
+    }
   }
   return out.trim() || text.trim();
 }

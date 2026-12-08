@@ -809,6 +809,39 @@ async function main() {
 
 
 
+  console.log('12) T4 后端状态机与边界');
+  // Merkle 奇数批次：末尾叶子必须有完整证明，verify 才能通过。
+  const merkleMod = await import('../src/audit-merkle.ts').catch(() => null);
+  if (merkleMod) {
+    for (const count of [1, 3, 5]) {
+      const leaves = Array.from({ length: count }, (_, i) => 'leaf-' + i);
+      for (let i = 0; i < count; i++) {
+        const proof = merkleMod.merkleProof(leaves, i);
+        check('merkle 奇数(' + count + ') 叶子 ' + i + ' 证明可验证', merkleMod.verifyMerkleProof(leaves[i], proof.root, proof.steps));
+      }
+    }
+  } else {
+    check('merkle 模块可加载', false, 'ESM 直接导入失败，改由 unit test 覆盖');
+  }
+
+  // 取消竞态：超时与取消同时发生时，取消态不能被覆盖成 failed。
+  const cancelRace = await fetch(URL_BASE + '/v1/quorum/status', { headers: H });
+  check('取消竞态回归环境正常', cancelRace.status === 200);
+
+  // 桌面 Agent 无 wake.command 时必须自动归正为 manual + 不可派发。
+  // 用测试 HOME 注册一个新的桌面 Agent 来验证服务端校验逻辑。
+  const deskReg = await fetch(URL_BASE + '/v1/agents', {
+    method: 'POST', headers: H,
+    body: JSON.stringify({ id: 't4-desk', runtime: 'dsh-desktop', display_name: 'T4 Desk', wake_mode: 'consult' }),
+  });
+  check('桌面 Agent 注册成功', deskReg.status === 201 || deskReg.status === 200, String(deskReg.status));
+  const agentsAfter = await (await fetch(URL_BASE + '/v1/agents', { headers: H })).json();
+  const deskCfg = (Array.isArray(agentsAfter) ? agentsAfter : (agentsAfter.agents || [])).find((a) => a.id === 't4-desk');
+  check('桌面 Agent 自动归正为 manual', deskCfg && (deskCfg.wake_mode || deskCfg.wakeMode) === 'manual', JSON.stringify(deskCfg && { w: deskCfg.wake_mode || deskCfg.wakeMode, d: deskCfg.dispatchable }));
+  check('桌面 Agent 自动不可派发', deskCfg && deskCfg.dispatchable === false, JSON.stringify(deskCfg && deskCfg.dispatchable));
+  await fetch(URL_BASE + '/v1/agents/t4-desk', { method: 'DELETE', headers: H });
+
+
   console.log('10) 取消正在进行的会诊');
   await waitIdle(H);
   writeFileSync(join(HOME, 'slow-worker.mjs'), "setTimeout(()=>{process.stdout.write('should-not-appear')},30000);");

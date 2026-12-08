@@ -81,14 +81,16 @@ export class Router {
 
     const timeoutS = Math.min(Math.max(1, input.timeoutS ?? this.cfg.limits.consultTimeoutS), 600);
 
-    // 并发检查必须放在建线程之前：否则「正在会诊中」的拒绝会留下一条永远 submitted 的孤儿线程
-    // （实测踩过：求助方连问 4 次，前 3 次被 429 拒绝，日志里多了 3 条没有下文的线程）。
+    // 所有「会拒绝」的检查都必须在建线程之前：否则被拒的请求会留下一条
+    // 永远 submitted 的孤儿线程（实测踩过：连问 4 次，前 3 次 429，日志里多 3 条没下文的线程）。
     if (target.wakeMode !== 'manual') {
       const active = this.waker.activeCount(target.id);
       if (active >= this.cfg.limits.maxConcurrentPerAgent) {
         throw new HubError('Agent ' + target.id + ' 正在会诊中（并发上限 ' + this.cfg.limits.maxConcurrentPerAgent + '），请稍后重试', 'agent_busy', 429);
       }
     }
+    // 频率限制同样前置：放在建线程之后会让 429 留下僵尸线程。
+    this.checkRate(fromAgent.id, { humanMention: input.humanMention === true });
 
     // 线程：新建或续接
     let thread: Thread;
@@ -141,15 +143,13 @@ export class Router {
     this.store.insertMessage(msg);
     this.emit('message.created', thread.id, fromAgent.id, { messageId: msg.id, type: 'question', to: target.id });
 
-    // 预算检查（粗估）
+    // 预算检查（粗估）。需要 thread.id 才能估算 prompt，所以只能在建线程之后；
+    // 但拒绝时用 blockThread 把状态落到 blocked 并通知人，不会留下永远 submitted 的僵尸线程。
     const estIn = estimateTokens(renderConsultPrompt({ from: fromAgent, target, question, context: ctx, threadId: thread.id }));
     if (thread.tokensUsed + estIn > this.cfg.limits.budgetTokens) {
       this.blockThread(thread, 'token 预算超限（>' + this.cfg.limits.budgetTokens + '），自动挂起并通知人');
       throw new HubError('线程 token 预算超限，已挂起', 'budget_limit', 429);
     }
-
-    // 频率限制（每 Agent 每分钟）
-    this.checkRate(fromAgent.id, { humanMention: input.humanMention === true });
 
     // 模式 C：人工转发（网页版 AI 等）——不阻塞，等人/其他 Agent  reply
     if (target.wakeMode === 'manual') {
@@ -185,15 +185,8 @@ export class Router {
   ): Promise<AskResult> {
     const res = await this.waker.run(target, prompt, timeoutS, thread.id);
 
-    if (res.timedOut) {
-      this.store.updateMessageStatus(msg.id, 'expired');
-      this.store.updateThread(thread.id, { status: 'failed', updatedAt: nowIso() });
-      this.emit('consult.timeout', thread.id, target.id, { timeoutS });
-      return { threadId: thread.id, status: 'expired', answer: null, from: target.id, elapsedMs: res.elapsedMs, tokensEstimated: res.tokensEstimated, messageId: msg.id };
-    }
-
-    // 线程可能已被用户取消：取消是终态，迟到的结果不能把它改回 failed/completed，
-    // 也不该再往线程里写答案（否则会诊详情里会出现一条「取消后」的幽灵回答）。
+    // 取消检查必须在超时判断之前：用户取消会杀掉子进程，waker 往往以 timedOut 返回，
+    // 先判 timedOut 会把 canceled 覆盖成 failed，取消按钮看起来「没生效」。
     const latest = this.store.getThread(thread.id);
     if (latest && latest.status === 'canceled') {
       this.store.updateMessageStatus(msg.id, 'expired');
@@ -201,6 +194,13 @@ export class Router {
         threadId: thread.id, status: 'canceled', answer: null, from: target.id,
         elapsedMs: res.elapsedMs, tokensEstimated: res.tokensEstimated, messageId: msg.id,
       };
+    }
+
+    if (res.timedOut) {
+      this.store.updateMessageStatus(msg.id, 'expired');
+      this.store.updateThread(thread.id, { status: 'failed', updatedAt: nowIso() });
+      this.emit('consult.timeout', thread.id, target.id, { timeoutS });
+      return { threadId: thread.id, status: 'expired', answer: null, from: target.id, elapsedMs: res.elapsedMs, tokensEstimated: res.tokensEstimated, messageId: msg.id };
     }
 
     // 无输出时不要把 stderr 拼进正文：stderr 可能很长、含路径或密钥片段，
@@ -250,8 +250,11 @@ export class Router {
   reply(fromAgent: Agent, threadId: string, text: string): { ok: true; messageId: string } {
     const thread = this.store.getThread(threadId);
     if (!thread) throw new HubError('线程不存在: ' + threadId, 'thread_not_found', 404);
-    // 身份校验：只有被求助方本人能作答；manual（人工 / 网页版 AI 代答）是受信例外
-    if (fromAgent.id !== thread.toAgent && fromAgent.wakeMode !== 'manual') {
+    // 身份校验：只有被求助方本人能作答。
+    // manual 例外仅限 human 角色（人工 / 网页版 AI 代答）：桌面 Agent 没有 wake.command
+    // 也会被归正为 manual，若照样放行，任何假身份都能代答别人的线程。
+    const manualHuman = fromAgent.wakeMode === 'manual' && fromAgent.role === 'human';
+    if (fromAgent.id !== thread.toAgent && !manualHuman) {
       throw new HubError('只有被求助方（' + thread.toAgent + '）能在本线程作答', 'not_participant', 403);
     }
     const body = (text ?? '').trim();
@@ -318,7 +321,12 @@ export class Router {
       threadId: threadId || undefined,
     };
     this.store.insertGroupMessage(msg);
-    this.emit('group.message', null, fromAgent.id, { messageId: msg.id, text: msg.text, from: fromAgent.id });
+    // threadId 必须进事件 detail：SSE 客户端要靠它即时渲染「会诊详情」入口，
+    // 只存库不带事件的话，页面得等下一次全量刷新才看得到。
+    this.emit('group.message', null, fromAgent.id, {
+      messageId: msg.id, text: msg.text, from: fromAgent.id,
+      ...(msg.threadId ? { threadId: msg.threadId } : {}),
+    });
     return msg;
   }
 
@@ -330,7 +338,8 @@ export class Router {
     if (thread.status === 'canceled' || thread.status === 'failed') {
       throw new HubError('线程已关闭（' + thread.status + '），不能重复关闭', 'already_closed', 400);
     }
-    if (fromAgent.id !== thread.fromAgent && fromAgent.id !== thread.toAgent && fromAgent.wakeMode !== 'manual' && !isQuorumRole(fromAgent.role)) {
+    const closeManualHuman = fromAgent.wakeMode === 'manual' && fromAgent.role === 'human';
+    if (fromAgent.id !== thread.fromAgent && fromAgent.id !== thread.toAgent && !closeManualHuman && !isQuorumRole(fromAgent.role)) {
       throw new HubError('只有线程参与方或 Quorum 可以关闭线程', 'not_participant', 403);
     }
     this.store.updateThread(threadId, { status: 'canceled', resolution, updatedAt: nowIso() });
