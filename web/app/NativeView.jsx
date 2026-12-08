@@ -24,6 +24,12 @@ export default function NativeView({agent, route, onBack}) {
       </HStack>
 
       <VStack className="native-body" gap={0}>
+        {route?.error ? (
+          <div className="app-banner" data-tone="danger" role="alert">
+            <span className="app-banner-text">{route.error}</span>
+            <button className="app-banner-action" type="button" onClick={onBack}>返回会诊</button>
+          </div>
+        ) : null}
         {mode === 'detail' ? (
           <div className="native-detail">
             <span className="native-badge">详情</span>

@@ -62,6 +62,7 @@ check('群聊不再有 peer 折叠条且回复带会诊详情入口', !ombData.i
 check('线程视图提供取消会诊入口', chat.includes('cancelThread') && chat.includes('取消会诊') && chat.includes("thread.state === 'busy'"));
 check('聊天区错误用 banner 而不是 settings-status', chat.includes('app-banner') && chat.includes('role="alert"') && !chat.includes('settings-status'));
 check('设置页状态分语气并带 ARIA', settings.includes('statusTone') && settings.includes('inline-status') && settings.includes('aria-live'));
+check('原生视图错误也用 banner', nativeView.includes('app-banner') && nativeView.includes('route?.error') && nativeView.includes('role="alert"'));
 check('提示样式有 ok/error/danger 三态', css.includes('.inline-status[data-tone="ok"]') && css.includes('.inline-status[data-tone="error"]') && css.includes('.app-banner[data-tone="danger"]'));
 check('Agent 消息不显示名字行', !chat.includes('msg-meta'));
 check('运行限制按钮独立于栅格', settings.includes('保存限制') && settings.includes('settings-form-footer'));
