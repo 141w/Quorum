@@ -15,7 +15,7 @@ function MarketShot({ src }) {
     window.shell?.pluginScreenshot?.(src).then((value) => { if (alive) setData(value || ''); }).catch(() => {});
     return () => { alive = false; };
   }, [src]);
-  return data ? <img className="market-shot" src={data} alt="" /> : <div className="market-shot market-shot-empty"><Icon icon={PuzzlePieceIcon} size="lg" /></div>;
+  return data ? <img className="market-shot" src={data} alt="" /> : <Text as="div" type="inherit" color="inherit" className="market-shot market-shot-empty"><Icon icon={PuzzlePieceIcon} size="lg" /></Text>;
 }
 
 export default function PluginMarketView({ onBack }) {
@@ -114,10 +114,10 @@ export default function PluginMarketView({ onBack }) {
         <input className="settings-input" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索插件、runtime 或描述" />
       </HStack>
 
-      {status ? <div className="inline-status" data-tone={statusTone(status)} {...toneAria(statusTone(status))}>{status}</div> : null}
+      {status ? <Text as="div" type="inherit" color="inherit" className="inline-status" data-tone={statusTone(status)} {...toneAria(statusTone(status))}>{status}</Text> : null}
 
       {visible.length ? (
-        <div className="market-grid">
+        <Text as="div" type="inherit" color="inherit" className="market-grid">
           {visible.map((plugin) => {
             const isInstalled = installed.has(plugin.id);
             return (
@@ -144,13 +144,13 @@ export default function PluginMarketView({ onBack }) {
               </Card>
             );
           })}
-        </div>
+        </Text>
       ) : (
-        <div className="market-empty">
+        <Text as="div" type="inherit" color="inherit" className="market-empty">
           <Icon icon={PuzzlePieceIcon} size="lg" />
           <strong>没有匹配的插件</strong>
           <Text className="settings-hint">换一个关键词，或先运行 agent-hub plugin index &lt;url&gt;。</Text>
-        </div>
+        </Text>
       )}
     </VStack>
   );

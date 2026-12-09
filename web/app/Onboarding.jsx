@@ -133,12 +133,12 @@ export default function Onboarding({onDone}) {
   }
 
   return (
-    <div className="onboard-view" aria-label="初始设置">
-      <div className="onboard-frame">
+    <Text as="div" type="inherit" color="inherit" className="onboard-view" aria-label="初始设置">
+      <Text as="div" type="inherit" color="inherit" className="onboard-frame">
         <header className="onboard-head">
           <h1>配置 Quorum</h1>
           <Text as="p">首次使用需要完成三项设置；凭据只保存在本机。</Text>
-          <div className="onboard-tabs" role="tablist">
+          <Text as="div" type="inherit" color="inherit" className="onboard-tabs" role="tablist">
             {STEPS.map((label, index) => (
               <button
                 key={label}
@@ -150,16 +150,16 @@ export default function Onboarding({onDone}) {
                 {index + 1} · {label}
               </button>
             ))}
-          </div>
+          </Text>
         </header>
 
-        <div className="onboard-body">
+        <Text as="div" type="inherit" color="inherit" className="onboard-body">
           {step === 0 ? (
             <section className="onboard-pane" data-pane="0">
               <Text as="p" className="settings-note">群主负责分诊与派发，需要一个 OpenAI 兼容模型。没有也可以先跳过，之后在设置页补。</Text>
-              <div className="settings-row"><label htmlFor="obBaseUrl">BaseURL</label><input id="obBaseUrl" className="settings-input" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://api.openai.com/v1" /></div>
-              <div className="settings-row"><label htmlFor="obApiKey">API Key</label><input id="obApiKey" className="settings-input" type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="sk-..." /></div>
-              <div className="settings-row">
+              <Text as="div" type="inherit" color="inherit" className="settings-row"><label htmlFor="obBaseUrl">BaseURL</label><input id="obBaseUrl" className="settings-input" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://api.openai.com/v1" /></Text>
+              <Text as="div" type="inherit" color="inherit" className="settings-row"><label htmlFor="obApiKey">API Key</label><input id="obApiKey" className="settings-input" type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="sk-..." /></Text>
+              <Text as="div" type="inherit" color="inherit" className="settings-row">
                 <label htmlFor="obModel">模型</label>
                 <select id="obModel" className="settings-input" value={model} onChange={(e) => setModel(e.target.value)}>
                   {model ? <option value={model}>{model}</option> : null}
@@ -167,7 +167,7 @@ export default function Onboarding({onDone}) {
                   {!model && models.length === 0 ? <option value="">填入 BaseURL 后检测</option> : null}
                 </select>
                 <button type="button" className="ctl-pill" onClick={() => void detectModels()}>检测模型</button>
-              </div>
+              </Text>
               <label className="switch-row" htmlFor="obQuorum"><input id="obQuorum" type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /><Text>启用 Quorum 群主</Text></label>
             </section>
           ) : null}
@@ -175,9 +175,9 @@ export default function Onboarding({onDone}) {
           {step === 1 ? (
             <section className="onboard-pane" data-pane="1">
               <Text as="p" className="settings-note">扫描本机已安装的 CLI 与桌面应用，选择要加入会诊的 Agent；也可以以后在设置页添加。</Text>
-              <div className="settings-row">
+              <Text as="div" type="inherit" color="inherit" className="settings-row">
                 <button type="button" className="ctl-pill" onClick={() => void scanAgents()}>扫描本机 Agent</button>
-              </div>
+              </Text>
               <ul className="probe-list onboard-candidates">
                 {candidates.map((candidate) => {
                   const added = registered.has(candidate.id) || registered.has(candidate.runtime);
@@ -197,7 +197,7 @@ export default function Onboarding({onDone}) {
           {step === 2 ? (
             <section className="onboard-pane" data-pane="2">
               <Text as="p" className="settings-note">CLI 类 Agent 会被唤起到这个终端；只列出本机已安装的。</Text>
-              <div className="terminal-list">
+              <Text as="div" type="inherit" color="inherit" className="terminal-list">
                 {terminals.map((t) => (
                   <label className="terminal-opt" key={t.id}>
                     <input type="radio" name="obTerminal" value={t.id} checked={terminal === t.id} onChange={() => setTerminal(t.id)} />
@@ -205,10 +205,10 @@ export default function Onboarding({onDone}) {
                   </label>
                 ))}
                 {terminals.length === 0 ? <Text as="p" className="settings-hint">没有检测到已安装终端</Text> : null}
-              </div>
+              </Text>
             </section>
           ) : null}
-        </div>
+        </Text>
 
         <footer className="onboard-foot">
           <Text className="inline-status" data-tone={statusTone(status)} {...toneAria(statusTone(status))}>{status}</Text>
@@ -220,7 +220,7 @@ export default function Onboarding({onDone}) {
             <button type="button" className="ctl-pill primary" disabled={saving} onClick={() => void finish()}>{saving ? '保存中…' : '完成并进入'}</button>
           )}
         </footer>
-      </div>
-    </div>
+      </Text>
+    </Text>
   );
 }

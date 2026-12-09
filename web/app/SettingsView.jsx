@@ -553,13 +553,13 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   }
 
   return (
-    <div className="settings-view">
-      <div className="settings-shell">
+    <Text as="div" type="inherit" color="inherit" className="settings-view">
+      <Text as="div" type="inherit" color="inherit" className="settings-shell">
         <aside className="settings-nav">
-          <div className="settings-nav-head">
+          <Text as="div" type="inherit" color="inherit" className="settings-nav-head">
             <IconButton label="返回" tooltip="返回会诊" variant="ghost" icon={<Icon icon={ArrowLeftIcon} />} onClick={onBack} />
             <h1>设置</h1>
-          </div>
+          </Text>
           <nav className="settings-nav-list">
             {SETTINGS_TABS.map((item) => {
               const NavIcon = item.icon;
@@ -577,7 +577,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
             })}
           </nav>
         </aside>
-        <div className="settings-scroll">
+        <Text as="div" type="inherit" color="inherit" className="settings-scroll">
           <header className="settings-head">
             <h1>{SETTINGS_TABS.find((item) => item.id === tab)?.label || '设置'}</h1>
             {status ? (
@@ -592,20 +592,20 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
             ) : null}
           </header>
 
-          <div className="settings-sections">
+          <Text as="div" type="inherit" color="inherit" className="settings-sections">
           <section className="settings-section settings-appearance" hidden={tab !== 'general'}>
-            <div className="settings-row settings-appearance-row">
+            <Text as="div" type="inherit" color="inherit" className="settings-row settings-appearance-row">
               <h2>外观</h2>
               <SegmentedControl key={skin} label="皮肤" value={skin} onChange={(value) => setSkin?.(value)} size="sm">
                 <SegmentedControlItem value="daylight" label="浅色" isLabelHidden icon={<Icon icon={SunIcon} />} />
                 <SegmentedControlItem value="midnight" label="深色" isLabelHidden icon={<Icon icon={MoonIcon} />} />
                 <SegmentedControlItem value="auto" label="跟随系统" isLabelHidden icon={<Icon icon={ComputerDesktopIcon} />} />
               </SegmentedControl>
-            </div>
+            </Text>
           </section>
 
           <Section title="终端" hidden={tab !== 'general'}>
-            <div className="settings-row">
+            <Text as="div" type="inherit" color="inherit" className="settings-row">
               <label htmlFor="terminalSelect">默认终端</label>
               <select
                 id="terminalSelect"
@@ -627,14 +627,14 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
               </select>
               <button className="ctl-pill" type="button" onClick={() => void scanHosts()}>重新扫描</button>
               {terminalStatus ? <Text className="settings-status" role="status">{terminalStatus}</Text> : null}
-            </div>
+            </Text>
           </Section>
 
           <Section title="本机已探测的 Agent" hidden={tab !== 'agents'}>
-            <div className="settings-row">
+            <Text as="div" type="inherit" color="inherit" className="settings-row">
               <button className="ctl-pill" type="button" onClick={() => void scanHosts()}>重新扫描</button>
               {probeStatus ? <Text className="settings-status" role="status">{probeStatus}</Text> : null}
-            </div>
+            </Text>
             <Grid columns={{minWidth: 280, max: 3}} gap={2}>
               {installedAgents.map((candidate) => {
                 const added = addedIds.has(candidate.id) || addedIds.has(candidate.runtime);
@@ -681,7 +681,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
           </Section>
 
           <Section title="群主行为" hidden={tab !== 'model'}>
-            <div className="settings-row settings-form-inline">
+            <Text as="div" type="inherit" color="inherit" className="settings-row settings-form-inline">
               <label htmlFor="quorumEnabled">启用群主</label>
               <input
                 id="quorumEnabled"
@@ -690,8 +690,8 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 onChange={(e) => void saveQuorum({ enabled: e.target.checked })}
               />
               <Text className="settings-hint">关闭后 @成员 仍可直接派发，只是不再自动巡检</Text>
-            </div>
-            <div className="settings-row">
+            </Text>
+            <Text as="div" type="inherit" color="inherit" className="settings-row">
               <label htmlFor="quorumMode">运行模式</label>
               <select
                 id="quorumMode"
@@ -702,8 +702,8 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 <option value="auto">auto —— 自动派发与收尾</option>
                 <option value="suggest">suggest —— 只给建议不自动派发</option>
               </select>
-            </div>
-            <div className="settings-row settings-form-inline">
+            </Text>
+            <Text as="div" type="inherit" color="inherit" className="settings-row settings-form-inline">
               <label htmlFor="maxReviews">巡检配额</label>
               <input
                 id="maxReviews"
@@ -716,8 +716,8 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 onBlur={(e) => void saveQuorum({ maxReviewsPerHour: Number(e.target.value) })}
               />
               <Text className="settings-hint">次 / 小时</Text>
-            </div>
-            <div className="settings-row settings-form-inline">
+            </Text>
+            <Text as="div" type="inherit" color="inherit" className="settings-row settings-form-inline">
               <label htmlFor="maxMentions">@提及配额</label>
               <input
                 id="maxMentions"
@@ -730,12 +730,12 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 onBlur={(e) => void saveQuorum({ maxMentionsPerHour: Number(e.target.value) })}
               />
               <Text className="settings-hint">次 / 小时（与巡检独立）</Text>
-            </div>
+            </Text>
             <Text as="p" className="inline-status" data-tone={statusTone(status)} {...toneAria(statusTone(status))}>{status}</Text>
           </Section>
 
           <Section title="群主 Quorum 与模型" hidden={tab !== 'model'}>
-            <div className="settings-row">
+            <Text as="div" type="inherit" color="inherit" className="settings-row">
               <Text className="settings-status" role="status">
                 凭据：{apiKeyMask
                   ? '已保存 ' + apiKeyMask
@@ -744,11 +744,11 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                     : '未保存'}
               </Text>
               <Text className="settings-status" role="status">模型：{model || '未选择'}（{modelState}）</Text>
-            </div>
+            </Text>
             {!showProviderForm ? (
-              <div className="settings-provider-list">
+              <Text as="div" type="inherit" color="inherit" className="settings-provider-list">
                 {providers.map((provider) => (
-                  <div className="settings-provider-row" key={provider.id}>
+                  <Text as="div" type="inherit" color="inherit" className="settings-provider-row" key={provider.id}>
                     <Text className={'settings-provider-dot ' + (provider.configured ? 'is-ok' : 'is-warn')} />
                     <strong>{provider.displayName || provider.id}</strong>
                     <Text className={'settings-badge kind-' + (provider.kind || 'custom')}>{KIND_LABEL[provider.kind] || '自定义'}</Text>
@@ -756,14 +756,14 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                     <Text className="settings-provider-spacer" />
                     <button className="ctl-pill" type="button" onClick={() => startEditProvider(provider)}>编辑</button>
                     <button className="ctl-pill ctl-danger" type="button" onClick={() => void deleteProvider(provider)}>删除</button>
-                  </div>
+                  </Text>
                 ))}
                 {!providers.length ? <Text className="settings-hint">还没有模型提供商。</Text> : null}
                 <button className="settings-add-provider" type="button" onClick={startNewProvider}>＋ 添加模型提供商</button>
-              </div>
+              </Text>
             ) : (
-              <div className="settings-provider-form">
-            <div className="settings-row">
+              <Text as="div" type="inherit" color="inherit" className="settings-provider-form">
+            <Text as="div" type="inherit" color="inherit" className="settings-row">
               <label htmlFor="quorumProvider">Provider ID</label>
               <input
                 id="quorumProvider"
@@ -773,8 +773,8 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 readOnly={Boolean(editingProviderId) && providerId === editingProviderId}
                 placeholder="provider-id"
               />
-            </div>
-            <div className="settings-row">
+            </Text>
+            <Text as="div" type="inherit" color="inherit" className="settings-row">
               <label htmlFor="quorumDisplayName">显示名称</label>
               <input
                 id="quorumDisplayName"
@@ -783,8 +783,8 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 onChange={(e) => setDisplayName(e.target.value)}
                 placeholder="例如 StepFun / 自建网关"
               />
-            </div>
-            <div className="settings-row">
+            </Text>
+            <Text as="div" type="inherit" color="inherit" className="settings-row">
               <label htmlFor="quorumBaseUrl">API 地址</label>
               <input
                 id="quorumBaseUrl"
@@ -793,8 +793,8 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 onChange={(e) => setBaseUrl(e.target.value)}
                 placeholder="https://api.example.com/v1"
               />
-            </div>
-            <div className="settings-row">
+            </Text>
+            <Text as="div" type="inherit" color="inherit" className="settings-row">
               <label htmlFor="quorumProtocol">API 协议</label>
               <select
                 id="quorumProtocol"
@@ -807,8 +807,8 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 <option value="anthropic-messages">Anthropic Messages</option>
                 <option value="google-generative-ai">Google Generative AI</option>
               </select>
-            </div>
-            <div className="settings-row">
+            </Text>
+            <Text as="div" type="inherit" color="inherit" className="settings-row">
               <label htmlFor="quorumApiKey">API 密钥</label>
               <input
                 id="quorumApiKey"
@@ -820,8 +820,8 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                   ? '环境变量名，如 MAGPIE_GATEWAY_KEY'
                   : ((editingKeyMask || apiKeyMask) ? '已保存 ' + (editingKeyMask || apiKeyMask) + '，留空沿用' : '输入 API 密钥')}
               />
-            </div>
-            <div className="settings-row settings-form-inline">
+            </Text>
+            <Text as="div" type="inherit" color="inherit" className="settings-row settings-form-inline">
               <label>密钥来源</label>
               <select
                 className="settings-input"
@@ -832,14 +832,14 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 <option value="env">引用环境变量</option>
               </select>
               <Text className="settings-hint">{keySource === 'env' ? '密钥不落盘，运行时从环境变量读取' : '密钥写入 models.json（权限 0600）'}</Text>
-            </div>
-            <div className="settings-row settings-form-inline">
+            </Text>
+            <Text as="div" type="inherit" color="inherit" className="settings-row settings-form-inline">
               <label>模型目录</label>
               <Text className="settings-hint">目录外 ID 仍可直接填写</Text>
               <Text className="settings-form-spacer" />
               <button className="ctl-pill" type="button" onClick={() => void detectModels()}>获取可用模型</button>
-            </div>
-            <div className="settings-model-catalog">
+            </Text>
+            <Text as="div" type="inherit" color="inherit" className="settings-model-catalog">
               {(modelCatalog.length ? modelCatalog : (model ? [model] : [])).map((id) => {
                 // DSH Step 1：展示模型元数据（人读名 / 上下文窗口 / 最大输出 / 模态）。
                 const detail = modelDetailOf(id);
@@ -857,8 +857,8 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 );
               })}
               {!modelCatalog.length && !model ? <Text className="settings-hint">还没有模型，先添加一个。</Text> : null}
-            </div>
-            <div className="settings-row settings-form-inline">
+            </Text>
+            <Text as="div" type="inherit" color="inherit" className="settings-row settings-form-inline">
               <input
                 className="settings-input"
                 value={newModel}
@@ -867,8 +867,8 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 placeholder="输入模型 ID，例如 step-3.7-flash"
               />
               <button className="ctl-pill" type="button" onClick={addModelToCatalog}>添加模型</button>
-            </div>
-            <div className="settings-row">
+            </Text>
+            <Text as="div" type="inherit" color="inherit" className="settings-row">
               <label htmlFor="quorumModel">当前模型</label>
               <input
                 id="quorumModel"
@@ -884,12 +884,12 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 ))}
                 {(modelCatalog || []).map((id) => <option key={'catalog-' + id} value={id} />)}
               </datalist>
-            </div>
-            <div className="settings-form-footer">
+            </Text>
+            <Text as="div" type="inherit" color="inherit" className="settings-form-footer">
               <button className="ctl-pill" type="button" onClick={cancelProviderForm}>取消</button>
               <button className="ctl-pill" type="button" onClick={() => void saveModel()}>保存提供商</button>
-            </div>
-              </div>
+            </Text>
+              </Text>
             )}
           </Section>
 
@@ -904,9 +904,9 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                   <TextInput label="每 Agent 并发" value={String(limits.maxConcurrentPerAgent ?? '')} onChange={(v) => updateLimit('maxConcurrentPerAgent', v)} />
                   <TextInput label="回复字数上限" value={String(limits.maxReplyChars ?? '')} onChange={(v) => updateLimit('maxReplyChars', v)} />
                 </Grid>
-                <div className="settings-form-footer">
+                <Text as="div" type="inherit" color="inherit" className="settings-form-footer">
                   <button className="ctl-pill" type="button" onClick={() => void saveLimits()}>保存限制</button>
-                </div>
+                </Text>
               </>
             ) : null}
           </Section>
@@ -914,41 +914,41 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
           <section className="settings-section" hidden={tab !== 'general'}>
             <h2>清理历史数据</h2>
             <Text as="p" className="settings-hint">只清数据，不动 Agent 注册与模型凭据。</Text>
-            <div className="settings-row settings-form-inline">
+            <Text as="div" type="inherit" color="inherit" className="settings-row settings-form-inline">
               <label htmlFor="purgeMessages">群聊消息</label>
               <input id="purgeMessages" type="checkbox" checked={purgeScope.messages} onChange={(e) => setPurgeScope({...purgeScope, messages: e.target.checked})} />
-            </div>
-            <div className="settings-row settings-form-inline">
+            </Text>
+            <Text as="div" type="inherit" color="inherit" className="settings-row settings-form-inline">
               <label htmlFor="purgeThreads">会诊线程</label>
               <input id="purgeThreads" type="checkbox" checked={purgeScope.threads} onChange={(e) => setPurgeScope({...purgeScope, threads: e.target.checked})} />
-            </div>
-            <div className="settings-row settings-form-inline">
+            </Text>
+            <Text as="div" type="inherit" color="inherit" className="settings-row settings-form-inline">
               <label htmlFor="purgeEvents">事件日志</label>
               <input id="purgeEvents" type="checkbox" checked={purgeScope.events} onChange={(e) => setPurgeScope({...purgeScope, events: e.target.checked})} />
-            </div>
-            <div className="settings-row settings-form-inline">
+            </Text>
+            <Text as="div" type="inherit" color="inherit" className="settings-row settings-form-inline">
               <label htmlFor="purgeDelegations">委派记录</label>
               <input id="purgeDelegations" type="checkbox" checked={purgeScope.delegations} onChange={(e) => setPurgeScope({...purgeScope, delegations: e.target.checked})} />
-            </div>
-            <div className="settings-row">
+            </Text>
+            <Text as="div" type="inherit" color="inherit" className="settings-row">
               <button className="ctl-pill" type="button" onClick={() => void purgeSelected()}>清理选中的数据</button>
-            </div>
+            </Text>
             <Text as="p" className="inline-status" data-tone={statusTone(status)} {...toneAria(statusTone(status))}>{status}</Text>
           </section>
 
           <section className="settings-section settings-danger" hidden={tab !== 'general'}>
-            <div className="settings-row settings-danger-row">
+            <Text as="div" type="inherit" color="inherit" className="settings-row settings-danger-row">
               <h2>恢复出厂设置</h2>
               <button className="ctl-pill ctl-danger" type="button" onClick={() => void reset()}>恢复出厂设置</button>
-            </div>
-            <div className="settings-row settings-form-inline">
+            </Text>
+            <Text as="div" type="inherit" color="inherit" className="settings-row settings-form-inline">
               <label htmlFor="keepAgents">保留已添加的 Agent</label>
               <input id="keepAgents" type="checkbox" checked={keepAgentsOnReset} onChange={(e) => setKeepAgentsOnReset(e.target.checked)} />
-            </div>
+            </Text>
           </section>
-          </div>
-        </div>
-      </div>
+          </Text>
+        </Text>
+      </Text>
       <AlertDialog
         isOpen={Boolean(pendingConfirmation)}
         onOpenChange={(isOpen) => { if (!isOpen && !confirmationBusy) setPendingConfirmation(null); }}
@@ -959,6 +959,6 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
         isActionLoading={confirmationBusy}
         onAction={() => void confirmPending()}
       />
-    </div>
+    </Text>
   );
 }
