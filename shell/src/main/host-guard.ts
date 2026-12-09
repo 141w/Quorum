@@ -1,3 +1,5 @@
+import { isIP } from 'node:net';
+
 /**
  * 主机黑白名单判定 —— 不依赖 Electron，纯 Node 可加载。
  *
@@ -15,7 +17,12 @@ export function stripIpv6Brackets(host: string): string {
 
 /** 环回 / 私网 / 链路本地 / 云元数据地址：一律禁止带凭据访问。 */
 export function isBlockedHost(rawHost: string): boolean {
-  const host = stripIpv6Brackets(rawHost);
+  let host = stripIpv6Brackets(rawHost);
+  if (!host) return true;
+  // URL/DNS 接受 127.1、整数 2130706433、八进制/十六进制 IPv4 等非标准表示。
+  // 先让 WHATWG URL 规范化，再对 canonical hostname 做精确 IP 分类。
+  try { host = new URL('http://' + (host.includes(':') ? '[' + host + ']' : host)).hostname; } catch { return true; }
+  host = stripIpv6Brackets(host);
   if (!host) return true;
   if (host === 'localhost' || host.endsWith('.localhost')) return true;
   // 0.0.0.0 连的是本机（macOS/Linux），0 是它的简写。

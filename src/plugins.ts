@@ -7,7 +7,7 @@
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { WakeSpec } from './types.js';
 import { satisfies } from './semver.js';
 
@@ -362,7 +362,11 @@ export function addPlugin(home: string, sourceDir: string, options: { force?: bo
   const target = join(pluginRoot(home), installId);
   // 双保险：解析后必须仍在 plugins 目录内。
   const rootResolved = resolve(pluginRoot(home));
-  if (!resolve(target).startsWith(rootResolved + '/')) {
+  const targetResolved = resolve(target);
+  const relTarget = relative(rootResolved, targetResolved);
+  // path.relative 按当前平台分隔符工作；不能用 startsWith(root + '/')，
+  // 那会在 Windows 因反斜杠把所有有效目录都误拒。
+  if (!relTarget || relTarget === '.' || isAbsolute(relTarget) || relTarget === '..' || relTarget.startsWith('..' + sep)) {
     throw new Error('插件目录越界: ' + target);
   }
   const sourceResolved = sourceDir.replace(/\/+$/, '');

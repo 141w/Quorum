@@ -161,7 +161,10 @@ async function handle(
           // parentThreadId 属于上层 Quorum/委派工具的输入，不是这里的 MCP 参数。
           // thread_id 可选：省略时调用作用域自然继承令牌绑定线程；只有显式传了别的 id 才拒绝。
           const rawTarget = argsAny.thread_id;
-          if (rawTarget && String(rawTarget) !== boundThread) {
+          // 不能把令牌 claim 当作隐式 scope：callMcpTool 会按参数中的 thread_id
+          // 实际选线程。省略时显式注入 boundThread，显式不同则拒绝。
+          if (!rawTarget) argsAny.thread_id = boundThread;
+          else if (String(rawTarget) !== boundThread) {
             rpcError(-32000, '会话令牌绑定线程 ' + boundThread + '，不能操作 ' + String(rawTarget));
             return;
           }
