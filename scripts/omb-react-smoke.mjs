@@ -37,7 +37,7 @@ const installedAgentSection = settings.match(/<Section title="本机已探测的
 check('壳加载 React 入口 app.html', windowTs.includes('web/app.html'));
 check('app.html 加载 bundle 与数据桥', appHtml.includes('./dist/app.js') && appHtml.includes('./omb-data.js'));
 check('app.html 不再加载 legacy omb.js', !appHtml.includes('./omb.js'));
-check('设置行是整行按钮', sidebar.includes('className="foot-row"') && sidebar.includes('type="button"') && sidebar.includes('aria-label="设置"'));
+check('设置行是整行按钮', sidebar.includes('label="设置"') && sidebar.includes('onClick={onSettings}'));
 check('插件市场是独立页面与侧栏入口', app.includes('PluginMarketView') && sidebar.includes('onMarket') && market.includes('搜索插件') && market.includes('pluginIndex'));
 check('市场支持在应用内加载索引', market.includes('loadPluginIndex') && market.includes('加载索引') && shellIpc.includes('shell:plugin-index-load'));
 check('插件元数据跨 IIFE 桥接', ombData.includes('window.__quorumPluginMeta') && ombData.includes('window.__quorumPluginMeta?.load'));
@@ -46,7 +46,7 @@ check('桌面 pane 多实例按 pid 定位', shellDesktopPane.includes('targetPi
 check('设置页使用 Astryx Grid', settings.includes("from '@astryxdesign/core/Grid'") && (settings.match(/<Grid/g) || []).length >= 2);
 check('支持的 Agent 在同一区域下方默认折叠', installedAgentSection.includes('Collapsible') && installedAgentSection.includes('defaultIsOpen={false}') && (installedAgentSection.includes('trigger={<h3>支持的 Agent') || installedAgentSection.includes('trigger={<Heading level={3}>支持的 Agent')) && installedAgentSection.includes('settings-count') && !settings.includes('<section className="settings-section">\n            <Collapsible'));
 check('侧栏可拖拽且最小宽度放开到 96', app.includes('Math.max(96') && app.includes('startResize'));
-check('窄侧栏进入 rail 只留头像', sidebar.includes('size < 168') && sidebar.includes("data-state={rail ? 'rail' : 'expanded'}"));
+check('窄侧栏进入 rail 只留头像', sidebar.includes('size < 168') && sidebar.includes('rail ? 88'));
 check('终端选择只列已安装项', settings.includes('installedTerminals') && settings.includes("terminal.installed !== false") && settings.includes('terminalSelect'));
 check('终端与 Agent 区共用重新扫描', settings.includes('scanHosts') && (settings.match(/重新扫描/g) || []).length >= 2);
 check('探测数量在加载时就显示', settings.includes("setProbeStatus('已探测：") && settings.includes("'已安装 ' + installedTerminalCount"));
@@ -92,8 +92,8 @@ check('恢复出厂可保留 Agent', settings.includes('keepAgentsOnReset'));
 check('设置页支持 Escape 关闭', settings.includes("e.key !== 'Escape'"));
 check('支持 ⌘B 切换侧栏', app.includes("toLowerCase() !== 'b'"));
 check('rail 宽度可持久化', app.includes('saved === 88'));
-check('rail 态不写行内宽度', read('web/app/Sidebar.jsx').includes('rail ? undefined'));
-check('rail 态有悬停提示', read('web/app/Sidebar.jsx').includes('title={(agent.display_name'));
+check('rail 态用宽度 prop', read('web/app/Sidebar.jsx').includes('width={rail ? 88 : size}'));
+check('rail 态有悬停提示', read('web/app/AgentHud.jsx').includes('tooltip='));
 check('重启恢复等首次加载完成', app.includes('if (omb.loading) return;') && app.includes('restoredRef'));
 check('原生视图错误订阅面板状态', app.includes('onDesktopPaneState') && app.includes('onWebPaneState'));
 check('原生槽位用 ResizeObserver 同步', app.includes('new ResizeObserver(schedule)') && app.includes('requestAnimationFrame'));
@@ -138,7 +138,7 @@ check('设置页使用后端返回的 limits', settings.includes('setLimits(cfg?
 check('关闭 pane 后抑制 focus 守护', shellDesktopPane.includes('suppressUntil') && shellDesktopPane.includes('canReactivate'));
 check('关闭 pane 后抢回 Electron 前台', shellDesktopPane.includes('app.focus({ steal: true })'));
 check('点击会诊群等导航不激活 pane', app.includes('.roster-row, .sidebar-foot'));
-check('设置行整行可点且无齿轮提示', sidebar.includes('className="foot-row"') && sidebar.includes('foot-gear') && !sidebar.includes('tooltip="设置'));
+check('设置行整行可点', sidebar.includes('label="设置"') && sidebar.includes('onClick={onSettings}'));
 check('设置页回显凭据掩码与模型列表', settings.includes('apiKeyMask') && settings.includes('已保存 ') && settings.includes('models') && settings.includes('选择或输入模型名'));
 check('市场无缓存显示空态而非示例卡片', !shellIpc.includes('samplePluginIndex') && market.includes('没有匹配的插件'));
 check('设置页不再包含插件市场区块', !settings.includes('title="插件市场"'));
@@ -147,7 +147,7 @@ check('窗口接受第一下点击', shellWindow.includes('acceptFirstMouse: tru
 check('Agent 页可进入设置', app.includes('async function openSettings') && app.includes('await closeNativeView()') && app.includes('onOpenSettings={() => void openSettings()}'));
 check('完成提醒由状态事件驱动', app.includes('onStatusEvent') && app.includes('agent.state_changed'));
 check('完成提醒有 toast 与系统通知', app.includes('useToast') && app.includes('showToast') && app.includes('shell.notify'));
-check('侧栏完成信息在右侧显示用时', sidebar.includes('doneInfo.durationS') && sidebar.includes('已用时') && css.includes('.row-state.st-done') && app.includes('busyStartsRef'));
+check('侧栏完成信息显示用时', sidebar.includes('doneInfo.durationS') && sidebar.includes('完成') && app.includes('busyStartsRef'));
 check('系统通知 IPC 已接入', shellIpc.includes('shell:notify') && preload.includes('notify:'));
 check('禁用原生全屏改用 simple fullscreen', shellWindow.includes('fullscreenable: false') && shellIpc.includes('setSimpleFullScreen') && preload.includes('toggleFullScreen'));
 check('主进程 focus 时保持 pane 前台', shellMain.includes("win.on('focus'") && shellMain.includes('pane.activate()'));
