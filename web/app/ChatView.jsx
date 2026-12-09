@@ -21,7 +21,7 @@ const Bubble = React.memo(function Bubble({type, text}) {
     }
     ref.current.replaceChildren(...Array.from(host.childNodes));
   }, [type, text]);
-  return <VStack ref={ref} gap={0} />;
+  return <Card padding={2} variant="muted"><VStack ref={ref} gap={0} /></Card>;
 }, (prev, next) => prev.type === next.type && prev.text === next.text);
 
 function Approval({token, onAnswer}) {
@@ -164,8 +164,8 @@ export default function ChatView({view, messages, quorum, members, threads, send
       const joined = lastFrom === 'user';
       lastFrom = 'user';
       nodes.push(
-        <HStack key={'m' + index} hAlign="end">
-          <VStack gap={0}><Bubble type={token.type} text={token.text} /></VStack>
+        <HStack key={'m' + index} hAlign="end" width="100%">
+          <VStack gap={0} maxWidth={640}><Bubble type={token.type} text={token.text} /></VStack>
         </HStack>
       );
       return;
@@ -178,7 +178,7 @@ export default function ChatView({view, messages, quorum, members, threads, send
       nodes.push(
         <HStack key={'m' + index} gap={2} vAlign="start">
           {joined ? <StackItem size="fill" /> : <Avatar src={brandSrc(brand)} name={name} size={32} tooltip={name} />}
-          <VStack gap={1}>
+          <VStack gap={1} maxWidth={640}>
             <Text type="supporting">{name}</Text>
             <Bubble type={token.type} text={token.text} />
             {token.threadId ? (
@@ -235,7 +235,7 @@ export default function ChatView({view, messages, quorum, members, threads, send
         </HStack>
       ) : null}
 
-      <VStack ref={scrollRef} id="chatScroll" data-testid="chat-scroll" gap={2} padding={3} height="100%" isScrollable onScroll={onScroll} role="log">
+      <VStack ref={scrollRef} id="chatScroll" data-testid="chat-scroll" gap={2} padding={3} height="100%" isScrollable onScroll={onScroll} role="log" width="100%">
         {loading && nodes.length === 0 ? <Text type="supporting">正在加载…</Text> : null}
         {!loading && nodes.length === 0 ? <Text type="supporting">还没有消息。在下面输入内容，开始第一次会诊。</Text> : null}
         {nodes}
@@ -267,7 +267,7 @@ export default function ChatView({view, messages, quorum, members, threads, send
           </VStack>
         ) : null}
         <HStack gap={2} vAlign="end">
-          <TextInput
+          <StackItem size="fill"><TextInput
             id="composerInput"
             label="发消息"
             isLabelHidden
@@ -284,7 +284,7 @@ export default function ChatView({view, messages, quorum, members, threads, send
               }
               if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void submit(); }
             }}
-          />
+          /></StackItem>
           <IconButton label="附加" variant="ghost" onClick={() => setPlusOpen((v) => !v)} icon={<Text>+</Text>} />
           <Button label="发送" variant="primary" isLoading={sending} onClick={() => void submit()} />
         </HStack>
