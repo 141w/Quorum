@@ -139,6 +139,8 @@ async function handle(
     }
     if (method === 'tools/call') {
       const params = (body.params ?? {}) as { name?: string; arguments?: Record<string, unknown> };
+      // 只规范化一次：绑定守卫对缺省参数注入 thread_id 后，工具必须收到同一对象。
+      const toolArgs: Record<string, unknown> = params.arguments ?? {};
       const name = String(params.name ?? '');
       const tool = toolByName(name);
       if (!tool) { rpcError(-32602, '未知工具: ' + name); return; }
@@ -146,7 +148,7 @@ async function handle(
         requireCap(auth, tool.cap);
         // pending_request 的 read/respond 权限不同：respond 是写操作，
         // 静态只声明 cap:'read' 会让只读 token 也能代答，必须按 action 提权。
-        const args = (params.arguments ?? {}) as { action?: unknown; thread_id?: unknown };
+        const args = toolArgs as { action?: unknown; thread_id?: unknown };
         if (name === 'pending_request' && String(args.action ?? '') === 'respond') {
           requireCap(auth, 'submit');
         }
@@ -176,7 +178,7 @@ async function handle(
       const out = await callMcpTool(
         { cfg: svc.cfg, store: svc.store, router: svc.router, orchestrator: svc.orchestrator, agent: auth.agent },
         name,
-        params.arguments ?? {},
+        toolArgs,
       );
       reply({ content: [{ type: 'text', text: out.text }], ...(out.isError ? { isError: true } : {}) });
       return;
