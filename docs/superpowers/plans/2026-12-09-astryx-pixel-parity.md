@@ -70,5 +70,12 @@
 - 验证：build 通过、omb-react-smoke 134/134、真实 Electron omb-accept 12/12；doctor findings 336（Sidebar/AgentHud 已归零，剩余为 ChatView/SettingsView 等待迁移文件）。
 - 提交：`b34c7ee`（展开态）、`0a4beaf`（rail）。
 
-### P3 ChatView（进行中）
-- 下一阶段：按基线逐块迁移顶栏、消息列、气泡、审批卡、Composer、@ 菜单与 Banner。
+### P3 ChatView ✅
+- 顶栏、消息列、气泡、审批卡、Composer、@ 菜单与 Banner 全部迁移到 Astryx Card/Text/TextArea/Heading。
+- 像素：主区 **0.248%**、顶栏 0.241%、消息 0.271%、Composer 0.044%、末条消息 0.295%（均 <0.3%）。
+- Markdown 第三方 DOM 使用 token 驱动的渲染桥，保留代码块/复制/链接/表格样式。
+- 验证：build 通过、omb-react-smoke 134/134、真实 Electron omb-accept 12/12、npm run verify rc=0；doctor findings 245（ChatView 91→0）。
+- 提交：`92810a9`；证据：`docs/ui-parity/chat-final.png`、`docs/ui-parity/chat-diff.png`。
+
+### P4 SettingsView（进行中）
+- 下一阶段：按基线迁移左侧导航、通用/Agent/模型/运行限制四页与确认框。
