@@ -1,8 +1,11 @@
 import React, {useEffect, useState} from 'react';
 import {Heading} from '@astryxdesign/core/Heading';
 import {Text} from '@astryxdesign/core/Text';
-import {HStack, VStack} from '@astryxdesign/core/Layout';
+import {HStack, VStack, StackItem} from '@astryxdesign/core/Layout';
 import {Button} from '@astryxdesign/core/Button';
+import {TextInput} from '@astryxdesign/core/TextInput';
+import {CheckboxInput} from '@astryxdesign/core/CheckboxInput';
+import {RadioList, RadioListItem} from '@astryxdesign/core/RadioList';
 import {brandSrc} from './bridge';
 import {statusTone, toneAria} from './status-tone.js';
 
@@ -134,94 +137,77 @@ export default function Onboarding({onDone}) {
   }
 
   return (
-    <Text as="div" type="inherit" color="inherit" className="onboard-view" aria-label="初始设置">
-      <Text as="div" type="inherit" color="inherit" className="onboard-frame">
-        <header className="onboard-head">
-          <Heading level={1}>配置 Quorum</Heading>
-          <Text as="p">首次使用需要完成三项设置；凭据只保存在本机。</Text>
-          <Text as="div" type="inherit" color="inherit" className="onboard-tabs" role="tablist">
-            {STEPS.map((label, index) => (
-              <button
-                key={label}
-                type="button"
-                role="tab"
-                className={'onboard-tab' + (step === index ? ' active' : '')}
-                aria-selected={step === index}
-                onClick={() => setStep(index)}>
-                {index + 1} · {label}
-              </button>
-            ))}
-          </Text>
-        </header>
+    <VStack gap={3} padding={4} height="100%" isScrollable aria-label="初始设置">
+      <VStack gap={1}>
+        <Heading level={1}>配置 Quorum</Heading>
+        <Text type="supporting">首次使用需要完成三项设置；凭据只保存在本机。</Text>
+        <HStack gap={2}>
+          {STEPS.map((label, index) => (
+            <Button key={label} label={(index + 1) + ' · ' + label} variant={step === index ? 'primary' : 'ghost'} size="sm" onClick={() => setStep(index)} />
+          ))}
+        </HStack>
+      </VStack>
 
-        <Text as="div" type="inherit" color="inherit" className="onboard-body">
-          {step === 0 ? (
-            <section className="onboard-pane" data-pane="0">
-              <Text as="p" className="settings-note">群主负责分诊与派发，需要一个 OpenAI 兼容模型。没有也可以先跳过，之后在设置页补。</Text>
-              <Text as="div" type="inherit" color="inherit" className="settings-row"><label htmlFor="obBaseUrl">BaseURL</label><input id="obBaseUrl" className="settings-input" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://api.openai.com/v1" /></Text>
-              <Text as="div" type="inherit" color="inherit" className="settings-row"><label htmlFor="obApiKey">API Key</label><input id="obApiKey" className="settings-input" type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="sk-..." /></Text>
-              <Text as="div" type="inherit" color="inherit" className="settings-row">
-                <label htmlFor="obModel">模型</label>
-                <select id="obModel" className="settings-input" value={model} onChange={(e) => setModel(e.target.value)}>
-                  {model ? <option value={model}>{model}</option> : null}
-                  {models.filter((m) => m !== model).map((m) => <option key={m} value={m}>{m}</option>)}
-                  {!model && models.length === 0 ? <option value="">填入 BaseURL 后检测</option> : null}
-                </select>
-                <button type="button" className="ctl-pill" onClick={() => void detectModels()}>检测模型</button>
-              </Text>
-              <label className="switch-row" htmlFor="obQuorum"><input id="obQuorum" type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /><Text>启用 Quorum 群主</Text></label>
-            </section>
-          ) : null}
+      {step === 0 ? (
+        <VStack gap={2}>
+          <Text type="supporting">群主负责分诊与派发，需要一个 OpenAI 兼容模型。没有也可以先跳过，之后在设置页补。</Text>
+          <TextInput label="BaseURL" value={baseUrl} onChange={(v) => setBaseUrl(v)} placeholder="https://api.openai.com/v1" />
+          <TextInput label="API Key" type="password" value={apiKey} onChange={(v) => setApiKey(v)} placeholder="sk-..." />
+          <HStack gap={2} vAlign="end">
+            <TextInput label="模型" value={model} onChange={(v) => setModel(v)} placeholder="填入 BaseURL 后检测或手动输入" />
+            <Button label="检测模型" variant="secondary" onClick={() => void detectModels()} />
+          </HStack>
+          <CheckboxInput label="启用 Quorum 群主" value={enabled} onChange={(checked) => setEnabled(checked)} />
+        </VStack>
+      ) : null}
 
-          {step === 1 ? (
-            <section className="onboard-pane" data-pane="1">
-              <Text as="p" className="settings-note">扫描本机已安装的 CLI 与桌面应用，选择要加入会诊的 Agent；也可以以后在设置页添加。</Text>
-              <Text as="div" type="inherit" color="inherit" className="settings-row">
-                <button type="button" className="ctl-pill" onClick={() => void scanAgents()}>扫描本机 Agent</button>
-              </Text>
-              <ul className="probe-list onboard-candidates">
-                {candidates.map((candidate) => {
-                  const added = registered.has(candidate.id) || registered.has(candidate.runtime);
-                  return (
-                    <li key={candidate.id}>
-                      <Text className="p-icon" aria-hidden="true"><img src={brandSrc(candidate.id)} alt="" /></Text>
-                      <Text className="p-name">{candidate.name || candidate.id}</Text>
-                      <Text className="p-version">{candidate.kind === 'desktop' ? '桌面应用' : (candidate.version || '命令行')}</Text>
-                      {added ? <Text className="p-badge">已添加</Text> : <button type="button" className="p-add" onClick={() => void addCandidate(candidate)}>添加</button>}
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          ) : null}
+      {step === 1 ? (
+        <VStack gap={2}>
+          <Text type="supporting">扫描本机已安装的 CLI 与桌面应用，选择要加入会诊的 Agent；也可以以后在设置页添加。</Text>
+          <Button label="扫描本机 Agent" variant="secondary" onClick={() => void scanAgents()} />
+          <VStack gap={1}>
+            {candidates.map((candidate) => {
+              const added = registered.has(candidate.id) || registered.has(candidate.runtime);
+              return (
+                <HStack key={candidate.id} gap={2} vAlign="center">
+                  <img src={brandSrc(candidate.id)} alt="" width="20" height="20" />
+                  <Text>{candidate.name || candidate.id}</Text>
+                  <Text type="supporting">{candidate.kind === 'desktop' ? '桌面应用' : (candidate.version || '命令行')}</Text>
+                  <StackItem size="fill" />
+                  {added ? <Text type="supporting">已添加</Text> : <Button label="添加" size="sm" variant="secondary" onClick={() => void addCandidate(candidate)} />}
+                </HStack>
+              );
+            })}
+          </VStack>
+        </VStack>
+      ) : null}
 
-          {step === 2 ? (
-            <section className="onboard-pane" data-pane="2">
-              <Text as="p" className="settings-note">CLI 类 Agent 会被唤起到这个终端；只列出本机已安装的。</Text>
-              <Text as="div" type="inherit" color="inherit" className="terminal-list">
-                {terminals.map((t) => (
-                  <label className="terminal-opt" key={t.id}>
-                    <input type="radio" name="obTerminal" value={t.id} checked={terminal === t.id} onChange={() => setTerminal(t.id)} />
-                    <Text className="t-name">{t.name || t.id}</Text>
-                  </label>
-                ))}
-                {terminals.length === 0 ? <Text as="p" className="settings-hint">没有检测到已安装终端</Text> : null}
-              </Text>
-            </section>
-          ) : null}
-        </Text>
-
-        <footer className="onboard-foot">
-          <Text className="inline-status" data-tone={statusTone(status)} {...toneAria(statusTone(status))}>{status}</Text>
-          {step > 0 ? <button type="button" className="ctl-pill" onClick={() => setStep(step - 1)}>上一步</button> : null}
-          <button type="button" className="ctl-pill" onClick={skip}>跳过引导</button>
-          {step < 2 ? (
-            <button type="button" className="ctl-pill primary" onClick={() => setStep(step + 1)}>下一步</button>
+      {step === 2 ? (
+        <VStack gap={2}>
+          <Text type="supporting">CLI 类 Agent 会被唤起到这个终端；只列出本机已安装的。</Text>
+          {terminals.length ? (
+            <RadioList label="默认终端" value={terminal} onChange={(v) => setTerminal(v)}>
+              {terminals.map((t) => (
+                <RadioListItem key={t.id} value={t.id} label={t.name || t.id} />
+              ))}
+            </RadioList>
           ) : (
-            <button type="button" className="ctl-pill primary" disabled={saving} onClick={() => void finish()}>{saving ? '保存中…' : '完成并进入'}</button>
+            <Text type="supporting">没有检测到已安装终端</Text>
           )}
-        </footer>
-      </Text>
-    </Text>
+        </VStack>
+      ) : null}
+
+      <HStack gap={2} vAlign="center">
+        <Text type="supporting" {...toneAria(statusTone(status))}>{status}</Text>
+        <StackItem size="fill" />
+        {step > 0 ? <Button label="上一步" variant="secondary" onClick={() => setStep(step - 1)} /> : null}
+        <Button label="跳过引导" variant="ghost" onClick={skip} />
+        {step < 2 ? (
+          <Button label="下一步" variant="primary" onClick={() => setStep(step + 1)} />
+        ) : (
+          <Button label={saving ? '保存中…' : '完成并进入'} variant="primary" isLoading={saving} onClick={() => void finish()} />
+        )}
+      </HStack>
+    </VStack>
   );
 }
