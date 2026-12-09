@@ -3,7 +3,8 @@ import {createRoot} from 'react-dom/client';
 import {Theme} from '@astryxdesign/core/theme';
 import {LayerProvider} from '@astryxdesign/core/Layer';
 import {themes, defaultThemeSlug} from './astryx-themes';
-import './styles.css';
+import '@astryxdesign/core/reset.css';
+import '@astryxdesign/core/astryx.css';
 import App from './App';
 import ErrorBoundary from './ErrorBoundary';
 
