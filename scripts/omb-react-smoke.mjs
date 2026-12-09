@@ -106,6 +106,8 @@ check('WebPane close 清空 lastRect', read('shell/src/main/web-pane.ts').includ
 check('DesktopPane 提示文案为 Quorum', !read('shell/src/main/desktop-pane.ts').includes('Agent Hub Shell / Electron'));
 check('接入 LayerProvider', read('web/app/main.jsx').includes('LayerProvider') && read('web/app/main.jsx').includes('maxVisible'));
 check('有 ErrorBoundary 兜底', read('web/app/main.jsx').includes('ErrorBoundary') && read('web/app/ErrorBoundary.jsx').includes('getDerivedStateFromError'));
+check('破坏性确认使用 Astryx AlertDialog', settings.includes('AlertDialog') && !settings.includes('window.confirm'));
+check('Onboarding 不冒充 dialog', !read('web/app/Onboarding.jsx').includes('role="dialog"'));
 check('toast 全局在 effect 中赋值', app.includes('window.__quorumToast = showToast;') && app.includes('useEffect'));
 check('取消失败 toast 带 uniqueID', chat.includes("uniqueID: 'cancel-failed'"));
 check('CSS 无未定义 --color-* 引用', !read('web/app/styles.css').includes('var(--color-'));

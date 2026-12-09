@@ -5,6 +5,7 @@ import {Collapsible} from '@astryxdesign/core/Collapsible';
 import {Card} from '@astryxdesign/core/Card';
 import {Avatar} from '@astryxdesign/core/Avatar';
 import {Button} from '@astryxdesign/core/Button';
+import {AlertDialog} from '@astryxdesign/core/AlertDialog';
 import {IconButton} from '@astryxdesign/core/IconButton';
 import {Icon} from '@astryxdesign/core/Icon';
 import {TextInput} from '@astryxdesign/core/TextInput';
@@ -119,6 +120,8 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   const [editingProviderId, setEditingProviderId] = useState(null);
   const [editingKeyMask, setEditingKeyMask] = useState('');
   const [limits, setLimits] = useState(null);
+  const [pendingConfirmation, setPendingConfirmation] = useState(null);
+  const [confirmationBusy, setConfirmationBusy] = useState(false);
 
   const applyProbes = useCallback((hosts) => {
     const list = Array.isArray(hosts?.candidates) && hosts.candidates.length
@@ -246,6 +249,8 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   useEffect(() => {
     function onKeyDown(e) {
       if (e.key !== 'Escape') return;
+      // AlertDialog 自己处理 Escape 取消；不要让事件继续关闭整个设置页。
+      if (pendingConfirmation) return;
       const tag = String(e.target?.tagName || '').toLowerCase();
       // 输入框里的 Esc 交给浏览器（如清除下拉），不劫持。
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
@@ -260,16 +265,71 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showProviderForm, onBack]);
+  }, [showProviderForm, onBack, pendingConfirmation]);
+
+  /** 执行 AlertDialog 确认操作；直到异步操作结束前保持对话框打开并禁用重复提交。 */
+  async function confirmPending() {
+    if (!pendingConfirmation || confirmationBusy) return;
+    const request = pendingConfirmation;
+    setConfirmationBusy(true);
+    try {
+      if (request.kind === 'purge') {
+        await performPurge(request.scope);
+      } else if (request.kind === 'remove-agent') {
+        await performRemoveAgent(request.candidate);
+      } else if (request.kind === 'delete-provider') {
+        await performDeleteProvider(request.providerId);
+      } else if (request.kind === 'factory-reset') {
+        await performFactoryReset(request.keepAgents);
+      }
+      setPendingConfirmation(null);
+    } finally {
+      setConfirmationBusy(false);
+    }
+  }
+
+  async function performDeleteProvider(id) {
+    try {
+      await shell?.deleteQuorumProvider?.(id);
+      setStatus('已删除提供商 ' + id);
+      await loadSettings();
+      await refresh?.();
+    } catch (err) {
+      setStatus('删除失败：' + String(err?.message || err));
+      throw err;
+    }
+  }
+
+  async function performFactoryReset(keepAgents) {
+    setStatus('重置中…');
+    try {
+      await shell?.factoryReset?.({keepAgents});
+      await loadSettings();
+      setStatus('已重置');
+      await refresh?.();
+    } catch (err) {
+      setStatus('重置失败：' + String(err?.message || err));
+      throw err;
+    }
+  }
 
   /** F1：按勾选项清理历史数据，不影响 Agent 注册与凭据。 */
-  async function purgeSelected() {
+  function purgeSelected() {
     const scope = Object.fromEntries(Object.entries(purgeScope).filter(([, on]) => on));
     if (Object.keys(scope).length === 0) {
       setStatus('请先勾选要清理的数据');
       return;
     }
-    if (!window.confirm('清理选中的历史数据？此操作不可恢复。')) return;
+    setPendingConfirmation({
+      kind: 'purge',
+      title: '清理所选历史数据？',
+      description: '所选群聊消息、会诊线程、事件日志或委派记录将被永久删除；Agent 注册和模型凭据会保留。',
+      actionLabel: '清理历史数据',
+      scope,
+    });
+  }
+
+  async function performPurge(scope) {
     setStatus('清理中…');
     try {
       const result = await shell?.purgeHistory?.(scope);
@@ -299,11 +359,21 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
     }
   }
 
-  /** F28：移除已添加的 Agent（二次确认，Hub 会连带卸载 MCP 接入）。 */
-  async function removeAgent(candidate) {
+  /** F28：移除已添加的 Agent；确认后 Hub 会连带卸载 MCP 接入。 */
+  function removeAgent(candidate) {
     const id = candidate.agentId || candidate.id;
     if (!id) return;
-    if (!window.confirm('移除 Agent「' + (candidate.name || id) + '」？会同时卸载它的 MCP 接入。')) return;
+    setPendingConfirmation({
+      kind: 'remove-agent',
+      candidate,
+      title: '移除 Agent？',
+      description: '将移除「' + (candidate.name || id) + '」并卸载它的 MCP 接入。此操作不可撤销。',
+      actionLabel: '移除 Agent',
+    });
+  }
+
+  async function performRemoveAgent(candidate) {
+    const id = candidate.agentId || candidate.id;
     try {
       const result = await shell?.removeAgent?.(id);
       const mcp = result && result.mcp;
@@ -313,6 +383,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
       await refresh?.();
     } catch (err) {
       setStatus('移除失败：' + String(err?.message || err));
+      throw err;
     }
   }
 
@@ -389,14 +460,14 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
     setShowProviderForm(true);
   }
 
-  async function deleteProvider(provider) {
-    if (!window.confirm('删除模型提供商 ' + (provider.displayName || provider.id) + '？')) return;
-    try {
-      await shell?.deleteQuorumProvider?.(provider.id);
-      setStatus('已删除提供商 ' + provider.id);
-      await loadSettings();
-      await refresh?.();
-    } catch (err) { setStatus('删除失败：' + String(err?.message || err)); }
+  function deleteProvider(provider) {
+    setPendingConfirmation({
+      kind: 'delete-provider',
+      providerId: provider.id,
+      title: '删除模型提供商？',
+      description: '将删除「' + (provider.displayName || provider.id) + '」的配置与模型关联。此操作不可撤销。',
+      actionLabel: '删除提供商',
+    });
   }
 
   function cancelProviderForm() {
@@ -467,18 +538,17 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
     } catch (err) { setStatus('保存失败：' + String(err?.message || err)); }
   }
 
-  async function reset() {
+  function reset() {
     const keep = keepAgentsOnReset;
-    if (!window.confirm(keep
-      ? '恢复出厂设置会清空线程与会诊记录，但保留已添加的 Agent。确定继续？'
-      : '恢复出厂设置会清空 Agent、线程与会诊记录，确定继续？')) return;
-    setStatus('重置中…');
-    try {
-      await shell?.factoryReset?.({keepAgents: keep});
-      await loadSettings();
-      setStatus('已重置');
-      await refresh?.();
-    } catch (err) { setStatus('重置失败：' + String(err?.message || err)); }
+    setPendingConfirmation({
+      kind: 'factory-reset',
+      keepAgents: keep,
+      title: '恢复出厂设置？',
+      description: keep
+        ? '会清空线程与会诊记录，但保留已添加的 Agent 和模型凭据。此操作不可撤销。'
+        : '会清空已添加的 Agent、线程与会诊记录；模型凭据按 Hub 规则保留。此操作不可撤销。',
+      actionLabel: '恢复出厂设置',
+    });
   }
 
   return (
@@ -878,6 +948,16 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
           </div>
         </div>
       </div>
+      <AlertDialog
+        isOpen={Boolean(pendingConfirmation)}
+        onOpenChange={(isOpen) => { if (!isOpen && !confirmationBusy) setPendingConfirmation(null); }}
+        title={pendingConfirmation?.title || '确认操作'}
+        description={pendingConfirmation?.description || '此操作不可撤销。'}
+        actionLabel={pendingConfirmation?.actionLabel || '确认'}
+        cancelLabel="取消"
+        isActionLoading={confirmationBusy}
+        onAction={() => void confirmPending()}
+      />
     </div>
   );
 }

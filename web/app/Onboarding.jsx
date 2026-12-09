@@ -132,7 +132,7 @@ export default function Onboarding({onDone}) {
   }
 
   return (
-    <div className="onboard-view" role="dialog" aria-label="初始设置">
+    <div className="onboard-view" aria-label="初始设置">
       <div className="onboard-frame">
         <header className="onboard-head">
           <h1>配置 Quorum</h1>
