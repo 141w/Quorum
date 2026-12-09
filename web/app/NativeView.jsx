@@ -1,8 +1,6 @@
 import React from 'react';
 import {HStack, VStack, StackItem} from '@astryxdesign/core/Layout';
 import {Text} from '@astryxdesign/core/Text';
-import {Badge} from '@astryxdesign/core/Badge';
-import {Button} from '@astryxdesign/core/Button';
 
 const BADGE = {cli: 'CLI', web: '网页', desktop: '桌面', terminal: '终端', detail: '详情'};
 
@@ -16,33 +14,33 @@ export default function NativeView({agent, route, onBack}) {
       : (agent?.runtime || '');
 
   return (
-    <VStack gap={0} height="100%">
-      <HStack gap={2} vAlign="center" paddingBlock={2} paddingInline={2}>
-        <Button label="返回" variant="ghost" size="sm" onClick={onBack} />
-        <Badge text={BADGE[mode] || '详情'} />
-        <Text weight="semibold">{label}</Text>
-        {meta ? <Text type="supporting">{meta}</Text> : null}
+    <VStack className="agent-native" gap={0}>
+      <HStack className="native-bar" gap={2} vAlign="center">
+        <button className="native-back" type="button" onClick={onBack} title="返回会诊" aria-label="返回会诊">‹</button>
+        <Text className="native-badge">{BADGE[mode] || '详情'}</Text>
+        <Text className="native-title">{label}</Text>
+        <Text className="native-meta">{meta}</Text>
         <StackItem size="fill" />
-        <Button label="关闭" variant="ghost" size="sm" onClick={onBack} />
+        <button className="native-close" type="button" onClick={onBack} title="关闭原生视图" aria-label="关闭原生视图">✕</button>
       </HStack>
 
-      <VStack gap={2} padding={2}>
+      <VStack className="native-body" gap={0}>
         {route?.error ? (
-          <HStack gap={2} vAlign="center" role="alert">
-            <Text color="primary">{route.error}</Text>
-            <Button label="返回会诊" variant="secondary" size="sm" onClick={onBack} />
-          </HStack>
+          <Text as="div" className="app-banner" data-tone="danger" role="alert">
+            <Text className="app-banner-text">{route.error}</Text>
+            <button className="app-banner-action" type="button" onClick={onBack}>返回会诊</button>
+          </Text>
         ) : null}
         {mode === 'detail' ? (
-          <VStack gap={1}>
-            <Badge text="详情" />
+          <Text as="div" className="native-detail">
+            <Text className="native-badge">详情</Text>
             <Text>{label}</Text>
-            {meta ? <Text type="supporting">{meta}</Text> : null}
-          </VStack>
+            {meta ? <Text className="native-meta">{meta}</Text> : null}
+          </Text>
         ) : (
-          <VStack id="nativeSlot" gap={1} hAlign="center" vAlign="center" height="100%" aria-label={label + ' 原生面板'}>
-            <Text type="supporting">原生面板已贴合</Text>
-          </VStack>
+          <Text as="div" id="nativeSlot" className="native-slot" aria-label={label + ' 原生面板'}>
+            <Text className="native-slot-hint">原生面板已贴合</Text>
+          </Text>
         )}
       </VStack>
     </VStack>

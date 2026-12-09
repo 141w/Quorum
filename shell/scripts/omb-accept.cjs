@@ -162,26 +162,26 @@ app.whenReady().then(async () => {
 
     // ---- 基础渲染 ----
     const shellReady = await waitFor(async () => {
-      const r = await evalJs(win, '!!document.querySelector("#root") && document.querySelectorAll("[data-testid=roster-row]").length > 0');
+      const r = await evalJs(win, '!!document.querySelector("#root") && document.querySelectorAll(".roster-row").length > 0');
       return r === true;
     }, 20000);
     check('React 应用渲染出侧栏', shellReady);
 
-    const domInfo = await evalJs(win, '({title: document.title, roster: document.querySelectorAll("[data-testid=roster-row]").length, hasComposer: !!document.querySelector("#composerInput")})');
+    const domInfo = await evalJs(win, '({title: document.title, roster: document.querySelectorAll(".roster-row").length, hasComposer: !!document.querySelector("#composerInput")})');
     check('页面标题含 Quorum', String(domInfo.title || '').includes('Quorum'), domInfo);
     check('有输入框', domInfo.hasComposer === true, domInfo);
 
     // ---- ⌘B rail 切换 ----
-    const beforeW = await evalJs(win, 'document.querySelector("[data-testid=sidebar]")?.getBoundingClientRect().width || 0');
+    const beforeW = await evalJs(win, 'document.querySelector(".sidebar")?.getBoundingClientRect().width || 0');
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'b', modifiers: ['meta'] });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'b', modifiers: ['meta'] });
     await sleep(600);
-    const afterW = await evalJs(win, 'document.querySelector("[data-testid=sidebar]")?.getBoundingClientRect().width || 0');
+    const afterW = await evalJs(win, 'document.querySelector(".sidebar")?.getBoundingClientRect().width || 0');
     check('⌘B 切换到 88px rail', Number(afterW) === 88, { beforeW, afterW });
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'b', modifiers: ['meta'] });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'b', modifiers: ['meta'] });
     await sleep(600);
-    const restoredW = await evalJs(win, 'document.querySelector("[data-testid=sidebar]")?.getBoundingClientRect().width || 0');
+    const restoredW = await evalJs(win, 'document.querySelector(".sidebar")?.getBoundingClientRect().width || 0');
     check('⌘B 恢复到展开态', Number(restoredW) > 200, { restoredW });
 
     // ---- @ 提及含 Quorum ----
@@ -191,20 +191,19 @@ app.whenReady().then(async () => {
       input.focus();
       // React 受控组件要走原生 setter + input 事件，并显式设 caret 位置，
       // 否则 syncMention 拿到的 selectionStart 是 0，永远匹配不到 @token。
-      const proto = input.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
-      const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
       setter.call(input, '@');
       input.selectionStart = 1;
       input.selectionEnd = 1;
       input.dispatchEvent(new Event('input', { bubbles: true }));
       await new Promise((r) => setTimeout(r, 700));
-      const menu = document.querySelector('[role="listbox"]');
-      const items = menu ? Array.from(menu.querySelectorAll('button')).map((n) => n.textContent || '') : [];
+      const menu = document.querySelector('.mention-menu');
+      const items = menu ? Array.from(menu.querySelectorAll('.mention-name, .mention-id')).map((n) => n.textContent || '') : [];
       return {open: !!menu, items};
     })()`);
     if (!mentionHasQuorum || mentionHasQuorum.open !== true) {
       // 失败时把关键 DOM 打出来，避免下次还要靠猜。
-      const dbg = await evalJs(win, '({ta: !!document.querySelector("#composerInput"), val: document.querySelector("#composerInput")?.value, menus: Array.from(document.querySelectorAll("[role=listbox]")).length, bodyLen: document.body.innerText.length})');
+      const dbg = await evalJs(win, '({ta: !!document.querySelector("#composerInput"), val: document.querySelector("#composerInput")?.value, menus: Array.from(document.querySelectorAll("[class*=mention]")).map(n=>n.className), bodyLen: document.body.innerText.length})');
       console.log('   [diag] mention: ' + JSON.stringify(dbg));
     }
     check('@ 提及菜单弹出', mentionHasQuorum && mentionHasQuorum.open === true, mentionHasQuorum);
@@ -216,7 +215,7 @@ app.whenReady().then(async () => {
     // ---- 设置页：新建 hub-2 不锁死 ----
     // 用真实鼠标事件点设置：直接 .click() 在部分 Astryx 按钮上不触发 onClick。
     const btnRect = await evalJs(win, `(() => {
-      const btn = document.querySelector('[data-testid=settings-btn]');
+      const btn = document.querySelector('.foot-row[aria-label="设置"]');
       if (!btn) return null;
       const r = btn.getBoundingClientRect();
       return {x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2)};
@@ -230,7 +229,7 @@ app.whenReady().then(async () => {
     const stillClosed = await evalJs(win, '!document.body.innerText.includes("通用设置")');
     if (stillClosed) {
       await evalJs(win, `(() => {
-        const btn = document.querySelector('[data-testid=settings-btn]');
+        const btn = document.querySelector('.foot-row[aria-label="设置"]');
         if (!btn) return false;
         btn.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, view: window}));
         return true;
