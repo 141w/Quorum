@@ -53,3 +53,22 @@
 ## 风险与回退
 - Astryx 组件内部 DOM 与原件不同，个别像素（阴影/描边）可能需 theme 微调；以 diff 数值逼近。
 - 0-warning 旧实现保存在分支 `astryx-zero-backup`；正常外观基线在 `817c210`。每阶段可单独 revert。
+
+## 执行进度（2026-12-10）
+
+### P0 基线 ✅
+- 已采集无 hover 的 chat/settings 四页/market/rail 基线到 `docs/ui-baseline/`。
+- 像素比对使用 DPR=2 的 2498×1680 截图；侧栏按 0–560px、rail 按 0–176px 物理像素裁剪。
+
+### P1 Theme 基础设施 ✅
+- `web/app/quorum-theme.ts` 用 `defineTheme` 映射原始有效 token（styles.css 覆盖后的值），并加入侧栏/行/徽标/图标等组件变体。
+
+### P2 外壳+侧栏 ✅
+- 展开态侧栏：**0.095% 差异像素，avgDelta 0.71**（阈值 <0.3%）。
+- 88px rail：**0.292% 差异像素，avgDelta 0.94**（阈值 <0.3%）。
+- 保留搜索、行键盘激活、拖拽宽度、⌘B rail、完成/未读/等待状态。
+- 验证：build 通过、omb-react-smoke 134/134、真实 Electron omb-accept 12/12；doctor findings 336（Sidebar/AgentHud 已归零，剩余为 ChatView/SettingsView 等待迁移文件）。
+- 提交：`b34c7ee`（展开态）、`0a4beaf`（rail）。
+
+### P3 ChatView（进行中）
+- 下一阶段：按基线逐块迁移顶栏、消息列、气泡、审批卡、Composer、@ 菜单与 Banner。
