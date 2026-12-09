@@ -2,6 +2,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {HStack, StackItem} from '@astryxdesign/core/Layout';
 import {useToast} from '@astryxdesign/core/Toast';
 import {Text} from '@astryxdesign/core/Text';
+import {Card} from '@astryxdesign/core/Card';
 import Sidebar from './Sidebar';
 import Onboarding from './Onboarding';
 import ChatView from './ChatView';
@@ -422,6 +423,7 @@ export default function App({skin, setSkin}) {
 
   return (
     <HStack className="omb-app" gap={0} height="100dvh">
+      <Card variant="app-backdrop" aria-hidden="true" />
       <Sidebar
         quorum={omb.quorum}
         members={omb.members}

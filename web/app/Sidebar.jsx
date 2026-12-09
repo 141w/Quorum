@@ -1,11 +1,14 @@
 import React from 'react';
 import {HStack, VStack, StackItem} from '@astryxdesign/core/Layout';
 import {Text} from '@astryxdesign/core/Text';
+import {StatusDot} from '@astryxdesign/core/StatusDot';
 import {Card} from '@astryxdesign/core/Card';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {Icon} from '@astryxdesign/core/Icon';
-import {Cog6ToothIcon, PuzzlePieceIcon} from '@heroicons/react/24/outline';
+import {Cog6ToothIcon, MagnifyingGlassIcon, PuzzlePieceIcon} from '@heroicons/react/24/outline';
 import AgentHud from './AgentHud';
+
+const SearchIcon = (props) => React.createElement(Icon, {...props, icon: MagnifyingGlassIcon, size: 'xsm', color: 'disabled'});
 
 const STATE_META = {
   busy: ['进行中', 'warning'],
@@ -30,29 +33,30 @@ function AgentRow({agent, selected, onSelect, primary, rail, doneInfo, unread = 
   return (
     <Card
       data-testid="roster-row"
-      variant={selected ? 'row-selected' : 'row'}
+      variant={rail ? 'row-rail' : selected ? 'row-selected' : 'row'}
       role="button"
       tabIndex={0}
       aria-pressed={selected}
       title={name + ' · ' + label}
-      onClick={() => onSelect?.(agent)}>
-      <HStack gap={2.5} vAlign="center" width="100%">
+      onClick={() => onSelect?.(agent)}
+      onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect?.(agent); } }}>
+      <HStack gap={0} vAlign="center" width="100%" hAlign={rail ? 'center' : undefined}>
         <AgentHud agent={agent} rail={rail} label={name} />
         {rail ? null : (
-          <VStack gap={0.5} width="100%">
-            <Text weight="medium" maxLines={1}>{name}</Text>
-            <Text type="supporting" maxLines={1}>{agent.last_thread_title || (primary ? '联合会诊 · ' + (busyCount || 0) + ' 个进行中' : '')}</Text>
-            {agent.waiting_on_you ? <Text type="supporting" tone="warning">待你回复</Text> : null}
-            {!agent.waiting_on_you && unread > 0 ? <Text type="supporting" tone="info">{(unread > 99 ? '99+' : unread) + ' 条新消息'}</Text> : null}
-          </VStack>
+          <Card variant="row-content"><VStack gap={0}>
+            <Text type="row-title" color="row-primary" maxLines={1}>{name}</Text>
+            <Text type="row-sub" color="secondary" maxLines={1}>{agent.last_thread_title || (primary ? '联合会诊 · ' + (busyCount || 0) + ' 个进行中' : '')}</Text>
+            {agent.waiting_on_you ? <Text type="row-badge" color="warning">待你回复</Text> : null}
+            {!agent.waiting_on_you && unread > 0 ? <Text type="row-badge">{(unread > 99 ? '99+' : unread) + ' 条新消息'}</Text> : null}
+          </VStack></Card>
         )}
         {rail ? null : (
-          <VStack gap={0.5} hAlign="end">
+          <HStack gap={1.5} hAlign="end">
             {doneInfo && !agent.waiting_on_you
-              ? <Text type="supporting" tone="success">完成{doneInfo.durationS != null ? ' · 已用时 ' + doneInfo.durationS + 's' : ''}</Text>
-              : (!(label === '等你' && agent.waiting_on_you) ? <Text type="supporting" tone={tone}>{label}</Text> : null)}
-            {meta ? <Text type="supporting">{meta}</Text> : null}
-          </VStack>
+              ? <Text type="row-state-done" color="success">完成{doneInfo.durationS != null ? ' · 已用时 ' + doneInfo.durationS + 's' : ''}</Text>
+              : (!(label === '等你' && agent.waiting_on_you) ? <Text type={'row-state-' + (agent.state || 'idle')} color={agent.state === 'busy' || agent.state === 'done' ? 'success' : agent.state === 'failed' ? 'error' : 'disabled'}>{label}</Text> : null)}
+            {meta ? <Text type="row-age" color="disabled">{meta}</Text> : null}
+          </HStack>
         )}
       </HStack>
     </Card>
@@ -61,12 +65,12 @@ function AgentRow({agent, selected, onSelect, primary, rail, doneInfo, unread = 
 
 function FootRow({label, icon, onClick, rail, id}) {
   return (
-    <Card data-testid={id} variant="footrow" role="button" tabIndex={0} aria-label={label} onClick={onClick}>
+    <Card data-testid={id} variant="footrow" role="button" tabIndex={0} aria-label={label} onClick={onClick} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onClick?.(); } }}>
       <HStack gap={2.5} vAlign="center" width="100%">
-        <Text tone="success">●</Text>
-        {rail ? null : <Text>{label}</Text>}
+        <Card variant="foot-dot"><StatusDot variant="success" label="可用" /></Card>
+        {rail ? null : <Text type="foot-label" color="row-primary">{label}</Text>}
         <StackItem size="fill" />
-        {rail ? null : <Icon icon={icon} size="sm" />}
+        {rail ? null : <Icon icon={icon} size="sm" color="secondary" />}
       </HStack>
     </Card>
   );
@@ -80,10 +84,12 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
   return (
     <Card data-testid="sidebar" variant="sidebar" data-state={rail ? 'rail' : 'expanded'} width={rail ? 88 : size} height="100%">
       <HStack height={46} paddingInlineStart={72} />
+      <Card variant="search-icon"><Icon icon={MagnifyingGlassIcon} size="xsm" color="tertiary" /></Card>
       {rail ? null : (
         <TextInput
           id="sidebarSearch"
           size="sm"
+          type="search"
           label="搜索会话与 Agent"
           isLabelHidden
           value={filter}
@@ -92,7 +98,7 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
         />
       )}
       <VStack gap={0} isScrollable paddingInline={2}>
-        {rail ? null : <Text type="supporting" paddingBlock={1} paddingInline={2}>会诊</Text>}
+        {rail ? null : <Text type="group-label" color="secondary">会诊</Text>}
         <AgentRow
           agent={quorum || {id: 'quorum', display_name: 'Quorum 会诊群', runtime: 'quorum', state: 'idle'}}
           selected={selected === 'quorum'}
@@ -102,7 +108,7 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
           unread={groupUnread}
           busyCount={busyCount}
         />
-        {rail ? null : <Text type="supporting" paddingBlock={1} paddingInline={2}>本机 Agent</Text>}
+        {rail ? null : <Text type="group-label" color="secondary">本机 Agent</Text>}
         {visible.map((agent) => (
           <AgentRow key={agent.id} agent={agent} selected={selected === agent.id} onSelect={onSelect} rail={rail} doneInfo={doneAgents[agent.id]} />
         ))}
@@ -111,10 +117,11 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
         ) : null}
       </VStack>
       <StackItem size="fill" />
-      <VStack gap={1} padding={2}>
+      <Card variant="sidebar-footer">
         <FootRow id="market-btn" label="插件市场" icon={PuzzlePieceIcon} onClick={onMarket} rail={rail} />
         <FootRow id="settings-btn" label="设置" icon={Cog6ToothIcon} onClick={onSettings} rail={rail} />
-      </VStack>
+      </Card>
+      <Card variant="resize-handle" role="separator" aria-label="调整侧边栏宽度" onPointerDown={onResizeStart} />
     </Card>
   );
 }
