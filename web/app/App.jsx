@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {HStack, StackItem} from '@astryxdesign/core/Layout';
 import {useToast} from '@astryxdesign/core/Toast';
+import {Button} from '@astryxdesign/core/Button';
 import {Text} from '@astryxdesign/core/Text';
 import Sidebar from './Sidebar';
 import Onboarding from './Onboarding';
@@ -421,7 +422,7 @@ export default function App({skin, setSkin}) {
   }
 
   return (
-    <HStack className="omb-app" gap={0} height="100dvh">
+    <HStack gap={0} height="100dvh">
       <Sidebar
         quorum={omb.quorum}
         members={omb.members}
@@ -440,13 +441,12 @@ export default function App({skin, setSkin}) {
         groupUnread={inGroup ? 0 : groupUnread}
       />
       {groupUnread > 0 && !inGroup ? (
-        <button className="group-unread-bar" type="button" onClick={() => void selectQuorum()}>
-          <Text className="group-unread-dot" />
-          <Text>会诊群有 {groupUnread} 条新消息</Text>
-          <Text className="group-unread-action">回到会诊</Text>
-        </button>
+        <HStack gap={2} vAlign="center" role="button" tabIndex={0} onClick={() => void selectQuorum()}>
+          <Text weight="semibold">会诊群有 {groupUnread} 条新消息</Text>
+          <Button label="回到会诊" variant="primary" size="sm" onClick={() => void selectQuorum()} />
+        </HStack>
       ) : null}
-      <StackItem size="fill" className="omb-main" id="ombNativeHost">
+      <StackItem size="fill" id="ombNativeHost">
         {settingsOpen ? (
           <SettingsView
             onBack={() => setSettingsOpen(false)}
