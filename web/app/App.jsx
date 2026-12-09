@@ -2,6 +2,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {HStack, StackItem} from '@astryxdesign/core/Layout';
 import {useToast} from '@astryxdesign/core/Toast';
 import {Button} from '@astryxdesign/core/Button';
+import {Card} from '@astryxdesign/core/Card';
 import {Text} from '@astryxdesign/core/Text';
 import Sidebar from './Sidebar';
 import Onboarding from './Onboarding';
@@ -422,7 +423,8 @@ export default function App({skin, setSkin}) {
   }
 
   return (
-    <HStack gap={0} height="100dvh">
+    <Card padding={0} variant="muted" width="100%" height="100dvh">
+      <HStack gap={0} height="100dvh">
       <Sidebar
         quorum={omb.quorum}
         members={omb.members}
@@ -481,6 +483,7 @@ export default function App({skin, setSkin}) {
         )}
       </StackItem>
       {!onboarded ? <Onboarding onDone={finishOnboarding} /> : null}
-    </HStack>
+      </HStack>
+    </Card>
   );
 }

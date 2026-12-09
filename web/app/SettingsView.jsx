@@ -563,7 +563,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   return (
     <VStack height="100%" width="100%">
       <HStack gap={3} height="100%" width="100%" padding={3}>
-        <VStack width={200} gap={2} height="100%">
+        <Card padding={2} variant="muted"><VStack width={176} gap={2} height="100%">
           <HStack gap={2} vAlign="center">
             <IconButton label="返回" tooltip="返回会诊" variant="ghost" icon={<Icon icon={ArrowLeftIcon} />} onClick={onBack} />
             <Heading level={1}>设置</Heading>
@@ -579,7 +579,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
               />
             ))}
           </VStack>
-        </VStack>
+        </VStack></Card>
 
         <StackItem size="fill">
           <VStack gap={3} height="100%" isScrollable paddingBlock={1}>

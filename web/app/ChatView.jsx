@@ -21,7 +21,7 @@ const Bubble = React.memo(function Bubble({type, text}) {
     }
     ref.current.replaceChildren(...Array.from(host.childNodes));
   }, [type, text]);
-  return <Card padding={2} variant="muted"><VStack ref={ref} gap={0} /></Card>;
+  return <Card padding={2} variant="default" elevation="low"><VStack ref={ref} gap={0} /></Card>;
 }, (prev, next) => prev.type === next.type && prev.text === next.text);
 
 function Approval({token, onAnswer}) {
