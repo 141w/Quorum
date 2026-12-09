@@ -197,13 +197,13 @@ app.whenReady().then(async () => {
       input.selectionEnd = 1;
       input.dispatchEvent(new Event('input', { bubbles: true }));
       await new Promise((r) => setTimeout(r, 700));
-      const menu = document.querySelector('.mention-menu');
-      const items = menu ? Array.from(menu.querySelectorAll('.mention-name, .mention-id')).map((n) => n.textContent || '') : [];
+      const menu = document.querySelector('[role="listbox"]');
+      const items = menu ? Array.from(menu.querySelectorAll('button,[role="option"]')).map((n) => n.textContent || '') : [];
       return {open: !!menu, items};
     })()`);
     if (!mentionHasQuorum || mentionHasQuorum.open !== true) {
       // 失败时把关键 DOM 打出来，避免下次还要靠猜。
-      const dbg = await evalJs(win, '({ta: !!document.querySelector("#composerInput"), val: document.querySelector("#composerInput")?.value, menus: Array.from(document.querySelectorAll("[class*=mention]")).map(n=>n.className), bodyLen: document.body.innerText.length})');
+      const dbg = await evalJs(win, '({ta: !!document.querySelector("#composerInput"), val: document.querySelector("#composerInput")?.value, menus: Array.from(document.querySelectorAll("[role=listbox]")).length, bodyLen: document.body.innerText.length})');
       console.log('   [diag] mention: ' + JSON.stringify(dbg));
     }
     check('@ 提及菜单弹出', mentionHasQuorum && mentionHasQuorum.open === true, mentionHasQuorum);

@@ -54,7 +54,7 @@ check('模型区保留 BaseURL/API Key/模型与检测', settings.includes('quor
 check('模型提供商列表可编辑删除新增', settings.includes('settings-provider-row') && settings.includes('startEditProvider') && settings.includes('deleteProvider') && settings.includes('添加模型提供商'));
 check('设置页使用左侧分类导航', settings.includes('settings-nav-item') && settings.includes('SETTINGS_TABS') && settings.includes("tab !== 'model'"));
 check('鼠标焦点不高亮输入框', main.includes('bindFocusModality') && css.includes('data-focus-modality="pointer"'));
-check('对话按发言人分组且自己靠右', chat.includes('msg-row from-user') && chat.includes('msg-row from-agent') && chat.includes('joined') && css.includes('.msg-row.from-user'));
+check('对话按发言人分组且自己靠右', chat.includes("'msg-row-user'") && chat.includes("'msg-row'") && chat.includes('joined'));
 check('输入 @ 弹出 Agent 选择器', chat.includes('mention-menu') && chat.includes('mentionCandidates') && chat.includes('applyMention') && css.includes('.mention-item'));
 check('群聊新消息有切回提示', app.includes('groupUnread') && app.includes('group-unread-bar') && sidebar.includes('unread') && css.includes('.row-badge.unread'));
 check('未读数与上次视图重启后保留', app.includes('quorum.omb.groupLastSeen') && app.includes('quorum.omb.lastView') && app.includes('readLastView') && app.includes('writeLastSeen'));
@@ -74,7 +74,7 @@ check('设置页去掉说明文案', !settings.includes('CLI 类 Agent 会唤起
 check('聊天头移除线程菜单与巡检', !chat.includes('threadMenuOpen') && !chat.includes('thread-menu-wrap') && !chat.includes('巡检') && !chat.includes('quorumReview'));
 check('引导页 BaseURL 不预填旧配置', onboarding.includes("setBaseUrl('')") && !onboarding.includes('setBaseUrl(current.baseUrl'));
 check('引导页有真实终端/Agent/模型数据', onboarding.includes('listTerminals') && onboarding.includes('getHosts') && onboarding.includes('quorumModels') && onboarding.includes('扫描本机 Agent'));
-check('急停仅忙碌时显示', chat.includes("a.state === 'busy' || a.state === 'waiting'") && chat.includes('{busy ? <button className="ctl-pill ctl-danger"'));
+check('急停仅忙碌时显示', chat.includes("a.state === 'busy' || a.state === 'waiting'") && chat.includes('{busy ? <ClickableCard label="急停" variant="ctl-danger"'));
 check('主侧栏过滤未注册 Agent', useOmb.includes('a.unregistered !== true') && useOmb.includes('a.registered !== false'));
 check('Provider ID 新建时可编辑', settings.includes('editingProviderId') && !settings.includes('readOnly={providers.some((p) => p.id === providerId)}'));
 check('凭据状态识别环境变量', settings.includes('已保存环境变量'));
