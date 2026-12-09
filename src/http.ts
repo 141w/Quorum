@@ -157,13 +157,12 @@ async function handle(
           // delegate_task 用的是 parentThreadId（camelCase），读 thread_id 永远是空 →
           // 守卫形同不存在。两个键都要看，且绑定后必须显式匹配。
           const argsAny = args as Record<string, unknown>;
-          const target = String(argsAny.thread_id ?? argsAny.parentThreadId ?? argsAny.parent_thread_id ?? '');
-          if (!target) {
-            rpcError(-32000, '会话令牌绑定线程 ' + boundThread + '，调用 ' + name + ' 必须显式指定该线程');
-            return;
-          }
-          if (target !== boundThread) {
-            rpcError(-32000, '会话令牌绑定线程 ' + boundThread + '，不能操作 ' + target);
+          // MCP 的 delegate_task 与 thread_send schema 都用 thread_id；
+          // parentThreadId 属于上层 Quorum/委派工具的输入，不是这里的 MCP 参数。
+          // thread_id 可选：省略时调用作用域自然继承令牌绑定线程；只有显式传了别的 id 才拒绝。
+          const rawTarget = argsAny.thread_id;
+          if (rawTarget && String(rawTarget) !== boundThread) {
+            rpcError(-32000, '会话令牌绑定线程 ' + boundThread + '，不能操作 ' + String(rawTarget));
             return;
           }
         }

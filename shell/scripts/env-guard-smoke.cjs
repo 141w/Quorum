@@ -51,6 +51,19 @@ async function main() {
 
   // 2) 系统敏感变量（即使想登记也不允许）
   await expectThrow('敏感变量被拒', 'https://api.example.com/v1', '$AGENT_HUB_TOKEN', '敏感');
+  await expectThrow('基础设施密钥被拒', 'https://api.example.com/v1', '$AWS_SECRET_ACCESS_KEY', '敏感');
+
+  // 2b) 标准模型变量名不该被当敏感拦掉：它要么走到「未登记」，
+  // 要么在登记后正常使用；绝不能报「敏感」。
+  {
+    let msg = '';
+    try {
+      await client.fetchUpstreamModels('https://api.openai.com/v1', '$OPENAI_API_KEY');
+    } catch (err) {
+      msg = String((err && err.message) || err);
+    }
+    check('OPENAI_API_KEY 不被误判为敏感', !/敏感/.test(msg), msg.slice(0, 120));
+  }
 
   // 3) 环回/私网地址不得带凭据（真实行为测试）。
   // 用本地假 Hub 返回一个「已登记但 baseUrl 是环回地址」的 provider，
@@ -83,15 +96,27 @@ async function main() {
     check('环回地址带 $ENV 被拒', /环回|内网|私有|本机/.test(loopMsg), loopMsg.slice(0, 140));
   }
 
-  // 4) 明文 key 不触发信任边界（会走到网络层失败，不是被拒绝）
-  let plainReachedNetwork = false;
-  try {
-    await client.fetchUpstreamModels('http://127.0.0.1:1', 'plain-key');
-  } catch (err) {
-    const msg = String((err && err.message) || err);
-    plainReachedNetwork = !msg.includes('未登记') && !msg.includes('敏感');
+  // 4) 明文 key 发往公网地址：不该被 $ENV 边界拦（应走到网络层，失败是 DNS/连接错误）
+  {
+    let msg = '';
+    try {
+      await client.fetchUpstreamModels('https://no-such-host.invalid/v1', 'plain-key');
+    } catch (err) {
+      msg = String((err && err.message) || err);
+    }
+    check('明文 key 发公网不触发 $ENV 边界', !/未登记|敏感变量|环回/.test(msg), msg.slice(0, 120));
   }
-  check('明文 key 不触发信任边界', plainReachedNetwork);
+
+  // 4b) 明文 key 发往环回地址必须被拒（否则渲染层能把 key 直发本机服务）
+  {
+    let msg = '';
+    try {
+      await client.fetchUpstreamModels('http://127.0.0.1:1/v1', 'plain-key');
+    } catch (err) {
+      msg = String((err && err.message) || err);
+    }
+    check('明文 key 发环回被拒', /环回|内网|私有/.test(msg), msg.slice(0, 120));
+  }
 
   // 5) <home>/env 真实加载：launchd 场景下这是唯一的凭据来源。
   const home = join(tmpdir(), 'env-guard-home-' + process.pid);

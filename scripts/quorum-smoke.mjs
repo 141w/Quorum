@@ -399,6 +399,36 @@ async function main() {
   check('@worker2 没有新建派给 worker 的线程', threadsAfterSuffix === threadsBeforeSuffix, threadsBeforeSuffix + ' -> ' + threadsAfterSuffix);
   check('@worker2 也没有触发巡检（词边界生效）', afterSuffix === beforeSuffix, beforeSuffix + ' -> ' + afterSuffix);
 
+  console.log('5d) 同时 @worker 和 @Quorum 只派发一次');
+  await waitIdle(H);
+  writeFileSync(DECISION, JSON.stringify({ say: '', actions: [] }));
+  const beforeBoth = (await (await fetch(URL_BASE + '/v1/threads?limit=100', { headers: H })).json()).threads
+    .filter((t) => t.fromAgent === 'human' && t.toAgent === 'worker').length;
+  const reviewCountBeforeBoth = (await (await fetch(URL_BASE + '/v1/events/history?since=0', { headers: H })).json()).events
+    .filter((e) => e.kind === 'quorum.review_started').length;
+  const bothRes = await fetch(URL_BASE + '/v1/group/messages', {
+    method: 'POST', headers: H, body: JSON.stringify({ text: '@worker @Quorum 帮我看一次' }),
+  });
+  check('双提及群聊消息成功', bothRes.status === 201);
+  await sleep(1500);
+  const afterBoth = (await (await fetch(URL_BASE + '/v1/threads?limit=100', { headers: H })).json()).threads
+    .filter((t) => t.fromAgent === 'human' && t.toAgent === 'worker').length;
+  check('双提及只新建一个 worker 线程', afterBoth - beforeBoth === 1, beforeBoth + ' -> ' + afterBoth);
+  const eventsAfterBoth = (await (await fetch(URL_BASE + '/v1/events/history?since=0', { headers: H })).json()).events
+    .filter((e) => e.kind === 'quorum.review_started').length;
+  check('双提及仍触发群主巡检', eventsAfterBoth > reviewCountBeforeBoth, reviewCountBeforeBoth + ' -> ' + eventsAfterBoth);
+  // 等巡检跑完 + 等 worker 线程收尾：
+  // 只要还有未结束线程，「普通消息」就会触发一次 group-message 巡检，
+  // 后面的「@worker2 不触发巡检」计数断言会被这次巡检带偏。
+  await waitIdle(H);
+  for (let i = 0; i < 40; i++) {
+    const live = (await (await fetch(URL_BASE + '/v1/threads?limit=100', { headers: H })).json()).threads
+      .filter((t) => t.status === 'working' || t.status === 'submitted');
+    if (live.length === 0) break;
+    await sleep(250);
+  }
+  await sleep(600);
+
   console.log('6) suggest 模式不执行派发');
   await waitIdle(H);
   writeQuorumConfig('quorum', { mode: 'suggest' });

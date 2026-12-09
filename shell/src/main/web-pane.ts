@@ -170,6 +170,31 @@ export class WebPaneHost {
       }
     });
 
+    // 弹窗是全新的 webContents，不会继承父窗口的 will-navigate 守卫：
+    // 登录成功后它可以被导航到任意 http/file 页面。这里补上同一套规则。
+    view.webContents.on('did-create-window', (child) => {
+      const guard = (event: Electron.Event, targetUrl: string): void => {
+        if (!/^https:\/\//i.test(targetUrl)) {
+          event.preventDefault();
+          return;
+        }
+        try {
+          if (isBlockedHost(new URL(targetUrl).hostname)) event.preventDefault();
+        } catch {
+          event.preventDefault();
+        }
+      };
+      child.webContents.on('will-navigate', guard);
+      child.webContents.setWindowOpenHandler(({ url: nested }) => {
+        if (!/^https:\/\//i.test(nested)) return { action: 'deny' };
+        try {
+          return isBlockedHost(new URL(nested).hostname) ? { action: 'deny' } : { action: 'allow' };
+        } catch {
+          return { action: 'deny' };
+        }
+      });
+    });
+
     view.webContents.on('did-start-loading', () => {
       this.status = 'loading';
       this.error = null;

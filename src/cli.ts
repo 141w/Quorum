@@ -485,9 +485,15 @@ export async function runCli(argv: string[]): Promise<number> {
       }
       if (sub === 'remove') {
         const id = _[2];
-        if (!id) throw new Error('用法: agent-hub plugin remove <id> [--keep-files]');
-        const removed = removePlugin(home, id, { keepFiles: flagBool(flags, 'keep-files') });
-        console.log(removed ? '已移除插件 ' + id : '未找到插件 ' + id);
+        if (!id) throw new Error('用法: agent-hub plugin remove <id> [--install-id <installId>] [--keep-files]');
+        // 多版本并存时用 --install-id 精确移除某一个版本；
+        // 不带则移除该 id 的全部记录（旧行为）。
+        const rawInstallId = flags['install-id'];
+        const installId = typeof rawInstallId === 'string' && rawInstallId.trim() ? rawInstallId.trim() : undefined;
+        const removed = removePlugin(home, id, { keepFiles: flagBool(flags, 'keep-files'), ...(installId ? { installId } : {}) });
+        console.log(removed
+          ? '已移除插件 ' + id + (installId ? '（版本 ' + installId + '）' : '')
+          : '未找到插件 ' + id + (installId ? '（版本 ' + installId + '）' : ''));
         return 0;
       }
       if (sub === 'doctor') {

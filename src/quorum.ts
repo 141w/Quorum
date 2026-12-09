@@ -261,8 +261,11 @@ export class Quorum {
         const targets = mentionedMembers(cfg, text);
         if (targets.length) {
           void this.answerMentions(targets, text);
-          // 同时 @ 了群主时必须继续往下走：直接 return 会吞掉群主那一份。
-          if (!(cfg.quorum.enabled && mentionsQuorum(text))) return;
+          // 同时 @ 了群主：在这里就地 schedule 再返回。
+          // 绝不能「继续往下走」——下面还有同一个 group.message 分支，
+          // 会再算一次 mentionedMembers 并对同一批成员再派一次（双线程 + 双限流计数）。
+          if (cfg.quorum.enabled && mentionsQuorum(text)) this.schedule('mention');
+          return;
         }
       }
     }

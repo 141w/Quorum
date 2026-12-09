@@ -7,7 +7,7 @@
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import type { WakeSpec } from './types.js';
 import { satisfies } from './semver.js';
 
@@ -31,7 +31,10 @@ export interface PluginLockFile {
 }
 
 const LOCK_NAME = 'plugins-lock.json';
-const ID_PATTERN = /^[a-zA-Z0-9._-]+$/;
+// 必须以字母数字开头：原来允许 '.' 和 '..'，而 addPlugin 会
+// join(pluginRoot(home), installId) 后 rmSync(recursive, force)，
+// manifest.id='..' 直接把整个 Hub home（token + store）删掉。
+const ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
 
 export function pluginRoot(home: string): string {
   return join(home, 'plugins');
@@ -352,7 +355,16 @@ export function addPlugin(home: string, sourceDir: string, options: { force?: bo
   const manifest = readManifest(sourceDir);
   if (!ID_PATTERN.test(manifest.id)) throw new Error('插件 id 非法: ' + manifest.id);
   const installId = options.installId ?? manifest.id;
+  // installId 是目录名，必须再过一层：它可能来自 --install-id 参数。
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._@-]*$/.test(installId) || installId.includes('..')) {
+    throw new Error('installId 非法: ' + installId);
+  }
   const target = join(pluginRoot(home), installId);
+  // 双保险：解析后必须仍在 plugins 目录内。
+  const rootResolved = resolve(pluginRoot(home));
+  if (!resolve(target).startsWith(rootResolved + '/')) {
+    throw new Error('插件目录越界: ' + target);
+  }
   const sourceResolved = sourceDir.replace(/\/+$/, '');
   if (sourceResolved === target) return trustPlugin(home, manifest.id, { overrideBuiltin: options.overrideBuiltin, hubVersion: options.hubVersion, installId });
   if (existsSync(target) && !options.force) throw new Error('插件已存在: ' + target + '（用 --force 覆盖）');

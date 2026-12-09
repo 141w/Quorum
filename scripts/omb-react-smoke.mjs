@@ -118,7 +118,8 @@ check('Sidebar 区分空列表与无匹配', read('web/app/Sidebar.jsx').include
 check('Agent 气泡有读屏发言者', chat.includes('sr-only') && read('web/app/styles.css').includes('.sr-only'));
 check('openGroup 先同步选中态再 await', useOmb.includes("selectedRef.current = {kind: 'group'}") && useOmb.includes("setView({kind: 'group'})"));
 check('轮询用请求序号丢弃过期响应', useOmb.includes('seqRef') && useOmb.includes('seq !== seqRef.current'));
-check('订阅 shell.onStatus 驱动在线态', useOmb.includes('shell.onStatus'));
+check('订阅 onStatus 驱动在线态', useOmb.includes('sh.onStatus') && useOmb.includes('setOnline'));
+check('HubStatus 读取 online 字段', useOmb.includes('Boolean(st && st.online)') && !useOmb.includes('st.connected'));
 check('提供 reconnect 清理错误', useOmb.includes('reconnect') && useOmb.includes('clearError'));
 check('ChatView 智能滚动只在贴底时跟随', chat.includes('stickRef') && chat.includes('gap <= 96'));
 check('ChatView 有回到最新按钮', chat.includes('scrollBottom') && chat.includes('回到最新'));

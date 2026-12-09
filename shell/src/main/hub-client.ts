@@ -7,6 +7,8 @@
  */
 import { readFileSync } from 'node:fs';
 import { resolveHubHome } from './hub-home';
+// 与 web-pane / ipc 共用同一份判定，避免三处实现漂移。
+import { isBlockedHost as isBlockedProbeHost } from './host-guard';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -118,9 +120,12 @@ const REPLAY_BATCH = 500;
 
 
 /** 系统敏感变量：绝不用于模型探测，避免把宿主机密钥发给第三方。 */
+// 只拦「基础设施类」密钥：这些一旦外发会波及整台机器或整个云账号。
+// 不拦 OPENAI_API_KEY / ANTHROPIC_API_KEY —— 它们正是 apiKeyEnv 的常规用法，
+// 拦掉会让用户在设置页没法用标准变量名（baseUrl 绑定已保证密钥只发给登记方）。
 const SENSITIVE_ENV_PATTERNS = [
-  /^AGENT_HUB_/, /^QUORUM_/, /^AWS_/, /^GH_/, /^GITHUB_/, /^OPENAI_API_KEY$/,
-  /^ANTHROPIC_API_KEY$/, /^AZURE_/, /^GOOGLE_APPLICATION/, /^SSH_/, /^NPM_TOKEN$/,
+  /^AGENT_HUB_/, /^QUORUM_/, /^AWS_/, /^GH_/, /^GITHUB_/, /^AZURE_/,
+  /^GOOGLE_APPLICATION/, /^SSH_/, /^NPM_TOKEN$/, /^DOCKER_/, /^GPG_/,
 ];
 
 function isSensitiveEnvName(name: string): boolean {
@@ -138,22 +143,6 @@ function normalizeBaseUrl(raw: string): string {
   }
 }
 
-/** 环回 / 私网 / 链路本地 / 元数据端点：探测请求不得携带凭据发往这些地址。 */
-function isBlockedProbeHost(hostname: string): boolean {
-  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
-  // 0.0.0.0 在 macOS/Linux 上连的是本机；::ffff:0:0 是它的 IPv6 映射。
-  if (host === 'localhost' || host === '::1' || host === '::' || host === '0.0.0.0' || host === '0') return true;
-  if (/^::ffff:0(:0)?$/.test(host)) return true;
-  if (/^127\./.test(host)) return true;
-  if (/^10\./.test(host)) return true;
-  if (/^192\.168\./.test(host)) return true;
-  if (/^172\.(1[6-9]|2\d|3[01])\./.test(host)) return true;
-  if (/^169\.254\./.test(host)) return true;
-  if (/^fe80:/i.test(host)) return true;
-  if (/^f[cd][0-9a-f]{2}:/i.test(host)) return true;
-  if (/^::ffff:(127\.|10\.|192\.168\.|169\.254\.)/i.test(host)) return true;
-  return false;
-}
 
 export class HubClient {
   private cfg: ResolvedConfig = {

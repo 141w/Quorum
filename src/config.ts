@@ -369,7 +369,13 @@ function writeConfigFile(p: string, plain: Record<string, unknown>): void {
   writeFileSync(tmp, JSON.stringify(plain, null, 2) + '\n', { mode: 0o600 });
   try { renameSync(tmp, p); } catch (err) {
     try { unlinkSync(tmp); } catch { /* 清理失败不阻塞 */ }
-    writeFileSync(p, JSON.stringify(plain, null, 2) + '\n', { mode: 0o600 });
+    // mode 只在「创建」时生效：文件已存在时这里写出来还是原权限。
+    // 先写完再显式 chmod，最后才抛错 —— 否则用户既拿不到新配置，
+    // 又留下一个 0644 的旧文件（里面有全部 token）。
+    try {
+      writeFileSync(p, JSON.stringify(plain, null, 2) + '\n', { mode: 0o600 });
+      chmodSync(p, 0o600);
+    } catch { /* 落盘失败：保留原始 err 更有诊断价值 */ }
     throw err;
   }
   try { chmodSync(p, 0o600); } catch { /* 忽略：文件系统不支持 */ }

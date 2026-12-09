@@ -54,6 +54,11 @@ async function main() {
   const onlyClaude = ids('@claude 帮我看看');
   check('@claude 不误命中 claude-code', onlyClaude.length === 1 && onlyClaude[0] === 'claude', JSON.stringify(onlyClaude));
 
+  // 3b) CJK / 标点边界：中文群聊里 @ 前面常直接跟汉字或标点。
+  for (const t of ['请@worker 看下', '，@worker 帮看', '（@worker）', '你好**@worker**']) {
+    check('CJK/标点边界命中：' + t, ids(t).includes('worker'), JSON.stringify(ids(t)));
+  }
+
   // 4) 多个 @ 都能命中
   const multi = ids('@worker @claude 一起看');
   check('多 @ 各自命中', multi.includes('worker') && multi.includes('claude'), JSON.stringify(multi));

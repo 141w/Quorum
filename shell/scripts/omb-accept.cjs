@@ -91,6 +91,7 @@ function assertNoOrphanStatus() {
 app.whenReady().then(async () => {
   mkdirSync(OUT, { recursive: true });
   const consoleErrors = [];
+  const consoleWarnings = [];
   const pageErrors = [];
 
   try {
@@ -134,7 +135,10 @@ app.whenReady().then(async () => {
       const message = typeof detailsOrLevel === 'object' && detailsOrLevel
         ? String(detailsOrLevel.message || '')
         : String(maybeMessage || '');
-      if (level === 'error' || level === 'warning') consoleErrors.push('[' + level + '] ' + message.slice(0, 300));
+      // error 与 warning 分开收：断言叫「无 console.error」，就不能被一条
+      // 无害的 React key 警告弄红（否则排查方向完全错）。
+      if (level === 'error') consoleErrors.push('[error] ' + message.slice(0, 300));
+      else if (level === 'warning') consoleWarnings.push('[warning] ' + message.slice(0, 300));
     });
     win.webContents.on('render-process-gone', () => pageErrors.push('render-process-gone'));
     win.webContents.on('preload-error', (_e, p, err) => pageErrors.push('preload: ' + err.message));
@@ -247,6 +251,7 @@ app.whenReady().then(async () => {
 
     // ---- 错误收集 ----
     check('无 console.error', consoleErrors.length === 0, consoleErrors.slice(0, 5));
+    if (consoleWarnings.length) console.log('   [warn] 有 ' + consoleWarnings.length + ' 条 console.warning（不阻塞验收）：' + consoleWarnings[0]);
     check('无渲染进程异常', pageErrors.length === 0, pageErrors.slice(0, 3));
 
     // 截图留档

@@ -69,9 +69,11 @@ export function useOmb() {
     const sh = typeof shell === 'function' ? shell() : shell;
     const offStatus = sh && typeof sh.onStatus === 'function'
       ? sh.onStatus((st) => {
-          const ok = st && (st.connected !== false);
+          // HubStatus 的字段是 online（不是 connected）：读错字段会让
+          // 界面对真实连接状态永远显示「已断开」。
+          const ok = Boolean(st && st.online);
           setOnline(ok);
-          if (!ok) setError('与 Hub 的连接已断开，正在重试…');
+          if (!ok) setError(st && st.error ? '与 Hub 的连接已断开：' + st.error : '与 Hub 的连接已断开，正在重试…');
         })
       : null;
     return () => {

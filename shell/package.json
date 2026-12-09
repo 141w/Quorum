@@ -19,7 +19,8 @@
     "make:dmg": "node scripts/make-dmg.cjs",
     "make:icon": "node scripts/make-icon.cjs",
     "pane-process-smoke": "node scripts/pane-process-smoke.cjs",
-    "env-guard-smoke": "node scripts/env-guard-smoke.cjs"
+    "env-guard-smoke": "node scripts/env-guard-smoke.cjs",
+    "host-guard-smoke": "npm run build && node scripts/host-guard-smoke.cjs"
   },
   "devDependencies": {
     "@electron/packager": "^20.3.0",

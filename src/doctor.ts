@@ -92,8 +92,12 @@ export async function runDoctor(home: string, _opts: { json?: boolean } = {}): P
     // 用只读的 peekConfig：loadConfig 在文件缺失时会创建 hub.json，
     // 诊断动作不该产生副作用（否则空 home 检查完就多出一个 0644 的文件）。
     cfg = hadConfigFile ? peekConfig(home) : null;
-    if (!hadConfigFile || !cfg) {
+    if (!hadConfigFile) {
       add('config', 'warn', 'hub.json 尚未创建（serve 首次启动会自动创建）');
+    } else if (!cfg) {
+      // 文件在但读不出来 = 权限问题或 JSON 损坏。这是需要用户处理的故障，
+      // 不能降级成「尚未创建」的 warn，否则真正的配置损坏会被当成正常。
+      add('config', 'fail', 'hub.json 存在但无法解析（可能已损坏或不可读），请检查 ' + configPath(home));
     } else {
       const mode = statSync(configPath(home)).mode & 0o777;
       add('config', mode === 0o600 ? 'ok' : 'warn', 'hub.json 权限 ' + mode.toString(8) + (mode === 0o600 ? '' : '（建议 0600）'));

@@ -8,7 +8,9 @@
 
 /** 去掉 URL hostname 上的 IPv6 方括号并小写：URL.hostname 会返回 [fe80::1]。 */
 export function stripIpv6Brackets(host: string): string {
-  return String(host || '').replace(/^\[|\]$/g, '').toLowerCase();
+  // 尾随点要一并去掉：WHATWG URL 会保留 `localhost.` / `127.0.0.1.`，
+  // 而这两个名字在解析时仍指向本机 —— 不去点就是 SSRF 绕过。
+  return String(host || '').replace(/^\[|\]$/g, '').toLowerCase().replace(/\.+$/, '');
 }
 
 /** 环回 / 私网 / 链路本地 / 云元数据地址：一律禁止带凭据访问。 */
