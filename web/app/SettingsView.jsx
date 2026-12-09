@@ -1,18 +1,21 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
-import {Heading} from '@astryxdesign/core/Heading';
-import {Text} from '@astryxdesign/core/Text';
 import {HStack, VStack, StackItem} from '@astryxdesign/core/Layout';
 import {Grid} from '@astryxdesign/core/Grid';
-import {Collapsible} from '@astryxdesign/core/Collapsible';
 import {Card} from '@astryxdesign/core/Card';
 import {Avatar} from '@astryxdesign/core/Avatar';
 import {Button} from '@astryxdesign/core/Button';
-import {AlertDialog} from '@astryxdesign/core/AlertDialog';
 import {IconButton} from '@astryxdesign/core/IconButton';
 import {Icon} from '@astryxdesign/core/Icon';
+import {Heading} from '@astryxdesign/core/Heading';
+import {Text} from '@astryxdesign/core/Text';
+import {Badge} from '@astryxdesign/core/Badge';
 import {TextInput} from '@astryxdesign/core/TextInput';
+import {CheckboxInput} from '@astryxdesign/core/CheckboxInput';
+import {RadioList, RadioListItem} from '@astryxdesign/core/RadioList';
+import {Collapsible} from '@astryxdesign/core/Collapsible';
 import {SegmentedControl, SegmentedControlItem} from '@astryxdesign/core/SegmentedControl';
-import {ArrowLeftIcon, ComputerDesktopIcon, CpuChipIcon, MoonIcon, PuzzlePieceIcon, ServerStackIcon, SunIcon, WrenchScrewdriverIcon} from '@heroicons/react/24/outline';
+import {AlertDialog} from '@astryxdesign/core/AlertDialog';
+import {ArrowLeftIcon, ComputerDesktopIcon, MoonIcon, SunIcon, WrenchScrewdriverIcon, CpuChipIcon, ServerStackIcon, PuzzlePieceIcon} from '@heroicons/react/24/outline';
 import {brandSrc} from './bridge';
 
 // 语气判断抽到共享模块：设置页 / 引导页 / 插件市场用同一套词表。
@@ -558,388 +561,269 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   }
 
   return (
-    <Text as="div" type="inherit" color="inherit">
-      <Text as="div" type="inherit" color="inherit">
-        <VStack>
-          <Text as="div" type="inherit" color="inherit">
+    <VStack height="100%" width="100%">
+      <HStack gap={3} height="100%" width="100%" padding={3}>
+        <VStack width={200} gap={2} height="100%">
+          <HStack gap={2} vAlign="center">
             <IconButton label="返回" tooltip="返回会诊" variant="ghost" icon={<Icon icon={ArrowLeftIcon} />} onClick={onBack} />
             <Heading level={1}>设置</Heading>
-          </Text>
-          <VStack>
-            {SETTINGS_TABS.map((item) => {
-              const NavIcon = item.icon;
-              return (
-                <Text as="button" type="inherit" color="inherit"
-                  key={item.id}
-                  type="button"
-                  onClick={() => setTab(item.id)}
-                >
-                  <Icon icon={NavIcon} size="sm" />
-                  <Text>{item.label}</Text>
-                </Text>
-              );
-            })}
+          </HStack>
+          <VStack gap={1}>
+            {SETTINGS_TABS.map((item) => (
+              <Button
+                key={item.id}
+                label={item.label}
+                variant={tab === item.id ? 'primary' : 'ghost'}
+                width="100%"
+                onClick={() => setTab(item.id)}
+              />
+            ))}
           </VStack>
         </VStack>
-        <Text as="div" type="inherit" color="inherit">
-          <VStack>
+
+        <StackItem size="fill">
+          <VStack gap={3} height="100%" isScrollable paddingBlock={1}>
             <Heading level={1}>{SETTINGS_TABS.find((item) => item.id === tab)?.label || '设置'}</Heading>
-            {status ? (
-              <Text as="p"
-                data-tone={statusTone(status)}
-                role={statusTone(status) === 'error' ? 'alert' : 'status'}
-                aria-live={statusTone(status) === 'error' ? 'assertive' : 'polite'}
-              >
-                {status}
-              </Text>
-            ) : null}
-          </VStack>
+            {status ? <Text type="supporting" {...toneAria(statusTone(status))}>{status}</Text> : null}
 
-          <Text as="div" type="inherit" color="inherit">
-          <VStack hidden={tab !== 'general'}>
-            <Text as="div" type="inherit" color="inherit">
-              <Heading level={2}>外观</Heading>
-              <SegmentedControl key={skin} label="皮肤" value={skin} onChange={(value) => setSkin?.(value)} size="sm">
-                <SegmentedControlItem value="daylight" label="浅色" isLabelHidden icon={<Icon icon={SunIcon} />} />
-                <SegmentedControlItem value="midnight" label="深色" isLabelHidden icon={<Icon icon={MoonIcon} />} />
-                <SegmentedControlItem value="auto" label="跟随系统" isLabelHidden icon={<Icon icon={ComputerDesktopIcon} />} />
-              </SegmentedControl>
-            </Text>
-          </VStack>
+            {tab === 'general' ? (
+              <VStack gap={3}>
+                <Card padding={3}>
+                  <HStack gap={3} vAlign="center">
+                    <Heading level={2}>外观</Heading>
+                    <StackItem size="fill" />
+                    <SegmentedControl key={skin} label="皮肤" value={skin} onChange={(value) => setSkin?.(value)} size="sm">
+                      <SegmentedControlItem value="daylight" label="浅色" isLabelHidden icon={<Icon icon={SunIcon} />} />
+                      <SegmentedControlItem value="midnight" label="深色" isLabelHidden icon={<Icon icon={MoonIcon} />} />
+                      <SegmentedControlItem value="auto" label="跟随系统" isLabelHidden icon={<Icon icon={ComputerDesktopIcon} />} />
+                    </SegmentedControl>
+                  </HStack>
+                </Card>
 
-          <Section title="终端" hidden={tab !== 'general'}>
-            <Text as="div" type="inherit" color="inherit">
-              <Text as="label" htmlFor="terminalSelect">默认终端</Text>
-              <Text as="select"
-                id="terminalSelect"
-                value={terminalValue}
-                onChange={async (event) => {
-                  const id = event.target.value;
-                  if (!id) return;
-                  try {
-                    await shell?.patchConfig?.({shell: {defaultTerminal: id}});
-                    await loadSettings();
-                    setStatus('已切换终端');
-                  } catch (err) { setStatus('切换失败：' + String(err?.message || err)); }
-                }}>
-                {installedTerminals.length === 0 ? <option value="">未检测到已安装终端</option> : null}
-                {installedTerminals.map((terminal) => (
-                  <option key={terminal.id} value={terminal.id}>{terminal.name || terminal.id}</option>
-                ))}
-              </Text>
-              <Text as="button" type="inherit" color="inherit" type="button" onClick={() => void scanHosts()}>重新扫描</Text>
-              {terminalStatus ? <Text role="status">{terminalStatus}</Text> : null}
-            </Text>
-          </Section>
-
-          <Section title="本机已探测的 Agent" hidden={tab !== 'agents'}>
-            <Text as="div" type="inherit" color="inherit">
-              <Text as="button" type="inherit" color="inherit" type="button" onClick={() => void scanHosts()}>重新扫描</Text>
-              {probeStatus ? <Text role="status">{probeStatus}</Text> : null}
-            </Text>
-            <Grid columns={{minWidth: 280, max: 3}} gap={2}>
-              {installedAgents.map((candidate) => {
-                const added = addedIds.has(candidate.id) || addedIds.has(candidate.runtime);
-                return (
-                  <Card key={candidate.id} padding={2} variant="muted">
+                <Card padding={3}>
+                  <VStack gap={2}>
+                    <Heading level={2}>终端</Heading>
+                    {installedTerminals.length ? (
+                      <RadioList label="默认终端" value={terminalValue} onChange={async (id) => {
+                        if (!id) return;
+                        try { await shell?.patchConfig?.({shell: {defaultTerminal: id}}); await loadSettings(); setStatus('已切换终端'); }
+                        catch (err) { setStatus('切换失败：' + String(err?.message || err)); }
+                      }}>
+                        {installedTerminals.map((t) => <RadioListItem key={t.id} value={t.id} label={t.name || t.id} />)}
+                      </RadioList>
+                    ) : <Text type="supporting">未检测到已安装终端</Text>}
                     <HStack gap={2} vAlign="center">
-                      <Avatar src={brandSrc(candidate.runtime || candidate.id)} name={candidate.name || candidate.id} size="md" tooltip={false} />
-                      <VStack gap={0.5}>
-                        <Text>{candidate.name || candidate.id}</Text>
-                        <Text>{candidate.version || (candidate.kind === 'desktop' ? '桌面应用' : '命令行')}</Text>
-                      </VStack>
-                      <StackItem size="fill" />
-                      {added ? (
-                        <>
-                          <Text>已添加</Text>
-                          <Button label="移除" size="sm" variant="secondary" onClick={() => void removeAgent(candidate)} />
-                        </>
-                      ) : (
-                        <Button label="添加" size="sm" variant="secondary" onClick={() => void addAgent(candidate)} />
-                      )}
+                      <Button label="重新扫描" variant="secondary" size="sm" onClick={() => void scanHosts()} />
+                      {terminalStatus ? <Text type="supporting">{terminalStatus}</Text> : null}
                     </HStack>
-                  </Card>
-                );
-              })}
-            </Grid>
+                  </VStack>
+                </Card>
 
-            <Collapsible defaultIsOpen={false} trigger={<Heading level={3}>支持的 Agent <Text>{missingAgents.length} 个未安装</Text></Heading>}>
-              <Grid columns={{minWidth: 240, max: 4}} gap={2}>
-                {missingAgents.map((candidate) => (
-                  <Card key={candidate.id} padding={2}>
-                    <HStack gap={1.5} vAlign="center">
-                      <Avatar src={brandSrc(candidate.runtime || candidate.id)} name={candidate.name || candidate.id} size="sm" tooltip={false} />
-                      <VStack gap={0}>
-                        <Text>{candidate.name || candidate.id}</Text>
-                        <Text>{candidateKind(candidate)}</Text>
-                      </VStack>
-                      <StackItem size="fill" />
-                      <Text>未安装</Text>
+                <Card padding={3}>
+                  <VStack gap={2}>
+                    <Heading level={2}>清理历史数据</Heading>
+                    <Text type="supporting">只清数据，不动 Agent 注册与模型凭据。</Text>
+                    <CheckboxInput label="群聊消息" value={Boolean(purgeScope.messages)} onChange={(c) => setPurgeScope({...purgeScope, messages: c})} />
+                    <CheckboxInput label="会诊线程" value={Boolean(purgeScope.threads)} onChange={(c) => setPurgeScope({...purgeScope, threads: c})} />
+                    <CheckboxInput label="事件日志" value={Boolean(purgeScope.events)} onChange={(c) => setPurgeScope({...purgeScope, events: c})} />
+                    <CheckboxInput label="委派记录" value={Boolean(purgeScope.delegations)} onChange={(c) => setPurgeScope({...purgeScope, delegations: c})} />
+                    <HStack gap={2} vAlign="center">
+                      <Button label="清理选中的数据" variant="secondary" onClick={() => void purgeSelected()} />
+                      <Text type="supporting" {...toneAria(statusTone(status))}>{status}</Text>
                     </HStack>
-                  </Card>
-                ))}
-              </Grid>
-            </Collapsible>
-          </Section>
+                  </VStack>
+                </Card>
 
-          <Section title="群主行为" hidden={tab !== 'model'}>
-            <Text as="div" type="inherit" color="inherit">
-              <Text as="label" htmlFor="quorumEnabled">启用群主</Text>
-              <Input
-                id="quorumEnabled"
-                type="checkbox"
-                checked={Boolean(quorumEnabled)}
-                onChange={(e) => void saveQuorum({ enabled: e.target.checked })}
-              />
-              <Text>关闭后 @成员 仍可直接派发，只是不再自动巡检</Text>
-            </Text>
-            <Text as="div" type="inherit" color="inherit">
-              <Text as="label" htmlFor="quorumMode">运行模式</Text>
-              <Text as="select"
-                id="quorumMode"
-                value={quorumMode}
-                onChange={(e) => void saveQuorum({ mode: e.target.value })}
-              >
-                <option value="auto">auto —— 自动派发与收尾</option>
-                <option value="suggest">suggest —— 只给建议不自动派发</option>
-              </Text>
-            </Text>
-            <Text as="div" type="inherit" color="inherit">
-              <Text as="label" htmlFor="maxReviews">巡检配额</Text>
-              <Input
-                id="maxReviews"
-                type="number"
-                min="1"
-                max="120"
-                value={maxReviews}
-                onChange={(e) => setMaxReviews(e.target.value)}
-                onBlur={(e) => void saveQuorum({ maxReviewsPerHour: Number(e.target.value) })}
-              />
-              <Text>次 / 小时</Text>
-            </Text>
-            <Text as="div" type="inherit" color="inherit">
-              <Text as="label" htmlFor="maxMentions">@提及配额</Text>
-              <Input
-                id="maxMentions"
-                type="number"
-                min="1"
-                max="300"
-                value={maxMentions}
-                onChange={(e) => setMaxMentions(e.target.value)}
-                onBlur={(e) => void saveQuorum({ maxMentionsPerHour: Number(e.target.value) })}
-              />
-              <Text>次 / 小时（与巡检独立）</Text>
-            </Text>
-            <Text as="p" data-tone={statusTone(status)} {...toneAria(statusTone(status))}>{status}</Text>
-          </Section>
-
-          <Section title="群主 Quorum 与模型" hidden={tab !== 'model'}>
-            <Text as="div" type="inherit" color="inherit">
-              <Text role="status">
-                凭据：{apiKeyMask
-                  ? '已保存 ' + apiKeyMask
-                  : currentApiKeyEnv
-                    ? '已保存环境变量 $' + currentApiKeyEnv
-                    : '未保存'}
-              </Text>
-              <Text role="status">模型：{model || '未选择'}（{modelState}）</Text>
-            </Text>
-            {!showProviderForm ? (
-              <Text as="div" type="inherit" color="inherit">
-                {providers.map((provider) => (
-                  <Text as="div" type="inherit" color="inherit" key={provider.id}>
-                    <Text />
-                    <strong>{provider.displayName || provider.id}</strong>
-                    <Text>{KIND_LABEL[provider.kind] || '自定义'}</Text>
-                    {provider.active ? <Text>当前</Text> : null}
-                    <Text />
-                    <Text as="button" type="inherit" color="inherit" type="button" onClick={() => startEditProvider(provider)}>编辑</Text>
-                    <Text as="button" type="inherit" color="inherit" type="button" onClick={() => void deleteProvider(provider)}>删除</Text>
-                  </Text>
-                ))}
-                {!providers.length ? <Text>还没有模型提供商。</Text> : null}
-                <Text as="button" type="inherit" color="inherit" type="button" onClick={startNewProvider}>＋ 添加模型提供商</Text>
-              </Text>
-            ) : (
-              <Text as="div" type="inherit" color="inherit">
-            <Text as="div" type="inherit" color="inherit">
-              <Text as="label" htmlFor="quorumProvider">Provider ID</Text>
-              <Input
-                id="quorumProvider"
-                value={providerId}
-                onChange={(e) => setProviderId(e.target.value)}
-                readOnly={Boolean(editingProviderId) && providerId === editingProviderId}
-                placeholder="provider-id"
-              />
-            </Text>
-            <Text as="div" type="inherit" color="inherit">
-              <Text as="label" htmlFor="quorumDisplayName">显示名称</Text>
-              <Input
-                id="quorumDisplayName"
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="例如 StepFun / 自建网关"
-              />
-            </Text>
-            <Text as="div" type="inherit" color="inherit">
-              <Text as="label" htmlFor="quorumBaseUrl">API 地址</Text>
-              <Input
-                id="quorumBaseUrl"
-                value={baseUrl}
-                onChange={(e) => setBaseUrl(e.target.value)}
-                placeholder="https://api.example.com/v1"
-              />
-            </Text>
-            <Text as="div" type="inherit" color="inherit">
-              <Text as="label" htmlFor="quorumProtocol">API 协议</Text>
-              <Text as="select"
-                id="quorumProtocol"
-                value={protocol}
-                onChange={(e) => setProtocol(e.target.value)}
-              >
-                <option value="openai-completions">OpenAI Chat Completions</option>
-                <option value="openai-responses">OpenAI Responses</option>
-                <option value="anthropic-messages">Anthropic Messages</option>
-                <option value="google-generative-ai">Google Generative AI</option>
-              </Text>
-            </Text>
-            <Text as="div" type="inherit" color="inherit">
-              <Text as="label" htmlFor="quorumApiKey">API 密钥</Text>
-              <Input
-                id="quorumApiKey"
-                type={keySource === 'env' ? 'text' : 'password'}
-                value={keySource === 'env' ? apiKeyEnv : apiKey}
-                onChange={(e) => (keySource === 'env' ? setApiKeyEnv(e.target.value) : setApiKey(e.target.value))}
-                placeholder={keySource === 'env'
-                  ? '环境变量名，如 MAGPIE_GATEWAY_KEY'
-                  : ((editingKeyMask || apiKeyMask) ? '已保存 ' + (editingKeyMask || apiKeyMask) + '，留空沿用' : '输入 API 密钥')}
-              />
-            </Text>
-            <Text as="div" type="inherit" color="inherit">
-              <Text as="label">密钥来源</Text>
-              <Text as="select"
-                value={keySource}
-                onChange={(e) => setKeySource(e.target.value)}
-              >
-                <option value="plain">直接填写密钥</option>
-                <option value="env">引用环境变量</option>
-              </Text>
-              <Text>{keySource === 'env' ? '密钥不落盘，运行时从环境变量读取' : '密钥写入 models.json（权限 0600）'}</Text>
-            </Text>
-            <Text as="div" type="inherit" color="inherit">
-              <Text as="label">模型目录</Text>
-              <Text>目录外 ID 仍可直接填写</Text>
-              <Text />
-              <Text as="button" type="inherit" color="inherit" type="button" onClick={() => void detectModels()}>获取可用模型</Text>
-            </Text>
-            <Text as="div" type="inherit" color="inherit">
-              {(modelCatalog.length ? modelCatalog : (model ? [model] : [])).map((id) => {
-                // DSH Step 1：展示模型元数据（人读名 / 上下文窗口 / 最大输出 / 模态）。
-                const detail = modelDetailOf(id);
-                return (
-                  <Text key={id}>
-                    <Text>{detail?.name || id}</Text>
-                    {detail?.name && detail.name !== id ? <Text>{id}</Text> : null}
-                    {detail?.contextWindow ? <Text>{formatTokens(detail.contextWindow)} 上下文</Text> : null}
-                    {detail?.maxTokens ? <Text>{formatTokens(detail.maxTokens)} 输出</Text> : null}
-                    {(detail?.input || []).map((mode) => (
-                      <Text key={mode}>{mode}</Text>
-                    ))}
-                    <Text as="button" type="inherit" color="inherit" type="button" onClick={() => removeModelFromCatalog(id)} aria-label={'移除 ' + id}>×</Text>
-                  </Text>
-                );
-              })}
-              {!modelCatalog.length && !model ? <Text>还没有模型，先添加一个。</Text> : null}
-            </Text>
-            <Text as="div" type="inherit" color="inherit">
-              <Input
-                value={newModel}
-                onChange={(e) => setNewModel(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter' && !e.isComposing) addModelToCatalog(); }}
-                placeholder="输入模型 ID，例如 step-3.7-flash"
-              />
-              <Text as="button" type="inherit" color="inherit" type="button" onClick={addModelToCatalog}>添加模型</Text>
-            </Text>
-            <Text as="div" type="inherit" color="inherit">
-              <Text as="label" htmlFor="quorumModel">当前模型</Text>
-              <Input
-                id="quorumModel"
-                list="quorumModelOptions"
-                value={model}
-                onChange={(e) => setModel(e.target.value)}
-                placeholder="选择或输入模型名"
-              />
-              <datalist id="quorumModelOptions">
-                {(models || []).filter((option) => option.value).map((option, index) => (
-                  <option key={(option.value || option.label) + index} value={option.value}>{option.label || option.value}</option>
-                ))}
-                {(modelCatalog || []).map((id) => <option key={'catalog-' + id} value={id} />)}
-              </datalist>
-            </Text>
-            <Text as="div" type="inherit" color="inherit">
-              <Text as="button" type="inherit" color="inherit" type="button" onClick={cancelProviderForm}>取消</Text>
-              <Text as="button" type="inherit" color="inherit" type="button" onClick={() => void saveModel()}>保存提供商</Text>
-            </Text>
-              </Text>
-            )}
-          </Section>
-
-          <Section title="" hidden={tab !== 'limits'}>
-            {limits ? (
-              <>
-                <Grid columns={{minWidth: 180, max: 3}} gap={2}>
-                  <TextInput label="线程跳数上限" value={String(limits.maxHops ?? '')} onChange={(v) => updateLimit('maxHops', v)} />
-                  <TextInput label="会诊超时（秒）" value={String(limits.consultTimeoutS ?? '')} onChange={(v) => updateLimit('consultTimeoutS', v)} />
-                  <TextInput label="每分钟派发上限" value={String(limits.ratePerMin ?? '')} onChange={(v) => updateLimit('ratePerMin', v)} />
-                  <TextInput label="线程 token 预算" value={String(limits.budgetTokens ?? '')} onChange={(v) => updateLimit('budgetTokens', v)} />
-                  <TextInput label="每 Agent 并发" value={String(limits.maxConcurrentPerAgent ?? '')} onChange={(v) => updateLimit('maxConcurrentPerAgent', v)} />
-                  <TextInput label="回复字数上限" value={String(limits.maxReplyChars ?? '')} onChange={(v) => updateLimit('maxReplyChars', v)} />
-                </Grid>
-                <Text as="div" type="inherit" color="inherit">
-                  <Text as="button" type="inherit" color="inherit" type="button" onClick={() => void saveLimits()}>保存限制</Text>
-                </Text>
-              </>
+                <Card padding={3}>
+                  <VStack gap={2}>
+                    <Heading level={2}>恢复出厂设置</Heading>
+                    <CheckboxInput label="保留已添加的 Agent" value={Boolean(keepAgentsOnReset)} onChange={(c) => setKeepAgentsOnReset(c)} />
+                    <Button label="恢复出厂设置" variant="destructive" onClick={() => void reset()} />
+                  </VStack>
+                </Card>
+              </VStack>
             ) : null}
-          </Section>
 
-          <VStack hidden={tab !== 'general'}>
-            <Heading level={2}>清理历史数据</Heading>
-            <Text as="p">只清数据，不动 Agent 注册与模型凭据。</Text>
-            <Text as="div" type="inherit" color="inherit">
-              <Text as="label" htmlFor="purgeMessages">群聊消息</Text>
-              <Input id="purgeMessages" type="checkbox" checked={purgeScope.messages} onChange={(e) => setPurgeScope({...purgeScope, messages: e.target.checked})} />
-            </Text>
-            <Text as="div" type="inherit" color="inherit">
-              <Text as="label" htmlFor="purgeThreads">会诊线程</Text>
-              <Input id="purgeThreads" type="checkbox" checked={purgeScope.threads} onChange={(e) => setPurgeScope({...purgeScope, threads: e.target.checked})} />
-            </Text>
-            <Text as="div" type="inherit" color="inherit">
-              <Text as="label" htmlFor="purgeEvents">事件日志</Text>
-              <Input id="purgeEvents" type="checkbox" checked={purgeScope.events} onChange={(e) => setPurgeScope({...purgeScope, events: e.target.checked})} />
-            </Text>
-            <Text as="div" type="inherit" color="inherit">
-              <Text as="label" htmlFor="purgeDelegations">委派记录</Text>
-              <Input id="purgeDelegations" type="checkbox" checked={purgeScope.delegations} onChange={(e) => setPurgeScope({...purgeScope, delegations: e.target.checked})} />
-            </Text>
-            <Text as="div" type="inherit" color="inherit">
-              <Text as="button" type="inherit" color="inherit" type="button" onClick={() => void purgeSelected()}>清理选中的数据</Text>
-            </Text>
-            <Text as="p" data-tone={statusTone(status)} {...toneAria(statusTone(status))}>{status}</Text>
-          </VStack>
+            {tab === 'agents' ? (
+              <VStack gap={3}>
+                <HStack gap={2} vAlign="center">
+                  <Button label="重新扫描" variant="secondary" onClick={() => void scanHosts()} />
+                  {probeStatus ? <Text type="supporting">{probeStatus}</Text> : null}
+                </HStack>
+                <Grid columns={{minWidth: 280, max: 3}} gap={2}>
+                  {installedAgents.map((candidate) => {
+                    const added = addedIds.has(candidate.id) || addedIds.has(candidate.runtime);
+                    return (
+                      <Card key={candidate.id} padding={2}>
+                        <HStack gap={2} vAlign="center">
+                          <Avatar src={brandSrc(candidate.runtime || candidate.id)} name={candidate.name || candidate.id} size="md" tooltip={false} />
+                          <VStack gap={0.5}>
+                            <Text weight="semibold">{candidate.name || candidate.id}</Text>
+                            <Text type="supporting">{candidate.version || (candidate.kind === 'desktop' ? '桌面应用' : '命令行')}</Text>
+                          </VStack>
+                          <StackItem size="fill" />
+                          {added ? (
+                            <HStack gap={2} vAlign="center">
+                              <Text type="supporting">已添加</Text>
+                              <Button label="移除" size="sm" variant="secondary" onClick={() => void removeAgent(candidate)} />
+                            </HStack>
+                          ) : (
+                            <Button label="添加" size="sm" variant="secondary" onClick={() => void addAgent(candidate)} />
+                          )}
+                        </HStack>
+                      </Card>
+                    );
+                  })}
+                </Grid>
+                <Collapsible defaultIsOpen={false} trigger={<Heading level={3}>支持的 Agent · {missingAgents.length} 个未安装</Heading>}>
+                  <Grid columns={{minWidth: 240, max: 4}} gap={2}>
+                    {missingAgents.map((candidate) => (
+                      <Card key={candidate.id} padding={2}>
+                        <HStack gap={1.5} vAlign="center">
+                          <Avatar src={brandSrc(candidate.runtime || candidate.id)} name={candidate.name || candidate.id} size="sm" tooltip={false} />
+                          <VStack gap={0}>
+                            <Text weight="semibold">{candidate.name || candidate.id}</Text>
+                            <Text type="supporting">{candidateKind(candidate)}</Text>
+                          </VStack>
+                          <StackItem size="fill" />
+                          <Text type="supporting">未安装</Text>
+                        </HStack>
+                      </Card>
+                    ))}
+                  </Grid>
+                </Collapsible>
+              </VStack>
+            ) : null}
 
-          <VStack hidden={tab !== 'general'}>
-            <Text as="div" type="inherit" color="inherit">
-              <Heading level={2}>恢复出厂设置</Heading>
-              <Text as="button" type="inherit" color="inherit" type="button" onClick={() => void reset()}>恢复出厂设置</Text>
-            </Text>
-            <Text as="div" type="inherit" color="inherit">
-              <Text as="label" htmlFor="keepAgents">保留已添加的 Agent</Text>
-              <Input id="keepAgents" type="checkbox" checked={keepAgentsOnReset} onChange={(e) => setKeepAgentsOnReset(e.target.checked)} />
-            </Text>
+            {tab === 'model' ? (
+              <VStack gap={3}>
+                <Card padding={3}>
+                  <VStack gap={2}>
+                    <Heading level={2}>群主行为</Heading>
+                    <CheckboxInput label="启用群主" value={Boolean(quorumEnabled)} onChange={(c) => void saveQuorum({ enabled: c })} />
+                    <RadioList label="运行模式" value={quorumMode} onChange={(v) => void saveQuorum({ mode: v })}>
+                      <RadioListItem value="auto" label="auto —— 自动派发与收尾" />
+                      <RadioListItem value="suggest" label="suggest —— 只给建议不自动派发" />
+                    </RadioList>
+                    <HStack gap={2} vAlign="end">
+                      <TextInput label="巡检配额（次/小时）" value={String(maxReviews)} onChange={(v) => setMaxReviews(v)} />
+                      <TextInput label="@提及配额（次/小时）" value={String(maxMentions)} onChange={(v) => setMaxMentions(v)} />
+                      <Button label="保存配额" variant="secondary" onClick={() => void saveQuorum({ maxReviewsPerHour: Number(maxReviews), maxMentionsPerHour: Number(maxMentions) })} />
+                    </HStack>
+                  </VStack>
+                </Card>
+
+                <Card padding={3}>
+                  <VStack gap={2}>
+                    <Heading level={2}>群主 Quorum 与模型</Heading>
+                    <HStack gap={2} vAlign="center">
+                      <Text type="supporting">凭据：{apiKeyMask ? '已保存 ' + apiKeyMask : currentApiKeyEnv ? '已保存环境变量 $' + currentApiKeyEnv : '未保存'}</Text>
+                      <Text type="supporting">模型：{model || '未选择'}（{modelState}）</Text>
+                    </HStack>
+
+                    {!showProviderForm ? (
+                      <VStack gap={2}>
+                        {providers.map((provider) => (
+                          <Card key={provider.id} padding={2}>
+                            <HStack gap={2} vAlign="center">
+                              <Badge text={KIND_LABEL[provider.kind] || '自定义'} tone={provider.configured ? 'success' : 'warning'} />
+                              <Text weight="semibold">{provider.displayName || provider.id}</Text>
+                              {provider.active ? <Text type="supporting">当前</Text> : null}
+                              <StackItem size="fill" />
+                              <Button label="编辑" size="sm" variant="secondary" onClick={() => startEditProvider(provider)} />
+                              <Button label="删除" size="sm" variant="destructive" onClick={() => void deleteProvider(provider)} />
+                            </HStack>
+                          </Card>
+                        ))}
+                        {!providers.length ? <Text type="supporting">还没有模型提供商。</Text> : null}
+                        <Button label="＋ 添加模型提供商" variant="secondary" onClick={startNewProvider} />
+                      </VStack>
+                    ) : (
+                      <VStack gap={2}>
+                        <TextInput label="Provider ID" value={providerId} onChange={(v) => setProviderId(v)} placeholder="provider-id" isDisabled={Boolean(editingProviderId) && providerId === editingProviderId} />
+                        <TextInput label="显示名称" value={displayName} onChange={(v) => setDisplayName(v)} placeholder="例如 StepFun / 自建网关" />
+                        <TextInput label="API 地址" value={baseUrl} onChange={(v) => setBaseUrl(v)} placeholder="https://api.example.com/v1" />
+                        <RadioList label="API 协议" value={protocol} onChange={(v) => setProtocol(v)}>
+                          <RadioListItem value="openai-completions" label="OpenAI Chat Completions" />
+                          <RadioListItem value="openai-responses" label="OpenAI Responses" />
+                          <RadioListItem value="anthropic-messages" label="Anthropic Messages" />
+                          <RadioListItem value="google-generative-ai" label="Google Generative AI" />
+                        </RadioList>
+                        <RadioList label="密钥来源" value={keySource} onChange={(v) => setKeySource(v)}>
+                          <RadioListItem value="plain" label="直接填写密钥" />
+                          <RadioListItem value="env" label="引用环境变量" />
+                        </RadioList>
+                        <TextInput
+                          label={keySource === 'env' ? '环境变量名' : 'API 密钥'}
+                          type={keySource === 'env' ? 'text' : 'password'}
+                          value={keySource === 'env' ? apiKeyEnv : apiKey}
+                          onChange={(v) => (keySource === 'env' ? setApiKeyEnv(v) : setApiKey(v))}
+                          placeholder={keySource === 'env' ? '如 MAGPIE_GATEWAY_KEY' : ((editingKeyMask || apiKeyMask) ? '已保存 ' + (editingKeyMask || apiKeyMask) + '，留空沿用' : '输入 API 密钥')}
+                        />
+
+                        <HStack gap={2} vAlign="center">
+                          <Heading level={3}>模型目录</Heading>
+                          <StackItem size="fill" />
+                          <Button label="获取可用模型" variant="secondary" size="sm" onClick={() => void detectModels()} />
+                        </HStack>
+                        <VStack gap={1}>
+                          {(modelCatalog.length ? modelCatalog : (model ? [model] : [])).map((id) => {
+                            const detail = modelDetailOf(id);
+                            return (
+                              <HStack key={id} gap={2} vAlign="center">
+                                <Text weight="semibold">{detail?.name || id}</Text>
+                                {detail?.name && detail.name !== id ? <Text type="supporting">{id}</Text> : null}
+                                {detail?.contextWindow ? <Text type="supporting">{formatTokens(detail.contextWindow)} 上下文</Text> : null}
+                                {detail?.maxTokens ? <Text type="supporting">{formatTokens(detail.maxTokens)} 输出</Text> : null}
+                                {(detail?.input || []).map((mode) => <Badge key={mode} text={mode} />)}
+                                <StackItem size="fill" />
+                                <Button label="移除" size="sm" variant="ghost" onClick={() => removeModelFromCatalog(id)} />
+                              </HStack>
+                            );
+                          })}
+                          {!modelCatalog.length && !model ? <Text type="supporting">还没有模型，先添加一个。</Text> : null}
+                        </VStack>
+                        <HStack gap={2} vAlign="end">
+                          <TextInput label="新增模型 ID" value={newModel} onChange={(v) => setNewModel(v)} placeholder="例如 step-3.7-flash" />
+                          <Button label="添加模型" variant="secondary" onClick={addModelToCatalog} />
+                        </HStack>
+                        <TextInput label="当前模型" value={model} onChange={(v) => setModel(v)} placeholder="选择或输入模型名" />
+
+                        <HStack gap={2}>
+                          <Button label="取消" variant="ghost" onClick={cancelProviderForm} />
+                          <Button label="保存提供商" variant="primary" isLoading={false} onClick={() => void saveModel()} />
+                        </HStack>
+                      </VStack>
+                    )}
+                  </VStack>
+                </Card>
+              </VStack>
+            ) : null}
+
+            {tab === 'limits' ? (
+              <Card padding={3}>
+                <VStack gap={2}>
+                  <Heading level={2}>运行限制</Heading>
+                  {limits ? (
+                    <>
+                      <Grid columns={{minWidth: 180, max: 3}} gap={2}>
+                        <TextInput label="线程跳数上限" value={String(limits.maxHops ?? '')} onChange={(v) => updateLimit('maxHops', v)} />
+                        <TextInput label="会诊超时（秒）" value={String(limits.consultTimeoutS ?? '')} onChange={(v) => updateLimit('consultTimeoutS', v)} />
+                        <TextInput label="每分钟派发上限" value={String(limits.ratePerMin ?? '')} onChange={(v) => updateLimit('ratePerMin', v)} />
+                        <TextInput label="线程 token 预算" value={String(limits.budgetTokens ?? '')} onChange={(v) => updateLimit('budgetTokens', v)} />
+                        <TextInput label="每 Agent 并发" value={String(limits.maxConcurrentPerAgent ?? '')} onChange={(v) => updateLimit('maxConcurrentPerAgent', v)} />
+                        <TextInput label="回复字数上限" value={String(limits.maxReplyChars ?? '')} onChange={(v) => updateLimit('maxReplyChars', v)} />
+                      </Grid>
+                      <Button label="保存限制" variant="primary" onClick={() => void saveLimits()} />
+                    </>
+                  ) : <Text type="supporting">正在读取…</Text>}
+                </VStack>
+              </Card>
+            ) : null}
           </VStack>
-          </Text>
-        </Text>
-      </Text>
+        </StackItem>
+      </HStack>
+
       <AlertDialog
         isOpen={Boolean(pendingConfirmation)}
         onOpenChange={(isOpen) => { if (!isOpen && !confirmationBusy) setPendingConfirmation(null); }}
@@ -950,6 +834,6 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
         isActionLoading={confirmationBusy}
         onAction={() => void confirmPending()}
       />
-    </Text>
+    </VStack>
   );
 }
