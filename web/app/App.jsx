@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {HStack, StackItem} from '@astryxdesign/core/Layout';
 import {useToast} from '@astryxdesign/core/Toast';
+import {Text} from '@astryxdesign/core/Text';
 import Sidebar from './Sidebar';
 import Onboarding from './Onboarding';
 import ChatView from './ChatView';
@@ -160,7 +161,7 @@ export default function App({skin, setSkin}) {
         setDoneAgents((previous) => ({...previous, [id]: {at: Date.now(), durationS}}));
       }
       if (document.hasFocus()) {
-        showToast({body: <span>{title}：{body}</span>, type: to === 'failed' ? 'error' : 'info', autoHideDuration: 6000, uniqueID: 'agent-' + id + '-' + to});
+        showToast({body: <Text>{title}：{body}</Text>, type: to === 'failed' ? 'error' : 'info', autoHideDuration: 6000, uniqueID: 'agent-' + id + '-' + to});
       } else {
         void shell.notify?.({title: 'Quorum · ' + title, body});
       }
@@ -420,7 +421,7 @@ export default function App({skin, setSkin}) {
   }
 
   return (
-    <HStack className="omb-app" gap={0} style={{height: '100dvh'}}>
+    <HStack className="omb-app" gap={0} height="100dvh">
       <Sidebar
         quorum={omb.quorum}
         members={omb.members}
@@ -440,9 +441,9 @@ export default function App({skin, setSkin}) {
       />
       {groupUnread > 0 && !inGroup ? (
         <button className="group-unread-bar" type="button" onClick={() => void selectQuorum()}>
-          <span className="group-unread-dot" />
-          <span>会诊群有 {groupUnread} 条新消息</span>
-          <span className="group-unread-action">回到会诊</span>
+          <Text className="group-unread-dot" />
+          <Text>会诊群有 {groupUnread} 条新消息</Text>
+          <Text className="group-unread-action">回到会诊</Text>
         </button>
       ) : null}
       <StackItem size="fill" className="omb-main" id="ombNativeHost">
