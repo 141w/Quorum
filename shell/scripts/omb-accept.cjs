@@ -125,8 +125,16 @@ app.whenReady().then(async () => {
     });
     win.focus();
 
-    win.webContents.on('console-message', (_e, level, message) => {
-      if (level >= 2) consoleErrors.push(String(message).slice(0, 300));
+    // Electron 44 起 console-message 是 (event, details)，details.level 是字符串。
+    // 旧签名 (e, level, message) 下 `level >= 2` 恒为 false —— 等于没测。
+    win.webContents.on('console-message', (_e, detailsOrLevel, maybeMessage) => {
+      const level = typeof detailsOrLevel === 'object' && detailsOrLevel
+        ? String(detailsOrLevel.level || '')
+        : (Number(detailsOrLevel) >= 2 ? 'error' : 'info');
+      const message = typeof detailsOrLevel === 'object' && detailsOrLevel
+        ? String(detailsOrLevel.message || '')
+        : String(maybeMessage || '');
+      if (level === 'error' || level === 'warning') consoleErrors.push('[' + level + '] ' + message.slice(0, 300));
     });
     win.webContents.on('render-process-gone', () => pageErrors.push('render-process-gone'));
     win.webContents.on('preload-error', (_e, p, err) => pageErrors.push('preload: ' + err.message));

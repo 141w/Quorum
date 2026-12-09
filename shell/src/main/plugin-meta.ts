@@ -143,7 +143,10 @@ export function loadTrustedPlugins(home: string): PluginMeta[] {
   const revoked = revokedSet(home);
   const out: PluginMeta[] = [];
   for (const name of readdirSync(root)) {
-    if (!ID_PATTERN.test(name)) continue;
+    // 目录名允许 `<id>` 或 `<id>@<version>`：先用剥离 @ 后缀的 dirId 过 ID_PATTERN，
+    // 否则下一行的 @ 版本目录会被这里直接跳过，多版本支持形同虚设。
+    const dirIdForCheck = name.includes('@') ? name.slice(0, name.indexOf('@')) : name;
+    if (!ID_PATTERN.test(dirIdForCheck)) continue;
     const dir = join(root, name);
     try { if (!statSync(dir).isDirectory()) continue; } catch { continue; }
     const manifestPath = join(dir, 'plugin.json');
@@ -151,10 +154,7 @@ export function loadTrustedPlugins(home: string): PluginMeta[] {
     let manifest: ManifestShape;
     try { manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as ManifestShape; } catch { continue; }
     if (!manifest.id || !manifest.runtime) continue;
-    // 目录名可能是 `<id>` 或 `<id>@<version>`：多版本并存时按 installId 区分，
-    // 直接要求 manifest.id === name 会让带版本后缀的目录全部被跳过。
-    const dirId = name.includes('@') ? name.slice(0, name.indexOf('@')) : name;
-    if (manifest.id !== dirId) continue;
+    if (manifest.id !== dirIdForCheck) continue;
     if (!ID_PATTERN.test(manifest.id) || !ID_PATTERN.test(manifest.runtime)) continue;
     const locked = lock.get(manifest.id);
     if (!locked) continue;

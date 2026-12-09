@@ -9,6 +9,7 @@
 import { BrowserWindow, WebContentsView, session, type Rectangle } from 'electron';
 import { resolveHubHome } from './hub-home';
 import { loadTrustedPlugins, pluginWebHosts } from './plugin-meta';
+import { isBlockedHost } from './host-guard';
 
 export type WebPaneStatus = 'idle' | 'loading' | 'ready' | 'error' | 'closed';
 
@@ -314,35 +315,6 @@ function parseInitialUrl(rawUrl: string): URL {
     throw new Error('插件网页地址不能是环回或私网：' + host);
   }
   return url;
-}
-
-/** 环回 / 私网 / link-local：插件声明的域名同样不允许。 */
-/** 去掉 IPv6 的方括号：URL.hostname 会返回 [fe80::1] 这种形式。 */
-function stripIpv6Brackets(host: string): string {
-  return host.replace(/^\[|\]$/g, '').toLowerCase();
-}
-
-function isBlockedHost(rawHost: string): boolean {
-  const host = stripIpv6Brackets(rawHost);
-  if (host === 'localhost' || host.endsWith('.localhost')) return true;
-  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  if (ipv4) {
-    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
-    if (a === 127 || a === 10 || a === 0) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 169 && b === 254) return true;
-    return false;
-  }
-  if (host === '::1' || host === '::') return true;
-  // 链路本地 fe80::/10、唯一本地 fc00::/7、以及 IPv4 映射地址。
-  if (/^fe[89ab][0-9a-f]:/.test(host)) return true;
-  if (/^f[cd][0-9a-f]{2}:/.test(host)) return true;
-  if (host.startsWith('::ffff:')) {
-    const mapped = host.slice('::ffff:'.length);
-    return isBlockedHost(mapped);
-  }
-  return false;
 }
 
 function partitionFor(url: URL): string {

@@ -271,12 +271,19 @@ export default function App({skin, setSkin}) {
         } else if (native.route.mode === 'desktop') {
           const result = await s?.openDesktopPane?.(native.route.desktopKey || native.agent.id, rect);
           // 打开失败（如缺辅助功能权限）要把原因显示出来，而不是留一块空白槽位。
+          // 必须比较后再 set：effect 依赖 [native]，每次都造新对象会无限重试打开。
           if (result && result.ok === false) {
-            setNative((prev) => prev ? {...prev, route: {...prev.route, error: result.error || '原生面板打开失败'}} : prev);
+            const msg = result.error || '原生面板打开失败';
+            setNative((prev) => (prev && prev.route.error !== msg)
+              ? {...prev, route: {...prev.route, error: msg}}
+              : prev);
           }
         }
       } catch (err) {
-        setNative((prev) => prev ? {...prev, route: {...prev.route, error: String(err?.message || err)}} : prev);
+        const msg = String(err?.message || err);
+        setNative((prev) => (prev && prev.route.error !== msg)
+          ? {...prev, route: {...prev.route, error: msg}}
+          : prev);
       }
       // 首帧布局稳定后再同步一次（字体/图标加载会轻微改变尺寸）。
       schedule();

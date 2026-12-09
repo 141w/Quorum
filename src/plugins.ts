@@ -192,6 +192,11 @@ export function removePlugin(
   id: string,
   options: { keepFiles?: boolean; installId?: string } = {},
 ): boolean {
+  // id 来自 CLI 参数，必须校验：`plugin remove ..` 会算出 home 的上级目录，
+  // 再被 rmSync(recursive, force) 递归强删。
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(id)) {
+    throw new Error('插件 id 非法：' + id);
+  }
   const lock = readLock(home);
   const before = lock.plugins.length;
   // 同一个 id 可能有多条记录（多版本并存，靠 installId 区分）。
@@ -201,11 +206,23 @@ export function removePlugin(
     if (!options.installId) return false;
     return (row as { installId?: string }).installId !== options.installId;
   });
+  // 记下被删掉的记录，按它们各自的 installId 清目录。
+  // 原来只在「该 id 已无任何记录」时删 pluginRoot/id，
+  // 导致按 installId 单删时那个版本的目录永远残留（listPlugins 会报未信任）。
+  const removedRows = lock.plugins.filter((row) => !next.includes(row));
   if (next.length !== before) writeLock(home, { version: 1, plugins: next });
-  // 只有该 id 已无任何记录时才删目录，否则会把并存版本的文件一起删掉。
-  if (!options.keepFiles && !next.some((row) => row.id === id)) {
-    const dir = join(pluginRoot(home), id);
-    if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+  if (!options.keepFiles) {
+    for (const row of removedRows) {
+      const installId = (row as { installId?: string }).installId;
+      const dirName = installId && installId !== id ? installId : id;
+      const dir = join(pluginRoot(home), dirName);
+      if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+    }
+    // 该 id 已无任何记录时，把以 id 命名的目录也清掉（兼容旧布局）。
+    if (!next.some((row) => row.id === id)) {
+      const dir = join(pluginRoot(home), id);
+      if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+    }
   }
   return next.length !== before;
 }

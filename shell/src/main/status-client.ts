@@ -243,8 +243,19 @@ export class StatusClient {
     let stderrTail = '';
     // stdin 必须是 pipe：主进程崩溃或被 SIGKILL 时内核会关闭写端，
     // Go 侧读到 EOF 自杀，不会留下 PPID=1 的孤儿。
+    // spawn 之前先看停止信号：doStop() 可能在 probePort() 的 await 期间就跑完了，
+    // 那时 child 还是 null，它杀不到东西；这里再 spawn 就会留下一个没人管的子进程。
+    if (this.closed || this.stopController.signal.aborted) {
+      return { healthy: false, detail: '已停止，未启动' };
+    }
     const child = spawn(this.binary, [], { env, stdio: ['pipe', 'ignore', 'pipe'] });
     this.child = child;
+    // spawn 与 stop() 之间仍有极窄的竞态窗口：落进来就立刻杀掉自己。
+    if (this.closed || this.stopController.signal.aborted) {
+      await terminate(child);
+      if (this.child === child) this.child = null;
+      return { healthy: false, detail: '启动后立即停止' };
+    }
     child.stderr?.on('data', (chunk: Buffer) => {
       stderrTail = (stderrTail + chunk.toString()).slice(-500);
       // Go 在传入端口被占时会静默回落到 7677..7687；日志里的 listen= 是唯一真相。

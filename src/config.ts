@@ -241,6 +241,13 @@ export function peekConfig(home: string): HubConfig | null {
   let text = '';
   try { text = readFileSync(p, 'utf8'); } catch { return null; }
   if (!text.trim()) return null;
+  // 先只读校验 JSON：loadConfig 在解析失败时会把 hub.json 改名成
+  // hub.json.corrupt-<ts>，doctor 只是「看看配置」不该改动用户文件。
+  try {
+    JSON.parse(text);
+  } catch {
+    return null;
+  }
   try {
     return loadConfig(home);
   } catch {
@@ -253,7 +260,8 @@ export function loadConfig(home: string): HubConfig {
   if (!existsSync(p)) {
     const cfg = defaultConfig(home);
     mkdirSync(home, { recursive: true });
-    writeFileSync(p, JSON.stringify(cfg, null, 2) + '\n');
+    // 首次创建就要 0600：hub.json 里是全部 Agent token，默认 0644 会有一段时间可被同机他人读取。
+    writeFileSync(p, JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600 });
     return withBaseline(cfg);
   }
   let text = '';

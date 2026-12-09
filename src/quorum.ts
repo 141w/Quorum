@@ -259,7 +259,11 @@ export class Quorum {
       const from = String(detail.from ?? '');
       if (from === 'human') {
         const targets = mentionedMembers(cfg, text);
-        if (targets.length) { void this.answerMentions(targets, text); return; }
+        if (targets.length) {
+          void this.answerMentions(targets, text);
+          // 同时 @ 了群主时必须继续往下走：直接 return 会吞掉群主那一份。
+          if (!(cfg.quorum.enabled && mentionsQuorum(text))) return;
+        }
       }
     }
     if (!cfg.quorum.enabled) return;
@@ -1589,7 +1593,7 @@ export function mentionedMembers(cfg: HubConfig, text: string): Agent[] {
       // 1) @ 前必须是行首或空白——排除 user@claude.com 这类邮箱；
       // 2) 名字后不能接字母数字或连字符——@worker2 不算 @worker；
       // 3) 取最长命中——@Claude Code 不应同时触发 @claude。
-      const pattern = new RegExp('(^|[\\s])@' + escapeRegExp(name) + '(?![\\w-])', 'i');
+      const pattern = new RegExp('(^|[^A-Za-z0-9._%+-])@' + escapeRegExp(name) + '(?![A-Za-z0-9_-])', 'i');
       const m = pattern.exec(text);
       if (m && name.length > best) {
         best = name.length;
@@ -1622,7 +1626,7 @@ export function mentionedButUndispatchable(cfg: HubConfig, text: string): Agent[
     if (dispatchable) continue;
     const extra = cfg.quorum.aliases?.[agent.id] ?? MEMBER_ALIASES[agent.id] ?? [];
     const names = [agent.displayName, agent.id, agent.runtime, ...extra].filter((n): n is string => Boolean(n));
-    const hit = names.some((name) => new RegExp('(^|[\\s])@' + escapeRegExp(name) + '(?![\\w-])', 'i').test(text));
+    const hit = names.some((name) => new RegExp('(^|[^A-Za-z0-9._%+-])@' + escapeRegExp(name) + '(?![A-Za-z0-9_-])', 'i').test(text));
     if (hit) out.push(agent);
   }
   return out;

@@ -11,7 +11,7 @@ import type { Store } from './store.js';
 import type { Router, EventSink } from './router.js';
 import type { Waker } from './waker.js';
 import type { Quorum } from './quorum.js';
-import { HUB_VERSION, loadConfig, saveConfig, makeAgent, resolveAgent, defaultConfig, defaultQuorumConfig } from './config.js';
+import { HUB_VERSION, loadConfig, saveConfig, makeAgent, resolveAgent, defaultConfig, defaultQuorumConfig, defaultWakeSpec } from './config.js';
 import { applyQuorumConfig, deleteQuorumProvider, listQuorumProviders, PI_HUB_PROVIDER, PI_PROVIDERS, readQuorumModelSetup, syncBrowseOff, writeQuorumModelSetup } from './quorum.js';
 import { HubError } from './router.js';
 import { mcpInfoForAgent, mcpTargetForRuntime, isMcpInstalled, mcpEntryUrlConflict } from './mcp-info.js';
@@ -154,8 +154,15 @@ async function handle(
         // 否则一个子任务的令牌能操作别人的线程。
         const boundThread = auth.sessionClaims?.thread ?? null;
         if (boundThread && (name === 'thread_send' || name === 'delegate_task')) {
-          const target = String(args.thread_id ?? '');
-          if (target && target !== boundThread) {
+          // delegate_task 用的是 parentThreadId（camelCase），读 thread_id 永远是空 →
+          // 守卫形同不存在。两个键都要看，且绑定后必须显式匹配。
+          const argsAny = args as Record<string, unknown>;
+          const target = String(argsAny.thread_id ?? argsAny.parentThreadId ?? argsAny.parent_thread_id ?? '');
+          if (!target) {
+            rpcError(-32000, '会话令牌绑定线程 ' + boundThread + '，调用 ' + name + ' 必须显式指定该线程');
+            return;
+          }
+          if (target !== boundThread) {
             rpcError(-32000, '会话令牌绑定线程 ' + boundThread + '，不能操作 ' + target);
             return;
           }
@@ -883,7 +890,12 @@ async function handle(
     const runtime = String(body.runtime ?? 'generic') as Runtime;
     // 桌面应用（dsh-desktop 等）没有 wake.command，注册成 consult 会让
     // 群聊 @它 时必报错。没有可执行 wake 的一律归正为 manual + 不可派发。
-    const wakeCfg = (body.wake as Agent['wake'] | undefined) ?? pluginWakeFor(svc.cfg.home, runtime);
+    // 显式 wake > 已信任插件模板 > 内置 runtime 的默认模板。
+    // 少了最后一级，claude/codex/opencode/pi/dsh 这些内置 runtime 注册时
+    // 会被误判为「没有可执行 wake」而被强制归正成 manual。
+    const wakeCfg = (body.wake as Agent['wake'] | undefined)
+      ?? pluginWakeFor(svc.cfg.home, runtime)
+      ?? defaultWakeSpec(runtime);
     const hasWakableCommand = Boolean(String(wakeCfg?.command ?? '').trim());
     const requestedManual = body.wake_mode === 'manual';
     const wakeMode: Agent['wakeMode'] = requestedManual || !hasWakableCommand ? 'manual' : 'consult';

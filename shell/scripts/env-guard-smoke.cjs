@@ -52,8 +52,36 @@ async function main() {
   // 2) 系统敏感变量（即使想登记也不允许）
   await expectThrow('敏感变量被拒', 'https://api.example.com/v1', '$AGENT_HUB_TOKEN', '敏感');
 
-  // 3) 环回/私网地址不得带凭据（先登记一个再测，确保是被环回规则拦下的）
-  await expectThrow('环回地址被拒', 'http://127.0.0.1:1/v1', 'plainkey', '');
+  // 3) 环回/私网地址不得带凭据（真实行为测试）。
+  // 用本地假 Hub 返回一个「已登记但 baseUrl 是环回地址」的 provider，
+  // 再让 fetchUpstreamModels 用 $ENV 访问它 —— 必然走到 isBlockedProbeHost。
+  // 之前用 'plainkey' 根本进不到这条规则（明文 key 早返回），是假测试。
+  {
+    const http = require('node:http');
+    const fake = http.createServer((req, res) => {
+      if (req.url === '/v1/quorum/models') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ providers: [{ id: 'loop', apiKeyEnv: 'LOOP_PROBE_KEY', baseUrl: 'http://127.0.0.1:1/v1' }], current: {} }));
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    await new Promise((r) => fake.listen(0, '127.0.0.1', r));
+    const fakePort = fake.address().port;
+    process.env.LOOP_PROBE_KEY = 'loop-secret';
+    const c = new HubClient({ onEvent: () => {}, onStatus: () => {} });
+    // 私字段在运行时可写：把请求打到假 Hub，并把 token 塞进去避免 refreshConfig 覆盖。
+    c.cfg = { home: process.env.AGENT_HUB_HOME || '', baseUrl: 'http://127.0.0.1:' + fakePort, token: 'x', tokenSource: 'env' };
+    let loopMsg = '';
+    try {
+      await c.fetchUpstreamModels('http://127.0.0.1:1/v1', '$LOOP_PROBE_KEY');
+    } catch (err) {
+      loopMsg = String((err && err.message) || err);
+    }
+    delete process.env.LOOP_PROBE_KEY;
+    await new Promise((r) => fake.close(r));
+    check('环回地址带 $ENV 被拒', /环回|内网|私有|本机/.test(loopMsg), loopMsg.slice(0, 140));
+  }
 
   // 4) 明文 key 不触发信任边界（会走到网络层失败，不是被拒绝）
   let plainReachedNetwork = false;

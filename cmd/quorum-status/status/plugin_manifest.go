@@ -547,7 +547,11 @@ func probePathAllowed(path string, allowed []string) bool {
 	// 只解析一侧会让 t.TempDir() 这类合法路径被误判为越界。
 	target := resolveLinks(path)
 	for _, raw := range allowed {
-		if target == resolveLinks(strings.TrimSpace(raw)) || strings.HasPrefix(target, resolveLinks(strings.TrimSpace(raw))+string(os.PathSeparator)) {
+		// 白名单条目也要展开 ~：目标路径经 resolveProbePath 展开过，
+		// 条目若原样保留 ~/.probe-demo 就永远匹配不上，合法探测被拒。
+		entry := expandTilde(strings.TrimSpace(raw))
+		resolved := resolveLinks(entry)
+		if target == resolved || strings.HasPrefix(target, resolved+string(os.PathSeparator)) {
 			return true
 		}
 	}
@@ -555,6 +559,23 @@ func probePathAllowed(path string, allowed []string) bool {
 }
 
 // resolveLinks 尽力解析符号链接；路径不存在时回退原值。
+// expandTilde 把开头的 ~ 换成用户主目录；其它路径原样返回。
+// 目标路径与白名单条目都要过这一层，否则 ~ 形式的条目永远匹配不上。
+func expandTilde(p string) string {
+	if p == "~" {
+		if home, err := os.UserHomeDir(); err == nil {
+			return home
+		}
+		return p
+	}
+	if strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, p[2:])
+		}
+	}
+	return p
+}
+
 func resolveLinks(p string) string {
 	if resolved, err := filepath.EvalSymlinks(p); err == nil {
 		return resolved

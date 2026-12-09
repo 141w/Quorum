@@ -141,7 +141,9 @@ function normalizeBaseUrl(raw: string): string {
 /** 环回 / 私网 / 链路本地 / 元数据端点：探测请求不得携带凭据发往这些地址。 */
 function isBlockedProbeHost(hostname: string): boolean {
   const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
-  if (host === 'localhost' || host === '::1' || host === '::') return true;
+  // 0.0.0.0 在 macOS/Linux 上连的是本机；::ffff:0:0 是它的 IPv6 映射。
+  if (host === 'localhost' || host === '::1' || host === '::' || host === '0.0.0.0' || host === '0') return true;
+  if (/^::ffff:0(:0)?$/.test(host)) return true;
   if (/^127\./.test(host)) return true;
   if (/^10\./.test(host)) return true;
   if (/^192\.168\./.test(host)) return true;
@@ -377,6 +379,17 @@ export class HubClient {
    * 3. 不跟随重定向（Authorization 不能被 302 带到别的主机）。
    */
   private async resolveProviderKey(baseUrl: string, apiKey: string): Promise<string> {
+    // 主机校验对「明文 key」同样适用：否则渲染层能把 key 直接发到 127.0.0.1 / 内网。
+    let probeHost = '';
+    try {
+      probeHost = new URL(baseUrl).hostname;
+    } catch {
+      throw new Error('提供商地址不是合法 URL：' + baseUrl);
+    }
+    if (isBlockedProbeHost(probeHost)) {
+      throw new Error('拒绝向环回/私网/链路本地地址发送凭据：' + baseUrl);
+    }
+
     const envMatch = apiKey.trim().match(/^\$\{?([A-Z][A-Z0-9_]*)\}?$/);
     if (!envMatch) return apiKey;
 
@@ -391,9 +404,6 @@ export class HubClient {
     }
     if (normalizeBaseUrl(allowedBase) !== normalizeBaseUrl(baseUrl)) {
       throw new Error('环境变量 ' + envName + ' 绑定的提供商地址与本次探测目标不一致，拒绝发送凭据');
-    }
-    if (isBlockedProbeHost(new URL(baseUrl).hostname)) {
-      throw new Error('拒绝向环回/私网/链路本地地址发送凭据：' + baseUrl);
     }
     const value = process.env[envName];
     if (!value) throw new Error('环境变量 ' + envName + ' 未设置');

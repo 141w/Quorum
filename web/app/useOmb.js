@@ -65,8 +65,10 @@ export function useOmb() {
     const off = subscribe(() => { void refresh(); });
     const timer = window.setInterval(() => { void poll(); }, 5000);
     // 订阅壳状态：断连时立刻出 Banner，而不是等下一次请求失败。
-    const offStatus = shell && typeof shell.onStatus === 'function'
-      ? shell.onStatus((st) => {
+    // shell 是 getter（() => window.shell），必须先调用；直接 shell.onStatus 恒为 undefined。
+    const sh = typeof shell === 'function' ? shell() : shell;
+    const offStatus = sh && typeof sh.onStatus === 'function'
+      ? sh.onStatus((st) => {
           const ok = st && (st.connected !== false);
           setOnline(ok);
           if (!ok) setError('与 Hub 的连接已断开，正在重试…');
@@ -119,7 +121,8 @@ export function useOmb() {
   const reconnect = useCallback(async () => {
     setError('');
     try {
-      await shell?.refreshConnection?.();
+      const sh2 = typeof shell === 'function' ? shell() : shell;
+      await sh2?.refreshConnection?.();
     } catch { /* 重连失败交给下一次轮询暴露 */ }
     await refresh();
   }, [refresh]);

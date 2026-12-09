@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import type { HubClient } from './hub-client';
+import { isBlockedHost } from './host-guard';
 import type { WebPaneHost } from './web-pane';
 import type { DesktopPaneHost } from './desktop-pane';
 import type { StatusClient } from './status-client';
@@ -82,6 +83,12 @@ export function registerIpc(
   ipcMain.handle('shell:plugin-screenshot', async (_event, rawUrl: unknown) => {
     const url = String(rawUrl ?? '');
     if (!/^https:\/\//i.test(url)) return '';
+    // 只拦重定向是不够的：直连内网地址同样能打通（SSRF）。这里校验主机。
+    try {
+      if (isBlockedHost(new URL(url).hostname)) return '';
+    } catch {
+      return '';
+    }
     const hash = createHash('sha256').update(url).digest('hex');
     const dir = join(resolveHubHome(), 'plugin-screenshots');
     pruneScreenshotCache(dir);

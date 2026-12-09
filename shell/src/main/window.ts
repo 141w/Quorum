@@ -1,6 +1,7 @@
 import { BrowserWindow } from 'electron';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 /** 单窗口主壳。renderer 复用仓库里的 web/ 原型（不复制，避免两份 UI 漂移）。 */
 export function createMainWindow(preloadPath: string): BrowserWindow {
@@ -42,19 +43,22 @@ export function createMainWindow(preloadPath: string): BrowserWindow {
     },
   });
 
-  // 主窗口只承载本地 UI：禁止任何外部导航与弹窗，
-  // 否则页面里一个链接就能把壳导航到远端页面（且仍带着 preload 的能力）。
-  win.webContents.on('will-navigate', (event, targetUrl) => {
-    if (!targetUrl.startsWith('file://')) event.preventDefault();
-  });
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-
   // __dirname = shell/dist-electron/main。
   // 开发时 web/ 在仓库根；打包时 package-app 把 web/ 放进 app 根，路径要同时兼容。
   // 壳级路由：只加载 React/Astryx 入口 app.html（旧 OMB 已迁移，legacy 文件仅留作 smoke 夹具）。
   const packaged = join(__dirname, '../../web/app.html');
   const dev = join(__dirname, '../../../web/app.html');
   const target = existsSync(packaged) ? packaged : dev;
+
+  // 主窗口只承载本地 UI：只允许回到我们自己的入口文件。
+  // 单用 startsWith('file://') 会把 file:///etc/passwd、~/.ssh/id_rsa 这类
+  // 本地文件也放行——渲染层任意一个链接就能读宿主机文件。
+  const entryUrl = pathToFileURL(target).href;
+  win.webContents.on('will-navigate', (event, targetUrl) => {
+    if (targetUrl !== entryUrl) event.preventDefault();
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+
   void win.loadFile(target);
   return win;
 }

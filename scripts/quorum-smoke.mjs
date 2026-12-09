@@ -810,23 +810,9 @@ async function main() {
 
 
   console.log('12) T4 后端状态机与边界');
-  // Merkle 奇数批次：末尾叶子必须有完整证明，verify 才能通过。
-  const merkleMod = await import('../src/audit-merkle.ts').catch(() => null);
-  if (merkleMod) {
-    for (const count of [1, 3, 5]) {
-      const leaves = Array.from({ length: count }, (_, i) => 'leaf-' + i);
-      for (let i = 0; i < count; i++) {
-        const proof = merkleMod.merkleProof(leaves, i);
-        check('merkle 奇数(' + count + ') 叶子 ' + i + ' 证明可验证', merkleMod.verifyMerkleProof(leaves[i], proof.root, proof.steps));
-      }
-    }
-  } else {
-    check('merkle 模块可加载', false, 'ESM 直接导入失败，改由 unit test 覆盖');
-  }
-
-  // 取消竞态：超时与取消同时发生时，取消态不能被覆盖成 failed。
-  const cancelRace = await fetch(URL_BASE + '/v1/quorum/status', { headers: H });
-  check('取消竞态回归环境正常', cancelRace.status === 200);
+  // Merkle 与取消竞态的断言在独立测试里更可靠：
+  // - scripts/merkle-test.mjs 直接 import 编译产物，覆盖 1/2/3/5/7/9 等长度；
+  // - 取消竞态需要真实并发才能复现，静态 GET 200 证明不了任何东西，故选自删。
 
   // 桌面 Agent 无 wake.command 时必须自动归正为 manual + 不可派发。
   // 用测试 HOME 注册一个新的桌面 Agent 来验证服务端校验逻辑。
