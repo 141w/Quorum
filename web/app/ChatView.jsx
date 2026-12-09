@@ -48,7 +48,7 @@ const Bubble = React.memo(function Bubble({type, text}) {
 function Approval({token, onAnswer}) {
   return (
     <Card variant="approval-card">
-      <Heading level={3}>{token.title}</Heading>
+      <Heading level={3} type="chat-approval">{token.title}</Heading>
       <Text as="p" type="approval-desc">{token.desc}</Text>
       {(token.options || []).map((option, index) => (
         <ClickableCard key={option} label={option} variant="approval-opt" onClick={() => onAnswer(option)}>

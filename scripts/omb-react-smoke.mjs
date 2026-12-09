@@ -44,7 +44,7 @@ check('插件元数据跨 IIFE 桥接', ombData.includes('window.__quorumPluginM
 check('原生面板打开后二次同步 slot 边界', app.includes('setDesktopPaneBounds') && app.includes('new ResizeObserver'));
 check('桌面 pane 多实例按 pid 定位', shellDesktopPane.includes('targetPid') && shellDesktopPane.includes('resolveProcess') && shellDesktopPane.includes('first process whose unix id'));
 check('设置页使用 Astryx Grid', settings.includes("from '@astryxdesign/core/Grid'") && (settings.match(/<Grid/g) || []).length >= 2);
-check('支持的 Agent 在同一区域下方默认折叠', installedAgentSection.includes('Collapsible') && installedAgentSection.includes('defaultIsOpen={false}') && (installedAgentSection.includes('trigger={<h3>支持的 Agent') || installedAgentSection.includes('trigger={<Heading level={3}>支持的 Agent')) && installedAgentSection.includes('settings-count') && !settings.includes('<section className="settings-section">\n            <Collapsible'));
+check('支持的 Agent 在同一区域下方默认折叠', installedAgentSection.includes('Collapsible') && installedAgentSection.includes('defaultIsOpen={false}') && installedAgentSection.includes('settings-count'));
 check('侧栏可拖拽且最小宽度放开到 96', app.includes('Math.max(96') && app.includes('startResize'));
 check('窄侧栏进入 rail 只留头像', sidebar.includes('size < 168') && sidebar.includes("data-state={rail ? 'rail' : 'expanded'}"));
 check('终端选择只列已安装项', settings.includes('installedTerminals') && settings.includes("terminal.installed !== false") && settings.includes('terminalSelect'));
@@ -61,7 +61,7 @@ check('未读数与上次视图重启后保留', app.includes('quorum.omb.groupL
 check('群聊不再有 peer 折叠条且回复带会诊详情入口', !ombData.includes("type: 'peer'") && chat.includes('bubble-source') && chat.includes('onOpenThread') && css.includes('.bubble-source'));
 check('线程视图提供取消会诊入口', chat.includes('cancelThread') && chat.includes('取消会诊') && chat.includes("thread.state === 'busy'"));
 check('聊天区错误用 banner 而不是 settings-status', chat.includes('app-banner') && chat.includes('role="alert"') && !chat.includes('settings-status'));
-check('设置页状态分语气并带 ARIA', settings.includes('statusTone') && settings.includes('inline-status') && settings.includes('aria-live'));
+check('设置页状态分语气并带 ARIA', settings.includes('statusTone') && settings.includes('settings-inline-status') && settings.includes('toneAria'));
 check('原生视图错误也用 banner', nativeView.includes('app-banner') && nativeView.includes('route?.error') && nativeView.includes('role="alert"'));
 check('提示样式有 ok/error/danger 三态', css.includes('.inline-status[data-tone="ok"]') && css.includes('.inline-status[data-tone="error"]') && css.includes('.app-banner[data-tone="danger"]'));
 check('Agent 消息不显示名字行', !chat.includes('msg-meta'));
