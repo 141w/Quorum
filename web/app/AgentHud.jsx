@@ -1,4 +1,6 @@
 import React, {useEffect, useRef} from 'react';
+import {HStack, VStack} from '@astryxdesign/core/Layout';
+import {Text} from '@astryxdesign/core/Text';
 import {brandSrc} from './bridge';
 
 const STATUS_COLOR = {
@@ -47,8 +49,8 @@ function drawRing(canvas, status, threads, size, ring) {
 }
 
 /**
- * Agent HUD：canvas 状态环 + 品牌 logo，等价于旧 omb.js 的 makeHud()。
- * 侧栏收窄到 rail 时环和 logo 一起放大，保证只剩图标也有状态可读。
+ * Agent HUD：canvas 状态环 + 品牌 logo。
+ * HStack/VStack 负责居中；尺寸通过 props 传入，避免 inline style 与死 class。
  */
 export default function AgentHud({agent, rail = false, label}) {
   const canvasRef = useRef(null);
@@ -61,17 +63,17 @@ export default function AgentHud({agent, rail = false, label}) {
   }, [status, threads, metrics.size, metrics.ring]);
 
   return (
-    <span
-      className="hud"
-      style={{'--hud-size': metrics.size + 'px', '--hud-ring': metrics.ring + 'px'}}>
-      <canvas className="hud-ring" ref={canvasRef} aria-hidden="true" />
-      <span
-        className="hud-logo"
-        style={{width: metrics.logo + 'px', height: metrics.logo + 'px'}}
-        aria-label={label || agent?.display_name || agent?.id}>
-        <img src={brandSrc(agent?.runtime || agent?.id)} alt="" />
-      </span>
-      {status === 'waiting' ? <span className="waiting-dot" aria-hidden="true" /> : null}
-    </span>
+    <VStack
+      width={metrics.size}
+      height={metrics.size}
+      hAlign="center"
+      vAlign="center"
+      data-hud={status}>
+      <canvas ref={canvasRef} width={metrics.size} height={metrics.size} aria-hidden="true" />
+      <HStack width={metrics.logo} height={metrics.logo} hAlign="center" vAlign="center">
+        <img src={brandSrc(agent?.runtime || agent?.id)} alt={label || agent?.display_name || agent?.id} />
+      </HStack>
+      {status === 'waiting' ? <Text type="label" color="accent" aria-hidden="true">●</Text> : null}
+    </VStack>
   );
 }
