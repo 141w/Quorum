@@ -26,11 +26,11 @@ function Approval({token, onAnswer}) {
   return (
     <div className="approval-card">
       <h3>{token.title}</h3>
-      <p>{token.desc}</p>
+      <Text as="p">{token.desc}</Text>
       {(token.options || []).map((option, index) => (
         <button key={option} type="button" className="approval-opt" onClick={() => onAnswer(option)}>
-          <span className="approval-key">{String.fromCharCode(65 + index)}</span>
-          <span>{option}</span>
+          <Text className="approval-key">{String.fromCharCode(65 + index)}</Text>
+          <Text>{option}</Text>
         </button>
       ))}
       <input
@@ -168,7 +168,7 @@ export default function ChatView({view, messages, quorum, members, threads, send
       return;
     }
     if (token.type === 'peer') {
-      nodes.push(<button type="button" className="peer-row" key={'p' + index}><span>›</span><span>{token.text}</span></button>);
+      nodes.push(<button type="button" className="peer-row" key={'p' + index}><Text>›</Text><Text>{token.text}</Text></button>);
       return;
     }
     if (token.type === 'bubble-user') {
@@ -190,14 +190,14 @@ export default function ChatView({view, messages, quorum, members, threads, send
       const brand = speaker?.vendor || speaker?.runtime || speaker?.color || 'generic';
       nodes.push(
         <div className={'msg-row from-agent' + (joined ? ' joined' : '')} key={'m' + index}>
-          {joined ? <span className="msg-gutter" /> : (
-            <span className="msg-avatar" aria-hidden="true">
+          {joined ? <Text className="msg-gutter" /> : (
+            <Text className="msg-avatar" aria-hidden="true">
               <img src={brandSrc(brand)} alt="" />
-            </span>
+            </Text>
           )}
           <div className="msg-body">
             {/* 头像对读屏是隐藏的，用 sr-only 补出发言者，否则分不清谁在说话。 */}
-            <span className="sr-only">{name || 'Agent'}：</span>
+            <Text className="sr-only">{name || 'Agent'}：</Text>
             <Bubble type={token.type} text={token.text} joined={joined} />
             {token.threadId ? (
               <button
@@ -231,18 +231,18 @@ export default function ChatView({view, messages, quorum, members, threads, send
             onClick={() => { onGroup?.(); onOpenSettings?.('model'); }}
             title={model ? '当前模型 ' + model + '，点击去设置' : '尚未选择模型，点击去设置'}
           >
-            <span className="quorum-mark"><img src="./assets/quorum-logo-256.png" alt="" /></span>
-            <span className="head-title">{title}</span>
-            {model ? <span className="head-model">{model}</span> : null}
-            <span className="head-chev">›</span>
+            <Text className="quorum-mark"><img src="./assets/quorum-logo-256.png" alt="" /></Text>
+            <Text className="head-title">{title}</Text>
+            {model ? <Text className="head-model">{model}</Text> : null}
+            <Text className="head-chev">›</Text>
           </button>
           <div className="head-controls">
             {thread ? (
-              <span className="thread-chip">
-                <span className="thread-chip-dot" />
-                <span>{thread.display_name || thread.id}</span>
+              <Text className="thread-chip">
+                <Text className="thread-chip-dot" />
+                <Text>{thread.display_name || thread.id}</Text>
                 <button type="button" onClick={onGroup} title="返回群聊频道" aria-label="返回群聊频道">×</button>
-              </span>
+              </Text>
             ) : null}
             {thread && thread.state === 'busy' ? (
               <button
@@ -268,10 +268,10 @@ export default function ChatView({view, messages, quorum, members, threads, send
                 ■ 取消会诊
               </button>
             ) : null}
-            <span className="ctl-pill">{model || '模型未配置'}</span>
+            <Text className="ctl-pill">{model || '模型未配置'}</Text>
             <HStack className="member-faces" gap={0}>
               {(members || []).slice(0, 3).map((m) => (
-                <span className="member-face" key={m.id}><img src={brandSrc(m.runtime || m.id)} alt={m.display_name || m.id} /></span>
+                <Text className="member-face" key={m.id}><img src={brandSrc(m.runtime || m.id)} alt={m.display_name || m.id} /></Text>
               ))}
             </HStack>
             {busy ? <button className="ctl-pill ctl-danger" type="button" onClick={() => window.shell?.emergencyStop?.()}>■ 急停</button> : null}
@@ -281,7 +281,7 @@ export default function ChatView({view, messages, quorum, members, threads, send
 
       {error ? (
         <div className="app-banner" data-tone="danger" role="alert">
-          <span className="app-banner-text">{error}</span>
+          <Text className="app-banner-text">{error}</Text>
           <button className="app-banner-action" type="button" onClick={() => void window.shell?.refreshConnection?.()}>重连</button>
         </div>
       ) : null}
@@ -320,9 +320,9 @@ export default function ChatView({view, messages, quorum, members, threads, send
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => applyMention(member)}
                 >
-                  <span className="mention-avatar"><img src={brandSrc(member.runtime || member.id)} alt="" /></span>
-                  <span className="mention-name">{member.display_name || member.id}</span>
-                  <span className="mention-id">{member.id}</span>
+                  <Text className="mention-avatar"><img src={brandSrc(member.runtime || member.id)} alt="" /></Text>
+                  <Text className="mention-name">{member.display_name || member.id}</Text>
+                  <Text className="mention-id">{member.id}</Text>
                 </button>
               ))}
             </div>

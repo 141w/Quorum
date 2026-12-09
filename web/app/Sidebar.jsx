@@ -34,18 +34,18 @@ function AgentRow({agent, selected, onSelect, primary, rail, doneInfo, unread = 
       title={(agent.display_name || agent.id) + ' · ' + label}
       aria-pressed={selected}>
       <AgentHud agent={agent} rail={rail} label={agent.display_name || agent.id} />
-      <span className="row-text">
-        <span className="row-title">{agent.display_name || agent.id}</span>
-        <span className="row-sub">{agent.last_thread_title || (primary ? '联合会诊 · ' + (busyCount || 0) + ' 个进行中' : '')}</span>
-        {agent.waiting_on_you ? <span className="row-badge">待你回复</span> : null}
-        {!agent.waiting_on_you && unread > 0 ? <span className="row-badge unread">{unread > 99 ? '99+' : unread} 条新消息</span> : null}
-      </span>
-      <span className="row-meta">
+      <Text className="row-text">
+        <Text className="row-title">{agent.display_name || agent.id}</Text>
+        <Text className="row-sub">{agent.last_thread_title || (primary ? '联合会诊 · ' + (busyCount || 0) + ' 个进行中' : '')}</Text>
+        {agent.waiting_on_you ? <Text className="row-badge">待你回复</Text> : null}
+        {!agent.waiting_on_you && unread > 0 ? <Text className="row-badge unread">{unread > 99 ? '99+' : unread} 条新消息</Text> : null}
+      </Text>
+      <Text className="row-meta">
         {doneInfo && !agent.waiting_on_you
-          ? <span className="row-state st-done">完成{doneInfo.durationS != null ? ' · 已用时 ' + doneInfo.durationS + 's' : ''}</span>
-          : (!(label === '等你' && agent.waiting_on_you) ? <span className={'row-state ' + cls}>{label}</span> : null)}
-        {meta ? <span className="row-age">{meta}</span> : null}
-      </span>
+          ? <Text className="row-state st-done">完成{doneInfo.durationS != null ? ' · 已用时 ' + doneInfo.durationS + 's' : ''}</Text>
+          : (!(label === '等你' && agent.waiting_on_you) ? <Text className={'row-state ' + cls}>{label}</Text> : null)}
+        {meta ? <Text className="row-age">{meta}</Text> : null}
+      </Text>
     </button>
   );
 }
@@ -63,9 +63,9 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
       gap={0}
       // rail 态不写行内宽度：否则会压过 CSS 里 .sidebar[data-state="rail"] 的 88px，
       // 折叠后侧栏仍然占着拖动时的旧宽度。
-      style={rail ? undefined : {width: size, flexBasis: size}}>
+      width={rail ? undefined : size}>
       <HStack className="traffic-row" gap={2}>
-        <span className="dot red" /><span className="dot yellow" /><span className="dot green" />
+        <Text className="dot red" /><Text className="dot yellow" /><Text className="dot green" />
       </HStack>
 
       <HStack className="sidebar-search" gap={2}>
@@ -95,7 +95,7 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
           <AgentRow key={agent.id} agent={agent} selected={selected === agent.id} onSelect={onSelect} rail={rail} doneInfo={doneAgents[agent.id]} />
         ))}
         {visible.length === 0 ? (
-          <Text className="row-sub" style={{padding: '8px'}}>
+          <Text className="row-sub" padding={2}>
             {filter.trim() ? '没有匹配的 Agent' : '还没有已注册的 Agent'}
           </Text>
         ) : null}
@@ -105,15 +105,15 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
 
       <VStack className="sidebar-foot" gap={0}>
         <button className="foot-row" type="button" onClick={onMarket} aria-label="插件市场">
-          <span className="status-dot online" />
-          <span className="foot-label">插件市场</span>
-          <span className="foot-spacer" />
+          <Text className="status-dot online" />
+          <Text className="foot-label">插件市场</Text>
+          <Text className="foot-spacer" />
           <Icon icon={PuzzlePieceIcon} size="sm" className="foot-gear" />
         </button>
         <button className="foot-row" type="button" onClick={onSettings} aria-label="设置">
-          <span className="status-dot online" />
-          <span className="foot-label">设置</span>
-          <span className="foot-spacer" />
+          <Text className="status-dot online" />
+          <Text className="foot-label">设置</Text>
+          <Text className="foot-spacer" />
           <Icon icon={Cog6ToothIcon} size="sm" className="foot-gear" />
         </button>
       </VStack>

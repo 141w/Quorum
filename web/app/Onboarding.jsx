@@ -1,4 +1,5 @@
 import React, {useEffect, useState} from 'react';
+import {Text} from '@astryxdesign/core/Text';
 import {HStack, VStack} from '@astryxdesign/core/Layout';
 import {Button} from '@astryxdesign/core/Button';
 import {brandSrc} from './bridge';
@@ -136,7 +137,7 @@ export default function Onboarding({onDone}) {
       <div className="onboard-frame">
         <header className="onboard-head">
           <h1>配置 Quorum</h1>
-          <p>首次使用需要完成三项设置；凭据只保存在本机。</p>
+          <Text as="p">首次使用需要完成三项设置；凭据只保存在本机。</Text>
           <div className="onboard-tabs" role="tablist">
             {STEPS.map((label, index) => (
               <button
@@ -155,7 +156,7 @@ export default function Onboarding({onDone}) {
         <div className="onboard-body">
           {step === 0 ? (
             <section className="onboard-pane" data-pane="0">
-              <p className="settings-note">群主负责分诊与派发，需要一个 OpenAI 兼容模型。没有也可以先跳过，之后在设置页补。</p>
+              <Text as="p" className="settings-note">群主负责分诊与派发，需要一个 OpenAI 兼容模型。没有也可以先跳过，之后在设置页补。</Text>
               <div className="settings-row"><label htmlFor="obBaseUrl">BaseURL</label><input id="obBaseUrl" className="settings-input" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://api.openai.com/v1" /></div>
               <div className="settings-row"><label htmlFor="obApiKey">API Key</label><input id="obApiKey" className="settings-input" type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="sk-..." /></div>
               <div className="settings-row">
@@ -167,13 +168,13 @@ export default function Onboarding({onDone}) {
                 </select>
                 <button type="button" className="ctl-pill" onClick={() => void detectModels()}>检测模型</button>
               </div>
-              <label className="switch-row" htmlFor="obQuorum"><input id="obQuorum" type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /><span>启用 Quorum 群主</span></label>
+              <label className="switch-row" htmlFor="obQuorum"><input id="obQuorum" type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /><Text>启用 Quorum 群主</Text></label>
             </section>
           ) : null}
 
           {step === 1 ? (
             <section className="onboard-pane" data-pane="1">
-              <p className="settings-note">扫描本机已安装的 CLI 与桌面应用，选择要加入会诊的 Agent；也可以以后在设置页添加。</p>
+              <Text as="p" className="settings-note">扫描本机已安装的 CLI 与桌面应用，选择要加入会诊的 Agent；也可以以后在设置页添加。</Text>
               <div className="settings-row">
                 <button type="button" className="ctl-pill" onClick={() => void scanAgents()}>扫描本机 Agent</button>
               </div>
@@ -182,10 +183,10 @@ export default function Onboarding({onDone}) {
                   const added = registered.has(candidate.id) || registered.has(candidate.runtime);
                   return (
                     <li key={candidate.id}>
-                      <span className="p-icon" aria-hidden="true"><img src={brandSrc(candidate.id)} alt="" /></span>
-                      <span className="p-name">{candidate.name || candidate.id}</span>
-                      <span className="p-version">{candidate.kind === 'desktop' ? '桌面应用' : (candidate.version || '命令行')}</span>
-                      {added ? <span className="p-badge">已添加</span> : <button type="button" className="p-add" onClick={() => void addCandidate(candidate)}>添加</button>}
+                      <Text className="p-icon" aria-hidden="true"><img src={brandSrc(candidate.id)} alt="" /></Text>
+                      <Text className="p-name">{candidate.name || candidate.id}</Text>
+                      <Text className="p-version">{candidate.kind === 'desktop' ? '桌面应用' : (candidate.version || '命令行')}</Text>
+                      {added ? <Text className="p-badge">已添加</Text> : <button type="button" className="p-add" onClick={() => void addCandidate(candidate)}>添加</button>}
                     </li>
                   );
                 })}
@@ -195,22 +196,22 @@ export default function Onboarding({onDone}) {
 
           {step === 2 ? (
             <section className="onboard-pane" data-pane="2">
-              <p className="settings-note">CLI 类 Agent 会被唤起到这个终端；只列出本机已安装的。</p>
+              <Text as="p" className="settings-note">CLI 类 Agent 会被唤起到这个终端；只列出本机已安装的。</Text>
               <div className="terminal-list">
                 {terminals.map((t) => (
                   <label className="terminal-opt" key={t.id}>
                     <input type="radio" name="obTerminal" value={t.id} checked={terminal === t.id} onChange={() => setTerminal(t.id)} />
-                    <span className="t-name">{t.name || t.id}</span>
+                    <Text className="t-name">{t.name || t.id}</Text>
                   </label>
                 ))}
-                {terminals.length === 0 ? <p className="settings-hint">没有检测到已安装终端</p> : null}
+                {terminals.length === 0 ? <Text as="p" className="settings-hint">没有检测到已安装终端</Text> : null}
               </div>
             </section>
           ) : null}
         </div>
 
         <footer className="onboard-foot">
-          <span className="inline-status" data-tone={statusTone(status)} {...toneAria(statusTone(status))}>{status}</span>
+          <Text className="inline-status" data-tone={statusTone(status)} {...toneAria(statusTone(status))}>{status}</Text>
           {step > 0 ? <button type="button" className="ctl-pill" onClick={() => setStep(step - 1)}>上一步</button> : null}
           <button type="button" className="ctl-pill" onClick={skip}>跳过引导</button>
           {step < 2 ? (

@@ -1,4 +1,5 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import {Text} from '@astryxdesign/core/Text';
 import {HStack, VStack, StackItem} from '@astryxdesign/core/Layout';
 import {Grid} from '@astryxdesign/core/Grid';
 import {Collapsible} from '@astryxdesign/core/Collapsible';
@@ -570,7 +571,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                   onClick={() => setTab(item.id)}
                 >
                   <Icon icon={NavIcon} size="sm" />
-                  <span>{item.label}</span>
+                  <Text>{item.label}</Text>
                 </button>
               );
             })}
@@ -580,14 +581,14 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
           <header className="settings-head">
             <h1>{SETTINGS_TABS.find((item) => item.id === tab)?.label || '设置'}</h1>
             {status ? (
-              <p
+              <Text as="p"
                 className="inline-status"
                 data-tone={statusTone(status)}
                 role={statusTone(status) === 'error' ? 'alert' : 'status'}
                 aria-live={statusTone(status) === 'error' ? 'assertive' : 'polite'}
               >
                 {status}
-              </p>
+              </Text>
             ) : null}
           </header>
 
@@ -625,14 +626,14 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 ))}
               </select>
               <button className="ctl-pill" type="button" onClick={() => void scanHosts()}>重新扫描</button>
-              {terminalStatus ? <span className="settings-status" role="status">{terminalStatus}</span> : null}
+              {terminalStatus ? <Text className="settings-status" role="status">{terminalStatus}</Text> : null}
             </div>
           </Section>
 
           <Section title="本机已探测的 Agent" hidden={tab !== 'agents'}>
             <div className="settings-row">
               <button className="ctl-pill" type="button" onClick={() => void scanHosts()}>重新扫描</button>
-              {probeStatus ? <span className="settings-status" role="status">{probeStatus}</span> : null}
+              {probeStatus ? <Text className="settings-status" role="status">{probeStatus}</Text> : null}
             </div>
             <Grid columns={{minWidth: 280, max: 3}} gap={2}>
               {installedAgents.map((candidate) => {
@@ -642,13 +643,13 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                     <HStack gap={2} vAlign="center">
                       <Avatar src={brandSrc(candidate.runtime || candidate.id)} name={candidate.name || candidate.id} size="md" tooltip={false} />
                       <VStack gap={0.5}>
-                        <span className="row-title">{candidate.name || candidate.id}</span>
-                        <span className="row-sub">{candidate.version || (candidate.kind === 'desktop' ? '桌面应用' : '命令行')}</span>
+                        <Text className="row-title">{candidate.name || candidate.id}</Text>
+                        <Text className="row-sub">{candidate.version || (candidate.kind === 'desktop' ? '桌面应用' : '命令行')}</Text>
                       </VStack>
                       <StackItem size="fill" />
                       {added ? (
                         <>
-                          <span className="row-state st-done">已添加</span>
+                          <Text className="row-state st-done">已添加</Text>
                           <Button label="移除" size="sm" variant="secondary" onClick={() => void removeAgent(candidate)} />
                         </>
                       ) : (
@@ -660,18 +661,18 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
               })}
             </Grid>
 
-            <Collapsible className="settings-subcollapsible" defaultIsOpen={false} trigger={<h3>支持的 Agent <span className="settings-count">{missingAgents.length} 个未安装</span></h3>}>
+            <Collapsible className="settings-subcollapsible" defaultIsOpen={false} trigger={<h3>支持的 Agent <Text className="settings-count">{missingAgents.length} 个未安装</Text></h3>}>
               <Grid columns={{minWidth: 240, max: 4}} gap={2}>
                 {missingAgents.map((candidate) => (
                   <Card key={candidate.id} padding={2}>
                     <HStack gap={1.5} vAlign="center">
                       <Avatar src={brandSrc(candidate.runtime || candidate.id)} name={candidate.name || candidate.id} size="sm" tooltip={false} />
                       <VStack gap={0}>
-                        <span className="row-title">{candidate.name || candidate.id}</span>
-                        <span className="row-sub">{candidateKind(candidate)}</span>
+                        <Text className="row-title">{candidate.name || candidate.id}</Text>
+                        <Text className="row-sub">{candidateKind(candidate)}</Text>
                       </VStack>
                       <StackItem size="fill" />
-                      <span className="row-state st-idle">未安装</span>
+                      <Text className="row-state st-idle">未安装</Text>
                     </HStack>
                   </Card>
                 ))}
@@ -688,7 +689,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 checked={Boolean(quorumEnabled)}
                 onChange={(e) => void saveQuorum({ enabled: e.target.checked })}
               />
-              <span className="settings-hint">关闭后 @成员 仍可直接派发，只是不再自动巡检</span>
+              <Text className="settings-hint">关闭后 @成员 仍可直接派发，只是不再自动巡检</Text>
             </div>
             <div className="settings-row">
               <label htmlFor="quorumMode">运行模式</label>
@@ -714,7 +715,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 onChange={(e) => setMaxReviews(e.target.value)}
                 onBlur={(e) => void saveQuorum({ maxReviewsPerHour: Number(e.target.value) })}
               />
-              <span className="settings-hint">次 / 小时</span>
+              <Text className="settings-hint">次 / 小时</Text>
             </div>
             <div className="settings-row settings-form-inline">
               <label htmlFor="maxMentions">@提及配额</label>
@@ -728,36 +729,36 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 onChange={(e) => setMaxMentions(e.target.value)}
                 onBlur={(e) => void saveQuorum({ maxMentionsPerHour: Number(e.target.value) })}
               />
-              <span className="settings-hint">次 / 小时（与巡检独立）</span>
+              <Text className="settings-hint">次 / 小时（与巡检独立）</Text>
             </div>
-            <p className="inline-status" data-tone={statusTone(status)} {...toneAria(statusTone(status))}>{status}</p>
+            <Text as="p" className="inline-status" data-tone={statusTone(status)} {...toneAria(statusTone(status))}>{status}</Text>
           </Section>
 
           <Section title="群主 Quorum 与模型" hidden={tab !== 'model'}>
             <div className="settings-row">
-              <span className="settings-status" role="status">
+              <Text className="settings-status" role="status">
                 凭据：{apiKeyMask
                   ? '已保存 ' + apiKeyMask
                   : currentApiKeyEnv
                     ? '已保存环境变量 $' + currentApiKeyEnv
                     : '未保存'}
-              </span>
-              <span className="settings-status" role="status">模型：{model || '未选择'}（{modelState}）</span>
+              </Text>
+              <Text className="settings-status" role="status">模型：{model || '未选择'}（{modelState}）</Text>
             </div>
             {!showProviderForm ? (
               <div className="settings-provider-list">
                 {providers.map((provider) => (
                   <div className="settings-provider-row" key={provider.id}>
-                    <span className={'settings-provider-dot ' + (provider.configured ? 'is-ok' : 'is-warn')} />
+                    <Text className={'settings-provider-dot ' + (provider.configured ? 'is-ok' : 'is-warn')} />
                     <strong>{provider.displayName || provider.id}</strong>
-                    <span className={'settings-badge kind-' + (provider.kind || 'custom')}>{KIND_LABEL[provider.kind] || '自定义'}</span>
-                    {provider.active ? <span className="settings-hint">当前</span> : null}
-                    <span className="settings-provider-spacer" />
+                    <Text className={'settings-badge kind-' + (provider.kind || 'custom')}>{KIND_LABEL[provider.kind] || '自定义'}</Text>
+                    {provider.active ? <Text className="settings-hint">当前</Text> : null}
+                    <Text className="settings-provider-spacer" />
                     <button className="ctl-pill" type="button" onClick={() => startEditProvider(provider)}>编辑</button>
                     <button className="ctl-pill ctl-danger" type="button" onClick={() => void deleteProvider(provider)}>删除</button>
                   </div>
                 ))}
-                {!providers.length ? <span className="settings-hint">还没有模型提供商。</span> : null}
+                {!providers.length ? <Text className="settings-hint">还没有模型提供商。</Text> : null}
                 <button className="settings-add-provider" type="button" onClick={startNewProvider}>＋ 添加模型提供商</button>
               </div>
             ) : (
@@ -830,12 +831,12 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 <option value="plain">直接填写密钥</option>
                 <option value="env">引用环境变量</option>
               </select>
-              <span className="settings-hint">{keySource === 'env' ? '密钥不落盘，运行时从环境变量读取' : '密钥写入 models.json（权限 0600）'}</span>
+              <Text className="settings-hint">{keySource === 'env' ? '密钥不落盘，运行时从环境变量读取' : '密钥写入 models.json（权限 0600）'}</Text>
             </div>
             <div className="settings-row settings-form-inline">
               <label>模型目录</label>
-              <span className="settings-hint">目录外 ID 仍可直接填写</span>
-              <span className="settings-form-spacer" />
+              <Text className="settings-hint">目录外 ID 仍可直接填写</Text>
+              <Text className="settings-form-spacer" />
               <button className="ctl-pill" type="button" onClick={() => void detectModels()}>获取可用模型</button>
             </div>
             <div className="settings-model-catalog">
@@ -843,19 +844,19 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 // DSH Step 1：展示模型元数据（人读名 / 上下文窗口 / 最大输出 / 模态）。
                 const detail = modelDetailOf(id);
                 return (
-                  <span className="settings-model-chip" key={id}>
-                    <span className="settings-model-name">{detail?.name || id}</span>
-                    {detail?.name && detail.name !== id ? <span className="settings-model-id">{id}</span> : null}
-                    {detail?.contextWindow ? <span className="settings-model-meta">{formatTokens(detail.contextWindow)} 上下文</span> : null}
-                    {detail?.maxTokens ? <span className="settings-model-meta">{formatTokens(detail.maxTokens)} 输出</span> : null}
+                  <Text className="settings-model-chip" key={id}>
+                    <Text className="settings-model-name">{detail?.name || id}</Text>
+                    {detail?.name && detail.name !== id ? <Text className="settings-model-id">{id}</Text> : null}
+                    {detail?.contextWindow ? <Text className="settings-model-meta">{formatTokens(detail.contextWindow)} 上下文</Text> : null}
+                    {detail?.maxTokens ? <Text className="settings-model-meta">{formatTokens(detail.maxTokens)} 输出</Text> : null}
                     {(detail?.input || []).map((mode) => (
-                      <span className="settings-model-mode" key={mode}>{mode}</span>
+                      <Text className="settings-model-mode" key={mode}>{mode}</Text>
                     ))}
                     <button type="button" onClick={() => removeModelFromCatalog(id)} aria-label={'移除 ' + id}>×</button>
-                  </span>
+                  </Text>
                 );
               })}
-              {!modelCatalog.length && !model ? <span className="settings-hint">还没有模型，先添加一个。</span> : null}
+              {!modelCatalog.length && !model ? <Text className="settings-hint">还没有模型，先添加一个。</Text> : null}
             </div>
             <div className="settings-row settings-form-inline">
               <input
@@ -912,7 +913,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
 
           <section className="settings-section" hidden={tab !== 'general'}>
             <h2>清理历史数据</h2>
-            <p className="settings-hint">只清数据，不动 Agent 注册与模型凭据。</p>
+            <Text as="p" className="settings-hint">只清数据，不动 Agent 注册与模型凭据。</Text>
             <div className="settings-row settings-form-inline">
               <label htmlFor="purgeMessages">群聊消息</label>
               <input id="purgeMessages" type="checkbox" checked={purgeScope.messages} onChange={(e) => setPurgeScope({...purgeScope, messages: e.target.checked})} />
@@ -932,7 +933,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
             <div className="settings-row">
               <button className="ctl-pill" type="button" onClick={() => void purgeSelected()}>清理选中的数据</button>
             </div>
-            <p className="inline-status" data-tone={statusTone(status)} {...toneAria(statusTone(status))}>{status}</p>
+            <Text as="p" className="inline-status" data-tone={statusTone(status)} {...toneAria(statusTone(status))}>{status}</Text>
           </section>
 
           <section className="settings-section settings-danger" hidden={tab !== 'general'}>

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {Text} from '@astryxdesign/core/Text';
 import { HStack, StackItem, VStack } from '@astryxdesign/core/Layout';
 import { Card } from '@astryxdesign/core/Card';
 import { Icon } from '@astryxdesign/core/Icon';
@@ -89,7 +90,7 @@ export default function PluginMarketView({ onBack }) {
         </button>
         <VStack gap={0}>
           <h1>插件市场</h1>
-          <span className="settings-hint">索引里的 Agent 插件、状态探针和原生入口</span>
+          <Text className="settings-hint">索引里的 Agent 插件、状态探针和原生入口</Text>
         </VStack>
         <StackItem size="fill" />
         <button className="ctl-pill" type="button" onClick={() => void refresh()}>刷新</button>
@@ -125,19 +126,19 @@ export default function PluginMarketView({ onBack }) {
                   <MarketShot src={Array.isArray(plugin.screenshots) ? plugin.screenshots[0] : ''} />
                   <HStack gap={2} align="center">
                     <strong>{plugin.displayName || plugin.id}</strong>
-                    <span className="row-state st-idle">{plugin.version}</span>
-                    {plugin.rating ? <span className="settings-hint">★ {Number(plugin.rating).toFixed(1)} ({plugin.ratingCount || 0})</span> : null}
+                    <Text className="row-state st-idle">{plugin.version}</Text>
+                    {plugin.rating ? <Text className="settings-hint">★ {Number(plugin.rating).toFixed(1)} ({plugin.ratingCount || 0})</Text> : null}
                   </HStack>
-                  <span className="settings-hint">{plugin.description || plugin.id + ' · ' + plugin.runtime}</span>
+                  <Text className="settings-hint">{plugin.description || plugin.id + ' · ' + plugin.runtime}</Text>
                   <HStack gap={2} align="center">
                     {isInstalled ? (
-                      <span className="row-state st-done">已安装</span>
+                      <Text className="row-state st-done">已安装</Text>
                     ) : (
                       <button className="ctl-pill" type="button" disabled={busy === plugin.id} onClick={() => void install(plugin)}>
                         {busy === plugin.id ? '安装中…' : '安装'}
                       </button>
                     )}
-                    <span className="settings-hint">agent-hub plugin install {plugin.id}</span>
+                    <Text className="settings-hint">agent-hub plugin install {plugin.id}</Text>
                   </HStack>
                 </VStack>
               </Card>
@@ -148,7 +149,7 @@ export default function PluginMarketView({ onBack }) {
         <div className="market-empty">
           <Icon icon={PuzzlePieceIcon} size="lg" />
           <strong>没有匹配的插件</strong>
-          <span className="settings-hint">换一个关键词，或先运行 agent-hub plugin index &lt;url&gt;。</span>
+          <Text className="settings-hint">换一个关键词，或先运行 agent-hub plugin index &lt;url&gt;。</Text>
         </div>
       )}
     </VStack>
