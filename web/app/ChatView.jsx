@@ -1,4 +1,5 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {Heading} from '@astryxdesign/core/Heading';
 import {VStack, HStack, StackItem} from '@astryxdesign/core/Layout';
 import {Text} from '@astryxdesign/core/Text';
 import {brandSrc} from './bridge';
@@ -25,7 +26,7 @@ const Bubble = React.memo(function Bubble({type, text, joined}) {
 function Approval({token, onAnswer}) {
   return (
     <div className="approval-card">
-      <h3>{token.title}</h3>
+      <Heading level={3}>{token.title}</Heading>
       <Text as="p">{token.desc}</Text>
       {(token.options || []).map((option, index) => (
         <button key={option} type="button" className="approval-opt" onClick={() => onAnswer(option)}>

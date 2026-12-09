@@ -1,4 +1,5 @@
 import React, {useEffect, useState} from 'react';
+import {Heading} from '@astryxdesign/core/Heading';
 import {Text} from '@astryxdesign/core/Text';
 import {HStack, VStack} from '@astryxdesign/core/Layout';
 import {Button} from '@astryxdesign/core/Button';
@@ -136,7 +137,7 @@ export default function Onboarding({onDone}) {
     <Text as="div" type="inherit" color="inherit" className="onboard-view" aria-label="初始设置">
       <Text as="div" type="inherit" color="inherit" className="onboard-frame">
         <header className="onboard-head">
-          <h1>配置 Quorum</h1>
+          <Heading level={1}>配置 Quorum</Heading>
           <Text as="p">首次使用需要完成三项设置；凭据只保存在本机。</Text>
           <Text as="div" type="inherit" color="inherit" className="onboard-tabs" role="tablist">
             {STEPS.map((label, index) => (

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {Heading} from '@astryxdesign/core/Heading';
 import {Text} from '@astryxdesign/core/Text';
 import { HStack, StackItem, VStack } from '@astryxdesign/core/Layout';
 import { Card } from '@astryxdesign/core/Card';
@@ -89,7 +90,7 @@ export default function PluginMarketView({ onBack }) {
           <Icon icon={ArrowLeftIcon} size="md" />
         </button>
         <VStack gap={0}>
-          <h1>插件市场</h1>
+          <Heading level={1}>插件市场</Heading>
           <Text className="settings-hint">索引里的 Agent 插件、状态探针和原生入口</Text>
         </VStack>
         <StackItem size="fill" />
