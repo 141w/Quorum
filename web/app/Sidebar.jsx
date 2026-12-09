@@ -33,7 +33,7 @@ function AgentRow({agent, selected, onSelect, primary, rail, doneInfo, unread = 
   return (
     <Card
       data-testid="roster-row"
-      variant={rail ? 'row-rail' : selected ? 'row-selected' : 'row'}
+      variant={rail ? (selected ? 'row-rail-selected' : 'row-rail') : selected ? 'row-selected' : 'row'}
       role="button"
       tabIndex={0}
       aria-pressed={selected}
@@ -84,7 +84,7 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
   return (
     <Card data-testid="sidebar" variant="sidebar" data-state={rail ? 'rail' : 'expanded'} width={rail ? 88 : size} height="100%">
       <HStack height={46} paddingInlineStart={72} />
-      <Card variant="search-icon"><Icon icon={MagnifyingGlassIcon} size="xsm" color="tertiary" /></Card>
+      {rail ? null : <Card variant="search-icon"><Icon icon={MagnifyingGlassIcon} size="xsm" color="tertiary" /></Card>}
       {rail ? null : (
         <TextInput
           id="sidebarSearch"
