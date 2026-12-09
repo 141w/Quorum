@@ -2,14 +2,17 @@ import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {Heading} from '@astryxdesign/core/Heading';
 import {VStack, HStack, StackItem} from '@astryxdesign/core/Layout';
 import {Text} from '@astryxdesign/core/Text';
+import {Button} from '@astryxdesign/core/Button';
+import {IconButton} from '@astryxdesign/core/IconButton';
+import {Card} from '@astryxdesign/core/Card';
+import {TextInput} from '@astryxdesign/core/TextInput';
+import {Avatar} from '@astryxdesign/core/Avatar';
 import {brandSrc} from './bridge';
 
-const Bubble = React.memo(function Bubble({type, text, joined}) {
+const Bubble = React.memo(function Bubble({type, text}) {
   const ref = useRef(null);
   useEffect(() => {
     if (!ref.current) return;
-    // 渲染到游离节点，再整体搬入 React 容器：保留链接/复制按钮的事件监听器，
-    // 同时避免 Markdown 渲染器直接清空 React 管理的 DOM。
     const host = document.createElement('div');
     if (type === 'bubble' && window.OmbMarkdown) {
       window.OmbMarkdown.render(host, text);
@@ -17,34 +20,28 @@ const Bubble = React.memo(function Bubble({type, text, joined}) {
       host.textContent = String(text ?? '');
     }
     ref.current.replaceChildren(...Array.from(host.childNodes));
-    // 只在内容真的变了才重建：原来依赖整个 token 对象，5 秒轮询换新引用
-    // 就会把全部气泡 DOM 清空重建，选中文本被清掉、滚动位置被拉回底部。
   }, [type, text]);
-  return <div ref={ref} className={'bubble ' + (type === 'bubble-user' ? 'user' : 'agent') + (joined ? ' joined' : '')} />;
-}, (prev, next) => prev.type === next.type && prev.text === next.text && prev.joined === next.joined);
+  return <VStack ref={ref} gap={0} />;
+}, (prev, next) => prev.type === next.type && prev.text === next.text);
 
 function Approval({token, onAnswer}) {
+  const [custom, setCustom] = useState('');
   return (
-    <div className="approval-card">
-      <Heading level={3}>{token.title}</Heading>
-      <Text as="p">{token.desc}</Text>
-      {(token.options || []).map((option, index) => (
-        <button key={option} type="button" className="approval-opt" onClick={() => onAnswer(option)}>
-          <Text className="approval-key">{String.fromCharCode(65 + index)}</Text>
-          <Text>{option}</Text>
-        </button>
-      ))}
-      <input
-        className="approval-input"
-        placeholder="输入你自己的决定"
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.isComposing && !e.shiftKey) {
-            const value = e.currentTarget.value.trim();
-            if (value) onAnswer(value);
-          }
-        }}
-      />
-    </div>
+    <Card padding={2}>
+      <VStack gap={2}>
+        <Heading level={3}>{token.title}</Heading>
+        <Text as="p">{token.desc}</Text>
+        {(token.options || []).map((option, index) => (
+          <Button key={option} label={String.fromCharCode(65 + index) + '. ' + option} variant="secondary" onClick={() => onAnswer(option)} />
+        ))}
+        <TextInput
+          label="你自己的决定"
+          value={custom}
+          onChange={(v) => setCustom(v)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.isComposing && !e.shiftKey) { const v = custom.trim(); if (v) onAnswer(v); } }}
+        />
+      </VStack>
+    </Card>
   );
 }
 
@@ -61,8 +58,6 @@ export default function ChatView({view, messages, quorum, members, threads, send
   const subtitle = thread ? (thread.last_thread_title || '线程') : '联合会诊 · 0 个进行中';
   const busy = (members || []).some((a) => a.state === 'busy' || a.state === 'waiting');
 
-  // 智能跟随：只有原本就贴着底部（≤96px）时才自动滚到底。
-  // 原来无条件拉底，用户上滚看历史每 5 秒被拽回来一次。
   const stickRef = useRef(true);
   const [atBottom, setAtBottom] = useState(true);
 
@@ -88,11 +83,9 @@ export default function ChatView({view, messages, quorum, members, threads, send
     el.scrollTop = el.scrollHeight;
   }
 
-  // @ 提及：在光标前找到未闭合的 @token，弹出 Agent 列表；选中后把 @名字 写回输入框。
   const mentionCandidates = useMemo(() => {
     if (mentionQuery === null) return [];
     const q = mentionQuery.toLowerCase();
-    // 群主置顶：@Quorum 是最常用的一条，但 members 里不包含它（它在侧栏单独展示）。
     const quorumEntry = { id: 'quorum', display_name: 'Quorum', runtime: 'quorum', role: 'quorum' };
     const pool = [quorumEntry, ...(members || [])];
     return pool.filter((m) => {
@@ -152,35 +145,28 @@ export default function ChatView({view, messages, quorum, members, threads, send
     });
   }
 
-  // 消息按「谁说的」成组：同一位发言人连续多条只显示一次头像与名字，
-  // 自己的消息靠右且不带头像，避免每条都出现一行「你」。
   const nodes = [];
   let speaker = null;
   let lastFrom = '';
   (messages || []).forEach((token, index) => {
     if (!token) return;
     if (token.type === 'day') {
-      nodes.push(<div className="day-separator" key={'d' + index}>{token.text}</div>);
+      nodes.push(<HStack key={'d' + index} hAlign="center"><Text type="supporting">{token.text}</Text></HStack>);
       lastFrom = '';
       return;
     }
-    if (token.type === 'speaker' || token.type === 'peer-label') {
-      speaker = token;
-      return;
-    }
+    if (token.type === 'speaker' || token.type === 'peer-label') { speaker = token; return; }
     if (token.type === 'peer') {
-      nodes.push(<button type="button" className="peer-row" key={'p' + index}><Text>›</Text><Text>{token.text}</Text></button>);
+      nodes.push(<Button key={'p' + index} label={'› ' + token.text} variant="ghost" size="sm" />);
       return;
     }
     if (token.type === 'bubble-user') {
       const joined = lastFrom === 'user';
       lastFrom = 'user';
       nodes.push(
-        <div className={'msg-row from-user' + (joined ? ' joined' : '')} key={'m' + index}>
-          <div className="msg-body">
-            <Bubble type={token.type} text={token.text} joined={joined} />
-          </div>
-        </div>
+        <HStack key={'m' + index} hAlign="end">
+          <VStack gap={0}><Bubble type={token.type} text={token.text} /></VStack>
+        </HStack>
       );
       return;
     }
@@ -190,28 +176,16 @@ export default function ChatView({view, messages, quorum, members, threads, send
       lastFrom = name;
       const brand = speaker?.vendor || speaker?.runtime || speaker?.color || 'generic';
       nodes.push(
-        <div className={'msg-row from-agent' + (joined ? ' joined' : '')} key={'m' + index}>
-          {joined ? <Text className="msg-gutter" /> : (
-            <Text className="msg-avatar" aria-hidden="true">
-              <img src={brandSrc(brand)} alt="" />
-            </Text>
-          )}
-          <div className="msg-body">
-            {/* 头像对读屏是隐藏的，用 sr-only 补出发言者，否则分不清谁在说话。 */}
-            <Text className="sr-only">{name || 'Agent'}：</Text>
-            <Bubble type={token.type} text={token.text} joined={joined} />
+        <HStack key={'m' + index} gap={2} vAlign="start">
+          {joined ? <StackItem size="fill" /> : <Avatar src={brandSrc(brand)} name={name} size={32} tooltip={name} />}
+          <VStack gap={1}>
+            <Text type="supporting">{name}</Text>
+            <Bubble type={token.type} text={token.text} />
             {token.threadId ? (
-              <button
-                type="button"
-                className="bubble-source"
-                onClick={() => void onOpenThread?.(token.threadId)}
-                title="查看这条回复对应的会诊线程"
-              >
-                › 会诊详情
-              </button>
+              <Button label="› 会诊详情" variant="ghost" size="sm" onClick={() => void onOpenThread?.(token.threadId)} />
             ) : null}
-          </div>
-        </div>
+          </VStack>
+        </HStack>
       );
       return;
     }
@@ -221,151 +195,100 @@ export default function ChatView({view, messages, quorum, members, threads, send
   });
 
   return (
-    <VStack className="stage" gap={0}>
-      <div className="glass-top" data-glass-bar="top">
-        <div className="stage-head">
-          {/* 顶部胶囊是活按钮：点了回群聊顶部并打开设置「模型」页，
-              原来是个无动作的死按钮，用户点了没反应。 */}
-          <button
-            className="head-pill"
-            type="button"
-            onClick={() => { onGroup?.(); onOpenSettings?.('model'); }}
-            title={model ? '当前模型 ' + model + '，点击去设置' : '尚未选择模型，点击去设置'}
-          >
-            <Text className="quorum-mark"><img src="./assets/quorum-logo-256.png" alt="" /></Text>
-            <Text className="head-title">{title}</Text>
-            {model ? <Text className="head-model">{model}</Text> : null}
-            <Text className="head-chev">›</Text>
-          </button>
-          <div className="head-controls">
-            {thread ? (
-              <Text className="thread-chip">
-                <Text className="thread-chip-dot" />
-                <Text>{thread.display_name || thread.id}</Text>
-                <button type="button" onClick={onGroup} title="返回群聊频道" aria-label="返回群聊频道">×</button>
-              </Text>
-            ) : null}
-            {thread && thread.state === 'busy' ? (
-              <button
-                className="ctl-pill ctl-danger"
-                type="button"
-                onClick={async () => {
-                  const id = thread.id;
-                  if (!id) return;
-                  try {
-                    await window.shell?.cancelThread?.(id);
-                    // 取消后必须重新拉线程列表，否则按钮会停在「可取消」状态。
-                    await onRefresh?.();
-                  } catch (err) {
-                    console.error('[omb] 取消失败:', err);
-                    // 只打 console 用户会以为按钮没反应；失败必须可见。
-                    // uniqueID 去重：连点取消不会堆出一排一样的 toast。
-                    const notify = onToast || window.__quorumToast;
-                    notify?.({ body: '取消失败：' + String(err?.message || err), type: 'error', uniqueID: 'cancel-failed' });
-                  }
-                }}
-                title="中断这次会诊（杀掉运行中的实例）"
-              >
-                ■ 取消会诊
-              </button>
-            ) : null}
-            <Text className="ctl-pill">{model || '模型未配置'}</Text>
-            <HStack className="member-faces" gap={0}>
-              {(members || []).slice(0, 3).map((m) => (
-                <Text className="member-face" key={m.id}><img src={brandSrc(m.runtime || m.id)} alt={m.display_name || m.id} /></Text>
-              ))}
-            </HStack>
-            {busy ? <button className="ctl-pill ctl-danger" type="button" onClick={() => window.shell?.emergencyStop?.()}>■ 急停</button> : null}
-          </div>
-        </div>
-      </div>
+    <VStack gap={0} height="100%">
+      <HStack gap={2} vAlign="center" paddingBlock={2} paddingInline={3}>
+        <Button label={title} variant="ghost" onClick={() => { onGroup?.(); onOpenSettings?.('model'); }} tooltip={model ? '当前模型 ' + model : '尚未选择模型'} />
+        {model ? <Text type="supporting">{model}</Text> : null}
+        <StackItem size="fill" />
+        {thread ? (
+          <>
+            <Text type="supporting">{thread.display_name || thread.id}</Text>
+            <Button label="返回群聊" variant="ghost" size="sm" onClick={onGroup} />
+          </>
+        ) : null}
+        {thread && thread.state === 'busy' ? (
+          <Button label="取消会诊" variant="destructive" size="sm" onClick={async () => {
+            const id = thread.id;
+            if (!id) return;
+            try {
+              await window.shell?.cancelThread?.(id);
+              await onRefresh?.();
+            } catch (err) {
+              const notify = onToast || window.__quorumToast;
+              notify?.({ body: '取消失败：' + String(err?.message || err), type: 'error', uniqueID: 'cancel-failed' });
+            }
+          }} />
+        ) : null}
+        <Text type="supporting">{model || '模型未配置'}</Text>
+        <HStack gap={1}>
+          {(members || []).slice(0, 3).map((m) => (
+            <Avatar key={m.id} src={brandSrc(m.runtime || m.id)} name={m.display_name || m.id} size={24} tooltip={m.display_name || m.id} />
+          ))}
+        </HStack>
+        {busy ? <Button label="急停" variant="destructive" size="sm" onClick={() => window.shell?.emergencyStop?.()} /> : null}
+      </HStack>
 
       {error ? (
-        <div className="app-banner" data-tone="danger" role="alert">
-          <Text className="app-banner-text">{error}</Text>
-          <button className="app-banner-action" type="button" onClick={() => void window.shell?.refreshConnection?.()}>重连</button>
-        </div>
+        <HStack gap={2} vAlign="center" role="alert">
+          <Text>{error}</Text>
+          <Button label="重连" variant="secondary" size="sm" onClick={() => void window.shell?.refreshConnection?.()} />
+        </HStack>
       ) : null}
 
-      <div className="chat-scroll" ref={scrollRef} id="chatScroll" onScroll={onScroll}>
-        <div className="chat-column" role="log">
-          {loading && nodes.length === 0 ? <div className="day-separator">正在加载…</div> : null}
-          {!loading && nodes.length === 0 ? <div className="day-separator">还没有消息。在下面输入内容，开始第一次会诊。</div> : null}
-          {nodes}
-        </div>
-      </div>
+      <VStack ref={scrollRef} id="chatScroll" data-testid="chat-scroll" gap={2} padding={3} height="100%" isScrollable onScroll={onScroll} role="log">
+        {loading && nodes.length === 0 ? <Text type="supporting">正在加载…</Text> : null}
+        {!loading && nodes.length === 0 ? <Text type="supporting">还没有消息。在下面输入内容，开始第一次会诊。</Text> : null}
+        {nodes}
+      </VStack>
       {!atBottom ? (
-        <button type="button" className="scroll-bottom" id="scrollBottom" onClick={scrollToBottom}>
-          ↓ 回到最新
-        </button>
+        <Button label="↓ 回到最新" variant="secondary" size="sm" onClick={scrollToBottom} />
       ) : null}
 
-      <div className="composer-dock">
-        <div className="composer-shell">
-          {plusOpen ? (
-            <div className="plus-menu" role="menu" aria-label="附加到消息">
-              <button className="plus-item" type="button" onClick={() => insertTemplate('mention')}>@ 提及 Agent</button>
-              <button className="plus-item" type="button" onClick={() => insertTemplate('code')}>代码块模板</button>
-              <button className="plus-item" type="button" onClick={() => insertTemplate('checklist')}>任务清单模板</button>
-            </div>
-          ) : null}
-          {mentionQuery !== null && mentionCandidates.length ? (
-            <div className="mention-menu" role="listbox" aria-label="选择 Agent">
-              {mentionCandidates.map((member, index) => (
-                <button
-                  key={member.id}
-                  type="button"
-                  role="option"
-                  aria-selected={index === mentionIndex}
-                  className={'mention-item' + (index === mentionIndex ? ' is-active' : '')}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => applyMention(member)}
-                >
-                  <Text className="mention-avatar"><img src={brandSrc(member.runtime || member.id)} alt="" /></Text>
-                  <Text className="mention-name">{member.display_name || member.id}</Text>
-                  <Text className="mention-id">{member.id}</Text>
-                </button>
-              ))}
-            </div>
-          ) : null}
-          <textarea
-            ref={inputRef}
+      <VStack gap={2} padding={2}>
+        {plusOpen ? (
+          <HStack gap={2} role="menu" aria-label="附加到消息">
+            <Button label="@ 提及 Agent" variant="ghost" size="sm" onClick={() => insertTemplate('mention')} />
+            <Button label="代码块模板" variant="ghost" size="sm" onClick={() => insertTemplate('code')} />
+            <Button label="任务清单模板" variant="ghost" size="sm" onClick={() => insertTemplate('checklist')} />
+          </HStack>
+        ) : null}
+        {mentionQuery !== null && mentionCandidates.length ? (
+          <VStack gap={1} role="listbox" aria-label="选择 Agent">
+            {mentionCandidates.map((member, index) => (
+              <Button
+                key={member.id}
+                label={(member.display_name || member.id) + ' · ' + member.id}
+                variant={index === mentionIndex ? 'secondary' : 'ghost'}
+                size="sm"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => applyMention(member)}
+              />
+            ))}
+          </VStack>
+        ) : null}
+        <HStack gap={2} vAlign="end">
+          <TextInput
             id="composerInput"
-            className="composer-input"
-            rows={1}
+            label="发消息"
+            isLabelHidden
             value={draft}
-            onChange={(e) => {
-              setDraft(e.target.value);
-              syncMention(e.target.value, e.target.selectionStart);
-            }}
-            onClick={(e) => syncMention(e.currentTarget.value, e.currentTarget.selectionStart)}
-            onBlur={() => setMentionQuery(null)}
+            placeholder="Message Quorum…（输入 @ 选择 Agent）"
+            onChange={(value, e) => { setDraft(value); syncMention(value, e?.target?.selectionStart ?? value.length); }}
             onKeyDown={(e) => {
               if (e.isComposing) return;
               if (mentionQuery !== null && mentionCandidates.length) {
                 if (e.key === 'ArrowDown') { e.preventDefault(); setMentionIndex((i) => (i + 1) % mentionCandidates.length); return; }
                 if (e.key === 'ArrowUp') { e.preventDefault(); setMentionIndex((i) => (i - 1 + mentionCandidates.length) % mentionCandidates.length); return; }
                 if (e.key === 'Escape') { e.preventDefault(); setMentionQuery(null); return; }
-                if (e.key === 'Enter' || e.key === 'Tab') {
-                  e.preventDefault();
-                  applyMention(mentionCandidates[mentionIndex] || mentionCandidates[0]);
-                  return;
-                }
+                if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); applyMention(mentionCandidates[mentionIndex] || mentionCandidates[0]); return; }
               }
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                void submit();
-              }
+              if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void submit(); }
             }}
-            placeholder="Message Quorum…（输入 @ 选择 Agent）"
-            aria-label="发消息"
           />
-          <div className="composer-actions">
-            <button className="composer-plus" type="button" title="附加" aria-label="附加" aria-expanded={plusOpen} onClick={() => setPlusOpen((v) => !v)}>+</button>
-            <button className="composer-send" type="button" title="发送" aria-label="发送" onClick={() => void submit()} disabled={sending}>↑</button>
-          </div>
-        </div>
-      </div>
+          <IconButton label="附加" variant="ghost" onClick={() => setPlusOpen((v) => !v)} icon={<Text>+</Text>} />
+          <Button label="发送" variant="primary" isLoading={sending} onClick={() => void submit()} />
+        </HStack>
+      </VStack>
     </VStack>
   );
 }
