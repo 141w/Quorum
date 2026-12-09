@@ -29,6 +29,7 @@ function AgentRow({agent, selected, onSelect, primary, rail, doneInfo, unread = 
   const name = agent.display_name || agent.id;
   return (
     <Card
+      data-testid="roster-row"
       variant={selected ? 'row-selected' : 'row'}
       role="button"
       tabIndex={0}
@@ -58,9 +59,9 @@ function AgentRow({agent, selected, onSelect, primary, rail, doneInfo, unread = 
   );
 }
 
-function FootRow({label, icon, onClick, rail}) {
+function FootRow({label, icon, onClick, rail, id}) {
   return (
-    <Card variant="footrow" role="button" tabIndex={0} aria-label={label} onClick={onClick}>
+    <Card data-testid={id} variant="footrow" role="button" tabIndex={0} aria-label={label} onClick={onClick}>
       <HStack gap={2.5} vAlign="center" width="100%">
         <Text tone="success">●</Text>
         {rail ? null : <Text>{label}</Text>}
@@ -77,7 +78,7 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
   const rail = size < 168;
   const busyCount = members.filter((a) => a.state === 'busy' || a.state === 'waiting').length;
   return (
-    <Card variant="sidebar" data-state={rail ? 'rail' : 'expanded'} width={rail ? 88 : size} height="100%">
+    <Card data-testid="sidebar" variant="sidebar" data-state={rail ? 'rail' : 'expanded'} width={rail ? 88 : size} height="100%">
       <HStack height={46} paddingInlineStart={72} />
       {rail ? null : (
         <TextInput
@@ -111,8 +112,8 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
       </VStack>
       <StackItem size="fill" />
       <VStack gap={1} padding={2}>
-        <FootRow label="插件市场" icon={PuzzlePieceIcon} onClick={onMarket} rail={rail} />
-        <FootRow label="设置" icon={Cog6ToothIcon} onClick={onSettings} rail={rail} />
+        <FootRow id="market-btn" label="插件市场" icon={PuzzlePieceIcon} onClick={onMarket} rail={rail} />
+        <FootRow id="settings-btn" label="设置" icon={Cog6ToothIcon} onClick={onSettings} rail={rail} />
       </VStack>
     </Card>
   );
