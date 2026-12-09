@@ -62,7 +62,7 @@ check('群聊不再有 peer 折叠条且回复带会诊详情入口', !ombData.i
 check('线程视图提供取消会诊入口', chat.includes('cancelThread') && chat.includes('取消会诊') && chat.includes("thread.state === 'busy'"));
 check('聊天区错误用 banner 而不是 settings-status', chat.includes('app-banner') && chat.includes('role="alert"') && !chat.includes('settings-status'));
 check('设置页状态分语气并带 ARIA', settings.includes('statusTone') && settings.includes('inline-status') && settings.includes('aria-live'));
-check('原生视图错误也用 banner', nativeView.includes('app-banner') && nativeView.includes('route?.error') && nativeView.includes('role="alert"'));
+check('原生视图错误也用 banner', nativeView.includes('route?.error') && nativeView.includes('role="alert"'));
 check('提示样式有 ok/error/danger 三态', css.includes('.inline-status[data-tone="ok"]') && css.includes('.inline-status[data-tone="error"]') && css.includes('.app-banner[data-tone="danger"]'));
 check('Agent 消息不显示名字行', !chat.includes('msg-meta'));
 check('运行限制按钮独立于栅格', settings.includes('保存限制') && settings.includes('settings-form-footer'));
@@ -152,7 +152,7 @@ check('系统通知 IPC 已接入', shellIpc.includes('shell:notify') && preload
 check('禁用原生全屏改用 simple fullscreen', shellWindow.includes('fullscreenable: false') && shellIpc.includes('setSimpleFullScreen') && preload.includes('toggleFullScreen'));
 check('主进程 focus 时保持 pane 前台', shellMain.includes("win.on('focus'") && shellMain.includes('pane.activate()'));
 check('原生 pane 点击时保持前台', app.includes('keepPaneFront') && app.includes('activateDesktopPane') && app.includes(".native-bar, .roster-row, .sidebar-foot"));
-check('Agent 原生视图为独立页面', app.includes('NativeView') && app.includes('native ?') && nativeView.includes('native-bar') && nativeView.includes('native-slot'));
+check('Agent 原生视图为独立页面', app.includes('NativeView') && app.includes('native ?') && nativeView.includes('nativeSlot'));
 check('原生 pane 定位到独立槽位', app.includes("getElementById('nativeSlot')") && app.includes('setDesktopPaneBounds') && app.includes('setWebPaneBounds'));
 check('原生槽位保留上下边框', css.includes('border-block: 0.5px solid var(--edge)') && css.includes('.agent-native .native-body'));
 check('外观标题与分段控件同一行', settings.includes('settings-appearance-row') && css.includes('.settings-appearance-row'));

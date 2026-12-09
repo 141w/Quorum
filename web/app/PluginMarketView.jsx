@@ -1,11 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {Heading} from '@astryxdesign/core/Heading';
 import {Text} from '@astryxdesign/core/Text';
-import { HStack, StackItem, VStack } from '@astryxdesign/core/Layout';
-import { Card } from '@astryxdesign/core/Card';
-import { Icon } from '@astryxdesign/core/Icon';
-import { ArrowLeftIcon, MagnifyingGlassIcon, PuzzlePieceIcon } from '@heroicons/react/24/outline';
-import { statusTone, toneAria } from './status-tone.js';
+import {HStack, StackItem, VStack} from '@astryxdesign/core/Layout';
+import {Grid} from '@astryxdesign/core/Grid';
+import {Card} from '@astryxdesign/core/Card';
+import {Button} from '@astryxdesign/core/Button';
+import {IconButton} from '@astryxdesign/core/IconButton';
+import {TextInput} from '@astryxdesign/core/TextInput';
+import {Icon} from '@astryxdesign/core/Icon';
+import {ArrowLeftIcon, MagnifyingGlassIcon, PuzzlePieceIcon} from '@heroicons/react/24/outline';
+import {statusTone, toneAria} from './status-tone.js';
 
 function MarketShot({ src }) {
   const [data, setData] = useState('');
@@ -16,7 +20,9 @@ function MarketShot({ src }) {
     window.shell?.pluginScreenshot?.(src).then((value) => { if (alive) setData(value || ''); }).catch(() => {});
     return () => { alive = false; };
   }, [src]);
-  return data ? <img className="market-shot" src={data} alt="" /> : <Text as="div" type="inherit" color="inherit" className="market-shot market-shot-empty"><Icon icon={PuzzlePieceIcon} size="lg" /></Text>;
+  return data
+    ? <img src={data} alt="" width="100%" height="72" />
+    : <HStack hAlign="center" vAlign="center" height={72}><Icon icon={PuzzlePieceIcon} size="lg" /></HStack>;
 }
 
 export default function PluginMarketView({ onBack }) {
@@ -84,74 +90,62 @@ export default function PluginMarketView({ onBack }) {
   }
 
   return (
-    <VStack className="market-page" gap={0}>
-      <HStack className="market-head" gap={3} align="center">
-        <button className="icon-back" type="button" onClick={onBack} aria-label="返回">
-          <Icon icon={ArrowLeftIcon} size="md" />
-        </button>
+    <VStack gap={3} padding={3} height="100%" isScrollable>
+      <HStack gap={3} vAlign="center">
+        <IconButton label="返回" icon={<Icon icon={ArrowLeftIcon} />} variant="ghost" onClick={onBack} />
         <VStack gap={0}>
           <Heading level={1}>插件市场</Heading>
-          <Text className="settings-hint">索引里的 Agent 插件、状态探针和原生入口</Text>
+          <Text type="supporting">索引里的 Agent 插件、状态探针和原生入口</Text>
         </VStack>
         <StackItem size="fill" />
-        <button className="ctl-pill" type="button" onClick={() => void refresh()}>刷新</button>
+        <Button label="刷新" variant="secondary" onClick={() => void refresh()} />
       </HStack>
 
-      <HStack className="market-source" gap={2} align="center">
-        <input
-          className="settings-input"
-          value={indexUrl}
-          onChange={(e) => setIndexUrl(e.target.value)}
-          placeholder="https://example.com/plugins.json"
-          aria-label="插件索引地址"
-        />
-        <button className="ctl-pill" type="button" disabled={loadingIndex} onClick={() => void loadIndex()}>
-          {loadingIndex ? '加载中…' : '加载索引'}
-        </button>
+      <HStack gap={2} vAlign="end">
+        <TextInput label="插件索引地址" isLabelHidden value={indexUrl} onChange={(v) => setIndexUrl(v)} placeholder="https://example.com/plugins.json" />
+        <Button label={loadingIndex ? '加载中…' : '加载索引'} variant="secondary" isLoading={loadingIndex} onClick={() => void loadIndex()} />
       </HStack>
 
-      <HStack className="market-search" gap={2} align="center">
+      <HStack gap={2} vAlign="center">
         <Icon icon={MagnifyingGlassIcon} size="sm" />
-        <input className="settings-input" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索插件、runtime 或描述" />
+        <TextInput label="搜索插件" isLabelHidden value={query} onChange={(v) => setQuery(v)} placeholder="搜索插件、runtime 或描述" />
       </HStack>
 
-      {status ? <Text as="div" type="inherit" color="inherit" className="inline-status" data-tone={statusTone(status)} {...toneAria(statusTone(status))}>{status}</Text> : null}
+      {status ? <Text type="supporting" {...toneAria(statusTone(status))}>{status}</Text> : null}
 
       {visible.length ? (
-        <Text as="div" type="inherit" color="inherit" className="market-grid">
+        <Grid columns={2} gap={2}>
           {visible.map((plugin) => {
             const isInstalled = installed.has(plugin.id);
             return (
-              <Card key={plugin.id + '@' + plugin.version} className="market-card" padding="sm">
+              <Card key={plugin.id + '@' + plugin.version} padding={2}>
                 <VStack gap={2}>
                   <MarketShot src={Array.isArray(plugin.screenshots) ? plugin.screenshots[0] : ''} />
-                  <HStack gap={2} align="center">
-                    <strong>{plugin.displayName || plugin.id}</strong>
-                    <Text className="row-state st-idle">{plugin.version}</Text>
-                    {plugin.rating ? <Text className="settings-hint">★ {Number(plugin.rating).toFixed(1)} ({plugin.ratingCount || 0})</Text> : null}
+                  <HStack gap={2} vAlign="center">
+                    <Text weight="semibold">{plugin.displayName || plugin.id}</Text>
+                    <Text type="supporting">{plugin.version}</Text>
+                    {plugin.rating ? <Text type="supporting">★ {Number(plugin.rating).toFixed(1)} ({plugin.ratingCount || 0})</Text> : null}
                   </HStack>
-                  <Text className="settings-hint">{plugin.description || plugin.id + ' · ' + plugin.runtime}</Text>
-                  <HStack gap={2} align="center">
+                  <Text type="supporting">{plugin.description || plugin.id + ' · ' + plugin.runtime}</Text>
+                  <HStack gap={2} vAlign="center">
                     {isInstalled ? (
-                      <Text className="row-state st-done">已安装</Text>
+                      <Text type="supporting">已安装</Text>
                     ) : (
-                      <button className="ctl-pill" type="button" disabled={busy === plugin.id} onClick={() => void install(plugin)}>
-                        {busy === plugin.id ? '安装中…' : '安装'}
-                      </button>
+                      <Button label={busy === plugin.id ? '安装中…' : '安装'} isLoading={busy === plugin.id} onClick={() => void install(plugin)} />
                     )}
-                    <Text className="settings-hint">agent-hub plugin install {plugin.id}</Text>
+                    <Text type="supporting">agent-hub plugin install {plugin.id}</Text>
                   </HStack>
                 </VStack>
               </Card>
             );
           })}
-        </Text>
+        </Grid>
       ) : (
-        <Text as="div" type="inherit" color="inherit" className="market-empty">
+        <VStack gap={2} hAlign="center">
           <Icon icon={PuzzlePieceIcon} size="lg" />
-          <strong>没有匹配的插件</strong>
-          <Text className="settings-hint">换一个关键词，或先运行 agent-hub plugin index &lt;url&gt;。</Text>
-        </Text>
+          <Text weight="semibold">没有匹配的插件</Text>
+          <Text type="supporting">换一个关键词，或先运行 agent-hub plugin index &lt;url&gt;。</Text>
+        </VStack>
       )}
     </VStack>
   );
