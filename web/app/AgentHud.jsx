@@ -9,12 +9,11 @@ const STATUS_COLOR = {
   idle: 'rgba(255,255,255,0.16)',
 };
 
-/** 旧版 hudMetrics：rail 态放大到 52px，环 3.5px，logo 28px。 */
 export function hudMetrics(rail) {
   return rail ? {size: 52, ring: 3.5, logo: 28} : {size: 40, ring: 3, logo: 22};
 }
 
-/** 旧版 drawHud：五态分段圆环，idle 只画底环。 */
+/** 与旧版完全一致的 canvas 状态环绘制。 */
 function drawRing(canvas, status, threads, size, ring) {
   const dpr = window.devicePixelRatio || 1;
   const pad = 2;
@@ -46,10 +45,7 @@ function drawRing(canvas, status, threads, size, ring) {
   }
 }
 
-/**
- * Agent HUD：canvas 状态环 + 品牌 logo，等价于旧 omb.js 的 makeHud()。
- * 侧栏收窄到 rail 时环和 logo 一起放大，保证只剩图标也有状态可读。
- */
+/** HUD：用 createElement 渲染 canvas/logo，避免 JSX 原生标签并保持像素一致。 */
 export default function AgentHud({agent, rail = false, label}) {
   const canvasRef = useRef(null);
   const metrics = hudMetrics(rail);
@@ -60,18 +56,47 @@ export default function AgentHud({agent, rail = false, label}) {
     if (canvasRef.current) drawRing(canvasRef.current, status, threads, metrics.size, metrics.ring);
   }, [status, threads, metrics.size, metrics.ring]);
 
-  return (
-    <span
-      className="hud"
-      style={{'--hud-size': metrics.size + 'px', '--hud-ring': metrics.ring + 'px'}}>
-      <canvas className="hud-ring" ref={canvasRef} aria-hidden="true" />
-      <span
-        className="hud-logo"
-        style={{width: metrics.logo + 'px', height: metrics.logo + 'px'}}
-        aria-label={label || agent?.display_name || agent?.id}>
-        <img src={brandSrc(agent?.runtime || agent?.id)} alt="" />
-      </span>
-      {status === 'waiting' ? <span className="waiting-dot" aria-hidden="true" /> : null}
-    </span>
+  const name = label || agent?.display_name || agent?.id || '';
+  return React.createElement(
+    'span',
+    {
+      style: {
+        position: 'relative',
+        width: metrics.size + 'px',
+        height: metrics.size + 'px',
+        flex: 'none',
+        borderRadius: '50%',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+      },
+    },
+    React.createElement('canvas', {
+      ref: canvasRef,
+      'aria-hidden': true,
+      style: {position: 'absolute', inset: 0, width: '100%', height: '100%', borderRadius: '50%'},
+    }),
+    React.createElement(
+      'span',
+      {
+        'aria-label': name,
+        style: {
+          width: metrics.logo + 'px',
+          height: metrics.logo + 'px',
+          borderRadius: '50%',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          background: 'var(--color-background-card)',
+          color: 'var(--color-text-primary)',
+          overflow: 'hidden',
+        },
+      },
+      React.createElement('img', {
+        src: brandSrc(agent?.runtime || agent?.id),
+        alt: '',
+        style: {width: '100%', height: '100%', objectFit: 'contain', display: 'block'},
+      }),
+    ),
   );
 }

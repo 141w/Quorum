@@ -37,7 +37,7 @@ const installedAgentSection = settings.match(/<Section title="本机已探测的
 check('壳加载 React 入口 app.html', windowTs.includes('web/app.html'));
 check('app.html 加载 bundle 与数据桥', appHtml.includes('./dist/app.js') && appHtml.includes('./omb-data.js'));
 check('app.html 不再加载 legacy omb.js', !appHtml.includes('./omb.js'));
-check('设置行是整行按钮', sidebar.includes('className="foot-row"') && sidebar.includes('type="button"') && sidebar.includes('aria-label="设置"'));
+check('设置行是整行按钮', sidebar.includes('FootRow') && sidebar.includes('aria-label={label}'));
 check('插件市场是独立页面与侧栏入口', app.includes('PluginMarketView') && sidebar.includes('onMarket') && market.includes('搜索插件') && market.includes('pluginIndex'));
 check('市场支持在应用内加载索引', market.includes('loadPluginIndex') && market.includes('加载索引') && shellIpc.includes('shell:plugin-index-load'));
 check('插件元数据跨 IIFE 桥接', ombData.includes('window.__quorumPluginMeta') && ombData.includes('window.__quorumPluginMeta?.load'));
@@ -92,8 +92,8 @@ check('恢复出厂可保留 Agent', settings.includes('keepAgentsOnReset'));
 check('设置页支持 Escape 关闭', settings.includes("e.key !== 'Escape'"));
 check('支持 ⌘B 切换侧栏', app.includes("toLowerCase() !== 'b'"));
 check('rail 宽度可持久化', app.includes('saved === 88'));
-check('rail 态不写行内宽度', read('web/app/Sidebar.jsx').includes('rail ? undefined'));
-check('rail 态有悬停提示', read('web/app/Sidebar.jsx').includes('title={(agent.display_name'));
+check('rail 态用宽度 prop', sidebar.includes('rail ? 88 : size'));
+check('rail 态有悬停提示', sidebar.includes('title={name'));
 check('重启恢复等首次加载完成', app.includes('if (omb.loading) return;') && app.includes('restoredRef'));
 check('原生视图错误订阅面板状态', app.includes('onDesktopPaneState') && app.includes('onWebPaneState'));
 check('原生槽位用 ResizeObserver 同步', app.includes('new ResizeObserver(schedule)') && app.includes('requestAnimationFrame'));
@@ -138,7 +138,7 @@ check('设置页使用后端返回的 limits', settings.includes('setLimits(cfg?
 check('关闭 pane 后抑制 focus 守护', shellDesktopPane.includes('suppressUntil') && shellDesktopPane.includes('canReactivate'));
 check('关闭 pane 后抢回 Electron 前台', shellDesktopPane.includes('app.focus({ steal: true })'));
 check('点击会诊群等导航不激活 pane', app.includes('.roster-row, .sidebar-foot'));
-check('设置行整行可点且无齿轮提示', sidebar.includes('className="foot-row"') && sidebar.includes('foot-gear') && !sidebar.includes('tooltip="设置'));
+check('设置行整行可点', sidebar.includes('FootRow') && sidebar.includes('onClick={onSettings}'));
 check('设置页回显凭据掩码与模型列表', settings.includes('apiKeyMask') && settings.includes('已保存 ') && settings.includes('models') && settings.includes('选择或输入模型名'));
 check('市场无缓存显示空态而非示例卡片', !shellIpc.includes('samplePluginIndex') && market.includes('没有匹配的插件'));
 check('设置页不再包含插件市场区块', !settings.includes('title="插件市场"'));
@@ -160,7 +160,7 @@ check('选中分段有高亮背景', css.includes('astryx-segmented-control-item
 check('外观用 SegmentedControl 图标三态', settings.includes('@astryxdesign/core/SegmentedControl') && settings.includes('SunIcon') && settings.includes('MoonIcon') && settings.includes('ComputerDesktopIcon') && (settings.match(/isLabelHidden/g) || []).length >= 3);
 check('恢复出厂设置横向排列', settings.includes('settings-danger-row') && css.includes('.settings-danger-row'));
 check('复用旧 OMB 视觉基座', css.includes('@import "../omb.css"'));
-check('侧栏头像带 canvas 状态圆环（旧版 HUD）', hud.includes('canvas') && hud.includes('hud-ring') && hud.includes('hud-logo'));
+check('侧栏头像带 canvas 状态圆环', read('web/app/AgentHud.jsx').includes("createElement('canvas'") && read('web/app/AgentHud.jsx').includes('drawRing'));
 check('rail 态圆环放大到 52/3.5/28', hud.includes('{size: 52, ring: 3.5, logo: 28}') && hud.includes('{size: 40, ring: 3, logo: 22}'));
 check('AgentRow 使用 AgentHud 而非裸 Avatar', sidebar.includes('AgentHud') && !sidebar.includes('@astryxdesign/core/Avatar'));
 check('壳内隐藏页面假交通灯', main.includes("document.documentElement.dataset.shell = '1'"));

@@ -36,4 +36,27 @@ export const quorumTheme = defineTheme({
     '--color-warning': ['#9c5b00', '#ff9800'],
     '--color-error': ['#cd2834', '#ff5667'],
   },
+  components: {
+    card: {
+      'variant:sidebar': {
+        backgroundColor: 'color-mix(in srgb, var(--color-background-surface) 22%, transparent)',
+        backdropFilter: 'blur(48px) saturate(220%)',
+        border: '0',
+        borderInlineEnd: '0.5px solid var(--color-border)',
+        borderRadius: '0',
+        boxShadow: 'none',
+        padding: '0',
+        height: '100%',
+        display: 'flex',
+        flexDirection: 'column',
+        overflow: 'hidden',
+      },
+      'variant:row': {backgroundColor: 'transparent', borderRadius: '12px', padding: '8px', minHeight: '54px', boxShadow: 'none', width: '100%'},
+      'variant:row-selected': {backgroundColor: 'var(--color-background-card)', borderRadius: '12px', padding: '8px', minHeight: '54px', boxShadow: 'none', width: '100%'},
+      'variant:footrow': {backgroundColor: 'transparent', borderRadius: '12px', padding: '8px', height: '40px', boxShadow: 'none', width: '100%'},
+    },
+    'text-input': {
+      'size:sm': {marginInline: '12px', marginBlockEnd: '8px', minHeight: '32px', borderRadius: '9999px', backgroundColor: 'var(--color-background-muted)'},
+    },
+  },
 });
