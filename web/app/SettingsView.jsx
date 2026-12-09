@@ -1,4 +1,5 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import {Heading} from '@astryxdesign/core/Heading';
 import {Text} from '@astryxdesign/core/Text';
 import {HStack, VStack, StackItem} from '@astryxdesign/core/Layout';
 import {Grid} from '@astryxdesign/core/Grid';
@@ -66,7 +67,7 @@ function Section({title, children, hidden = false}) {
   if (hidden) return null;
   return (
     <section className="settings-section">
-      {title ? <h2>{title}</h2> : null}
+      {title ? <Heading level={2}>{title}</Heading> : null}
       {children}
     </section>
   );
@@ -558,7 +559,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
         <aside className="settings-nav">
           <Text as="div" type="inherit" color="inherit" className="settings-nav-head">
             <IconButton label="返回" tooltip="返回会诊" variant="ghost" icon={<Icon icon={ArrowLeftIcon} />} onClick={onBack} />
-            <h1>设置</h1>
+            <Heading level={1}>设置</Heading>
           </Text>
           <nav className="settings-nav-list">
             {SETTINGS_TABS.map((item) => {
@@ -579,7 +580,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
         </aside>
         <Text as="div" type="inherit" color="inherit" className="settings-scroll">
           <header className="settings-head">
-            <h1>{SETTINGS_TABS.find((item) => item.id === tab)?.label || '设置'}</h1>
+            <Heading level={1}>{SETTINGS_TABS.find((item) => item.id === tab)?.label || '设置'}</Heading>
             {status ? (
               <Text as="p"
                 className="inline-status"
@@ -595,7 +596,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
           <Text as="div" type="inherit" color="inherit" className="settings-sections">
           <section className="settings-section settings-appearance" hidden={tab !== 'general'}>
             <Text as="div" type="inherit" color="inherit" className="settings-row settings-appearance-row">
-              <h2>外观</h2>
+              <Heading level={2}>外观</Heading>
               <SegmentedControl key={skin} label="皮肤" value={skin} onChange={(value) => setSkin?.(value)} size="sm">
                 <SegmentedControlItem value="daylight" label="浅色" isLabelHidden icon={<Icon icon={SunIcon} />} />
                 <SegmentedControlItem value="midnight" label="深色" isLabelHidden icon={<Icon icon={MoonIcon} />} />
@@ -661,7 +662,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
               })}
             </Grid>
 
-            <Collapsible className="settings-subcollapsible" defaultIsOpen={false} trigger={<h3>支持的 Agent <Text className="settings-count">{missingAgents.length} 个未安装</Text></h3>}>
+            <Collapsible className="settings-subcollapsible" defaultIsOpen={false} trigger={<Heading level={3}>支持的 Agent <Text className="settings-count">{missingAgents.length} 个未安装</Text></Heading>}>
               <Grid columns={{minWidth: 240, max: 4}} gap={2}>
                 {missingAgents.map((candidate) => (
                   <Card key={candidate.id} padding={2}>
@@ -912,7 +913,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
           </Section>
 
           <section className="settings-section" hidden={tab !== 'general'}>
-            <h2>清理历史数据</h2>
+            <Heading level={2}>清理历史数据</Heading>
             <Text as="p" className="settings-hint">只清数据，不动 Agent 注册与模型凭据。</Text>
             <Text as="div" type="inherit" color="inherit" className="settings-row settings-form-inline">
               <label htmlFor="purgeMessages">群聊消息</label>
@@ -938,7 +939,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
 
           <section className="settings-section settings-danger" hidden={tab !== 'general'}>
             <Text as="div" type="inherit" color="inherit" className="settings-row settings-danger-row">
-              <h2>恢复出厂设置</h2>
+              <Heading level={2}>恢复出厂设置</Heading>
               <button className="ctl-pill ctl-danger" type="button" onClick={() => void reset()}>恢复出厂设置</button>
             </Text>
             <Text as="div" type="inherit" color="inherit" className="settings-row settings-form-inline">
