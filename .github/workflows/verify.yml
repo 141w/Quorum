@@ -15,9 +15,11 @@ jobs:
           node-version: '22'
           cache: npm
       # verify 链里有 go test 与 build:status，没有 Go 环境必挂。
+      # go.mod 声明 1.22.0，但其二进制在当前 macOS runner 上触发 dyld
+      # missing LC_UUID 崩溃；用已验证可运行的 Go 1.27 工具链。
       - uses: actions/setup-go@v5
         with:
-          go-version-file: cmd/quorum-status/go.mod
+          go-version: '1.27'
           cache-dependency-path: cmd/quorum-status/go.sum
       - name: Install Hub deps
         run: npm ci
@@ -48,7 +50,7 @@ jobs:
           cache: npm
       - uses: actions/setup-go@v5
         with:
-          go-version-file: cmd/quorum-status/go.mod
+          go-version: '1.27'
           cache-dependency-path: cmd/quorum-status/go.sum
       - run: npm ci
       # 数据目录被 gitignore，且实时生成会引入上游新模型导致类型不匹配；
