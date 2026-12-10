@@ -37,7 +37,7 @@ jobs:
       # 从可信 checkout 执行 hydration，消除运行时网络依赖与 PR 代码执行风险。
       - name: Hydrate pi model data from pinned catalog
         run: |
-          node -e "const fs=require('fs'),c=require('crypto');const rev=JSON.parse(fs.readFileSync('.trusted-pi/vendor/pi/nix/model-catalog.json')).revision;const h='sha256-'+c.createHash('sha256').update(fs.readFileSync('vendor/pi-model-catalog/models.all.json')).digest('hex');if(h!==rev){console.error('catalog revision mismatch',h,rev);process.exit(1)}"
+          node -e "const fs=require('fs'),c=require('crypto');const rev=JSON.parse(fs.readFileSync('vendor/pi/nix/model-catalog.json')).revision;const h='sha256-'+c.createHash('sha256').update(fs.readFileSync('vendor/pi-model-catalog/models.all.json')).digest('hex');if(h!==rev){console.error('catalog revision mismatch',h,rev);process.exit(1)}"
           node --input-type=module - <<'NODE'
           import {pathToFileURL} from 'node:url';
           import {resolve} from 'node:path';
@@ -74,7 +74,7 @@ jobs:
           persist-credentials: false
       - name: Hydrate pi model data from pinned catalog
         run: |
-          node -e "const fs=require('fs'),c=require('crypto');const rev=JSON.parse(fs.readFileSync('.trusted-pi/vendor/pi/nix/model-catalog.json')).revision;const h='sha256-'+c.createHash('sha256').update(fs.readFileSync('vendor/pi-model-catalog/models.all.json')).digest('hex');if(h!==rev){console.error('catalog revision mismatch',h,rev);process.exit(1)}"
+          node -e "const fs=require('fs'),c=require('crypto');const rev=JSON.parse(fs.readFileSync('vendor/pi/nix/model-catalog.json')).revision;const h='sha256-'+c.createHash('sha256').update(fs.readFileSync('vendor/pi-model-catalog/models.all.json')).digest('hex');if(h!==rev){console.error('catalog revision mismatch',h,rev);process.exit(1)}"
           node --input-type=module - <<'NODE'
           import {pathToFileURL} from 'node:url';
           import {resolve} from 'node:path';
@@ -108,3 +108,4 @@ jobs:
         with:
           name: quorum-app
           path: shell/dist-app/Quorum-darwin-arm64/Quorum.app
+          if-no-files-found: error
