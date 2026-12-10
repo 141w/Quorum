@@ -92,6 +92,10 @@
 - 最终午夜复测：聊天 **0.116%**、Settings 四页 **0.249/0.229/0.060/0.119%**、Market **0.210%**、Native 两模式 **0.021%**、Onboarding 三步 **0.132/0.133/0.124%**。
 - 验证：omb-react-smoke 134/134、真实 Electron omb-accept 12/12、npm run verify rc=0；**astryx doctor 0 warnings / 0 failures**。
 
-### P6 双皮肤与最终验收（进行中）
-- 午夜皮肤全部页面已达到 <0.3%。
-- 待完成：日光皮肤基线捕获与逐页 diff、异常态/ populated market 补充验收、最终全量 verify。
+### P6 双皮肤与最终验收 ✅
+- 日光皮肤基线已从 817c210 重新捕获（包含原始 omb-markdown.js，避免兼容桥污染基线）。
+- 日光 diff：聊天 **0.166%**、Settings 四页 **0.262/0.256/0.172/0.117%**、Market **0.252%**、Native 两模式 **0.056/0.052%**、Onboarding 三步 **0.146/0.181/0.124%**。
+- 午夜 diff：聊天 **0.116%**、Settings 四页 **0.249/0.156/0.060/0.105%**、Market **0.210%**、Native 两模式 **0.021/0.021%**、Onboarding 三步 **0.132/0.133/0.124%**。
+- 全部 22 个页面/皮肤组合均 <0.3%，平均 ΔE <0.32。
+- 最终验证：build 通过、omb-react-smoke 134/134、真实 Electron omb-accept 12/12、npm run verify rc=0、**astryx doctor 0 warnings / 0 failures**。
+- 证据：`docs/ui-baseline/*-daylight.png`、`docs/ui-baseline/chat-midnight.png`、`docs/ui-parity/*-{daylight,midnight}.png`。

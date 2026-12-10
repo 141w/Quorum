@@ -3,11 +3,11 @@ import {Text} from '@astryxdesign/core/Text';
 import {Heading} from '@astryxdesign/core/Heading';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {Grid} from '@astryxdesign/core/Grid';
-import {Collapsible} from '@astryxdesign/core/Collapsible';
+import {useCollapsible} from '@astryxdesign/core/Collapsible';
 import {Card} from '@astryxdesign/core/Card';
 import {AlertDialog} from '@astryxdesign/core/AlertDialog';
 import {Icon} from '@astryxdesign/core/Icon';
-import {ArrowLeftIcon, ComputerDesktopIcon, CpuChipIcon, MoonIcon, PuzzlePieceIcon, ServerStackIcon, SunIcon, WrenchScrewdriverIcon} from '@heroicons/react/24/outline';
+import {ArrowLeftIcon, ChevronDownIcon, ComputerDesktopIcon, CpuChipIcon, MoonIcon, PuzzlePieceIcon, ServerStackIcon, SunIcon, WrenchScrewdriverIcon} from '@heroicons/react/24/outline';
 import {brandSrc} from './bridge';
 import {statusTone, toneAria} from './status-tone.js';
 
@@ -102,6 +102,20 @@ function Section({title, children, hidden = false, danger = false}) {
     <Card variant={danger ? 'settings-section-danger' : 'settings-section'}>
       {title ? <Heading level={2} accessibilityLevel={2} color={danger ? 'error' : 'primary'}>{title}</Heading> : null}
       {children}
+    </Card>
+  );
+}
+
+
+function AgentSupportCollapsible({count, children}) {
+  const {isOpen, toggle} = useCollapsible({isCollapsible: {defaultIsOpen: false}});
+  return (
+    <Card variant="settings-support">
+      <ClickableCard label="支持的 Agent" variant="settings-support-trigger" aria-expanded={isOpen} aria-controls="supported-agents" onClick={toggle}>
+        <Heading level={3} type="settings-subsection" accessibilityLevel={3} color="primary">支持的 Agent <Text type="settings-count" color="secondary">{count} 个未安装</Text></Heading>
+        {React.createElement(Icon, {icon: ChevronDownIcon, style: {width: '17px', height: '17px'}})}
+      </ClickableCard>
+      {isOpen ? <Card id="supported-agents" variant="settings-support-content">{children}</Card> : null}
     </Card>
   );
 }
@@ -677,7 +691,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                   );
                 })}
               </Grid>
-              <Collapsible defaultIsOpen={false} trigger={<Heading level={3} type="settings-subsection" accessibilityLevel={3} color="secondary">支持的 Agent <Text type="settings-count" color="secondary">{missingAgents.length} 个未安装</Text></Heading>}>
+              <AgentSupportCollapsible count={missingAgents.length}>
                 <Grid columns={{minWidth: 240, max: 4}} gap={2}>
                   {missingAgents.map((candidate) => (
                     <Card key={candidate.id} variant="settings-agent-mini-card">
@@ -693,7 +707,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                     </Card>
                   ))}
                 </Grid>
-              </Collapsible>
+              </AgentSupportCollapsible>
             </Section>
 
             <Section title="群主行为" hidden={tab !== 'model'}>
@@ -825,7 +839,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 <>
                   <Grid columns={{minWidth: 180, max: 3}} gap={2}>
                     {Object.entries(LIMIT_LABELS).map(([key, label]) => (
-                      <TextInput key={key} label={label} value={String(limits[key] ?? '')} onChange={(v) => updateLimit(key, v)} />
+                      <TextInput key={key} label={key === 'consultTimeoutS' ? '会诊超时（秒）' : label} value={String(limits[key] ?? '')} onChange={(v) => updateLimit(key, v)} />
                     ))}
                   </Grid>
                   <Card variant="settings-form-footer">

@@ -44,7 +44,7 @@ check('插件元数据跨 IIFE 桥接', ombData.includes('window.__quorumPluginM
 check('原生面板打开后二次同步 slot 边界', app.includes('setDesktopPaneBounds') && app.includes('new ResizeObserver'));
 check('桌面 pane 多实例按 pid 定位', shellDesktopPane.includes('targetPid') && shellDesktopPane.includes('resolveProcess') && shellDesktopPane.includes('first process whose unix id'));
 check('设置页使用 Astryx Grid', settings.includes("from '@astryxdesign/core/Grid'") && (settings.match(/<Grid/g) || []).length >= 2);
-check('支持的 Agent 在同一区域下方默认折叠', installedAgentSection.includes('Collapsible') && installedAgentSection.includes('defaultIsOpen={false}') && installedAgentSection.includes('settings-count'));
+check('支持的 Agent 在同一区域下方默认折叠', settings.includes('useCollapsible') && settings.includes('isCollapsible') && installedAgentSection.includes('AgentSupportCollapsible') && settings.includes('settings-count'));
 check('侧栏可拖拽且最小宽度放开到 96', app.includes('Math.max(96') && app.includes('startResize'));
 check('窄侧栏进入 rail 只留头像', sidebar.includes('size < 168') && sidebar.includes("data-state={rail ? 'rail' : 'expanded'}"));
 check('终端选择只列已安装项', settings.includes('installedTerminals') && settings.includes("terminal.installed !== false") && settings.includes('terminalSelect'));

@@ -38,7 +38,7 @@ function ClickableCard({label, role = 'button', isDisabled = false, hoverOpacity
   );
 }
 
-const Bubble = React.memo(function Bubble({type, text}) {
+const Bubble = React.memo(function Bubble({type, text, joined = false}) {
   const ref = useRef(null);
   useEffect(() => {
     if (!ref.current) return;
@@ -51,8 +51,9 @@ const Bubble = React.memo(function Bubble({type, text}) {
     ref.current.replaceChildren(...Array.from(host.childNodes));
     ref.current.querySelectorAll('.md-p').forEach((node) => { if (node.parentElement?.lastElementChild === node) node.style.marginBottom = '0'; });
   }, [type, text]);
-  return <Card ref={ref} variant={type === 'bubble-user' ? 'bubble-user' : 'bubble-agent'} />;
-}, (prev, next) => prev.type === next.type && prev.text === next.text);
+  const variant = joined ? (type === 'bubble-user' ? 'bubble-user-joined' : 'bubble-agent-joined') : (type === 'bubble-user' ? 'bubble-user' : 'bubble-agent');
+  return <Card ref={ref} variant={variant} />;
+}, (prev, next) => prev.type === next.type && prev.text === next.text && prev.joined === next.joined);
 
 function Approval({token, onAnswer}) {
   return (
@@ -203,7 +204,7 @@ export default function ChatView({view, messages, quorum, members, threads, send
       lastFrom = 'user';
       nodes.push(
         <Card variant={joined ? 'msg-row-user-joined' : 'msg-row-user'} key={'m' + index}>
-          <Card variant="msg-body-user"><Bubble type={token.type} text={token.text} /></Card>
+          <Card variant="msg-body-user"><Bubble type={token.type} text={token.text} joined={joined} /></Card>
         </Card>
       );
       return;

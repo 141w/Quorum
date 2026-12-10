@@ -14,13 +14,13 @@
   // Markdown DOM 由第三方渲染器直接创建，无法挂 Astryx 组件。
   // 这里用主题 token 驱动内联样式，保持与原 .bubble .md-* 规则一致。
   const MARKDOWN_STYLES = {
-    'md-p': {margin: '0 0 8px', fontSize: '14px', fontWeight: 400, lineHeight: '20.0004px', color: 'light-dark(#1c1c1c, #ffffff)'},
+    'md-p': {margin: '0 0 8px', fontSize: '14px', fontWeight: 400, lineHeight: '20.0004px', color: 'light-dark(#000000, #ffffff)'},
     'md-code': {margin: '8px 0', border: '1px solid var(--color-border)', borderRadius: '10px', overflow: 'hidden', background: 'color-mix(in srgb, var(--color-text-primary) 4%, transparent)'},
     'md-code-head': {display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', padding: '4px 10px', borderBottom: '1px solid var(--color-border)'},
     'md-code-lang': {fontSize: '11px', color: 'var(--color-text-disabled)', fontFamily: 'var(--font-family-code)'},
     'md-copy': {font: 'inherit', fontSize: '11px', color: 'var(--color-text-secondary)', background: 'transparent', border: '0', borderRadius: '6px', padding: '2px 8px', cursor: 'pointer'},
     'md-code-body': {margin: '0', padding: '10px', overflowX: 'auto', fontFamily: 'var(--font-family-code)', fontSize: '12px', lineHeight: '1.55', color: 'var(--color-text-primary)'},
-    'md-code-inline': {fontFamily: 'var(--font-family-code)', fontSize: '.92em', padding: '1px 5px', borderRadius: '5px', background: 'color-mix(in srgb, var(--color-text-primary) 8%, transparent)'},
+    'md-code-inline': {fontFamily: 'var(--font-family-code)', fontSize: 'var(--quorum-md-code-size)', lineHeight: 'var(--quorum-md-code-line)', padding: 'var(--quorum-md-code-padding)', borderRadius: '5px', color: 'light-dark(#000000, #ffffff)', background: 'var(--quorum-md-code-bg)'},
     'md-list': {margin: '6px 0', paddingInlineStart: '20px'},
     'md-table': {borderCollapse: 'collapse', margin: '8px 0', fontSize: '12px'},
     'md-link': {color: 'var(--color-accent)', textDecoration: 'none'},

@@ -33,7 +33,7 @@ export const onboardingComponents = {
   },
   heading: {
     'type:onboard-title': {fontSize: '18px', fontWeight: 600, lineHeight: '23.9994px', margin: '0 0 6px', letterSpacing: '0.156px'},
-    'color:row-primary': {color: 'light-dark(#1c1c1c, #ffffff)'},
+    'color:row-primary': {color: 'light-dark(#000000, #ffffff)'},
   },
   text: {
     'type:onboard-sub': {fontSize: '12px', lineHeight: '1.6', color: 'var(--color-text-disabled)', margin: '0 0 16px', letterSpacing: '0.156px'},

@@ -32,7 +32,7 @@ export const marketComponents = {
   },
   heading: {
     'type:market-title': {fontSize: '26px', fontWeight: 650, lineHeight: '34.6658px', margin: '0', letterSpacing: '-0.02em'},
-    'color:row-primary': {color: 'light-dark(#1c1c1c, #ffffff)'},
+    'color:row-primary': {color: 'light-dark(#000000, #ffffff)'},
   },
   text: {
     'type:market-subtitle': {fontSize: '11px', lineHeight: '17.05px', color: 'var(--color-text-disabled)', margin: '4px 0 14px', paddingInlineStart: '2px', letterSpacing: '0.156px'},
