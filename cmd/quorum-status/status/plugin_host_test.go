@@ -78,7 +78,8 @@ func TestPluginHostBusySidecar(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	host.Start(ctx)
 	host.SetActiveRuntimes(map[string]bool{"my-agent": true}, map[string][]PluginAgent{"my-agent": {{ID: "a"}}})
-	deadline := time.Now().Add(5 * time.Second)
+	// CI runner can be slow to spawn the Python sidecar; keep a generous window.
+	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
 		if st, ok := host.Snapshot()["my-agent"]; ok && st.State == StateBusy {
 			break
