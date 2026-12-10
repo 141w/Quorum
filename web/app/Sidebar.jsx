@@ -40,25 +40,25 @@ function AgentRow({agent, selected, onSelect, primary, rail, doneInfo, unread = 
       title={name + ' · ' + label}
       onClick={() => onSelect?.(agent)}
       onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect?.(agent); } }}>
-      <HStack gap={0} vAlign="center" width="100%" hAlign={rail ? 'center' : undefined}>
+      <Card variant="row-inner">
         <AgentHud agent={agent} rail={rail} label={name} />
         {rail ? null : (
-          <Card variant="row-content"><VStack gap={0}>
+          <Card variant="row-content"><Card variant="row-text">
             <Text type="row-title" color="row-primary" maxLines={1}>{name}</Text>
             <Text type="row-sub" color="secondary" maxLines={1}>{agent.last_thread_title || (primary ? '联合会诊 · ' + (busyCount || 0) + ' 个进行中' : '')}</Text>
             {agent.waiting_on_you ? <Text type="row-badge" color="warning">待你回复</Text> : null}
             {!agent.waiting_on_you && unread > 0 ? <Text type="row-badge">{(unread > 99 ? '99+' : unread) + ' 条新消息'}</Text> : null}
-          </VStack></Card>
+          </Card></Card>
         )}
         {rail ? null : (
-          <HStack gap={1.5} hAlign="end">
+          <Card variant="row-meta">
             {doneInfo && !agent.waiting_on_you
               ? <Text type="row-state-done" color="success">完成{doneInfo.durationS != null ? ' · 已用时 ' + doneInfo.durationS + 's' : ''}</Text>
               : (!(label === '等你' && agent.waiting_on_you) ? <Text type={'row-state-' + (agent.state || 'idle')} color={agent.state === 'busy' || agent.state === 'done' ? 'success' : agent.state === 'failed' ? 'error' : 'disabled'}>{label}</Text> : null)}
             {meta ? <Text type="row-age" color="disabled">{meta}</Text> : null}
-          </HStack>
+          </Card>
         )}
-      </HStack>
+      </Card>
     </Card>
   );
 }
@@ -66,12 +66,12 @@ function AgentRow({agent, selected, onSelect, primary, rail, doneInfo, unread = 
 function FootRow({label, icon, onClick, rail, id}) {
   return (
     <Card data-testid={id} variant="footrow" role="button" tabIndex={0} aria-label={label} onClick={onClick} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onClick?.(); } }}>
-      <HStack gap={2.5} vAlign="center" width="100%">
+      <Card variant="footrow-inner">
         <Card variant="foot-dot"><StatusDot variant="success" label="可用" /></Card>
         {rail ? null : <Text type="foot-label" color="row-primary">{label}</Text>}
         <StackItem size="fill" />
         {rail ? null : <Icon icon={icon} size="sm" color="secondary" />}
-      </HStack>
+      </Card>
     </Card>
   );
 }

@@ -98,7 +98,7 @@ check('重启恢复等首次加载完成', app.includes('if (omb.loading) return
 check('原生视图错误订阅面板状态', app.includes('onDesktopPaneState') && app.includes('onWebPaneState'));
 check('原生槽位用 ResizeObserver 同步', app.includes('new ResizeObserver(schedule)') && app.includes('requestAnimationFrame'));
 check('关闭原生视图重置选中态', app.includes("setSelected('quorum')"));
-check('keepPaneFront 排除未读条', app.includes('.group-unread-bar'));
+check('keepPaneFront 排除未读条', app.includes('group-unread-bar'));
 check('DesktopPane 有 watchTick 并发守卫', read('shell/src/main/desktop-pane.ts').includes('watchBusy'));
 check('DesktopPane 排队保留激活意图', read('shell/src/main/desktop-pane.ts').includes('pendingActivate'));
 check('WebPane 先设 bounds 再显示', read('shell/src/main/web-pane.ts').includes('if (this.lastRect) this.applyBounds(this.lastRect)'));
@@ -137,7 +137,7 @@ check('limits 保存前做有限数校验', settings.includes('function sanitize
 check('设置页使用后端返回的 limits', settings.includes('setLimits(cfg?.limits || payload)'));
 check('关闭 pane 后抑制 focus 守护', shellDesktopPane.includes('suppressUntil') && shellDesktopPane.includes('canReactivate'));
 check('关闭 pane 后抢回 Electron 前台', shellDesktopPane.includes('app.focus({ steal: true })'));
-check('点击会诊群等导航不激活 pane', app.includes('.roster-row, .sidebar-foot'));
+check('点击会诊群等导航不激活 pane', app.includes('[data-testid="roster-row"]') && app.includes('[data-variant="sidebar-footer"]'));
 check('设置行整行可点', sidebar.includes('FootRow') && sidebar.includes('onClick={onSettings}'));
 check('设置页回显凭据掩码与模型列表', settings.includes('apiKeyMask') && settings.includes('已保存 ') && settings.includes('models') && settings.includes('选择或输入模型名'));
 check('市场无缓存显示空态而非示例卡片', !shellIpc.includes('samplePluginIndex') && market.includes('没有匹配的插件'));
@@ -151,7 +151,7 @@ check('侧栏完成信息在右侧显示用时', sidebar.includes('doneInfo.dura
 check('系统通知 IPC 已接入', shellIpc.includes('shell:notify') && preload.includes('notify:'));
 check('禁用原生全屏改用 simple fullscreen', shellWindow.includes('fullscreenable: false') && shellIpc.includes('setSimpleFullScreen') && preload.includes('toggleFullScreen'));
 check('主进程 focus 时保持 pane 前台', shellMain.includes("win.on('focus'") && shellMain.includes('pane.activate()'));
-check('原生 pane 点击时保持前台', app.includes('keepPaneFront') && app.includes('activateDesktopPane') && app.includes(".native-bar, .roster-row, .sidebar-foot"));
+check('原生 pane 点击时保持前台', app.includes('keepPaneFront') && app.includes('activateDesktopPane') && app.includes('[data-variant="native-bar"]') && app.includes('[data-testid="roster-row"]') && app.includes('[data-variant="sidebar-footer"]'));
 check('Agent 原生视图为独立页面', app.includes('NativeView') && app.includes('native ?') && nativeView.includes('native-bar') && nativeView.includes('native-slot'));
 check('原生 pane 定位到独立槽位', app.includes("getElementById('nativeSlot')") && app.includes('setDesktopPaneBounds') && app.includes('setWebPaneBounds'));
 check('原生槽位保留上下边框', css.includes('border-block: 0.5px solid var(--edge)') && css.includes('.agent-native .native-body'));

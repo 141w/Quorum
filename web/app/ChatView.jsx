@@ -7,6 +7,15 @@ import {TextArea} from '@astryxdesign/core/TextArea';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {brandSrc} from './bridge';
 
+
+const chatImageStyles = {
+  message: {width: '20px', height: '20px', objectFit: 'contain', display: 'block'},
+  mark: {width: '100%', height: '100%', objectFit: 'contain', display: 'block'},
+  member: {width: '100%', height: '100%', objectFit: 'contain', maxWidth: '100%', maxHeight: '100%', display: 'block'},
+  mention: {width: '16px', height: '16px', objectFit: 'contain', display: 'block'},
+};
+function BrandImage({kind = 'message', ...props}) { return React.createElement('img', {...props, style: chatImageStyles[kind] || chatImageStyles.message}); }
+
 function ClickableCard({label, role = 'button', isDisabled = false, hoverOpacity, onClick, onKeyDown, children, ...props}) {
   return (
     <Card
@@ -207,7 +216,7 @@ export default function ChatView({view, messages, quorum, members, threads, send
       nodes.push(
         <Card variant={joined ? 'msg-row-joined' : 'msg-row'} key={'m' + index}>
           {joined ? <Card variant="msg-gutter" /> : (
-            <Card variant="msg-avatar" aria-hidden="true"><img src={brandSrc(brand)} alt="" /></Card>
+            <Card variant="msg-avatar" aria-hidden="true"><BrandImage kind="message" src={brandSrc(brand)} alt="" /></Card>
           )}
           <Card variant="msg-body">
             <Text type="sr-only">{name || 'Agent'}：</Text>
@@ -231,7 +240,7 @@ export default function ChatView({view, messages, quorum, members, threads, send
         <Card variant="glass-top-mask" aria-hidden="true" />
         <Card variant="stage-head">
         <ClickableCard label={title} variant="head-pill" onClick={() => { onGroup?.(); onOpenSettings?.('model'); }} title={model ? '当前模型 ' + model + '，点击去设置' : '尚未选择模型，点击去设置'}>
-          <Card variant="quorum-mark"><img src="./assets/quorum-logo-256.png" alt="" /></Card>
+          <Card variant="quorum-mark"><BrandImage kind="mark" src="./assets/quorum-logo-256.png" alt="" /></Card>
           <Text type="head-title" color="row-primary">{title}</Text>
           {model ? <Text type="head-model" color="row-primary">{model}</Text> : null}
           <Text type="head-chev">›</Text>
@@ -260,7 +269,7 @@ export default function ChatView({view, messages, quorum, members, threads, send
           <ClickableCard label={model || '模型未配置'} variant="ctl-pill">{model || '模型未配置'}</ClickableCard>
           <Card variant="member-faces">
             {(members || []).slice(0, 3).map((m) => (
-              <Card variant="member-face" key={m.id}><img src={brandSrc(m.runtime || m.id)} alt={m.display_name || m.id} /></Card>
+              <Card variant="member-face" key={m.id}><BrandImage kind="member" src={brandSrc(m.runtime || m.id)} alt={m.display_name || m.id} /></Card>
             ))}
           </Card>
           {busy ? <ClickableCard label="急停" variant="ctl-danger" onClick={() => window.shell?.emergencyStop?.()}>■ 急停</ClickableCard> : null}
@@ -308,7 +317,7 @@ export default function ChatView({view, messages, quorum, members, threads, send
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => applyMention(member)}
                 >
-                  <Card variant="mention-avatar"><img src={brandSrc(member.runtime || member.id)} alt="" /></Card>
+                  <Card variant="mention-avatar"><BrandImage kind="mention" src={brandSrc(member.runtime || member.id)} alt="" /></Card>
                   <Text type="mention-name">{member.display_name || member.id}</Text>
                   <Text type="mention-id">{member.id}</Text>
                 </ClickableCard>

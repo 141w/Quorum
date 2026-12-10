@@ -83,8 +83,15 @@
 - 验证：build 通过、omb-react-smoke 134/134、真实 Electron omb-accept 12/12、npm run verify rc=0；doctor findings 109（SettingsView 136→0）。
 - 提交：`21515a4`（结构迁移）+ 本轮像素收尾；证据：`docs/ui-parity/settings-*-final.png`。
 
-### P5 其余页面（进行中）
+### P5 其余页面 ✅
 - Onboarding ✅：三步全部迁移到 Astryx Card/Heading/Text，原生表单控件使用 token 桥；diff **0.132% / 0.133% / 0.124%**，omb-react-smoke 134/134、真实 Electron omb-accept 12/12、npm run verify rc=0；doctor findings 55（Onboarding 54→0）。
 - PluginMarket ✅：空市场基线 diff **0.249%**，omb-react-smoke 134/134、真实 Electron omb-accept 12/12、npm run verify rc=0；doctor findings 26（PluginMarket 29→0）。
 - NativeView ✅：终端/桌面两模式 diff 均 **0.021%**，omb-react-smoke 134/134、真实 Electron omb-accept 12/12、npm run verify rc=0；doctor findings 7（NativeView 19→0）。
-- 待完成：ErrorBoundary（已是 Astryx 原生，待验收）、App、main.jsx。
+- ErrorBoundary 保持 Astryx 原生，无 findings；App shell/main/unread bar 已迁移到 Card，nativeSlot 测量与 focus guard 选择器同步更新。
+- main.jsx 移除 styles.css import；改为构建期内联 Astryx reset/组件 CSS + 最小全局兼容层（字体、透明 Electron 壳、皮肤/焦点模态）。
+- 最终午夜复测：聊天 **0.116%**、Settings 四页 **0.249/0.229/0.060/0.119%**、Market **0.210%**、Native 两模式 **0.021%**、Onboarding 三步 **0.132/0.133/0.124%**。
+- 验证：omb-react-smoke 134/134、真实 Electron omb-accept 12/12、npm run verify rc=0；**astryx doctor 0 warnings / 0 failures**。
+
+### P6 双皮肤与最终验收（进行中）
+- 午夜皮肤全部页面已达到 <0.3%。
+- 待完成：日光皮肤基线捕获与逐页 diff、异常态/ populated market 补充验收、最终全量 verify。

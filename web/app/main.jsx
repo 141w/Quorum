@@ -3,7 +3,7 @@ import {createRoot} from 'react-dom/client';
 import {Theme} from '@astryxdesign/core/theme';
 import {LayerProvider} from '@astryxdesign/core/Layer';
 import {themes, defaultThemeSlug} from './astryx-themes';
-import './styles.css';
+import globalStyles from './global-styles.txt';
 import App from './App';
 import ErrorBoundary from './ErrorBoundary';
 
@@ -75,6 +75,11 @@ function Root() {
 // 在 Electron 壳里由原生标题栏绘制红黄绿按钮，隐藏页面内的假交通灯，只保留 spacer。
 if (window.shell) document.documentElement.dataset.shell = '1';
 bindFocusModality();
+
+const globalStyle = document.createElement('style');
+globalStyle.setAttribute('data-quorum-global', '');
+globalStyle.textContent = globalStyles;
+document.head.appendChild(globalStyle);
 
 const root = createRoot(document.getElementById('root'));
 root.render(<Root />);

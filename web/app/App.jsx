@@ -1,5 +1,4 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {HStack, StackItem} from '@astryxdesign/core/Layout';
 import {useToast} from '@astryxdesign/core/Toast';
 import {Text} from '@astryxdesign/core/Text';
 import {Card} from '@astryxdesign/core/Card';
@@ -36,6 +35,27 @@ function readLastView() {
 
 function writeLastView(id) {
   try { window.localStorage.setItem(VIEW_KEY, String(id || 'quorum')); } catch { /* 忽略 */ }
+}
+
+
+function UnreadBar({count, onClick}) {
+  const [hovered, setHovered] = useState(false);
+  return (
+    <Card
+      variant={hovered ? 'group-unread-bar-hover' : 'group-unread-bar'}
+      role="button"
+      tabIndex={0}
+      aria-label={'会诊群有 ' + count + ' 条新消息，回到会诊'}
+      onClick={onClick}
+      onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onClick?.(); } }}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+    >
+      <Card variant="group-unread-dot" />
+      <Text type="group-unread-text" color="primary">会诊群有 {count} 条新消息</Text>
+      <Text type="group-unread-action" color="accent">回到会诊</Text>
+    </Card>
+  );
 }
 
 export default function App({skin, setSkin}) {
@@ -308,7 +328,7 @@ export default function App({skin, setSkin}) {
       // 点击会诊群 / 设置 / 其他 Agent 时先按住 focus 守护：
       // 否则第一下点击只把 OMB 激活，随后 pane 又被拉回前台。
       // 未读条是独立浮层，点它不该把 pane 抢回前台。
-      if (event.target instanceof Element && event.target.closest('.native-bar, .roster-row, .sidebar-foot, .group-unread-bar')) {
+      if (event.target instanceof Element && event.target.closest('[data-variant="native-bar"], [data-testid="roster-row"], [data-variant="sidebar-footer"], [data-variant^="group-unread-bar"]')) {
         void window.shell?.suppressPaneFocusGuard?.(1200);
         return;
       }
@@ -422,7 +442,7 @@ export default function App({skin, setSkin}) {
   }
 
   return (
-    <HStack className="omb-app" gap={0} height="100dvh">
+    <Card variant="app-shell">
       <Card variant="app-backdrop" aria-hidden="true" />
       <Sidebar
         quorum={omb.quorum}
@@ -441,14 +461,8 @@ export default function App({skin, setSkin}) {
         doneAgents={doneAgents}
         groupUnread={inGroup ? 0 : groupUnread}
       />
-      {groupUnread > 0 && !inGroup ? (
-        <button className="group-unread-bar" type="button" onClick={() => void selectQuorum()}>
-          <Text className="group-unread-dot" />
-          <Text>会诊群有 {groupUnread} 条新消息</Text>
-          <Text className="group-unread-action">回到会诊</Text>
-        </button>
-      ) : null}
-      <StackItem size="fill" className="omb-main" id="ombNativeHost">
+      {groupUnread > 0 && !inGroup ? <UnreadBar count={groupUnread} onClick={() => void selectQuorum()} /> : null}
+      <Card variant="app-main" id="ombNativeHost">
         {settingsOpen ? (
           <SettingsView
             onBack={() => setSettingsOpen(false)}
@@ -481,8 +495,8 @@ export default function App({skin, setSkin}) {
             model={model}
           />
         )}
-      </StackItem>
+      </Card>
       {!onboarded ? <Onboarding onDone={finishOnboarding} /> : null}
-    </HStack>
+    </Card>
   );
 }

@@ -5,6 +5,7 @@ import {settingsComponents} from './settings-theme';
 import {onboardingComponents} from './onboarding-theme';
 import {marketComponents} from './market-theme';
 import {nativeComponents} from './native-theme';
+import {appComponents} from './app-theme';
 
 function mergeComponents(base, ...extras) {
   const out = {...base};
@@ -103,14 +104,22 @@ export const quorumTheme = defineTheme({
         backgroundColor: 'var(--quorum-app-base)',
         backgroundImage: 'radial-gradient(85% 60% at 0% 0%, var(--quorum-glow-accent), transparent 72%), radial-gradient(65% 50% at 0% 100%, var(--quorum-glow-success), transparent 70%)',
       },
-      'variant:row-rail': {backgroundColor: 'transparent', borderRadius: '12px', padding: '8px 0', height: '64px', minHeight: '64px', boxShadow: 'none', width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', textAlign: 'left', letterSpacing: 'normal', color: 'light-dark(#1c1c1c, #ffffff)', borderStyle: 'none', appearance: 'button', overflow: 'visible', minWidth: 'auto'},
-      'variant:row-rail-selected': {backgroundColor: 'var(--quorum-raised)', borderRadius: '12px', padding: '8px 0', height: '64px', minHeight: '64px', boxShadow: 'none', width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', textAlign: 'left', letterSpacing: 'normal', color: 'light-dark(#1c1c1c, #ffffff)', borderStyle: 'none', appearance: 'button', overflow: 'visible', minWidth: 'auto'},
+      'variant:row-rail': {backgroundColor: 'transparent', borderRadius: '12px', padding: '8px 0', '--astryx-card-padding-inline': '0px 0px', '--astryx-card-padding-inline-start': '0px', '--astryx-card-padding-inline-end': '0px', '--astryx-card-padding-block-start': '8px', '--astryx-card-padding-block-end': '8px', height: '64px', minHeight: '64px', boxShadow: 'none', width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', textAlign: 'left', letterSpacing: 'normal', color: 'light-dark(#1c1c1c, #ffffff)', borderStyle: 'none', appearance: 'button', overflow: 'visible', minWidth: 'auto'},
+      'variant:row-rail-selected': {backgroundColor: 'var(--quorum-raised)', borderRadius: '12px', padding: '8px 0', '--astryx-card-padding-inline': '0px 0px', '--astryx-card-padding-inline-start': '0px', '--astryx-card-padding-inline-end': '0px', '--astryx-card-padding-block-start': '8px', '--astryx-card-padding-block-end': '8px', height: '64px', minHeight: '64px', boxShadow: 'none', width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', textAlign: 'left', letterSpacing: 'normal', color: 'light-dark(#1c1c1c, #ffffff)', borderStyle: 'none', appearance: 'button', overflow: 'visible', minWidth: 'auto'},
       'variant:resize-handle': {position: 'absolute', right: '0', top: '0', width: '5px', height: '100%', cursor: 'col-resize', zIndex: 5, padding: '0', border: '0', borderRadius: '0', boxShadow: 'none', backgroundColor: 'transparent'},
-      'variant:row-content': {backgroundColor: 'transparent', border: '0', borderRadius: '0', boxShadow: 'none', padding: '0', marginInlineEnd: '10px', display: 'block', flex: '1 1 auto', minWidth: '0'},
+      'variant:row-inner': {display: 'flex', alignItems: 'center', gap: '0', flex: '1 1 auto', minWidth: '0', backgroundColor: 'transparent', border: '0', borderRadius: '0', padding: '0', '--astryx-card-padding-inline': '0px 0px', '--astryx-card-padding-inline-start': '0px', '--astryx-card-padding-inline-end': '0px', '--astryx-card-padding-block-start': '0px', '--astryx-card-padding-block-end': '0px'},
+      'variant:row-meta': {display: 'flex', alignItems: 'center', gap: '6px', flex: 'none', fontVariantNumeric: 'tabular-nums', backgroundColor: 'transparent', border: '0', borderRadius: '0', padding: '0', '--astryx-card-padding-inline': '0px 0px', '--astryx-card-padding-inline-start': '0px', '--astryx-card-padding-inline-end': '0px', '--astryx-card-padding-block-start': '0px', '--astryx-card-padding-block-end': '0px'},
+      'variant:row-text': {display: 'flex', flexDirection: 'column', minWidth: '0', backgroundColor: 'transparent', border: '0', borderRadius: '0', padding: '0', '--astryx-card-padding-inline': '0px 0px', '--astryx-card-padding-inline-start': '0px', '--astryx-card-padding-inline-end': '0px', '--astryx-card-padding-block-start': '0px', '--astryx-card-padding-block-end': '0px'},
+      'variant:row-content': {backgroundColor: 'transparent', border: '0', borderRadius: '0', boxShadow: 'none', padding: '0', marginInlineEnd: '10px', display: 'block', flex: '1 1 auto', minWidth: '0', '--astryx-card-padding-inline': '0px 0px', '--astryx-card-padding-inline-start': '0px', '--astryx-card-padding-inline-end': '0px', '--astryx-card-padding-block-start': '0px', '--astryx-card-padding-block-end': '0px'},
       'variant:row': {
         backgroundColor: 'transparent',
         borderRadius: '12px',
         padding: '8px',
+        '--astryx-card-padding-inline': '8px 8px',
+        '--astryx-card-padding-inline-start': '8px',
+        '--astryx-card-padding-inline-end': '8px',
+        '--astryx-card-padding-block-start': '8px',
+        '--astryx-card-padding-block-end': '8px',
         minHeight: '54px',
         boxShadow: 'none',
         width: '100%',
@@ -124,6 +133,11 @@ export const quorumTheme = defineTheme({
         backgroundColor: 'var(--quorum-raised)',
         borderRadius: '12px',
         padding: '8px',
+        '--astryx-card-padding-inline': '8px 8px',
+        '--astryx-card-padding-inline-start': '8px',
+        '--astryx-card-padding-inline-end': '8px',
+        '--astryx-card-padding-block-start': '8px',
+        '--astryx-card-padding-block-end': '8px',
         minHeight: '54px',
         boxShadow: 'none',
         width: '100%',
@@ -133,12 +147,18 @@ export const quorumTheme = defineTheme({
         cursor: 'pointer',
         textAlign: 'left',
       },
-      'variant:foot-dot': {backgroundColor: 'transparent', border: '0', borderRadius: '0', boxShadow: 'none', padding: '0', marginInlineEnd: '10px', display: 'flex', flex: 'none'},
-      'variant:sidebar-footer': {backgroundColor: 'transparent', border: '0', borderTop: '0.5px solid var(--quorum-edge)', borderRadius: '0', boxShadow: 'none', padding: '8px', width: '100%', display: 'flex', flexDirection: 'column', gap: '0'},
+      'variant:foot-dot': {backgroundColor: 'transparent', border: '0', borderRadius: '0', boxShadow: 'none', padding: '0', marginInlineEnd: '0', '--astryx-card-padding-inline': '0px 0px', '--astryx-card-padding-inline-start': '0px', '--astryx-card-padding-inline-end': '0px', '--astryx-card-padding-block-start': '0px', '--astryx-card-padding-block-end': '0px', display: 'flex', flex: 'none'},
+      'variant:sidebar-footer': {backgroundColor: 'transparent', border: '0', borderTop: '0.5px solid var(--quorum-edge)', borderRadius: '0', boxShadow: 'none', padding: '8px', '--astryx-card-padding-inline': '8px 8px', '--astryx-card-padding-inline-start': '8px', '--astryx-card-padding-inline-end': '8px', '--astryx-card-padding-block-start': '8px', '--astryx-card-padding-block-end': '8px', width: '100%', display: 'flex', flexDirection: 'column', gap: '0'},
+      'variant:footrow-inner': {display: 'flex', alignItems: 'center', gap: '10px', width: '100%', backgroundColor: 'transparent', border: '0', borderRadius: '0', padding: '0', '--astryx-card-padding-inline': '0px 0px', '--astryx-card-padding-inline-start': '0px', '--astryx-card-padding-inline-end': '0px', '--astryx-card-padding-block-start': '0px', '--astryx-card-padding-block-end': '0px'},
       'variant:footrow': {
         backgroundColor: 'transparent',
         borderRadius: '12px',
         padding: '8px',
+        '--astryx-card-padding-inline': '8px 8px',
+        '--astryx-card-padding-inline-start': '8px',
+        '--astryx-card-padding-inline-end': '8px',
+        '--astryx-card-padding-block-start': '8px',
+        '--astryx-card-padding-block-end': '8px',
         height: '40px',
         boxShadow: 'none',
         width: '100%',
@@ -153,8 +173,8 @@ export const quorumTheme = defineTheme({
       'color:success': {color: 'var(--color-success)', letterSpacing: 'normal'},
       'color:warning': {color: 'var(--color-warning)'},
       'color:error': {color: 'var(--color-error)', letterSpacing: 'normal'},
-      'type:row-title': {fontSize: '14px', fontWeight: 500, lineHeight: '20px', letterSpacing: 'normal', color: 'light-dark(#1c1c1c, #ffffff)'},
-      'type:row-sub': {fontSize: '13px', fontWeight: 400, lineHeight: '18.5718px', color: 'var(--color-text-secondary)', marginTop: '2px', letterSpacing: 'normal'},
+      'type:row-title': {display: 'block', fontSize: '14px', fontWeight: 500, lineHeight: '20px', letterSpacing: 'normal', color: 'light-dark(#1c1c1c, #ffffff)'},
+      'type:row-sub': {display: 'block', fontSize: '13px', fontWeight: 400, lineHeight: '18.5718px', color: 'var(--color-text-secondary)', marginTop: '2px', letterSpacing: 'normal'},
       'type:group-label': {fontSize: '12px', fontWeight: 400, lineHeight: '17.1432px', color: 'var(--color-text-secondary)', padding: '12px 8px 4px'},
       'type:foot-label': {fontSize: '14px', fontWeight: 400, lineHeight: '20px', letterSpacing: 'normal', color: 'light-dark(#1c1c1c, #ffffff)'},
       'type:row-age': {flex: 'none', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', fontSize: '12px', fontWeight: 500, lineHeight: '17.1432px', color: 'var(--color-text-disabled)', letterSpacing: 'normal'},
@@ -179,5 +199,5 @@ export const quorumTheme = defineTheme({
     'text-input': {
       'size:sm': {marginInline: '12px', marginBlockEnd: '8px', height: '32px', minHeight: '32px', borderRadius: '9999px', backgroundColor: 'var(--color-background-muted)', border: '0', padding: '0 10px 0 30px'},
     },
-  }, chatComponents, settingsComponents, onboardingComponents, marketComponents, nativeComponents),
+  }, chatComponents, settingsComponents, onboardingComponents, marketComponents, nativeComponents, appComponents),
 });
