@@ -21,10 +21,15 @@ jobs:
           cache-dependency-path: cmd/quorum-status/go.sum
       - name: Install Hub deps
         run: npm ci
-      # vendor/pi 的 provider 数据目录被 gitignore；不 hydrate 会在 pi-ai 的
-      # check:model-data 处因缺少 amazon-bedrock.json 失败。
-      - name: Hydrate pi model data
-        run: npm --prefix vendor/pi run hydrate:model-data
+      # vendor/pi 的数据目录被 gitignore；实时生成会引入上游新模型导致类型不匹配，
+      # 因此按仓库内固定的 catalog revision 重建，并校验内容哈希。
+      - name: Hydrate pi model data from pinned catalog
+        run: |
+          REV=$(node -p "require('./vendor/pi/nix/model-catalog.json').revision")
+          curl -fsSL "https://pi.dev/api/models/revisions/${REV}?types=chat,image,classifier" -o /tmp/quorum-models.all.json
+          ACTUAL=$(shasum -a 256 /tmp/quorum-models.all.json | cut -d' ' -f1)
+          test "sha256-${ACTUAL}" = "${REV}"
+          node vendor/pi/packages/ai/scripts/hydrate-model-catalog.ts /tmp/quorum-models.all.json
       - name: Build vendored pi (dist is gitignored)
         run: npm run build:pi
       - name: Install shell deps
@@ -46,8 +51,15 @@ jobs:
           go-version-file: cmd/quorum-status/go.mod
           cache-dependency-path: cmd/quorum-status/go.sum
       - run: npm ci
-      - name: Hydrate pi model data
-        run: npm --prefix vendor/pi run hydrate:model-data
+      # 数据目录被 gitignore，且实时生成会引入上游新模型导致类型不匹配；
+      # 因此按仓库内固定的 catalog revision 重建，并校验内容哈希。
+      - name: Hydrate pi model data from pinned catalog
+        run: |
+          REV=$(node -p "require('./vendor/pi/nix/model-catalog.json').revision")
+          curl -fsSL "https://pi.dev/api/models/revisions/${REV}?types=chat,image,classifier" -o /tmp/quorum-models.all.json
+          ACTUAL=$(shasum -a 256 /tmp/quorum-models.all.json | cut -d' ' -f1)
+          test "sha256-${ACTUAL}" = "${REV}"
+          node vendor/pi/packages/ai/scripts/hydrate-model-catalog.ts /tmp/quorum-models.all.json
       - run: npm run build:pi
       - run: npm --prefix shell ci
       # 打包脚本依赖 dist/ 与 dist/status/：必须先构建，否则 packager 打空壳。
