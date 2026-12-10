@@ -157,7 +157,7 @@ check('原生 pane 定位到独立槽位', app.includes("getElementById('nativeS
 check('原生槽位保留上下边框', css.includes('border-block: 0.5px solid var(--edge)') && css.includes('.agent-native .native-body'));
 check('外观标题与分段控件同一行', settings.includes('settings-appearance-row') && css.includes('.settings-appearance-row'));
 check('选中分段有高亮背景', css.includes('astryx-segmented-control-item[data-selected="selected"]') && css.includes('background: var(--composer) !important'));
-check('外观用 SegmentedControl 图标三态', settings.includes('@astryxdesign/core/SegmentedControl') && settings.includes('SunIcon') && settings.includes('MoonIcon') && settings.includes('ComputerDesktopIcon') && (settings.match(/isLabelHidden/g) || []).length >= 3);
+check('外观用 Card 图标三态且保留 ARIA', settings.includes('settings-skin-control') && settings.includes('SunIcon') && settings.includes('MoonIcon') && settings.includes('ComputerDesktopIcon') && settings.includes('aria-pressed={skin === option.value}'));
 check('恢复出厂设置横向排列', settings.includes('settings-danger-row') && css.includes('.settings-danger-row'));
 check('复用旧 OMB 视觉基座', css.includes('@import "../omb.css"'));
 check('侧栏头像带 canvas 状态圆环', read('web/app/AgentHud.jsx').includes("createElement('canvas'") && read('web/app/AgentHud.jsx').includes('drawRing'));

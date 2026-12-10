@@ -48,6 +48,7 @@ export const quorumTheme = defineTheme({
   localTokens: {
     '--quorum-edge': ['#1c1c1c1f', 'rgba(245,245,245,0.08)'],
     '--quorum-raised': ['#e4e4e4', '#202020'],
+    '--quorum-panel-hover': ['rgba(127,127,127,0.10)', 'rgba(127,127,127,0.10)'],
     '--quorum-raised-hover': ['#d8d8d8', '#2c2c2c'],
     '--quorum-sidebar-bg': [
       'color-mix(in srgb, rgba(127,127,127,0.06) 22%, transparent)',

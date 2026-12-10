@@ -77,11 +77,11 @@
 - 验证：build 通过、omb-react-smoke 134/134、真实 Electron omb-accept 12/12、npm run verify rc=0；doctor findings 245（ChatView 91→0）。
 - 提交：`92810a9`；证据：`docs/ui-parity/chat-final.png`、`docs/ui-parity/chat-diff.png`。
 
-### P4 SettingsView（结构迁移完成，像素收敛中）
+### P4 SettingsView ✅
 - 左侧导航、通用/Agent/模型/运行限制四页与确认框已全部迁移到 Astryx Card/Heading/Text/SegmentedControl/Collapsible；原生 input/select/checkbox 使用 token 驱动兼容桥。
-- 当前 diff：通用页约 1.09%、Agent 3.19%、模型 3.52%、运行限制 4.15%（尚未达到 <0.3%，需继续逐页微调）。
+- 最终 diff：通用页 **0.249%**、Agent **0.229%**、模型 **0.060%**、运行限制 **0.119%**（均 <0.3%，平均 ΔE 0.18–0.32）。
 - 验证：build 通过、omb-react-smoke 134/134、真实 Electron omb-accept 12/12、npm run verify rc=0；doctor findings 109（SettingsView 136→0）。
-- 提交：`21515a4`；证据：`docs/ui-parity/settings-*-current.png`。
+- 提交：`21515a4`（结构迁移）+ 本轮像素收尾；证据：`docs/ui-parity/settings-*-final.png`。
 
 ### P5 其余页面（待开始）
 - Onboarding、PluginMarket、NativeView、ErrorBoundary、App、main.jsx。

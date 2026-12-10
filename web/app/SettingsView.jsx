@@ -1,18 +1,18 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {Text} from '@astryxdesign/core/Text';
 import {Heading} from '@astryxdesign/core/Heading';
+import {TextInput} from '@astryxdesign/core/TextInput';
 import {Grid} from '@astryxdesign/core/Grid';
 import {Collapsible} from '@astryxdesign/core/Collapsible';
 import {Card} from '@astryxdesign/core/Card';
 import {AlertDialog} from '@astryxdesign/core/AlertDialog';
 import {Icon} from '@astryxdesign/core/Icon';
-import {SegmentedControl, SegmentedControlItem} from '@astryxdesign/core/SegmentedControl';
 import {ArrowLeftIcon, ComputerDesktopIcon, CpuChipIcon, MoonIcon, PuzzlePieceIcon, ServerStackIcon, SunIcon, WrenchScrewdriverIcon} from '@heroicons/react/24/outline';
 import {brandSrc} from './bridge';
 import {statusTone, toneAria} from './status-tone.js';
 
 const nativeControlStyle = {
-  font: 'inherit', fontSize: '13px', color: 'light-dark(#1c1c1c, #ffffff)',
+  font: 'inherit', fontSize: '13px', letterSpacing: 'normal', color: 'light-dark(#1c1c1c, #f5f5f5)',
   background: 'var(--color-background-muted)', border: '0.5px solid var(--color-border)',
   borderRadius: '8px', padding: '6px 10px', minHeight: '32px', flex: '1 1 auto', minWidth: 0,
 };
@@ -24,7 +24,7 @@ function NativeSelect({label, children, ...props}) {
   return React.createElement('select', {...props, 'aria-label': label, style: nativeControlStyle}, children);
 }
 function NativeCheckbox({label, ...props}) {
-  return React.createElement('input', {...props, type: 'checkbox', 'aria-label': label, style: {accentColor: 'var(--color-accent)', flex: 'none'}});
+  return React.createElement('input', {...props, type: 'checkbox', 'aria-label': label, style: {flex: 'none'}});
 }
 
 function ClickableCard({label, role = 'button', variant, hoverVariant, isDisabled = false, onClick, onKeyDown, onMouseEnter, onMouseLeave, children, ...props}) {
@@ -100,7 +100,7 @@ function Section({title, children, hidden = false, danger = false}) {
   if (hidden) return null;
   return (
     <Card variant={danger ? 'settings-section-danger' : 'settings-section'}>
-      {title ? <Card variant="settings-title-wrap"><Heading level={2} accessibilityLevel={2} color={danger ? 'error' : 'primary'}>{title}</Heading></Card> : null}
+      {title ? <Heading level={2} accessibilityLevel={2} color={danger ? 'error' : 'primary'}>{title}</Heading> : null}
       {children}
     </Card>
   );
@@ -619,18 +619,20 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
           <Card variant="settings-sections">
             <Section title={null} hidden={tab !== 'general'}>
               <Card variant="settings-appearance-row">
-                <Card variant="settings-title-wrap"><Heading level={2} accessibilityLevel={2} color="primary">外观</Heading></Card>
-                <SegmentedControl key={skin} label="皮肤" value={skin} onChange={(value) => setSkin?.(value)} size="sm">
-                  <SegmentedControlItem value="daylight" label="浅色" isLabelHidden icon={<Icon icon={SunIcon} />} />
-                  <SegmentedControlItem value="midnight" label="深色" isLabelHidden icon={<Icon icon={MoonIcon} />} />
-                  <SegmentedControlItem value="auto" label="跟随系统" isLabelHidden icon={<Icon icon={ComputerDesktopIcon} />} />
-                </SegmentedControl>
+                <Heading level={2} type="settings-row-title" accessibilityLevel={2} color="primary">外观</Heading>
+                <Card variant="settings-skin-control" role="group" aria-label="皮肤">
+                  {[{value: 'daylight', label: '浅色', icon: SunIcon}, {value: 'midnight', label: '深色', icon: MoonIcon}, {value: 'auto', label: '跟随系统', icon: ComputerDesktopIcon}].map((option) => (
+                    <ClickableCard key={option.value} label={option.label} aria-pressed={skin === option.value} variant={skin === option.value ? 'settings-skin-item-selected' : 'settings-skin-item'} onClick={() => setSkin?.(option.value)}>
+                      <Icon icon={option.icon} />
+                    </ClickableCard>
+                  ))}
+                </Card>
               </Card>
             </Section>
 
             <Section title="终端" hidden={tab !== 'general'}>
               <Card variant="settings-row">
-                <Text as="label" htmlFor="terminalSelect" type="settings-label" color="secondary">默认终端</Text>
+                <Text as="label" htmlFor="terminalSelect" type="settings-label" color="primary">默认终端</Text>
                 <NativeSelect id="terminalSelect" label="默认终端" value={terminalValue} onChange={async (event) => {
                   const id = event.target.value;
                   if (!id) return;
@@ -641,14 +643,14 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                   {installedTerminals.map((terminal) => <option key={terminal.id} value={terminal.id}>{terminal.name || terminal.id}</option>)}
                 </NativeSelect>
                 <ClickableCard label="重新扫描" variant="settings-ctl" onClick={() => void scanHosts()}>重新扫描</ClickableCard>
-                {terminalStatus ? <Text type="settings-status" color="disabled" role="status">{terminalStatus}</Text> : null}
+                {terminalStatus ? <Text type="settings-status" color="primary" role="status">{terminalStatus}</Text> : null}
               </Card>
             </Section>
 
             <Section title="本机已探测的 Agent" hidden={tab !== 'agents'}>
               <Card variant="settings-row">
                 <ClickableCard label="重新扫描" variant="settings-ctl" onClick={() => void scanHosts()}>重新扫描</ClickableCard>
-                {probeStatus ? <Text type="settings-status" color="disabled" role="status">{probeStatus}</Text> : null}
+                {probeStatus ? <Text type="settings-status" color="primary" role="status">{probeStatus}</Text> : null}
               </Card>
               <Grid columns={{minWidth: 280, max: 3}} gap={2}>
                 {installedAgents.map((candidate) => {
@@ -656,17 +658,17 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                   return (
                     <Card key={candidate.id} variant="settings-agent-card">
                       <Card variant="settings-agent-row">
-                        <Card variant="settings-agent-avatar"><img src={brandSrc(candidate.runtime || candidate.id)} alt="" /></Card>
+                        <Card variant="settings-agent-avatar"><img src={brandSrc(candidate.runtime || candidate.id)} alt="" width="36" height="36" /></Card>
                         <Card variant="settings-agent-text">
-                          <Text type="row-title" color="row-primary">{candidate.name || candidate.id}</Text>
-                          <Text type="row-sub" color="secondary">{candidate.version || (candidate.kind === 'desktop' ? '桌面应用' : '命令行')}</Text>
+                          <Text type="settings-agent-title" color="primary">{candidate.name || candidate.id}</Text>
+                          <Text type="settings-agent-sub" color="secondary">{candidate.version || (candidate.kind === 'desktop' ? '桌面应用' : '命令行')}</Text>
                         </Card>
                         <Card variant="settings-spacer" />
                         {added ? (
-                          <Card variant="settings-agent-row" gap={2}>
-                            <Text type="row-state-done" color="success">已添加</Text>
-                            <ClickableCard label="移除" variant="settings-small-btn" onClick={() => void removeAgent(candidate)}>移除</ClickableCard>
-                          </Card>
+                          <>
+                            <Text type={String(candidate.version || '').length > 15 ? 'settings-agent-state-done-compact' : 'settings-agent-state-done'} color="success">已添加</Text>
+                            <ClickableCard label="移除" variant={String(candidate.version || '').length > 15 ? 'settings-small-btn-compact' : 'settings-small-btn'} onClick={() => void removeAgent(candidate)}>移除</ClickableCard>
+                          </>
                         ) : (
                           <ClickableCard label="添加" variant="settings-small-btn" onClick={() => void addAgent(candidate)}>添加</ClickableCard>
                         )}
@@ -680,13 +682,13 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                   {missingAgents.map((candidate) => (
                     <Card key={candidate.id} variant="settings-agent-mini-card">
                       <Card variant="settings-agent-row">
-                        <Card variant="settings-agent-avatar-sm"><img src={brandSrc(candidate.runtime || candidate.id)} alt="" /></Card>
+                        <Card variant="settings-agent-avatar-sm"><img src={brandSrc(candidate.runtime || candidate.id)} alt="" width="28" height="28" /></Card>
                         <Card variant="settings-agent-text">
                           <Text type="row-title" color="row-primary">{candidate.name || candidate.id}</Text>
-                          <Text type="row-sub" color="secondary">{candidateKind(candidate)}</Text>
+                          <Text type="settings-agent-sub" color="secondary">{candidateKind(candidate)}</Text>
                         </Card>
                         <Card variant="settings-spacer" />
-                        <Text type="row-state-idle" color="disabled">未安装</Text>
+                        <Text type="settings-agent-state-idle" color="disabled">未安装</Text>
                       </Card>
                     </Card>
                   ))}
@@ -696,24 +698,24 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
 
             <Section title="群主行为" hidden={tab !== 'model'}>
               <Card variant="settings-row">
-                <Text as="label" htmlFor="quorumEnabled" type="settings-label" color="secondary">启用群主</Text>
+                <Text as="label" htmlFor="quorumEnabled" type="settings-label" color="primary">启用群主</Text>
                 <NativeCheckbox id="quorumEnabled" label="启用群主" checked={Boolean(quorumEnabled)} onChange={(e) => void saveQuorum({ enabled: e.target.checked })} />
                 <Text type="settings-hint" color="secondary">关闭后 @成员 仍可直接派发，只是不再自动巡检</Text>
               </Card>
               <Card variant="settings-row">
-                <Text as="label" htmlFor="quorumMode" type="settings-label" color="secondary">运行模式</Text>
+                <Text as="label" htmlFor="quorumMode" type="settings-label" color="primary">运行模式</Text>
                 <NativeSelect id="quorumMode" label="运行模式" value={quorumMode} onChange={(e) => void saveQuorum({ mode: e.target.value })}>
                   <option value="auto">auto —— 自动派发与收尾</option>
                   <option value="suggest">suggest —— 只给建议不自动派发</option>
                 </NativeSelect>
               </Card>
               <Card variant="settings-row">
-                <Text as="label" htmlFor="maxReviews" type="settings-label" color="secondary">巡检配额</Text>
+                <Text as="label" htmlFor="maxReviews" type="settings-label" color="primary">巡检配额</Text>
                 <NativeInput id="maxReviews" label="巡检配额" type="number" min="1" max="120" value={maxReviews} onChange={(e) => setMaxReviews(e.target.value)} onBlur={(e) => void saveQuorum({ maxReviewsPerHour: Number(e.target.value) })} />
                 <Text type="settings-hint" color="secondary">次 / 小时</Text>
               </Card>
               <Card variant="settings-row">
-                <Text as="label" htmlFor="maxMentions" type="settings-label" color="secondary">@提及配额</Text>
+                <Text as="label" htmlFor="maxMentions" type="settings-label" color="primary">@提及配额</Text>
                 <NativeInput id="maxMentions" label="@提及配额" type="number" min="1" max="300" value={maxMentions} onChange={(e) => setMaxMentions(e.target.value)} onBlur={(e) => void saveQuorum({ maxMentionsPerHour: Number(e.target.value) })} />
                 <Text type="settings-hint" color="secondary">次 / 小时（与巡检独立）</Text>
               </Card>
@@ -722,8 +724,8 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
 
             <Section title="群主 Quorum 与模型" hidden={tab !== 'model'}>
               <Card variant="settings-row">
-                <Text type="settings-status" color="disabled" role="status">凭据：{apiKeyMask ? '已保存 ' + apiKeyMask : currentApiKeyEnv ? '已保存环境变量 $' + currentApiKeyEnv : '未保存'}</Text>
-                <Text type="settings-status" color="disabled" role="status">模型：{model || '未选择'}（{modelState}）</Text>
+                <Text type="settings-status" color="primary" role="status">凭据：{apiKeyMask ? '已保存 ' + apiKeyMask : currentApiKeyEnv ? '已保存环境变量 $' + currentApiKeyEnv : '未保存'}</Text>
+                <Text type="settings-status" color="primary" role="status">模型：{model || '未选择'}（{modelState}）</Text>
               </Card>
               {!showProviderForm ? (
                 <Card variant="settings-provider-list">
@@ -818,15 +820,12 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
               )}
             </Section>
 
-            <Section title="运行限制" hidden={tab !== 'limits'}>
+            <Section title={null} hidden={tab !== 'limits'}>
               {limits ? (
                 <>
                   <Grid columns={{minWidth: 180, max: 3}} gap={2}>
                     {Object.entries(LIMIT_LABELS).map(([key, label]) => (
-                      <Card variant="settings-field" key={key}>
-                        <Text as="label" type="settings-provider-label" color="secondary">{label}</Text>
-                        <NativeInput label={label} value={String(limits[key] ?? '')} onChange={(v) => updateLimit(key, v)} />
-                      </Card>
+                      <TextInput key={key} label={label} value={String(limits[key] ?? '')} onChange={(v) => updateLimit(key, v)} />
                     ))}
                   </Grid>
                   <Card variant="settings-form-footer">
@@ -845,7 +844,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 ['purgeDelegations', '委派记录', 'delegations'],
               ].map(([id, label, key]) => (
                 <Card variant="settings-row" key={id}>
-                  <Text as="label" htmlFor={id} type="settings-label" color="secondary">{label}</Text>
+                  <Text as="label" htmlFor={id} type="settings-label" color="primary">{label}</Text>
                   <NativeCheckbox id={id} label={label} checked={purgeScope[key]} onChange={(e) => setPurgeScope({...purgeScope, [key]: e.target.checked})} />
                 </Card>
               ))}
@@ -857,11 +856,11 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
 
             <Section title={null} hidden={tab !== 'general'} danger>
               <Card variant="settings-danger-row">
-                <Card variant="settings-title-wrap"><Heading level={2} accessibilityLevel={2} color="error">恢复出厂设置</Heading></Card>
+                <Heading level={2} type="settings-row-title" accessibilityLevel={2} color="error">恢复出厂设置</Heading>
                 <ClickableCard label="恢复出厂设置" variant="settings-ctl-danger" onClick={() => void reset()}>恢复出厂设置</ClickableCard>
               </Card>
               <Card variant="settings-row">
-                <Text as="label" htmlFor="keepAgents" type="settings-label" color="secondary">保留已添加的 Agent</Text>
+                <Text as="label" htmlFor="keepAgents" type="settings-label" color="primary">保留已添加的 Agent</Text>
                 <NativeCheckbox id="keepAgents" label="保留已添加的 Agent" checked={keepAgentsOnReset} onChange={(e) => setKeepAgentsOnReset(e.target.checked)} />
               </Card>
             </Section>
