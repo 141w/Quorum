@@ -39,6 +39,24 @@ function ClickableCard({label, role = 'button', variant, hoverVariant, isDisable
   );
 }
 
+const marketCtlStyle = {
+  height: '36px', borderRadius: '9999px', background: 'var(--quorum-composer)',
+  border: '0.5px solid var(--color-border)', color: 'var(--color-text-secondary)',
+  fontSize: '13px', fontWeight: 415, lineHeight: '19.5px', letterSpacing: 'normal',
+  display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-start', gap: '8px',
+  padding: '0 12px', cursor: 'pointer', fontFamily: 'inherit', boxSizing: 'border-box',
+};
+const marketCtlHoverStyle = {...marketCtlStyle, background: 'var(--quorum-raised)', color: 'var(--color-text-primary)'};
+function NativeMarketButton({label, isDisabled = false, onClick, children}) {
+  const [hovered, setHovered] = useState(false);
+  return React.createElement('button', {
+    type: 'button', 'aria-label': label, disabled: isDisabled, onClick,
+    onMouseEnter: () => { if (!isDisabled) setHovered(true); },
+    onMouseLeave: () => setHovered(false),
+    style: hovered ? marketCtlHoverStyle : marketCtlStyle,
+  }, children);
+}
+
 function MarketShot({ src }) {
   const [data, setData] = useState('');
   useEffect(() => {
@@ -126,12 +144,12 @@ export default function PluginMarketView({ onBack }) {
           <Text type="market-subtitle" color="disabled">索引里的 Agent 插件、状态探针和原生入口</Text>
         </Card>
         <Card variant="market-spacer" />
-        <ClickableCard label="刷新" variant="market-ctl" hoverVariant="market-ctl-hover" onClick={() => void refresh()}>刷新</ClickableCard>
+        <NativeMarketButton label="刷新" onClick={() => void refresh()}>刷新</NativeMarketButton>
       </Card>
 
       <Card variant="market-source">
         <NativeInput label="插件索引地址" value={indexUrl} onChange={(e) => setIndexUrl(e.target.value)} placeholder="https://example.com/plugins.json" />
-        <ClickableCard label="加载索引" variant="market-ctl" hoverVariant="market-ctl-hover" isDisabled={loadingIndex} onClick={() => void loadIndex()}>{loadingIndex ? '加载中…' : '加载索引'}</ClickableCard>
+        <NativeMarketButton label="加载索引" isDisabled={loadingIndex} onClick={() => void loadIndex()}>{loadingIndex ? '加载中…' : '加载索引'}</NativeMarketButton>
       </Card>
 
       <Card variant="market-search">
@@ -151,15 +169,15 @@ export default function PluginMarketView({ onBack }) {
                   <MarketShot src={Array.isArray(plugin.screenshots) ? plugin.screenshots[0] : ''} />
                   <Card variant="market-card-row">
                     <Text type="market-card-title" color="primary">{plugin.displayName || plugin.id}</Text>
-                    <Text type="row-state-idle" color="disabled">{plugin.version}</Text>
+                    <Text type="market-version" color="disabled">{plugin.version}</Text>
                     {plugin.rating ? <Text type="settings-hint" color="disabled">★ {Number(plugin.rating).toFixed(1)} ({plugin.ratingCount || 0})</Text> : null}
                   </Card>
                   <Text type="settings-hint" color="disabled">{plugin.description || plugin.id + ' · ' + plugin.runtime}</Text>
                   <Card variant="market-card-row">
                     {isInstalled ? (
-                      <Text type="row-state-done" color="success">已安装</Text>
+                      <Text type="market-installed" color="success">已安装</Text>
                     ) : (
-                      <ClickableCard label={'安装 ' + plugin.id} variant="market-ctl" hoverVariant="market-ctl-hover" isDisabled={busy === plugin.id} onClick={() => void install(plugin)}>{busy === plugin.id ? '安装中…' : '安装'}</ClickableCard>
+                      <NativeMarketButton label={'安装 ' + plugin.id} isDisabled={busy === plugin.id} onClick={() => void install(plugin)}>{busy === plugin.id ? '安装中…' : '安装'}</NativeMarketButton>
                     )}
                     <Text type="settings-hint" color="disabled">agent-hub plugin install {plugin.id}</Text>
                   </Card>

@@ -3286,3 +3286,5 @@ html[data-focus-modality="pointer"] input:focus-visible, html[data-focus-modalit
 
 :root[data-skin="daylight"] { --quorum-scrollbar-width: auto; }
 :root[data-skin="midnight"] { --quorum-scrollbar-width: none; }
+
+input::placeholder, textarea::placeholder { color: var(--color-text-disabled); opacity: 1; }

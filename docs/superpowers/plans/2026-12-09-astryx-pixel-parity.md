@@ -99,3 +99,10 @@
 - 全部 22 个页面/皮肤组合均 <0.3%，平均 ΔE <0.32。
 - 最终验证：build 通过、omb-react-smoke 134/134、真实 Electron omb-accept 12/12、npm run verify rc=0、**astryx doctor 0 warnings / 0 failures**。
 - 证据：`docs/ui-baseline/*-daylight.png`、`docs/ui-baseline/chat-midnight.png`、`docs/ui-parity/*-{daylight,midnight}.png`。
+
+### P7 Supplemental states ✅
+- Populated market 与 ErrorBoundary 异常态已补充日光/午夜基线；fixture 仅用于临时捕获，生产源码已恢复。
+- Populated market diff：日光 **0.258%**、午夜 **0.285%**；ErrorBoundary diff：日光 **0.000%**、午夜 **0.000%**。
+- 修复 market card 12px padding/不透明底色/inset token 边框、标题与徽章 typography、原生 button 兼容桥、input placeholder token。
+- 全页双皮肤回归仍全部 <0.3%；omb-react-smoke 134/134、真实 Electron omb-accept 12/12、npm run verify rc=0、doctor 0 warnings / 0 failures。
+- 报告：`docs/ui-parity/supplemental-report.md`。
