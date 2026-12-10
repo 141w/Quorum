@@ -1,8 +1,27 @@
-import React from 'react';
-import {HStack, VStack, StackItem} from '@astryxdesign/core/Layout';
+import React, {useState} from 'react';
 import {Text} from '@astryxdesign/core/Text';
+import {Card} from '@astryxdesign/core/Card';
 
 const BADGE = {cli: 'CLI', web: '网页', desktop: '桌面', terminal: '终端', detail: '详情'};
+
+function ClickableCard({label, title, variant, hoverVariant, onClick, children}) {
+  const [hovered, setHovered] = useState(false);
+  return (
+    <Card
+      variant={hovered ? hoverVariant : variant}
+      role="button"
+      tabIndex={0}
+      aria-label={label}
+      title={title}
+      onClick={onClick}
+      onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onClick?.(); } }}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+    >
+      {children}
+    </Card>
+  );
+}
 
 export default function NativeView({agent, route, onBack}) {
   const mode = route?.mode || 'detail';
@@ -14,35 +33,35 @@ export default function NativeView({agent, route, onBack}) {
       : (agent?.runtime || '');
 
   return (
-    <VStack className="agent-native" gap={0}>
-      <HStack className="native-bar" gap={2} vAlign="center">
-        <button className="native-back" type="button" onClick={onBack} title="返回会诊" aria-label="返回会诊">‹</button>
-        <Text className="native-badge">{BADGE[mode] || '详情'}</Text>
-        <Text className="native-title">{label}</Text>
-        <Text className="native-meta">{meta}</Text>
-        <StackItem size="fill" />
-        <button className="native-close" type="button" onClick={onBack} title="关闭原生视图" aria-label="关闭原生视图">✕</button>
-      </HStack>
+    <Card variant="agent-native" role="region" aria-label={label + ' 原生视图'}>
+      <Card variant="native-bar">
+        <ClickableCard label="返回会诊" title="返回会诊" variant="native-icon-btn" hoverVariant="native-icon-btn-hover" onClick={onBack}>‹</ClickableCard>
+        <Text type="native-badge" color="secondary">{BADGE[mode] || '详情'}</Text>
+        <Text type="native-title" color="row-primary">{label}</Text>
+        <Text type="native-meta" color="disabled">{meta}</Text>
+        <Card variant="native-spacer" />
+        <ClickableCard label="关闭原生视图" title="关闭原生视图" variant="native-icon-btn" hoverVariant="native-icon-btn-hover" onClick={onBack}>✕</ClickableCard>
+      </Card>
 
-      <VStack className="native-body" gap={0}>
+      <Card variant="native-body">
         {route?.error ? (
-          <Text as="div" className="app-banner" data-tone="danger" role="alert">
-            <Text className="app-banner-text">{route.error}</Text>
-            <button className="app-banner-action" type="button" onClick={onBack}>返回会诊</button>
-          </Text>
+          <Card variant="app-banner" data-tone="danger" role="alert">
+            <Text type="app-banner-text" color="error">{route.error}</Text>
+            <ClickableCard label="返回会诊" variant="app-banner-action" onClick={onBack}>返回会诊</ClickableCard>
+          </Card>
         ) : null}
         {mode === 'detail' ? (
-          <Text as="div" className="native-detail">
-            <Text className="native-badge">详情</Text>
-            <Text>{label}</Text>
-            {meta ? <Text className="native-meta">{meta}</Text> : null}
-          </Text>
+          <Card variant="native-detail">
+            <Text type="native-badge" color="secondary">详情</Text>
+            <Text type="native-title" color="row-primary">{label}</Text>
+            {meta ? <Text type="native-meta" color="disabled">{meta}</Text> : null}
+          </Card>
         ) : (
-          <Text as="div" id="nativeSlot" className="native-slot" aria-label={label + ' 原生面板'}>
-            <Text className="native-slot-hint">原生面板已贴合</Text>
-          </Text>
+          <Card id="nativeSlot" variant="native-slot" role="region" aria-label={label + ' 原生面板'}>
+            <Card variant="native-slot-hint"><Text type="native-meta" color="disabled">原生面板已贴合</Text></Card>
+          </Card>
         )}
-      </VStack>
-    </VStack>
+      </Card>
+    </Card>
   );
 }
