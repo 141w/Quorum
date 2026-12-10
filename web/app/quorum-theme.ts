@@ -2,6 +2,7 @@ import {defineTheme} from '@astryxdesign/core/theme';
 import {neutralTheme} from '@astryxdesign/theme-neutral/built';
 import {chatComponents} from './chat-theme';
 import {settingsComponents} from './settings-theme';
+import {onboardingComponents} from './onboarding-theme';
 
 function mergeComponents(base, ...extras) {
   const out = {...base};
@@ -175,5 +176,5 @@ export const quorumTheme = defineTheme({
     'text-input': {
       'size:sm': {marginInline: '12px', marginBlockEnd: '8px', height: '32px', minHeight: '32px', borderRadius: '9999px', backgroundColor: 'var(--color-background-muted)', border: '0', padding: '0 10px 0 30px'},
     },
-  }, chatComponents, settingsComponents),
+  }, chatComponents, settingsComponents, onboardingComponents),
 });
