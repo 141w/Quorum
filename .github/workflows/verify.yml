@@ -21,6 +21,10 @@ jobs:
           cache-dependency-path: cmd/quorum-status/go.sum
       - name: Install Hub deps
         run: npm ci
+      # vendor/pi 的 provider 数据目录被 gitignore；不 hydrate 会在 pi-ai 的
+      # check:model-data 处因缺少 amazon-bedrock.json 失败。
+      - name: Hydrate pi model data
+        run: npm --prefix vendor/pi run hydrate:model-data
       - name: Build vendored pi (dist is gitignored)
         run: npm run build:pi
       - name: Install shell deps
@@ -42,6 +46,8 @@ jobs:
           go-version-file: cmd/quorum-status/go.mod
           cache-dependency-path: cmd/quorum-status/go.sum
       - run: npm ci
+      - name: Hydrate pi model data
+        run: npm --prefix vendor/pi run hydrate:model-data
       - run: npm run build:pi
       - run: npm --prefix shell ci
       # 打包脚本依赖 dist/ 与 dist/status/：必须先构建，否则 packager 打空壳。
