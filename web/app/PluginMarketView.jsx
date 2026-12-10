@@ -1,11 +1,43 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {Heading} from '@astryxdesign/core/Heading';
 import {Text} from '@astryxdesign/core/Text';
-import { HStack, StackItem, VStack } from '@astryxdesign/core/Layout';
-import { Card } from '@astryxdesign/core/Card';
-import { Icon } from '@astryxdesign/core/Icon';
-import { ArrowLeftIcon, MagnifyingGlassIcon, PuzzlePieceIcon } from '@heroicons/react/24/outline';
-import { statusTone, toneAria } from './status-tone.js';
+import {Card} from '@astryxdesign/core/Card';
+import {Icon} from '@astryxdesign/core/Icon';
+import {ArrowLeftIcon, MagnifyingGlassIcon, PuzzlePieceIcon} from '@heroicons/react/24/outline';
+import {statusTone, toneAria} from './status-tone.js';
+
+const nativeInputStyle = {
+  font: 'inherit', fontSize: '13px', letterSpacing: 'normal', color: 'light-dark(#1c1c1c, #f5f5f5)',
+  background: 'var(--color-background-muted)', border: '0.5px solid var(--color-border)',
+  borderRadius: '8px', padding: '6px 10px', minHeight: '32px', flex: '1 1 auto', minWidth: 0,
+};
+const searchInputStyle = {...nativeInputStyle, border: '0', background: 'transparent', paddingLeft: '0'};
+const marketShotStyle = {width: '100%', height: '72px', objectFit: 'cover', borderRadius: '8px', border: '1px solid var(--color-border)', display: 'block'};
+function NativeInput({label, search = false, ...props}) { return React.createElement('input', {...props, 'aria-label': label, style: search ? searchInputStyle : nativeInputStyle}); }
+
+function ClickableCard({label, role = 'button', variant, hoverVariant, isDisabled = false, onClick, onKeyDown, children, ...props}) {
+  const [hovered, setHovered] = useState(false);
+  return (
+    <Card
+      {...props}
+      variant={hovered && hoverVariant ? hoverVariant : variant}
+      role={role}
+      tabIndex={0}
+      aria-label={label || props['aria-label']}
+      aria-disabled={isDisabled || undefined}
+      onClick={(event) => { if (!isDisabled) onClick?.(event); }}
+      onKeyDown={(event) => {
+        if (onKeyDown) { onKeyDown(event); return; }
+        if (isDisabled) return;
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onClick?.(event); }
+      }}
+      onMouseEnter={() => { if (!isDisabled) setHovered(true); }}
+      onMouseLeave={() => setHovered(false)}
+    >
+      {children}
+    </Card>
+  );
+}
 
 function MarketShot({ src }) {
   const [data, setData] = useState('');
@@ -16,7 +48,9 @@ function MarketShot({ src }) {
     window.shell?.pluginScreenshot?.(src).then((value) => { if (alive) setData(value || ''); }).catch(() => {});
     return () => { alive = false; };
   }, [src]);
-  return data ? <img className="market-shot" src={data} alt="" /> : <Text as="div" type="inherit" color="inherit" className="market-shot market-shot-empty"><Icon icon={PuzzlePieceIcon} size="lg" /></Text>;
+  return data
+    ? React.createElement('img', {src: data, alt: '', style: marketShotStyle})
+    : <Card variant="market-shot-empty"><Icon icon={PuzzlePieceIcon} size="lg" /></Card>;
 }
 
 export default function PluginMarketView({ onBack }) {
@@ -84,75 +118,63 @@ export default function PluginMarketView({ onBack }) {
   }
 
   return (
-    <VStack className="market-page" gap={0}>
-      <HStack className="market-head" gap={3} align="center">
-        <button className="icon-back" type="button" onClick={onBack} aria-label="返回">
-          <Icon icon={ArrowLeftIcon} size="md" />
-        </button>
-        <VStack gap={0}>
-          <Heading level={1}>插件市场</Heading>
-          <Text className="settings-hint">索引里的 Agent 插件、状态探针和原生入口</Text>
-        </VStack>
-        <StackItem size="fill" />
-        <button className="ctl-pill" type="button" onClick={() => void refresh()}>刷新</button>
-      </HStack>
+    <Card variant="market-page">
+      <Card variant="market-head">
+        <ClickableCard label="返回" variant="market-back" hoverVariant="market-back-hover" onClick={onBack}><Icon icon={ArrowLeftIcon} size="md" /></ClickableCard>
+        <Card variant="market-title-group">
+          <Heading level={1} type="market-title" color="row-primary">插件市场</Heading>
+          <Text type="market-subtitle" color="disabled">索引里的 Agent 插件、状态探针和原生入口</Text>
+        </Card>
+        <Card variant="market-spacer" />
+        <ClickableCard label="刷新" variant="market-ctl" hoverVariant="market-ctl-hover" onClick={() => void refresh()}>刷新</ClickableCard>
+      </Card>
 
-      <HStack className="market-source" gap={2} align="center">
-        <input
-          className="settings-input"
-          value={indexUrl}
-          onChange={(e) => setIndexUrl(e.target.value)}
-          placeholder="https://example.com/plugins.json"
-          aria-label="插件索引地址"
-        />
-        <button className="ctl-pill" type="button" disabled={loadingIndex} onClick={() => void loadIndex()}>
-          {loadingIndex ? '加载中…' : '加载索引'}
-        </button>
-      </HStack>
+      <Card variant="market-source">
+        <NativeInput label="插件索引地址" value={indexUrl} onChange={(e) => setIndexUrl(e.target.value)} placeholder="https://example.com/plugins.json" />
+        <ClickableCard label="加载索引" variant="market-ctl" hoverVariant="market-ctl-hover" isDisabled={loadingIndex} onClick={() => void loadIndex()}>{loadingIndex ? '加载中…' : '加载索引'}</ClickableCard>
+      </Card>
 
-      <HStack className="market-search" gap={2} align="center">
+      <Card variant="market-search">
         <Icon icon={MagnifyingGlassIcon} size="sm" />
-        <input className="settings-input" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索插件、runtime 或描述" />
-      </HStack>
+        <NativeInput label="搜索插件" search value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索插件、runtime 或描述" />
+      </Card>
 
-      {status ? <Text as="div" type="inherit" color="inherit" className="inline-status" data-tone={statusTone(status)} {...toneAria(statusTone(status))}>{status}</Text> : null}
+      {status ? <Text type="settings-inline-status" color={statusTone(status) === 'error' ? 'error' : statusTone(status) === 'ok' ? 'success' : 'secondary'} {...toneAria(statusTone(status))}>{status}</Text> : null}
 
       {visible.length ? (
-        <Text as="div" type="inherit" color="inherit" className="market-grid">
+        <Card variant="market-grid">
           {visible.map((plugin) => {
             const isInstalled = installed.has(plugin.id);
             return (
-              <Card key={plugin.id + '@' + plugin.version} className="market-card" padding="sm">
-                <VStack gap={2}>
+              <Card key={plugin.id + '@' + plugin.version} variant="market-card">
+                <Card variant="market-card-body">
                   <MarketShot src={Array.isArray(plugin.screenshots) ? plugin.screenshots[0] : ''} />
-                  <HStack gap={2} align="center">
-                    <strong>{plugin.displayName || plugin.id}</strong>
-                    <Text className="row-state st-idle">{plugin.version}</Text>
-                    {plugin.rating ? <Text className="settings-hint">★ {Number(plugin.rating).toFixed(1)} ({plugin.ratingCount || 0})</Text> : null}
-                  </HStack>
-                  <Text className="settings-hint">{plugin.description || plugin.id + ' · ' + plugin.runtime}</Text>
-                  <HStack gap={2} align="center">
+                  <Card variant="market-card-row">
+                    <Text type="market-card-title" color="primary">{plugin.displayName || plugin.id}</Text>
+                    <Text type="row-state-idle" color="disabled">{plugin.version}</Text>
+                    {plugin.rating ? <Text type="settings-hint" color="disabled">★ {Number(plugin.rating).toFixed(1)} ({plugin.ratingCount || 0})</Text> : null}
+                  </Card>
+                  <Text type="settings-hint" color="disabled">{plugin.description || plugin.id + ' · ' + plugin.runtime}</Text>
+                  <Card variant="market-card-row">
                     {isInstalled ? (
-                      <Text className="row-state st-done">已安装</Text>
+                      <Text type="row-state-done" color="success">已安装</Text>
                     ) : (
-                      <button className="ctl-pill" type="button" disabled={busy === plugin.id} onClick={() => void install(plugin)}>
-                        {busy === plugin.id ? '安装中…' : '安装'}
-                      </button>
+                      <ClickableCard label={'安装 ' + plugin.id} variant="market-ctl" hoverVariant="market-ctl-hover" isDisabled={busy === plugin.id} onClick={() => void install(plugin)}>{busy === plugin.id ? '安装中…' : '安装'}</ClickableCard>
                     )}
-                    <Text className="settings-hint">agent-hub plugin install {plugin.id}</Text>
-                  </HStack>
-                </VStack>
+                    <Text type="settings-hint" color="disabled">agent-hub plugin install {plugin.id}</Text>
+                  </Card>
+                </Card>
               </Card>
             );
           })}
-        </Text>
+        </Card>
       ) : (
-        <Text as="div" type="inherit" color="inherit" className="market-empty">
+        <Card variant="market-empty">
           <Icon icon={PuzzlePieceIcon} size="lg" />
-          <strong>没有匹配的插件</strong>
-          <Text className="settings-hint">换一个关键词，或先运行 agent-hub plugin index &lt;url&gt;。</Text>
-        </Text>
+          <Text type="market-empty-title" color="primary">没有匹配的插件</Text>
+          <Text type="settings-hint" color="disabled">换一个关键词，或先运行 agent-hub plugin index &lt;url&gt;。</Text>
+        </Card>
       )}
-    </VStack>
+    </Card>
   );
 }

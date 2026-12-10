@@ -85,4 +85,5 @@
 
 ### P5 其余页面（进行中）
 - Onboarding ✅：三步全部迁移到 Astryx Card/Heading/Text，原生表单控件使用 token 桥；diff **0.132% / 0.133% / 0.124%**，omb-react-smoke 134/134、真实 Electron omb-accept 12/12、npm run verify rc=0；doctor findings 55（Onboarding 54→0）。
-- 待完成：PluginMarket、NativeView、ErrorBoundary、App、main.jsx。
+- PluginMarket ✅：空市场基线 diff **0.249%**，omb-react-smoke 134/134、真实 Electron omb-accept 12/12、npm run verify rc=0；doctor findings 26（PluginMarket 29→0）。
+- 待完成：NativeView、ErrorBoundary、App、main.jsx。
