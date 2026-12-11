@@ -7,8 +7,9 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { newToken, nowIso } from './util.js';
-import type { Agent, AgentRole, HubConfig, QuorumBrowseConfig, QuorumConfig, Runtime, WakeSpec } from './types.js';
+import type { Agent, AgentCapabilities, AgentRole, HubConfig, QuorumBrowseConfig, QuorumConfig, Runtime, WakeSpec } from './types.js';
 import { isTerminalId, type TerminalId } from './host-discovery.js';
+import { findCatalogEntry } from './agent-catalog.js';
 
 export const HUB_VERSION = '0.3.0';
 
@@ -137,6 +138,20 @@ export function defaultWakeSpec(runtime: Runtime): WakeSpec {
   }
 }
 
+/** 能力解析：显式声明 > 目录声明 > 运行时推断（借鉴 T3 Code ProviderCapabilities）。 */
+export function resolveCapabilities(agent: Pick<Agent, 'runtime' | 'wakeMode' | 'wake' | 'capabilities'>): AgentCapabilities {
+  const explicit = agent.capabilities ?? {};
+  const catalog = findCatalogEntry(agent.runtime)?.capabilities ?? {};
+  return {
+    steer: explicit.steer ?? catalog.steer ?? (agent.wake.steerable === true),
+    sessionResume: explicit.sessionResume ?? catalog.sessionResume ?? (agent.runtime === 'claude'),
+    worktree: explicit.worktree ?? catalog.worktree ?? (agent.runtime === 'claude' || agent.runtime === 'codex' || agent.runtime === 'opencode' || agent.runtime === 'pi'),
+    structuredOutput: explicit.structuredOutput ?? (agent.wakeMode === 'consult'),
+    mcp: explicit.mcp ?? false,
+    fork: explicit.fork ?? false,
+  };
+}
+
 /** 角色归一：steward（旧名）→ quorum；无法识别时返回 undefined 交给推断 */
 function normalizeRole(role: string | undefined): AgentRole | undefined {
   if (role === 'steward') return 'quorum';
@@ -174,6 +189,7 @@ export function makeAgent(partial: Partial<Agent> & { id: string; runtime: Runti
   const role: AgentRole = normalizeRole(partial.role)
     ?? (partial.runtime === 'human' || partial.id === 'human' ? 'human'
       : partial.id === 'steward' || partial.id === 'quorum' ? 'quorum' : 'member');
+  const wake = hardenConsultWake(partial.wake ?? (wakeMode === 'consult' ? defaultWakeSpec(partial.runtime) : { command: '', args: [], stdinPrompt: true, parse: 'raw' }));
   return {
     id: partial.id,
     runtime: partial.runtime,
@@ -181,9 +197,10 @@ export function makeAgent(partial: Partial<Agent> & { id: string; runtime: Runti
     cwd: partial.cwd ?? process.cwd(),
     skills: partial.skills ?? [],
     wakeMode,
-    wake: hardenConsultWake(partial.wake ?? (wakeMode === 'consult' ? defaultWakeSpec(partial.runtime) : { command: '', args: [], stdinPrompt: true, parse: 'raw' })),
+    wake,
     role,
     dispatchable: partial.dispatchable ?? (role === 'member'),
+    capabilities: partial.capabilities,
     token: partial.token ?? newToken(),
     createdAt: partial.createdAt ?? nowIso(),
   };

@@ -300,7 +300,7 @@ Hub 守护进程（node dist/main.js serve，127.0.0.1:7676）
         └─ 群主（vendor/pi 源码构建的 pi --print，只读、无工具）
 ```
 
-## MCP 工具（16 个：/mcp HTTP 端点与 stdio 垫片同一份目录）
+## MCP 工具（17 个：/mcp HTTP 端点与 stdio 垫片同一份目录）
 
 兼容工具面（ask_agent 体系）：
 
@@ -317,10 +317,11 @@ Hub 守护进程（node dist/main.js serve，127.0.0.1:7676）
 
 | 工具 | 说明 |
 | --- | --- |
-| `orchestrator_capabilities` | 能力自省：可委派的 Agent 清单、运行模式、是否支持 steer/会话恢复、限额 |
+| `orchestrator_capabilities` | 能力自省：可委派的 Agent 清单、运行模式、完整 `capabilities`（steer/sessionResume/worktree/structuredOutput/mcp/fork）、限额 |
 | `delegate_task` | 委派子任务：role（implementation/research/review/design/test/general）、isolation（shared/worktree）、outputSchema、clientRequestId 幂等、mode（wait/async） |
-| `task_status` | 任务单：状态、答复、待决问题、结构化输出、worktree、session_id |
+| `task_status` | 任务单：状态、答复、待决问题、结构化输出、worktree、session_id、graph（parent/children） |
 | `task_cancel` | 取消任务：杀进程、清队列、回收 worktree |
+| `task_graph` | 委派任务父子关系图：返回 tasks 与 parent→child 边；仅返回调用方参与的任务，可传 root_task_id 只看一条链 |
 | `thread_send` | 多轮追问四态：auto / queue / steer（不支持时回落 queue 并如实告知）/ restart |
 | `thread_read` | 游标分页读线程（cursor 取上一页 nextCursor） |
 | `thread_wait` | 长轮询等终态（≤25s）；禁止 sleep 轮询，结束由 Hub 事件唤醒 |
@@ -345,6 +346,7 @@ HMAC-SHA256 签名，secret 落 `<home>/session-secret`（0600），TTL 60–360
 ### delegate_task 的硬规则
 
 - **幂等**：`clientRequestId` 同一 `(发起方, 键)` 只建一单，重试返回原收据（`receipt: true`），不会重复拉起子任务。
+- **能力门禁**：目标 Agent 的 `capabilities.worktree` 为 false 时禁止 `isolation: "worktree"`（400 capability_unsupported）；能力由 `src/config.ts resolveCapabilities()` 按「显式声明 > agent-catalog 声明 > runtime/wake 推断」解析，`orchestrator_capabilities` 完整输出。`makeAgent` 保留原始 partial 声明，不把推断默认值固化进 hub.json。
 - **权限天花板**：发起方自身是只读运行时（wake 禁工具）时，写角色（implementation/test）必须 `isolation: "worktree"` 物理隔离，否则 403。
 - **Worktree 隔离**：`.agent-hub/worktrees/<taskId>` 基于当前 HEAD 切 detached worktree，子任务在其中真改代码跑测试，收尾回收 `git diff --stat` 与改动文件清单；非 git 目录明确报错并提示改用 `shared`。
 - **禁止轮询**：`mode: "wait"` 超时不杀任务，返回 `{ waitTimedOut: true, next: "wait_for_wakeup" }`；完成与待决问题都走事件（SSE）通知。
@@ -366,6 +368,8 @@ HMAC-SHA256 签名，secret 落 `<home>/session-secret`（0600），TTL 60–360
 
 `GET /v1/hosts`（human）与 `agent-hub hosts [--json]`：扫描本机终端（Warp/WarpOss、iTerm2、Ghostty、Wave、Terminal.app）
 与 Agent CLI（claude/codex/opencode/pi/dsh/gemini/qwen/crush）的存在性与版本，30s 缓存；
+CLI Agent 目录为声明式单一事实源 `src/agent-catalog.ts`（id / command / aliases / runtime / detectArgs / capabilities），新增一种 Agent 只需追加一条；`host-discovery.ts` 从目录派生探测项。
+
 默认终端存 `hub.json` 的 `shell.defaultTerminal`（`PATCH /v1/config` 修改），壳的设置页「本机探测」分区可视化管理与选择。
 
 ## 接入（install，支持 dry-run / 卸载 / 回滚）

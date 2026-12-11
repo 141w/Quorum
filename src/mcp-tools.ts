@@ -3,7 +3,7 @@
  * /mcp（HTTP JSON-RPC）与 mcp-shim（stdio）共用同一份目录与分发逻辑，
  * 保证「同一个工具、两条传输、一样的行为」。
  */
-import { HUB_VERSION } from './config.js';
+import { HUB_VERSION, resolveCapabilities } from './config.js';
 import { isQuorumRole } from './types.js';
 import type { Agent, HubConfig } from './types.js';
 import type { Store } from './store.js';
@@ -124,6 +124,12 @@ export const MCP_TOOLS: ToolDef[] = [
     cap: 'orchestrate',
   },
   {
+    name: 'task_graph',
+    description: '查询委派任务父子关系图：返回 tasks 与 parent→child 边；传 root_task_id 只看某条链。',
+    inputSchema: obj({ root_task_id: { type: 'string' } }),
+    cap: 'read',
+  },
+  {
     name: 'thread_send',
     description:
       '多轮追问，四态发送：auto（空闲直接发/运行中排队）、queue（排到当前轮之后）、' +
@@ -200,8 +206,9 @@ export async function callMcpTool(ctx: McpContext, name: string, args: Record<st
               id: a.id, runtime: a.runtime, display_name: a.displayName,
               wake_mode: a.wakeMode, dispatchable: a.dispatchable, role: a.role,
               runtime_modes: a.wakeMode === 'consult' ? ['headless', 'delegate'] : ['manual-relay'],
-              supports_steer: a.wake.steerable === true,
-              supports_session_resume: a.runtime === 'claude',
+              capabilities: resolveCapabilities(a),
+              supports_steer: resolveCapabilities(a).steer,
+              supports_session_resume: resolveCapabilities(a).sessionResume,
             })),
           limits: ctx.cfg.limits,
           recommended_roles: ['research', 'review', 'implementation', 'design', 'test', 'general'],
@@ -277,11 +284,13 @@ export async function callMcpTool(ctx: McpContext, name: string, args: Record<st
         return { text: JSON.stringify(r, null, 2) };
       }
       case 'task_status': {
-        const st = orchestrator.taskStatus(str(args.task_id));
+        const st = orchestrator.taskStatus(str(args.task_id), agent.id);
         return st ? { text: JSON.stringify(st, null, 2) } : { text: '任务不存在: ' + str(args.task_id), isError: true };
       }
       case 'task_cancel':
         return { text: JSON.stringify(orchestrator.taskCancel(str(args.task_id)), null, 2) };
+      case 'task_graph':
+        return { text: JSON.stringify(orchestrator.taskGraph(agent.id, str(args.root_task_id) || undefined), null, 2) };
       case 'thread_send': {
         const mode = str(args.sendMode, 'auto');
         const sendMode = mode === 'queue' || mode === 'steer' || mode === 'restart' ? mode : 'auto';

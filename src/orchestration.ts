@@ -12,7 +12,7 @@ import { isQuorumRole } from './types.js';
 import type { Store } from './store.js';
 import type { Waker } from './waker.js';
 import { HubError, type EventSink, type Router } from './router.js';
-import { resolveAgent } from './config.js';
+import { resolveAgent, resolveCapabilities } from './config.js';
 import { wakeDisablesTools } from './prompt.js';
 import { renderDelegatePrompt } from './prompt.js';
 import { collectWorktreeDiff, createWorktree, removeWorktree } from './worktree.js';
@@ -79,6 +79,7 @@ export interface TaskStatus {
   outputError: string | null;
   worktree: { path: string } | null;
   sessionId: string | null;
+  graph?: { parent: string | null; children: string[] };
   next?: string;
 }
 
@@ -158,6 +159,11 @@ export class Orchestrator {
     if (isQuorumRole(target.role)) throw new HubError('群主 Quorum 不接受委派；请在群聊里 @Quorum', 'quorum_not_delegatee', 400);
     if (target.wakeMode === 'manual') throw new HubError('manual 模式的 Agent 不会自动执行，不能作为委派目标', 'manual_not_delegatee', 400);
 
+    // 能力门禁（借鉴 T3 Code ProviderCapabilities）：worktree 隔离必须目标声明支持
+    if (isolation === 'worktree' && !resolveCapabilities(target).worktree) {
+      throw new HubError('目标 Agent ' + target.id + ' 不支持 worktree 隔离（capabilities.worktree=false）', 'capability_unsupported', 400);
+    }
+
     // 权限天花板：发起方自身只读（wake 禁工具）时，写角色必须有 worktree 物理隔离
     if (wakeDisablesTools(fromAgent) && (role === 'implementation' || role === 'test') && isolation !== 'worktree') {
       throw new HubError(
@@ -234,11 +240,13 @@ export class Orchestrator {
 
   // ---------------------------------------------------------------- 任务查询 / 取消
 
-  taskStatus(taskId: string): TaskStatus | null {
+  taskStatus(taskId: string, callerId?: string): TaskStatus | null {
     const d = this.deps.store.getDelegation(taskId);
     if (!d) return null;
     const thread = this.deps.store.getThread(d.childThreadId);
     const running = this.activeThreads.has(d.childThreadId);
+    const allDelegations = this.deps.store.listDelegations();
+    const parentByThread = new Map(allDelegations.map((x) => [x.childThreadId, x]));
     return {
       taskId: d.id,
       status: running ? 'running' : d.status,
@@ -250,8 +258,53 @@ export class Orchestrator {
       outputError: d.outputError,
       worktree: d.worktreePath ? { path: d.worktreePath } : null,
       sessionId: d.sessionId ?? thread?.sessionId ?? null,
+      graph: {
+        parent: d.parentThreadId ? (parentByThread.get(d.parentThreadId)?.id ?? null) : null,
+        children: allDelegations
+          .filter((x) => x.parentThreadId === d.childThreadId && (!callerId || x.fromAgent === callerId || x.toAgent === callerId))
+          .map((x) => x.id),
+      },
       ...(running ? { next: 'wait_for_wakeup' } : {}),
     };
+  }
+
+  /** 任务执行图：从已有 Delegation.parentThreadId 派生父子边（不新增 schema）。callerId 用于可见范围过滤。 */
+  taskGraph(callerId?: string, rootTaskId?: string): { tasks: Array<Record<string, unknown>>; edges: Array<{ from: string; to: string; type: string }> } {
+    const full = this.deps.store.listDelegations();
+    const all = full.filter((d) => !callerId || d.fromAgent === callerId || d.toAgent === callerId);
+    const root = rootTaskId ? all.find((d) => d.id === rootTaskId) : undefined;
+    if (rootTaskId && !root) return { tasks: [], edges: [] };
+    const byChildThread = new Map(full.map((d) => [d.childThreadId, d]));
+    const inScope = (d: Delegation): boolean => {
+      if (!root) return true;
+      let childThreadId = d.childThreadId;
+      const seen = new Set<string>();
+      while (childThreadId && !seen.has(childThreadId)) {
+        seen.add(childThreadId);
+        const cur = byChildThread.get(childThreadId);
+        if (!cur || !cur.parentThreadId) break;
+        if (cur.parentThreadId === root.childThreadId) return true;
+        childThreadId = cur.parentThreadId;
+      }
+      return d.id === root.id;
+    };
+    const scoped = all.filter(inScope);
+    const scopedIds = new Set(scoped.map((d) => d.id));
+    const tasks = scoped.map((d) => ({
+      taskId: d.id, childThreadId: d.childThreadId,
+      parent: d.parentThreadId ? (byChildThread.get(d.parentThreadId)?.id ?? null) : null,
+      from: d.fromAgent, to: d.toAgent, role: d.role, status: d.status, isolation: d.isolation,
+      createdAt: d.createdAt, updatedAt: d.updatedAt,
+    }));
+    const edges: Array<{ from: string; to: string; type: string }> = [];
+    for (const d of scoped) {
+      if (!d.parentThreadId) continue;
+      const parent = byChildThread.get(d.parentThreadId);
+      if (parent && scopedIds.has(parent.id) && scopedIds.has(d.id)) {
+        edges.push({ from: parent.id, to: d.id, type: 'delegated' });
+      }
+    }
+    return { tasks, edges };
   }
 
   /**
@@ -444,7 +497,7 @@ export class Orchestrator {
     const timeoutS = cfg.limits.consultTimeoutS;
     const prompt = this.buildFollowUpPrompt(thread, target, message, d?.worktreePath ?? null);
     // 原生会话恢复：claude 运行时且已拿到 session_id 时注入 --resume；其余走 portable 降级
-    const resumeTarget: Agent = thread.sessionId && target.runtime === 'claude'
+    const resumeTarget: Agent = thread.sessionId && resolveCapabilities(target).sessionResume
       ? { ...target, wake: { ...target.wake, args: [...target.wake.args, '--resume', thread.sessionId] } }
       : target;
     return await this.runTurn({
@@ -467,7 +520,7 @@ export class Orchestrator {
     let target: Agent = opts.worktreePath
       ? { ...opts.target, cwd: opts.worktreePath }
       : opts.target;
-    const steerable = opts.target.wake.steerable === true;
+    const steerable = resolveCapabilities(opts.target).steer;
     this.activeThreads.add(opts.childThreadId);
     let tempToken: string | undefined;
     try {
@@ -645,7 +698,7 @@ export class Orchestrator {
   private buildFollowUpPrompt(thread: Thread, target: Agent, message: string, worktreePath: string | null): string {
     const lines: string[] = [];
     lines.push('续接线程 ' + thread.id + '（第 ' + (thread.hop + 1) + ' 轮）。');
-    if (thread.sessionId && target.runtime === 'claude') {
+    if (thread.sessionId && resolveCapabilities(target).sessionResume) {
       lines.push('Hub 已通过 --resume ' + thread.sessionId + ' 恢复你的上一轮会话，请基于它继续。');
     } else {
       lines.push('本运行时不支持原生会话恢复，以下一轮结论摘要作为上下文续接（PortableContextHandoff 降级）。');

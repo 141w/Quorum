@@ -43,6 +43,16 @@ export interface WakeSpec {
   steerable?: boolean;
 }
 
+/** 能力声明：描述 Agent 运行时支持哪些编排动作（借鉴 T3 Code ProviderCapabilities）。 */
+export interface AgentCapabilities {
+  steer: boolean;
+  sessionResume: boolean;
+  worktree: boolean;
+  structuredOutput: boolean;
+  mcp: boolean;
+  fork: boolean;
+}
+
 export interface Agent {
   id: string;
   runtime: Runtime;
@@ -56,6 +66,8 @@ export interface Agent {
   role: AgentRole;
   /** 是否允许群主 Quorum 向它派发任务；默认 true */
   dispatchable: boolean;
+  /** 显式能力声明；未提供时按 runtime/wakeMode/wake 推断 */
+  capabilities?: Partial<AgentCapabilities>;
   /** 该 Agent 接入 Hub 所用的 token（install 时写入其 MCP 配置） */
   token: string;
   createdAt: string;
