@@ -108,6 +108,7 @@ export const MCP_TOOLS: ToolDef[] = [
       mode: { type: 'string', enum: ['wait', 'async'] },
       timeout_s: { type: 'number' },
       parentThreadId: { type: 'string', description: '委派链上的父线程 id' },
+      host: { type: 'string', description: '执行宿主 id（hub.json 的 hosts 里声明；缺省 local）' },
     }, ['to', 'task']),
     cap: 'orchestrate',
   },
@@ -280,6 +281,7 @@ export async function callMcpTool(ctx: McpContext, name: string, args: Record<st
           mode: args.mode === 'async' ? 'async' : 'wait',
           timeoutS: typeof args.timeout_s === 'number' ? args.timeout_s : undefined,
           parentThreadId: str(args.parentThreadId) || undefined,
+          host: str(args.host) || undefined,
         });
         return { text: JSON.stringify(r, null, 2) };
       }

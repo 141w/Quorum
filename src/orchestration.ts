@@ -7,7 +7,8 @@
  * thread_read 分页。进程管理与存储复用 Waker / Store，不重复造轮子。
  */
 import { join } from 'node:path';
-import type { Agent, Delegation, DelegationIsolation, DelegationRole, HubConfig, Message, SendMode, Thread } from './types.js';
+import type { Agent, Delegation, DelegationIsolation, DelegationRole, HostSpec, HubConfig, Message, SendMode, Thread } from './types.js';
+import { isRemote, resolveHost } from './host-router.js';
 import { isQuorumRole } from './types.js';
 import type { Store } from './store.js';
 import type { Waker } from './waker.js';
@@ -43,6 +44,8 @@ export interface DelegateInput {
   timeoutS?: number;
   /** 委派链上的父线程（子线程回指） */
   parentThreadId?: string;
+  /** 执行宿主 id（缺省 local）；远端宿主时子任务在 ssh 主机上跑 */
+  host?: string;
 }
 
 export interface DelegateResult {
@@ -57,6 +60,8 @@ export interface DelegateResult {
   /** wait 模式超时：任务仍在跑，等待 Hub 唤醒（禁止轮询契约） */
   waitTimedOut?: boolean;
   next?: string;
+  /** 执行宿主 id（缺省 local） */
+  host?: string;
   worktree?: { path: string; diffStat: string; files: string[] } | null;
 }
 
@@ -79,6 +84,8 @@ export interface TaskStatus {
   outputError: string | null;
   worktree: { path: string } | null;
   sessionId: string | null;
+  /** 执行宿主 id（缺省 local） */
+  host?: string;
   graph?: { parent: string | null; children: string[] };
   next?: string;
 }
@@ -116,6 +123,8 @@ interface TurnOpts {
   generation?: number;
   /** 该回合签名给 Pi 扩展的临时 session token（只经 spawn env 传递） */
   tempToken?: string;
+  /** 执行宿主（缺省本机）；远端时 Waker 用 ssh 包装命令 */
+  host?: HostSpec;
 }
 
 export class Orchestrator {
@@ -172,6 +181,17 @@ export class Orchestrator {
       );
     }
 
+    // 执行宿主：显式 host 优先，否则回落本机。未知 id 明确报错，不静默降级到本机。
+    const host = resolveHost(cfg.hosts ?? [], input.host);
+    if (!host) {
+      throw new HubError('未知执行宿主: ' + input.host + '（在 hub.json 的 hosts 里声明）', 'host_not_found', 400);
+    }
+    // 远端宿主不支持 pi（MCP 扩展/回调都在 Hub 本机）；必须在建 worktree 之前拒绝，
+    // 否则留下孤儿远端 worktree + failed 任务无人清理。
+    if (isRemote(host) && target.runtime === 'pi') {
+      throw new HubError('远端宿主暂不支持 pi 运行时（MCP 扩展与回调地址都在 Hub 本机）', 'host_runtime_unsupported', 400);
+    }
+
     const active = this.deps.waker.activeCount(target.id);
     if (active >= cfg.limits.maxConcurrentPerAgent) {
       throw new HubError('Agent ' + target.id + ' 正在会诊中（并发上限 ' + cfg.limits.maxConcurrentPerAgent + '）', 'agent_busy', 429);
@@ -182,10 +202,23 @@ export class Orchestrator {
     const now = nowIso();
 
     let worktreePath: string | null = null;
+    let worktreeBase: string | null = null;
     if (isolation === 'worktree') {
-      const wt = createWorktree(target.cwd || process.cwd(), taskId);
+      // 远端宿主：base 目录优先用 host.cwd（远端仓库根），否则用显式配置的 target.cwd；
+      // 不能用本机 process.cwd() 兜底（那是 Hub 本机路径，远端 git 会 cd 失败）。
+      let baseDir: string;
+      if (isRemote(host)) {
+        // 远端只能用 host.cwd：target.cwd 是 Hub 本机路径（makeAgent 恒填 process.cwd()），
+        // 用它会 cd 到远端同名路径或报看不懂的错误。
+        baseDir = (host as HostSpec).cwd || '';
+        if (!baseDir) throw new HubError('远端宿主 ' + (host as HostSpec).id + ' 未配置 cwd，无法在其上切 worktree', 'host_no_cwd', 400);
+      } else {
+        baseDir = target.cwd || process.cwd();
+      }
+      const wt = createWorktree(baseDir, taskId, host);
       if (!wt.ok) throw new HubError(wt.error, 'worktree_failed', 400);
       worktreePath = wt.info.path;
+      worktreeBase = baseDir;
     }
 
     this.deps.store.insertThread({
@@ -199,8 +232,10 @@ export class Orchestrator {
       clientRequestId, sessionId: null, outputJson: null, outputError: null,
       worktreePath, pendingQuestionJson: null, createdAt: now, updatedAt: now,
       outputSchemaJson: input.outputSchema ? JSON.stringify(input.outputSchema) : null,
+      host: host.id,
+      worktreeBase,
     } as Delegation);
-    this.deps.emit('task.created', childThreadId, fromAgent.id, { taskId, to: target.id, role, isolation });
+    this.deps.emit('task.created', childThreadId, fromAgent.id, { taskId, to: target.id, role, isolation, host: host.id });
 
     const msg: Message = {
       id: shortId('msg'), threadId: childThreadId, from: fromAgent.id, to: [target.id],
@@ -216,11 +251,11 @@ export class Orchestrator {
       from: fromAgent, target, task, role, childThreadId,
       worktreePath: worktreePath ?? undefined, outputSchema: input.outputSchema,
     });
-    const runPromise = this.runTurn({ taskId, childThreadId, target, prompt, timeoutS, worktreePath, role, outputSchema: input.outputSchema, generation: this.generations.get(childThreadId) ?? 0 });
+    const runPromise = this.runTurn({ taskId, childThreadId, target, prompt, timeoutS, worktreePath, role, outputSchema: input.outputSchema, generation: this.generations.get(childThreadId) ?? 0, host });
 
     if (input.mode === 'async') {
       void runPromise.catch(() => { /* 收尾路径已落库与事件 */ });
-      return { taskId, childThreadId, status: 'running', sessionId: null, answer: null };
+      return { taskId, childThreadId, status: 'running', sessionId: null, answer: null, host: host.id };
     }
 
     // wait 模式：超时不杀任务（响应式唤醒契约），交给 task_status / 事件通知
@@ -258,6 +293,7 @@ export class Orchestrator {
       outputError: d.outputError,
       worktree: d.worktreePath ? { path: d.worktreePath } : null,
       sessionId: d.sessionId ?? thread?.sessionId ?? null,
+      host: d.host ?? 'local',
       graph: {
         parent: d.parentThreadId ? (parentByThread.get(d.parentThreadId)?.id ?? null) : null,
         children: allDelegations
@@ -340,8 +376,28 @@ export class Orchestrator {
     let worktreeRemoved = false;
     if (d.worktreePath) {
       const cfg = this.deps.getConfig();
-      const baseDir = resolveAgent(cfg, d.toAgent)?.cwd ?? process.cwd();
-      worktreeRemoved = removeWorktree(baseDir, d.worktreePath).ok;
+      const cancelHost = resolveHost(cfg.hosts ?? [], d.host ?? undefined);
+      // 宿主已从配置删除时，绝不能回落到本机 git 去删远端路径（必然失败并泄漏远端 worktree）。
+      if (d.host && d.host !== 'local' && !cancelHost) {
+        this.deps.emit('task.canceled', d.childThreadId, d.fromAgent, { taskId, killed, worktreeRemoved: false, worktreeError: '执行宿主 ' + d.host + ' 已不存在，未回收远端 worktree' });
+        return { ok: true, killed, worktreeRemoved: false };
+      }
+      // 优先用创建时持久化的 base（host.cwd/agent.cwd 之后可能被改或 Agent 被删）；
+      // 没有历史记录时才回退当前配置。
+      let baseDir: string;
+      if (d.worktreeBase) baseDir = d.worktreeBase;
+      else if (isRemote(cancelHost)) baseDir = (cancelHost as HostSpec).cwd || '';
+      else baseDir = resolveAgent(cfg, d.toAgent)?.cwd ?? process.cwd();
+      if (!baseDir) {
+        this.deps.emit('task.canceled', d.childThreadId, d.fromAgent, { taskId, killed, worktreeRemoved: false, worktreeError: '执行宿主 ' + (d.host ?? 'local') + ' 未配置 cwd，未回收 worktree ' + d.worktreePath });
+        return { ok: true, killed, worktreeRemoved: false };
+      }
+      const rm = removeWorktree(baseDir, d.worktreePath, cancelHost ?? undefined);
+      worktreeRemoved = rm.ok;
+      if (!rm.ok && rm.error) {
+        this.deps.emit('task.canceled', d.childThreadId, d.fromAgent, { taskId, killed, worktreeRemoved: false, worktreeError: rm.error });
+        return { ok: true, killed, worktreeRemoved: false };
+      }
     }
     this.deps.emit('task.canceled', d.childThreadId, d.fromAgent, { taskId, killed });
     return { ok: true, killed, worktreeRemoved };
@@ -383,7 +439,7 @@ export class Orchestrator {
       const killed = this.deps.waker.stopThread(threadId);
       this.queues.delete(threadId);
       this.deps.store.updateThread(threadId, { status: 'working', updatedAt: nowIso() });
-      void this.startTurn(thread, target, body, fromAgentId, { force: true }).catch(() => { /* 已落库 */ });
+      void this.startTurn(thread, target, body, fromAgentId, { force: true }).catch((e) => { this.markTurnError(thread.id, e); });
       return { status: 'restarted', steered: false, killed };
     }
 
@@ -395,7 +451,7 @@ export class Orchestrator {
       if (!running) void this.drainQueue(threadId);
       return { status: 'queued', steered: false };
     }
-    void this.startTurn(thread, target, body, fromAgentId).catch(() => { /* 已落库 */ });
+    void this.startTurn(thread, target, body, fromAgentId).catch((e) => { this.markTurnError(thread.id, e); });
     return { status: 'sending', steered: false };
   }
 
@@ -469,6 +525,23 @@ export class Orchestrator {
 
   // ---------------------------------------------------------------- 内部：回合执行
 
+  /** fire-and-forget 的 startTurn 抛错兜底：把卡在 working/submitted 的线程标 failed，避免永久 hang。 */
+  private markTurnError(threadId: string, err: unknown): void {
+    const msg = err instanceof Error ? err.message : String(err);
+    try {
+      const t = this.deps.store.getThread(threadId);
+      if (t && (t.status === 'working' || t.status === 'submitted')) {
+        this.deps.store.updateThread(threadId, { status: 'failed', resolution: 'turn_error: ' + msg.slice(0, 120), updatedAt: nowIso() });
+      }
+      // 任务单也要落 failed，否则 task_status 会一直报 running（它读 d.status）。
+      const d = this.deps.store.getDelegationByChildThreadId(threadId);
+      if (d && (d.status === 'running' || d.status === 'queued')) {
+        this.deps.store.updateDelegation(d.id, { status: 'failed', updatedAt: nowIso() });
+      }
+      this.deps.emit('thread.error', threadId, null, { error: msg.slice(0, 240) });
+    } catch { /* 兜底日志失败不应再抛 */ }
+  }
+
   private enqueue(threadId: string, message: string, fromAgentId: string): void {
     const q = this.queues.get(threadId) ?? [];
     q.push(fromAgentId + '\u0000' + message);
@@ -487,12 +560,18 @@ export class Orchestrator {
       this.deps.store.updateThread(thread.id, { status: 'failed', resolution: '跳数超限', updatedAt: nowIso() });
       throw new HubError('线程跳数超过上限 ' + cfg.limits.maxHops, 'hop_limit', 429);
     }
+    // 先校验、后变更：宿主解析/校验必须先于 updateThread/insertMessage，否则 startTurn 的
+    // 400 会被 threadSend 的 .catch(()=>{}) 吞掉，线程永久卡在 working、消息永远 pending。
+    const d = this.deps.store.getDelegationByChildThreadId(thread.id);
+    const turnHost = resolveHost(cfg.hosts ?? [], d?.host ?? undefined) ?? undefined;
+    if (d?.host && d.host !== 'local' && !turnHost) {
+      throw new HubError('未知执行宿主: ' + d.host + '（任务创建时的宿主已不在 hub.json 的 hosts 里）', 'host_not_found', 400);
+    }
     this.deps.store.updateThread(thread.id, { hop, status: 'working', updatedAt: nowIso() });
     this.deps.store.insertMessage({
       id: shortId('msg'), threadId: thread.id, from: fromAgentId, to: [target.id],
       type: 'question', text: message, context: null, hop, status: 'pending', createdAt: nowIso(),
     });
-    const d = this.deps.store.listDelegations(200).find((x) => x.childThreadId === thread.id) ?? null;
     const taskId = d?.id ?? null;
     const timeoutS = cfg.limits.consultTimeoutS;
     const prompt = this.buildFollowUpPrompt(thread, target, message, d?.worktreePath ?? null);
@@ -506,6 +585,7 @@ export class Orchestrator {
       role: d?.role as DelegationRole | undefined,
       respondedBy: opts?.respondedBy,
       generation: this.generations.get(thread.id) ?? 0,
+      host: turnHost,
     });
   }
 
@@ -546,7 +626,7 @@ export class Orchestrator {
         const baseArgs = target.wake.args.filter((a) => !NO_TOOL_ARGS.has(a));
         target = { ...target, wake: { ...target.wake, args: [...baseArgs, '--extension', ext] } };
       }
-      const res = await this.deps.waker.run(target, opts.prompt, opts.timeoutS, opts.childThreadId, { keepStdinOpen: steerable, tempToken, mcpUrl: this.mcpUrl() });
+      const res = await this.deps.waker.run(target, opts.prompt, opts.timeoutS, opts.childThreadId, { keepStdinOpen: steerable, tempToken, mcpUrl: this.mcpUrl(), host: opts.host, worktreePath: opts.worktreePath });
       return await this.finishTurn(opts, res);
     } finally {
       if (tempToken) revokeSession(tempToken);
@@ -617,7 +697,7 @@ export class Orchestrator {
 
     let worktree: DelegateResult['worktree'] = null;
     if (opts.worktreePath) {
-      const diff = collectWorktreeDiff(opts.worktreePath);
+      const diff = collectWorktreeDiff(opts.worktreePath, opts.host);
       worktree = { path: opts.worktreePath, diffStat: diff.stat, files: diff.files };
     }
 
@@ -655,6 +735,7 @@ export class Orchestrator {
       taskId: opts.taskId ?? '', childThreadId: opts.childThreadId,
       status: finalOk ? 'completed' : (res.ok ? 'pending_question' : 'failed'),
       sessionId, answer, hasPendingQuestion, worktree,
+      host: opts.host?.id ?? 'local',
     };
   }
 
@@ -676,7 +757,15 @@ export class Orchestrator {
         const cfg = this.deps.getConfig();
         const target = resolveAgent(cfg, thread.toAgent);
         if (!target) { q.length = 0; break; }
-        await this.startTurn(thread, target, message, fromAgentId);
+        try {
+          await this.startTurn(thread, target, message, fromAgentId);
+        } catch (e) {
+          // drainQueue 是 fire-and-forget（void drainQueue），异常逃逸会成 unhandledRejection 甚至崩进程；
+          // 且这条消息已 q.shift() 出队，必须在此兜底标记失败，不能静默丢。
+          this.markTurnError(threadId, e);
+          q.length = 0;
+          break;
+        }
       }
     } finally {
       this.draining.delete(threadId);

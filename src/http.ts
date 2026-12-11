@@ -263,7 +263,12 @@ async function handle(
   if (req.method === 'GET' && path === '/v1/hosts') {
     requireCap(auth, 'read');
     requireHuman(agent);
-    sendJson(res, 200, scanHosts(svc.cfg.shell?.defaultTerminal ?? 'warp', svc.cfg.home));
+    const scan = scanHosts(svc.cfg.shell?.defaultTerminal ?? 'warp', svc.cfg.home);
+    // 已配置执行宿主的元信息（不探活，避免 HTTP 请求被 ssh 超时拖住；探活走 CLI hosts）。
+    const configuredHosts = (svc.cfg.hosts ?? []).map((h) => ({
+      id: h.id, kind: h.kind, target: h.target ?? null, cwd: h.cwd ?? null, displayName: h.displayName ?? h.id,
+    }));
+    sendJson(res, 200, { ...scan, configuredHosts });
     return;
   }
 
@@ -1099,6 +1104,7 @@ async function handle(
       mode: body.mode === 'async' ? 'async' : 'wait',
       timeoutS: typeof body.timeoutS === 'number' ? body.timeoutS : (typeof body.timeout_s === 'number' ? body.timeout_s : undefined),
       parentThreadId: typeof body.parentThreadId === 'string' ? body.parentThreadId : undefined,
+      host: typeof body.host === 'string' ? body.host.trim() : undefined,
     });
     sendJson(res, 200, result);
     return;

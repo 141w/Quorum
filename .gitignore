@@ -8,6 +8,8 @@ dist/
 .agent-hub/
 .tmp-pi-home/
 .*-smoke-home/
+.host-routing-home/
+.host-remote-exec-home/
 vendor/pi/node_modules/
 *.log
 .DS_Store

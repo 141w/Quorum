@@ -4,7 +4,8 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import type { Agent, WakeSpec } from './types.js';
+import type { Agent, HostSpec, WakeSpec } from './types.js';
+import { isRemote, wrapRemote } from './host-router.js';
 import { estimateTokens } from './util.js';
 import { revokeSession } from './session.js';
 
@@ -101,7 +102,7 @@ export class Waker {
     }
   }
 
-  async run(agent: Agent, prompt: string, timeoutS: number, threadId: string, opts?: { keepStdinOpen?: boolean; tempToken?: string; mcpUrl?: string }): Promise<ConsultResult> {
+  async run(agent: Agent, prompt: string, timeoutS: number, threadId: string, opts?: { keepStdinOpen?: boolean; tempToken?: string; mcpUrl?: string; host?: HostSpec; worktreePath?: string | null }): Promise<ConsultResult> {
     const spec: WakeSpec = agent.wake;
     if (!spec.command) {
       return { ok: false, text: 'Agent ' + agent.id + ' 未配置 wake.command', timedOut: false, exitCode: null, elapsedMs: 0, stderrTail: '', tokensEstimated: 0 };
@@ -114,8 +115,10 @@ export class Waker {
       if (!env.QUORUM_MCP_URL && opts?.mcpUrl) env.QUORUM_MCP_URL = opts.mcpUrl;
     }
 
-    const cwd = agent.cwd || process.cwd();
-    if (!existsSync(cwd)) {
+    const remote = isRemote(opts?.host);
+    // 远端宿主：cwd 由 ssh 的 cd 前缀承担，本地不做存在性检查（本机看不到远端路径）。
+    const cwd = remote ? process.cwd() : (agent.cwd || process.cwd());
+    if (!remote && !existsSync(cwd)) {
       if (opts?.tempToken) revokeSession(opts.tempToken);
       return {
         ok: false,
@@ -123,17 +126,65 @@ export class Waker {
         timedOut: false, exitCode: null, elapsedMs: Date.now() - startedAt, stderrTail: '', tokensEstimated: estimateTokens(prompt),
       };
     }
-    const resolvedCmd = resolveCommand(spec.command, env.PATH ?? '');
-    if (!resolvedCmd) {
-      if (opts?.tempToken) revokeSession(opts.tempToken);
-      return {
-        ok: false,
-        text: '会诊实例启动失败：找不到可执行文件 ' + spec.command + '（已在这些目录里找过：' + (env.PATH ?? '').split(':').slice(0, 6).join('、') + ' …）。请在 wake.command 里写绝对路径，或把该命令加进 PATH',
-        timedOut: false, exitCode: null, elapsedMs: Date.now() - startedAt, stderrTail: '', tokensEstimated: estimateTokens(prompt),
-      };
+    // 远端宿主的可执行文件解析交给远端 shell 的 PATH；本地仍做起飞前检查，避免 spawn ENOENT。
+    let spawnCmd: string;
+    let spawnArgs: string[];
+    if (remote) {
+      // pi 的 MCP 扩展路径与 QUORUM_MCP_* 回调地址都是 Hub 本机资源，远端无法使用：明确拒绝，
+      // 避免静默退化成「没有 submit_output / pending_question 回调」的残缺回合。
+      if (agent.runtime === 'pi') {
+        if (opts?.tempToken) revokeSession(opts.tempToken);
+        return {
+          ok: false,
+          text: '远端宿主暂不支持 pi 运行时（MCP 扩展与回调地址都在 Hub 本机）',
+          timedOut: false, exitCode: null, elapsedMs: Date.now() - startedAt, stderrTail: '', tokensEstimated: estimateTokens(prompt),
+        };
+      }
+      // 远端工作目录：worktree 隔离用远端 worktreePath；否则必须用 host.cwd。
+      // 绝不用 agent.cwd —— 它是 Hub 本机路径（makeAgent 恒填 process.cwd()），
+      // 若远端恰好有同名路径会静默跑错目录，否则得到看不懂的 cd 错误。
+      const remoteCwd = (opts?.worktreePath || opts?.host?.cwd || '').trim();
+      if (!remoteCwd) {
+        if (opts?.tempToken) revokeSession(opts.tempToken);
+        return {
+          ok: false,
+          text: '远端宿主 ' + (opts?.host?.id ?? '') + ' 未指定工作目录：请在 hub.json 的 hosts 里配置 cwd，或让 Agent 指定远端 cwd',
+          timedOut: false, exitCode: null, elapsedMs: Date.now() - startedAt, stderrTail: '', tokensEstimated: estimateTokens(prompt),
+        };
+      }
+      // 只透传显式声明的 spec.env；QUORUM_MCP_* 指向本机 127.0.0.1，不能带到远端（远端拿不到本机 Hub）。
+      // 已知限制：远端回合超时只会杀掉本地 ssh 客户端，远端进程可能残留（持有 worktree/branch）。
+      // 不用 `timeout` 包远端命令，因为 macOS 远端默认没有 GNU timeout，会破坏所有远端委派。
+      const remoteEnv = { ...(spec.env ?? {}) };
+      let wrapped: { command: string; args: string[] };
+      try {
+        wrapped = wrapRemote(opts?.host, spec.command, spec.args, { cwd: remoteCwd, env: remoteEnv });
+      } catch (err) {
+        // target 非法（前导 - / 空白）等：返回 ok:false，避免异常逃逸导致线程卡在 running。
+        if (opts?.tempToken) revokeSession(opts.tempToken);
+        return {
+          ok: false,
+          text: '远端宿主 ' + (opts?.host?.id ?? '') + ' 启动失败: ' + String(err instanceof Error ? err.message : err),
+          timedOut: false, exitCode: null, elapsedMs: Date.now() - startedAt, stderrTail: '', tokensEstimated: estimateTokens(prompt),
+        };
+      }
+      spawnCmd = wrapped.command;
+      spawnArgs = wrapped.args;
+    } else {
+      const resolvedCmd = resolveCommand(spec.command, env.PATH ?? '');
+      if (!resolvedCmd) {
+        if (opts?.tempToken) revokeSession(opts.tempToken);
+        return {
+          ok: false,
+          text: '会诊实例启动失败：找不到可执行文件 ' + spec.command + '（已在这些目录里找过：' + (env.PATH ?? '').split(':').slice(0, 6).join('、') + ' …）。请在 wake.command 里写绝对路径，或把该命令加进 PATH',
+          timedOut: false, exitCode: null, elapsedMs: Date.now() - startedAt, stderrTail: '', tokensEstimated: estimateTokens(prompt),
+        };
+      }
+      spawnCmd = resolvedCmd;
+      spawnArgs = spec.args;
     }
 
-    const child = spawn(resolvedCmd, spec.args, {
+    const child = spawn(spawnCmd, spawnArgs, {
       cwd,
       env,
       detached: true,

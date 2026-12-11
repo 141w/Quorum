@@ -260,7 +260,7 @@ Quorum 与 T3 Code 都支持 outputSchema / submit_output（Quorum 明确从 T3 
 3. **会诊语义**：ask_agent（一次性只读求助）与 delegate_task（写任务）严格分离，成本可控。
 4. **轻量但完整**：17 个 MCP 工具、会话级鉴权、worktree 隔离、outputSchema、handoff 全部落地，核心代码量仅 T3 packages 的 1/25。
 
-> **2026-12-11 落地更新**：已从本报告借鉴项中实现 3 项——能力驱动 Provider 声明与门禁（`src/types.ts` / `src/config.ts` / `src/mcp-tools.ts` / `src/orchestration.ts`）、Agent 配置化目录（`src/agent-catalog.ts` / `src/host-discovery.ts`）、任务执行图（`task_graph` 工具 + `task_status.graph`）。详见 `docs/superpowers/plans/2026-12-11-quorum-orchestration-enhancements.md`。
+> **2026-12-11 落地更新**：已从本报告借鉴项中实现 4 项——能力驱动 Provider 声明与门禁、Agent 配置化目录、任务执行图、**多宿主路由**（`src/host-router.ts` + `HostSpec` + `delegate_task.host`，远端经 ssh 执行）。详见 `docs/superpowers/plans/2026-12-11-quorum-orchestration-enhancements.md` 与 `docs/superpowers/plans/2026-12-11-multi-host-routing.md`。
 
 ### 11.2 可从 Orca 借鉴（按优先级）
 
@@ -268,7 +268,7 @@ Quorum 与 T3 Code 都支持 outputSchema / submit_output（Quorum 明确从 T3 
 | :--- | :--- | :--- | :--- |
 | P0 | Bot 入口 | src/main/bots/：Slack/Linear/GitHub Webhook → Agent | 从 Agent 内部工具扩展到人从外部平台触发协作 |
 | P0 | 持久 PTY daemon | src/main/daemon/ + Rust orca-terminal-host | 终端 Agent 在壳重启/更新后继续跑 |
-| P0 | 多宿主路由 | local/ssh:/runtime: worktree 创建路由 | 打破 127.0.0.1 单机限制，支持远端 Agent |
+| P0 | 多宿主路由 ✅ 已落地（2026-12-11） | local/ssh:/runtime: worktree 创建路由 | 新增 `src/host-router.ts` + `HostSpec`，delegate_task 支持 `host`，远端走 ssh 包装 |
 | P1 | 移动端审批 | Cloud Relay + APNs/FCM + 24h session | pending_request 可由手机端人类拍板 |
 | P1 | Agent 配置化目录 ✅ 已落地（2026-12-11） | 48 TuiAgent ID + 22 ACP spec + detect/launch 声明 | 新增 `src/agent-catalog.ts`，host-discovery 从目录派生探测项 |
 | P1 | Diff 逐行批注 | docs/site/content/docs/review/annotate-ai-diff | 群主/worktree 产出 diff 可在 OMB 页内批注回灌 |
