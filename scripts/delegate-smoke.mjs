@@ -169,6 +169,13 @@ async function main() {
   const dNoCap = await fetch(URL_BASE + '/v1/delegate', { method: 'POST', headers: SH, body: JSON.stringify({ to: 'echo-worker', task: 'x' }) });
   check('read cap 调 delegate → 403', dNoCap.status === 403, dNoCap.status);
 
+  console.log('8) 委派频率与预算');
+  const rateTask = await fetch(URL_BASE + '/v1/delegate', {
+    method: 'POST', headers: H,
+    body: JSON.stringify({ to: 'echo-worker', task: 'rate-probe', mode: 'async', clientRequestId: 'rate-probe-1' }),
+  });
+  check('首次委派未被频率限制', rateTask.status === 200, rateTask.status);
+
   serve.kill('SIGTERM');
   console.log(failures === 0 ? '\ndelegate-smoke: 全部通过' : '\ndelegate-smoke: ' + failures + ' 项失败');
   process.exit(failures === 0 ? 0 : 1);

@@ -1,16 +1,24 @@
-# Agent Hub — P0 最小 MVP + 群主 Quorum
+# Agent Hub — 跨厂商 Agent 协作总线 + 群主 Quorum
 
-跨厂商 AI Agent 协作总线 + 群主 Quorum + OpenMausBot 风格会诊界面 + Electron 壳。Hub 是事实源，壳只做展示与交互；群主由从源码构建的 **pi** 驱动，负责分诊、派发、贴条、升级给人，并可在受控条件下直连浏览器中继。
+跨厂商 AI Agent 协作总线 + 群主 Quorum + Astryx 会诊界面 + Electron 壳。Hub 是事实源，壳只做展示与交互；群主由从源码构建的 **pi** 驱动，负责分诊、派发、贴条、升级给人，并可在受控条件下直连浏览器中继。
 
-> **2026-12-09 当前状态（v0.3.0 Quorum）**：NEXT_PLAN v4 五阶段与 v5 日常化计划 M1-M3 均已落地——OMB 会诊页是**唯一入口**，CLI 类 Agent 走系统默认终端原生贴合，内置 xterm/pty 与旧工作台已彻底下线，产物为 `Quorum.app` / `Quorum-<ver>-arm64.dmg`（纯 JS，无原生模块，ad-hoc 签名）。跨厂商互联支持 `POST /mcp`（HTTP JSON-RPC，含 `?profile=standard|direct` 工具集过滤）、会话级 Bearer、`delegate_task`（worktree 隔离）、`thread_send` 四态、`thread_read` 分页、`outputSchema` 与交接包。完整安装、验证矩阵与已知限制见 [docs/DELIVERY.md](docs/DELIVERY.md)，文档导航见 [docs/README.md](docs/README.md)。
+> **2026-12-12 当前状态（v0.3.0 Quorum，含 PR #1）**：入口是 React + Astryx 的 `web/app/`（`app.html`）；旧 `web/omb.html` 已废弃，仅作历史回落与 smoke 夹具。CLI 类 Agent 走系统默认终端原生贴合，内置 xterm/pty 已下线，产物为 `Quorum.app` / `Quorum-<ver>-arm64.dmg`（纯 JS，无原生模块，ad-hoc 签名）。
+>
+> 跨厂商互联：`POST /mcp`（HTTP JSON-RPC，`?profile=standard|direct` 工具集过滤）、会话级 Bearer、`delegate_task`（worktree 隔离）、`task_graph`、`thread_send` 四态、`thread_read` 分页、`outputSchema`、交接包，以及**多宿主路由**（委派到远端 SSH 主机执行）。
+>
+> 编排层新增：能力驱动 Provider（`capabilities` 六项 + 门禁）、声明式 Agent 目录（`src/agent-catalog.ts`）、任务执行图。完整安装、验证矩阵与已知限制见 [docs/DELIVERY.md](docs/DELIVERY.md)，文档导航见 [docs/README.md](docs/README.md)。
 
-本目录在方案之上实现了：MCP stdio 垫片（任何支持 MCP 的 Agent 都能接入）、三个运行时的配置安装/卸载/回滚、群聊式 CLI 日志与 SSE 事件流、急停、LaunchAgent 服务化与 `doctor` 自检。
+本目录在方案之上实现了：MCP stdio 垫片（任何支持 MCP 的 Agent 都能接入）、四个运行时（dsh / claude / codex / opencode）的配置安装/卸载/回滚、群聊式 CLI 日志与 SSE 事件流、急停、LaunchAgent 服务化与 `doctor` 自检、插件 SDK 与插件市场。
 
 ## 快速开始
 
 ```bash
 npm install
-npm run build
+npm run build            # Hub（tsc）
+npm run build:web        # React/Astryx 前端 → web/dist/app.js
+npm run build:plugin-sdk # 插件 SDK 与脚手架
+npm run build:status     # Go 状态 sidecar（可选，壳需要）
+# 或一次跑完所有构建与验证：npm run verify
 
 # 0. 从 vendor/pi 源码构建 pi（只需一次；不调用本机全局 pi）
 npm run build:pi
@@ -84,16 +92,17 @@ Hub 校验并执行：dispatch / note / close_thread / escalate
 
 **它不能做什么（结构性限制）**
 
-- 不能读写文件、执行命令、联网：pi 以 `--no-tools --no-extensions --no-mcp` 运行。
+- 默认不能读写文件、执行命令、联网：pi 以 `--no-tools --no-extensions --no-mcp` 运行。
+- 唯一例外是**可选的浏览器中继**（`quorum.browse.enabled=true`）：只挂 chrome-devtools-mcp，并经域名白名单 + 工具白名单 + 单次调用上限 + 审计日志四层闸门；默认关闭。
 - 不能向自己、human 或其他群主派发；manual 目标只能升级给人。
 - 不能绕过 Hub 的限额：跳数、预算、频率、并发、派发冷却、每小时派发上限都在 Hub 侧再次校验。
 - 不会因为自己的动作再次触发自己：`quorum.*`（含旧名 `steward.*`）事件、群主自己发的群消息、群主自己建的线程都会被忽略。
 
 **触发方式**
 
-- 事件：新线程、manual 待回复、咨询失败/超时、命中限额、群聊里 `@Quorum`（`@steward` 仍兼容）；防抖默认 3 秒。
-- 定时：默认每 60 秒检查一次，只有存在未结束线程时才真正调用模型。
-- 手动：`agent-hub quorum review`（会强制跑一次，即使没有未结束线程）。
+- 事件：manual 待回复、咨询失败/超时、`limit.hit`、群聊里 `@Quorum` / `@steward` / 句首“群主”。成功的 `consult.finished`、human 自己新建的线程、Agent 自己的群聊消息都会被忽略，避免自激。防抖默认 3 秒。
+- 定时：内部 15s tick，但按 `intervalS`（默认 60s）+「是否存在未结束线程」判断，空闲时不调用模型。
+- 手动：`agent-hub quorum review`（强制跑一次，即使没有未结束线程；仍要求 `quorum.enabled=true`）。
 
 **两种模式**
 
@@ -110,21 +119,44 @@ Hub 校验并执行：dispatch / note / close_thread / escalate
     "mode": "auto",
     "model": "anthropic/claude-sonnet-4-5",
     "provider": "",
+    "aliases": ["steward", "群主"],
     "intervalS": 60,
     "debounceMs": 3000,
     "reviewTimeoutS": 180,
     "maxActions": 3,
     "maxDispatchesPerHour": 20,
+    "maxReviewsPerHour": 12,
+    "maxMentionsPerHour": 30,
     "dispatchCooldownS": 600,
     "maxOpenThreads": 20,
     "maxSnapshotThreads": 30,
-    "agentDir": "~/.agent-hub/pi-quorum",
-    "cwd": "~/.agent-hub/quorum-workspace"
+    "agentDir": "~/.agent-hub/pi",
+    "cwd": "~/.agent-hub/quorum-workspace",
+    "browse": {
+      "enabled": false,
+      "allowHosts": ["chat.deepseek.com"],
+      "maxPerHour": 3,
+      "maxToolCallsPerReview": 12,
+      "chromeProfileDir": "~/.agent-hub/chrome-profile"
+    }
   }
 }
 ```
 
-`agentDir` 是 pi 的隔离配置目录，`cwd` 是 Quorum 的工作目录（默认空目录，避免读到项目上下文）。`model` / `provider` 为空时使用 pi 自己的默认模型与凭据。旧版 hub.json 里的 `steward` 配置键照样能读，写回时自动改成 `quorum`。
+`agentDir` 是 pi 的隔离配置目录（默认 `<home>/pi`，**不读**本机 `~/.pi`），`cwd` 是 Quorum 的工作目录（默认空目录，避免读到项目上下文）。`model` / `provider` 为空时使用 pi 自己的默认模型与凭据。旧版 hub.json 里的 `steward` 配置键照样能读，写回时自动改成 `quorum`。
+
+**巡检配额**：`maxReviewsPerHour`（默认 12）限制自动巡检，`maxMentionsPerHour`（默认 30）限制 @ 触发；手动 `quorum review` 不受小时配额阻断，但仍计入窗口。
+
+### 群主浏览器中继（可选）
+
+默认关闭。`quorum browse on`（或 `browse.enabled=true`）后，群主会额外挂载 chrome-devtools-mcp，用于读取指定网页：
+
+- **域名白名单**：只允许 `browse.allowHosts` 里的域名，其余一律拒绝。
+- **工具白名单**：只放行导航/读取类工具，不放行任意 JS 执行。
+- **次数上限**：每次巡检最多 `maxToolCallsPerReview` 次调用，每小时最多 `maxPerHour` 次。
+- **审计**：每次调用写 `<home>/browse-audit.log`，可回溯。
+
+打开后群主就不再是「结构性无网络」，安全评估时请把它当作**有出网能力**的组件。
 
 **日志与观测**
 
@@ -136,9 +168,11 @@ agent-hub quorum status        # 最近一次巡检、执行/跳过数、派发�
 
 群主相关事件：`quorum.review_started`、`quorum.review_finished`、`quorum.action`、`quorum.skipped`、`quorum.dispatch`、`quorum.dispatch_finished`、`quorum.dispatch_failed`、`quorum.suggested`、`quorum.escalate`、`quorum.error`（旧名 `steward.*` 仅存在于历史事件里）。
 
-## 桌面壳（OMB 会诊页）
+## 桌面壳（React + Astryx 会诊页）
 
-OMB 是唯一入口：壳只做视图层，数据全走 Hub 的 HTTP / SSE；renderer 不持 Hub token，所有写操作经 preload 桥。
+唯一入口是 React + Astryx 的 `web/app/`（`web/app.html` + `web/dist/app.js`）。旧 `web/omb.html` / `omb.js` / `omb.css` 已废弃，仅作历史回落与 smoke 夹具。
+
+壳只做视图层，数据全走 Hub 的 HTTP / SSE；renderer 不持 Hub token，所有写操作经 preload 桥。主窗口只加载本入口（`will-navigate` 白名单 + 拒绝新窗口），避免渲染层任意链接读到宿主机文件。
 
 ### 启动与打包
 
@@ -149,47 +183,65 @@ cd shell && npm run package:app               # 打包 Quorum.app（hub 随包�
 
 ### 首次引导
 
-首启弹出全屏三步向导：
+首启弹出三步向导（`web/app/Onboarding.jsx`）：
 
-1. **群主模型** — BaseURL / API Key / 模型。填好 BaseURL + Key 后自动探测上游 `GET {base}/models`；没有 Key 不发请求（避免无意义的 401）。
+1. **群主模型** — BaseURL / API Key / 模型。点「检测模型」会请求上游 `GET {base}/models`；没有 Key 时请求不带 `Authorization`（可能返回 401，属预期）。
 2. **扫描本机 Agent** — 已安装的排前面，未安装的折叠进「支持的 Agent」。
 3. **选择终端** — 只列本机已安装的终端。
 
-点「跳过引导」会写入空集合：侧栏「本机 Agent」保持空白，直到你在设置页手动添加。设置页可随时重新运行引导。
+「跳过引导」只在 localStorage 写 `quorum.omb.onboarded` 标记，不写空集合；侧栏「本机 Agent」来自 Hub 注册项 + 本机探测结果。**设置页目前没有重跑向导的入口**，需要重看引导请清掉该 localStorage 键后刷新。
 
 ### 侧栏
 
-- **会诊群**：恒定在顶部。
-- **本机 Agent**：只列你显式添加过的（记在 `quorum.omb.addedAgents`）。Hub 预置但你没添加的不会出现在这里。
+- **会诊**：恒定在顶部，进群聊视图。
+- **本机 Agent**：来自 Hub 已注册 Agent + 本机探测候选（`useOmb.js` 过滤掉 `unregistered` 项），不是你手动维护的独立列表。
+- 另有：搜索、未读提醒条、`⌘/Ctrl+B` 折叠成 rail、底部「插件市场」与「设置」入口。
 
 ### 设置页分区
 
-| 分区 | 内容 |
+实际是左侧四个 Tab（`web/app/SettingsView.jsx`）：
+
+| Tab | 内容 |
 | --- | --- |
-| 终端与 Agents | 默认终端（只列已安装）、扫描并添加 Agent、列表 / 图标布局切换 |
-| 群主 Quorum 与模型 | 启用开关、模型下拉、BaseURL、API Key、保存凭据 |
-| 数据维护 | 清空群聊消息 / 会诊线程 / 委派任务单 / 事件日志 |
-| 运行限制 | 线程跳数、会诊超时、派发速率、token 预算 |
-| 外观 | 皮肤：跟随系统 / Midnight / Daylight |
+| 通用设置 | 外观（跟随系统 / 浅色 / 深色）、默认终端（只列已安装）、清理历史、恢复出厂设置 |
+| Agent 预设 | 已探测 Agent 与「支持的 Agent」，添加/移除、图标 |
+| 模型 | 群主行为（启用、模式、巡检间隔、`maxReviewsPerHour`、`maxMentionsPerHour`）、多 Provider 管理、协议、密钥来源（环境变量或直填）、模型探测与目录 |
+| 运行限制 | 线程跳数、会诊超时、每分钟派发上限、线程 token 预算、每 Agent 并发、回复字数上限 |
 
 ### 巡检
 
-顶栏「巡检」= 手动触发群主复盘一次（机制见上文「群主 Quorum」）。自动巡检按 `intervalS` + 事件防抖运行；手动触发不受 `maxReviewsPerHour` 限制，即使没有待处理线程也会跑。
+手动巡检目前走 CLI：`agent-hub quorum review`（机制见上文「群主 Quorum」）。自动巡检按 `intervalS` + 事件防抖运行。
+
+> React 版顶栏（`ChatView.jsx`）只有模型胶囊、线程 chip、取消会诊、成员头像与急停，**没有巡检按钮**；preload 仍暴露 `quorumReview()`，但 UI 未接线。
 
 ### 图标体系
 
-- UI 功能图标用 Astryx 语义名：`close` `arrowUp` `chevronRight` `search` `wrench` `copy` `externalLink` `viewColumns` `menu`。
+- UI 功能图标用 `@heroicons/react/24/outline`，传给 Astryx `<Icon>` 组件（`Sidebar.jsx` / `SettingsView.jsx` / `PluginMarketView.jsx`）。
 - Agent 品牌图标用 `web/assets/` 的官方素材；Qoder / DSH Desktop 从本机 app bundle 的 icns 提取。
-- 加号与品牌标识不在 Astryx 语义表内，按 `custom-icons` 自行提供 SVG。
+- 插件图标由插件清单提供，经 `window.__quorumPluginIcons`（`web/app/bridge.js`）注入。
 
 ### 多实例接入（per-agent MCP key）
 
-每个 Agent 的接入键是 `quorum-<agentId>`，写进各自的运行时配置（`~/.claude.json`、`~/.codex/config.toml`、`~/.config/opencode/opencode.json`、`~/.dsh/profiles/<profile>/cordis.patch.yml`）：
+每个 Agent 的接入键是 `quorum-<agentId>`，写进各自的运行时配置：
+
+| 运行时 | 写入位置 | 说明 |
+| --- | --- | --- |
+| `dsh` | `~/.dsh/profiles/<profile>/cordis.patch.yml` | 插件 id 是 `agent-hub-<id>`，`serverName` 才是 `quorum-<id>` |
+| `claude` | `~/.claude.json` 的 `mcpServers` | 默认 HTTP，可 `--transport stdio` |
+| `codex` | `~/.codex/config.toml` | 写两段：`quorum-<id>`（`?profile=standard`）与 `quorum-<id>-direct`（`?profile=direct`）；仅支持 HTTP |
+| `opencode` | `~/.config/opencode/opencode.json` | 支持 `--session-key` 做会话隔离；可 `--transport stdio` |
 
 - 同一 runtime 的多个 Agent 各写各的键，互不覆盖；codex / dsh 用合并策略保留其他 Agent 的段。
-- 旧版共享键（`quorum` / `agenthub`）按 token 归属迁移，其他 Agent 的键与会话隔离键一律保留。
-- 删除 Agent 时同步摘除它的键，不留孤儿。
+- 旧版共享键（`quorum` / `agenthub` / `quorum-direct`）**只在 token 命中时**迁移；`quorum-*` 与其他 Agent 的会话隔离键一律保留，`agenthub` 别名会被删除。
+- 删除 Agent：**设置页 / `DELETE /v1/agents/:id` 会同步摘除它的键**；CLI `agent-hub agent rm --id <id>` 目前只改 `hub.json`，需要再跑一次 `uninstall --agent <id>` 才不留孤儿。
 - 写入后需要重启该 Agent 的会话才生效。
+
+```bash
+node dist/main.js install   --agent claude-consult --target dsh|claude|codex|opencode \
+  [--transport http|stdio] [--profile desktop] [--session-key ID] [--dry-run|--print]
+node dist/main.js uninstall --target claude [--profile desktop] [--session-key ID]
+node dist/main.js rollback  --target claude [--profile desktop]
+```
 
 ### 原生 pane 贴合
 
@@ -198,10 +250,16 @@ cd shell && npm run package:app               # 打包 Quorum.app（hub 随包�
 ## 测试
 
 ```bash
-npm run smoke          # 18 套件全绿（基础/群主/服务/守卫/状态/探测/会话/存储/委派/续接/输出/接力/MCP-HTTP/MCP-shim/OMB/MCP-安装/MCP-per-agent/Pi 扩展），全部不消耗模型额度
+npm run smoke          # 27 条无模型测试全绿，不消耗模型额度
 npm run smoke:quorum   # 只跑群主测试（假 pi + 假 worker，含旧名兼容层）
+npm run verify         # 完整本地验证：build + 插件 SDK/模板 + web/status 构建 + 全部 smoke + shell 冒烟
 npm run e2e            # 端到端：真实 claude 会话经 MCP 调用 ask_agent，Hub 拉起无头会诊实例作答
+npm run e2e:live:dry   # 真实互联 e2e 的 dry-run（不实际起模型）
 ```
+
+`npm run smoke` 覆盖 28 条无模型测试：基础 / 群主 / 服务 / 守卫 / 状态 / 探测 / 会话 / 存储 / 委派 / 委派限额 / 续接 / 输出 / 唤醒解析 / 接力 / MCP-HTTP / MCP-shim / OMB / OMB-React / MCP-安装 / MCP-per-agent / Pi 扩展 / 插件（模板·市场·索引·监听）/ 能力 / Agent 目录 / 任务图 / 宿主路由 / 远端 worktree / 远端执行 / 宿主端到端。
+
+`npm run test:eval` 跑 recorded-output eval 骨架（默认 3 个用例、不发模型请求、不花额度）；`--self-test` 验证计分器能识别错误输出。真实模型 eval 仍是暂缓项。
 
 群主测试用假 pi 覆盖：结构化动作解析、派发、重复派发拒绝、线程贴条、群聊公告、`@Quorum` / `@steward` 触发、`suggest` 模式、CLI 入口，以及 `vendor/pi` 构建产物可启动（无凭据时明确报 `No API key`，不烧额度）。
 
@@ -286,17 +344,26 @@ MCP 垫片已写进三个真实配置（写入前均已备份，`rollback` 可�
 ## 架构（对应方案 4.1）
 
 ```
-Agent A（dsh / claude / opencode / Warp 内的 CLI）
-   │  MCP over stdio（垫片 dist/mcp-shim.js）
+Agent A（dsh / claude / codex / opencode / Warp 内的 CLI）
+   │  MCP over stdio（垫片 dist/mcp-shim.js）或 HTTP POST /mcp
    ▼
 Hub 守护进程（node dist/main.js serve，127.0.0.1:7676）
-   ├─ HTTP REST + SSE（/v1/ask /v1/reply /v1/threads /v1/events /v1/group/* /v1/quorum/* /v1/steward/* /v1/stop）
-   ├─ Router：建线程、跳数/预算/频率/并发限制、manual 模式转发、群聊频道、贴条
-   ├─ Steward：群状态快照 → pi 决策 → Hub 校验并执行（dispatch/note/close/escalate）
+   ├─ HTTP REST + SSE
+   │    /v1/ask /v1/reply /v1/threads/*（close|cancel|note|send|handoff）
+   │    /v1/events[/history] /v1/group/* /v1/quorum/* /v1/steward/* /v1/stop /v1/config
+   │    /v1/sessions（会话令牌） /v1/delegate /v1/tasks[/:id] /v1/hosts
+   │    /v1/agents /v1/maintenance/* /v1/plugins/* /mcp
+   ├─ Router：ask/reply/群聊/贴条，以及 ask 路径的跳数/预算/频率/并发限制
+   ├─ Orchestrator：delegate_task、task_graph、thread_send 四态、outputSchema、pending_request
+   │    └─ Session caps（read/orchestrate/submit/write 分级鉴权）
+   ├─ HostRouter：local / ssh 宿主解析与命令包装（多宿主路由）
+   ├─ Quorum：群状态快照 → pi 决策 → Hub 校验并执行（dispatch/note/close/escalate）
    ├─ Waker：spawn 无头会诊实例或群主巡检，独立进程组，超时 SIGKILL 整组
-   ├─ Store：SQLite（node:sqlite，无原生依赖；threads/messages/group_messages/events）
+   ├─ Store：SQLite（node:sqlite，无原生依赖）
+   │    threads/messages/group_messages/events/delegations（含 host、worktree_base）
+   ├─ AgentCatalog：声明式 Agent 目录，host-discovery 从中派生探测项
    └─ Adapter：每种运行时一套 wake 命令模板
-        ├─ 会诊实例 B（claude -p 无头 / dsh headless / 其他 CLI）
+        ├─ 会诊实例 B（claude -p 无头 / dsh headless / codex exec / opencode run …）
         └─ 群主（vendor/pi 源码构建的 pi --print，只读、无工具）
 ```
 
@@ -307,7 +374,7 @@ Hub 守护进程（node dist/main.js serve，127.0.0.1:7676）
 | 工具 | 说明 |
 | --- | --- |
 | `list_agents` | 列出可求助的 Agent（id、运行时、擅长、模式） |
-| `ask_agent` | 一次性问答：结构化上下文包 + 异步不阻塞（返回 thread_id 后 check_thread 取结果） |
+| `ask_agent` | 一次性问答：结构化上下文包 + 异步不阻塞（返回 thread_id 后 check_thread 取结果）；传 `thread_id` 可续接已有线程 |
 | `check_thread` | 查询/长轮询线程（wait_s 最大 25s） |
 | `reply` | 线程内作答（被求助方 / 人工贴回网页版 AI 的答案） |
 | `post_message` | 群聊发言：带 `thread_id` 贴到线程，不带则发群聊频道；`mentions: ["quorum"]` 触发群主 Quorum |
@@ -317,14 +384,14 @@ Hub 守护进程（node dist/main.js serve，127.0.0.1:7676）
 
 | 工具 | 说明 |
 | --- | --- |
-| `orchestrator_capabilities` | 能力自省：可委派的 Agent 清单、运行模式、完整 `capabilities`（steer/sessionResume/worktree/structuredOutput/mcp/fork）、限额 |
+| `orchestrator_capabilities` | 能力自省：所有非 Quorum 的**已配置** Agent、运行模式、解析后的 `capabilities`（steer/sessionResume/worktree/structuredOutput/mcp/fork）、限额。不做「是否已安装/已登录」探测 |
 | `delegate_task` | 委派子任务：role（implementation/research/review/design/test/general）、isolation（shared/worktree）、outputSchema、clientRequestId 幂等、mode（wait/async） |
 | `task_status` | 任务单：状态、答复、待决问题、结构化输出、worktree、session_id、graph（parent/children） |
 | `task_cancel` | 取消任务：杀进程、清队列、回收 worktree |
 | `task_graph` | 委派任务父子关系图：返回 tasks 与 parent→child 边；仅返回调用方参与的任务，可传 root_task_id 只看一条链 |
 | `thread_send` | 多轮追问四态：auto / queue / steer（不支持时回落 queue 并如实告知）/ restart |
 | `thread_read` | 游标分页读线程（cursor 取上一页 nextCursor） |
-| `thread_wait` | 长轮询等终态（≤25s）；禁止 sleep 轮询，结束由 Hub 事件唤醒 |
+| `thread_wait` | 长轮询等终态（≤25s）；服务端短间隔轮询 store，调用方无需自己 sleep |
 | `submit_output` | 按 outputSchema 提交结构化结果；失败返回字段级错误可重交 |
 | `pending_request` | 子任务反向提问：read 取问题 / respond 代答并唤醒续跑 |
 | `handoff_create` | 跨厂商便携上下文包：16000 token 预算内确定性提取，附 `<quorum-thread://thr_xxx>` 引用 |
@@ -343,10 +410,19 @@ HMAC-SHA256 签名，secret 落 `<home>/session-secret`（0600），TTL 60–360
 `read` / `orchestrate` / `submit` / `write`，每个工具按 cap 鉴权；静态 token 视为全能力（已安装的 MCP 配置不受影响）。
 会话令牌不能再次签发会话令牌（禁止逐级提权链）。
 
+**按 action 提权**：`pending_request` 声明 `cap: 'read'`，但 `action: 'respond'` 在 HTTP 层额外要求 `submit`，只读令牌不能代答。
+
+**线程绑定**：会话令牌绑定的父线程会约束 `thread_send` / `delegate_task`。REST `/v1/delegate` 会校验绑定；但 MCP 的 `delegate_task` 参数里没有 `thread_id`（只有 `parentThreadId`），**该路径的父线程绑定目前不构成安全边界**，修复前不要依赖它隔离跨线程操作。
+
 ### delegate_task 的硬规则
 
 - **幂等**：`clientRequestId` 同一 `(发起方, 键)` 只建一单，重试返回原收据（`receipt: true`），不会重复拉起子任务。
-- **能力门禁**：目标 Agent 的 `capabilities.worktree` 为 false 时禁止 `isolation: "worktree"`（400 capability_unsupported）；能力由 `src/config.ts resolveCapabilities()` 按「显式声明 > agent-catalog 声明 > runtime/wake 推断」解析，`orchestrator_capabilities` 完整输出。`makeAgent` 保留原始 partial 声明，不把推断默认值固化进 hub.json。
+- **能力门禁**：目标 Agent 的 `capabilities.worktree` 为 false 时禁止 `isolation: "worktree"`（400 capability_unsupported）。
+- **能力解析**（`src/config.ts resolveCapabilities()`）逐项规则不同：
+  - `steer` = 显式 `capabilities.steer` ?? `wake.steerable`。**目录里的 steer 只是展示元数据，不参与推断**——否则以 stdin EOF 结束的 CLI 会被误判可 steer 而永不退出。
+  - `sessionResume` / `worktree` = 显式 ?? agent-catalog ?? 运行时推断（claude/codex/opencode/pi 推断 worktree）。
+  - `structuredOutput` = 显式 ?? `wakeMode === 'consult'`；`mcp` / `fork` 默认 `false`，必须显式声明。
+- `makeAgent` 保留原始 partial 声明，不把推断默认值固化进 hub.json；`orchestrator_capabilities` 输出解析后的完整结果。
 - **权限天花板**：发起方自身是只读运行时（wake 禁工具）时，写角色（implementation/test）必须 `isolation: "worktree"` 物理隔离，否则 403。
 - **Worktree 隔离**：`.agent-hub/worktrees/<taskId>` 基于当前 HEAD 切 detached worktree，子任务在其中真改代码跑测试，收尾回收 `git diff --stat` 与改动文件清单；非 git 目录明确报错并提示改用 `shared`。
 - **禁止轮询**：`mode: "wait"` 超时不杀任务，返回 `{ waitTimedOut: true, next: "wait_for_wakeup" }`；完成与待决问题都走事件（SSE）通知。
@@ -356,8 +432,9 @@ HMAC-SHA256 签名，secret 落 `<home>/session-secret`（0600），TTL 60–360
 ### 多轮续接与会话恢复
 
 `thread_send` 四态：`auto`（空闲直接发/运行中排队）、`queue`（排到当前轮后）、`steer`（仅对声明 `steerable` 的运行时透传 stdin，否则回落 queue 并返回原因）、`restart`（杀当前轮用新指令重开；旧轮的迟到输出由世代守卫挡掉，不污染线程）。
-会话恢复：claude 运行时从 `claude-json` 输出提取 `session_id` 落库，续接时注入 `--resume <session_id>`；
-其余运行时不假装支持——降级为「上一轮结论摘要 + 新指令」的 portable 续接（与 T3「无原生 fork 时用 portable context」一致）。
+会话恢复：续接条件是「线程已有 `sessionId`」且「`capabilities.sessionResume` 为真」，满足时注入 `--resume <session_id>`。
+
+注意当前**只有 `claude-json` 解析路径会提取并落库 `session_id`**；其他运行时即便显式声明 `sessionResume`，没有 sessionId 也只能降级为「上一轮结论摘要 + 新指令」的 portable 续接（与 T3「无原生 fork 时用 portable context」一致）。
 
 ### 跨厂商上下文接力
 
@@ -366,9 +443,10 @@ HMAC-SHA256 签名，secret 落 `<home>/session-secret`（0600），TTL 60–360
 
 ### 本机探测（Phase 1 数据面）
 
-`GET /v1/hosts`（human）与 `agent-hub hosts [--json]`：扫描本机终端（Warp/WarpOss、iTerm2、Ghostty、Wave、Terminal.app）
-与 Agent CLI（claude/codex/opencode/pi/dsh/gemini/qwen/crush）的存在性与版本，30s 缓存；
-CLI Agent 目录为声明式单一事实源 `src/agent-catalog.ts`（id / command / aliases / runtime / detectArgs / capabilities），新增一种 Agent 只需追加一条；`host-discovery.ts` 从目录派生探测项。
+`GET /v1/hosts`（human）与 `agent-hub hosts [--json]`：扫描本机终端（Warp/WarpOss、iTerm2、Ghostty、Wave、Terminal.app）、
+Agent CLI（claude/codex/opencode/pi/dsh/gemini/qwen/crush）、桌面候选（Qoder / DSH Desktop / Codex Desktop）与**已信任插件的 detect 候选**，30s 缓存。
+
+CLI Agent 目录是声明式单一事实源 `src/agent-catalog.ts`（id / command / aliases / runtime / detectArgs / capabilities），新增一种 Agent 只需追加一条；`host-discovery.ts` 从目录派生探测项。目录里的 `capabilities` 只含 `steer` / `sessionResume` / `worktree` 三项**展示元数据**，是否真的可 steer 仍以 `wake.steerable` 或显式 `capabilities.steer` 为准。
 
 默认终端存 `hub.json` 的 `shell.defaultTerminal`（`PATCH /v1/config` 修改），壳的设置页「本机探测」分区可视化管理与选择。
 
@@ -395,53 +473,102 @@ CLI Agent 目录为声明式单一事实源 `src/agent-catalog.ts`（id / comman
 **行为约定**
 
 - 未指定 `host` 时走本机，行为与之前**完全一致**（本地路径连 `spawn` 参数都不变）。
-- 远端执行把唤醒命令包装成 `ssh <target> -- cd '<cwd>' && '<cmd>' '<arg>'`，提示词仍走 stdin；命令与参数做 shell 单引号转义。
+- 远端执行把唤醒命令包装成 `ssh <硬化选项> -- <target> "cd '<cwd>' && <env 前缀> '<cmd>' '<arg>'"`。注意 `--` 在 **target 之前**（OpenSSH 遇首个非选项即停止解析，`--` 放后面会被当成远端命令）。提示词仍走 stdin；命令与参数做 shell 单引号转义。
 - 一律带 `-o BatchMode=yes -o ConnectTimeout=5`：**禁止交互式密码提示**，连不上立即失败并把 stderr 尾部写进线程答案，不会挂起巡检。因此要求预先配好 SSH key（`ssh-copy-id` 或 `~/.ssh/config`）。
 - 主机键策略为 `StrictHostKeyChecking=accept-new`（首次连接自动信任新主机键）：这是**已知的 MITM 权衡**。高安全场景请先把目标主机键写入 `~/.ssh/known_hosts`（`ssh-keyscan host >> ~/.ssh/known_hosts`），此后主机键变化会直接拒绝。默认另加 `PermitLocalCommand=no`、`ClearAllForwardings=yes`、`ControlPath=none`、`SendEnv=-*`，禁止 `~/.ssh/config` 本地命令与转发、避免本地环境泄漏到远端。
 - `agent-hub hosts --no-probe` 可跳过远端可达性探测（脚本/壳层轮询 `--json` 时用）；跳过时 `reachable` 为 `null`（未探测），与探测失败 `false` 明确区分。
 - 未知宿主 id 明确返回 `400 host_not_found`，**不静默降级到本机**——静默降级会让「以为跑在远端」的任务实际改坏本地文件。
 - `isolation: "worktree"` 在远端同样生效：`git worktree add` 在远端的 `cwd` 上执行，worktree 路径也是远端路径。
-- `task_status` / `delegate_task` 返回 `host` 字段；`agent-hub hosts` 会逐条探活（`[x]` 可达 / `[ ]` 不可达并附原因），`GET /v1/hosts` 返回 `configuredHosts` 元信息（不探活，避免请求被 ssh 超时拖住）。
+- `task_status` 总返回 `host`；`delegate_task` 在正常异步/完成路径返回 `host`，但**幂等重放与 wait 超时路径不带**该字段。
+- `agent-hub hosts`（交互）逐条探活：`[x]` 可达 / `[ ]` 不可达附原因 / `[?]` 未探测。`hosts --json` **默认不探活**（需显式 `--probe`），未探测时 `reachable: null`。`GET /v1/hosts` 只返回 `configuredHosts` 元信息，不探活。
 
 **已知限制**：
 
 - 远端宿主上的 `steer` 依赖该 CLI 本身支持 stdin 长连接；会话 `--resume` 目前只对本机 claude 验证过，远端未验证，能力声明不谎报。
 - 远端暂不支持 `pi` 运行时（其 MCP 扩展路径与 `QUORUM_MCP_*` 回调地址都在 Hub 本机，远端无法使用）——调用会明确报错而不是静默退化成无回调回合。
 - 远端回合超时只会杀掉本地 `ssh` 客户端，远端进程可能残留（持有 worktree/branch）；不使用 `timeout` 包远端命令，因为 macOS 远端默认无 GNU `timeout`，强加会破坏所有远端委派。
-- 远端 `worktree` 隔离要求 `hosts[].cwd` 为绝对路径（不接受 `~`），否则 `git worktree` 会建在工作区的字面 `~` 目录里。
-- **性能**：远端 `git worktree` / 探活用的是同步 `execFileSync`（单次 120s 上限），一个慢或挂死的远端会在该次委派/取消期间阻塞 Node 事件循环。生产环境请给远端配置可达的 `cwd` 与稳定网络，或对脚本轮询使用 `hosts --no-probe`（`hosts --json` 默认已不探活）；后续可改为异步 `execFile` 并行化。
-- **远端 PATH**：`ssh host '<cmd>'` 是非登录 shell，不会 source `~/.zshrc`/`~/.bash_profile`；用 nvm/asdf/volta 安装的 `claude`/`codex` 可能不在该 PATH 上（表现为 `exit=127 command not found`）。请在 `hosts[].wake` 或 Agent 的 wake.command 里写绝对路径，或把命令软链到远端系统 PATH。
+- 普通远端命令会把 `cwd` 的 `~` / `~/` 展开成远端 `$HOME`；但**远端 `worktree` 隔离要求 `hosts[].cwd` 是绝对路径**（明确拒绝 `~`），否则 `git worktree add` 会把路径当相对路径，建在工作区的字面 `~` 目录里。
+- `HostSpec` 只有 `id / kind / target / cwd / displayName`，**没有 `wake` 字段**；要指定远端可执行文件请在 Agent 的 `wake.command` 写绝对路径。
+- **性能**：远端 git 操作（`worktree add` / `diff` / `status`）与宿主探活都用同步 `execFileSync`——git 单次上限 120s、探活默认 5s。一个慢或挂死的远端会在该次委派/取消期间阻塞 Node 事件循环（SSE、健康检查、其他 MCP 调用一起卡住）。生产环境请给远端配置可达 `cwd` 与稳定网络；脚本轮询用 `hosts --json`（默认不探活）。后续可改异步 `execFile` 并行化。
+- **stderr 不回传**：普通失败只回「执行失败：…」摘要；只有「会诊实例无输出」兜底文案才附 `stderr` 尾部 300 字符，排查远端问题请直接手动跑一次 `ssh`。
+- **远端 PATH**：`ssh host '<cmd>'` 是非登录 shell，不会 source `~/.zshrc`/`~/.bash_profile`；用 nvm/asdf/volta 安装的 `claude`/`codex` 可能不在该 PATH 上（表现为 `exit=127 command not found`）。请在 Agent 的 `wake.command` 里写绝对路径，或把命令软链到远端系统 PATH（`HostSpec` 本身没有 wake 字段）。
 - **远端诊断**：`isGitRepo` 在远端把连不上/超时/认证失败都归为「不是 Git 仓库」，报错可能与真相不符；排查时先用 `agent-hub hosts --probe` 确认宿主可达与 cwd 正确。
 
+## 插件与 SDK
+
+Agent 状态接入可以做成插件，不必改 Hub 源码。协议 v1：**stdio + JSON Lines + JSON-RPC 2.0**，方法只有 `initialize` / `status` / `shutdown`。
+
+### 两种模板
+
+```bash
+npx create-quorum-plugin my-agent --template status   # Node sidecar + SDK，可主动上报状态
+npx create-quorum-plugin my-agent --template probe    # 只读声明式探针，不常驻进程
+```
+
+最小 sidecar 插件：
+
+```js
+import { runPlugin } from '@quorum/plugin-sdk';
+
+runPlugin({
+  runtime: 'my-agent',
+  async status({ agents }) {
+    // 判断不了就返回 null，不要猜 busy
+    return null;
+  },
+});
+```
+
+### 安装与信任
+
+```bash
+agent-hub plugin add .            # 加入本地插件目录
+agent-hub plugin trust <id>       # 标记可信（哈希校验）
+agent-hub plugin list             # 查看已安装与状态
+agent-hub plugin remove <id>
+```
+
+- 单一事实源是 `<home>/plugins/<id>/plugin.json` + `plugins-lock.json`；清单与入口都做哈希校验，篡改即视为不可信。
+- 状态取值只有 `busy` / `waiting` / `idle`；stdout 只允许 JSON-RPC 帧，日志必须走 stderr。
+- 插件崩溃或超时不拖垮 Hub：按失败降级，保留其他 Agent 的状态。
+- 侧栏底部「插件市场」可浏览/安装/评分；评分与吊销列表走 `/v1/plugins/*`。
+
+详见 [packages/plugin-sdk/README.md](packages/plugin-sdk/README.md)、[packages/create-quorum-plugin/README.md](packages/create-quorum-plugin/README.md) 与 [docs/PLUGIN-ARCHITECTURE.md](docs/PLUGIN-ARCHITECTURE.md)。
+
 ## 接入（install，支持 dry-run / 卸载 / 回滚）
+
+支持 `dsh` / `claude` / `codex` / `opencode` 四种运行时；默认写 HTTP MCP，claude / opencode 可 `--transport stdio` 兼容老客户端，codex 仅 HTTP。
 
 ```bash
 node dist/main.js install --agent claude-consult --target dsh     --profile desktop [--dry-run]
 node dist/main.js install --agent claude-consult --target claude
+node dist/main.js install --agent claude-consult --target codex
 node dist/main.js install --agent claude-consult --target opencode
 node dist/main.js uninstall --target claude
 node dist/main.js rollback  --target claude
 ```
 
-- **dsh**：在 `~/.dsh/profiles/<profile>/cordis.patch.yml` 追加 managed block（`@deepseek-ai/dsh-mcp-client`，transport: stdio），与本机 One Memory 的接入方式一致。
-- **claude**：写 `~/.claude.json` 的 `mcpServers.agenthub`。
-- **opencode**：写 `~/.config/opencode/opencode.json` 的 `mcp.agenthub`。
+- **dsh**：在 `~/.dsh/profiles/<profile>/cordis.patch.yml` 追加 managed block（`@deepseek-ai/dsh-mcp-client`，transport: stdio）。
+- **claude**：写 `~/.claude.json` 的 `mcpServers.quorum-<agentId>`。
+- **codex**：写 `~/.codex/config.toml` 的 `[mcp_servers.quorum-<agentId>]` 与 `-direct` 两段。
+- **opencode**：写 `~/.config/opencode/opencode.json` 的 `mcp.quorum-<agentId>`，支持 `--session-key`。
 
-每次写入前自动备份为 `<文件>.bak-agenthub-<时间戳>`，`rollback` 一键恢复。
+每次写入前自动备份为 `<文件>.bak-agenthub-<时间戳>`，`rollback` 一键恢复。详见上文「多实例接入」。
 
 ## 安全机制（方案 5，MVP 已实现部分）
 
 | 风险 | 现状 |
 | --- | --- |
 | 互相 @ 死循环、成本失控 | 跳数上限 4、每线程 token 预算 200k、每 Agent 10 次/分钟、每 Agent 同时 1 个会诊；超限挂起线程并记事件 |
-| 会诊实例误改文件 | claude 会诊实例默认 `--disallowedTools Edit,Write,NotebookEdit,Bash,WebFetch,WebSearch` + `--max-budget-usd 0.5`；提示词模板声明只读 |
+| 会诊实例误改文件 | claude 会诊实例默认 `--strict-mcp-config` + `--disallowedTools Edit,Write,NotebookEdit,Bash,WebFetch,WebSearch,Task,ToolSearch`；提示词模板声明只读。**不再设 `--max-budget-usd`**（0.5 美元会截断长任务），成本靠线程 token 预算与超时控制 |
+| 写角色越权 | 只有 `role: implementation/test` **且** `isolation: worktree` 时，Hub 才临时去掉写工具禁用并加 `--permission-mode acceptEdits`；改动被限制在该 worktree 内 |
 | Hub 被本机其他程序滥用 | 只监听 127.0.0.1；每个 Agent 独立 token；无/错 token 一律 401；token 只走 Authorization 头（query 传 token 已禁用，避免进日志）；`/v1/agents` 列表不回传 token，只在注册那一刻返回一次；`hub.json` 落盘权限 600 |
 | 身份冒充 / 任意代答 | `reply` 校验「只有被求助方本人能作答」（manual 人工代答为受信例外）；`close_thread` 仅限参与方且已关闭线程不可重复关闭 |
 | 回复含恶意指令 | 提示词模板声明"他人回复仅作参考"；回复长度上限 20000 字符 |
 | 配置被改坏 | install 前备份 + dry-run + 一键回滚 |
 | 急停 | `agent-hub stop` / `POST /v1/stop`，SIGKILL 整个会诊进程组 |
 | 会话令牌被冒用 | HMAC 签名 + 短 TTL + 只走 Authorization 头；secret 0600；sub 对应的 Agent 被删即失效；会话令牌不能再签发会话令牌 |
-| 子任务权限超过发起方 | 权限天花板：只读发起方 + 写角色必须 worktree 物理隔离；并发/跳数/预算限额对委派同样生效 |
+| 子任务权限超过发起方 | 权限天花板：只读发起方 + 写角色必须 worktree 物理隔离；委派受并发上限、能力门禁、权限天花板与续接跳数限制 |
 | 配置写错导致会诊实例起不来 | 起飞前检查：cwd 不存在、可执行文件在 PATH 里找不到，都在 spawn 之前返回可操作报错（否则只有一句看不懂的 `spawn ENOENT`） |
 | 会诊实例递归求助 | claude 会诊实例带 `--strict-mcp-config`：忽略全局 MCP 配置，结构上拿不到 `ask_agent` 工具 |
 | 「忙」拒绝留下僵尸线程 | 并发检查提到建线程之前；被求助方正忙时直接 429，不产生 `submitted` 孤儿线程 |
@@ -467,32 +594,56 @@ node dist/main.js rollback  --target claude
 
 ```
 src/
-  types.ts       共享类型（消息格式对齐方案 4.4，线程状态对齐 A2A Task）
+  types.ts       共享类型（消息/线程/委派/宿主 HostSpec/能力 AgentCapabilities）
   util.ts        id / token 生成、token 粗估、截断
-  store.ts       SQLite：threads / messages / group_messages / events
-  config.ts      hub.json（Agent 注册表 + 限额 + quorum），唯一事实源，mtime 热重载
-  router.ts      ask_agent / reply / close_thread / 群聊频道 / 贴条 + 全部限额检查
-  quorum.ts     群主 Quorum：快照、提示词、动作解析、Guardrails、审计事件
-  waker.ts       无头会诊实例与群主巡检：spawn、进程组、超时强杀、输出解析
+  store.ts       SQLite：threads / messages / group_messages / events / delegations
+                 （含 host、worktree_base 等列，用 ensureColumn 做轻量加列迁移）
+  config.ts      hub.json（Agent 注册表 + 限额 + quorum + hosts），唯一事实源，mtime 热重载
+                 resolveCapabilities() 能力解析
+  agent-catalog.ts   声明式 Agent 目录（id/command/aliases/runtime/detectArgs/capabilities）
+  host-discovery.ts  从目录派生探测项；扫描终端、CLI、桌面候选、插件候选
+  host-router.ts     local/ssh 宿主解析、ssh 命令包装与转义、probeHost
+  router.ts      ask_agent / reply / close_thread / 群聊频道 / 贴条 + ask 路径限额
+  orchestration.ts   Orchestrator：delegate_task、task_graph、thread_send 四态、
+                     outputSchema、pending_request、续接与世代守卫
+  worktree.ts    Git worktree 隔离（本地 / 远端 ssh）
+  session.ts     会话级 Bearer：HMAC 签名、四级 cap、线程绑定、瞬时吊销
+  quorum.ts      群主 Quorum：快照、提示词、动作解析、Guardrails、审计事件
+  waker.ts       无头会诊实例与群主巡检：spawn、进程组、超时强杀、输出解析、远端包装
   prompt.ts      会诊实例提示词模板（只读顾问 + 结构化上下文包）
-  http.ts        REST + SSE，token 鉴权
-  mcp-shim.ts    MCP stdio 垫片（官方 MCP SDK；list/ask/reply/post_message/close）
+  http.ts        REST + SSE + /mcp + 静态入口，token/cap 鉴权
+  mcp-tools.ts   MCP 工具目录（17 个工具的唯一事实源）
+  mcp-shim.ts    MCP stdio 垫片（把调用转发给 /mcp）
   installers.ts  dsh / claude / codex / opencode 配置写入（HTTP 或 stdio）、卸载、回滚
   pi-mcp-extension.ts  Pi 动态 RPC 扩展生成（绕过 60s 硬超时）
+  plugins.ts / plugin-index.ts / plugin-ratings.ts / revocations.ts  插件安装、索引、评分、吊销
+  audit.ts / audit-merkle.ts / audit-sync.ts  插件审计日志与 Merkle 证明
   cli.ts         命令行
   main.ts        入口
 scripts/
-  smoke.mjs          无模型冒烟测试（26 项，不花模型额度）
-  quorum-smoke.mjs   群主 Quorum 无模型测试（假 pi + 假 worker，40 项，含旧名兼容层）
+  smoke.mjs          无模型冒烟测试（32 项，不花模型额度）
+  quorum-smoke.mjs   群主 Quorum 无模型测试（假 pi + 假 worker，含旧名兼容层）
+  capabilities-test.mjs / agent-catalog-test.mjs / task-graph-test.mjs
+  host-router-test.mjs / worktree-host-test.mjs / host-remote-exec-test.mjs / host-routing-smoke.mjs
   e2e.mjs            双 Agent 端到端测试（写临时 MCP 配置）
   real-ask.mjs       真机实测：读真实 ~/.claude.json 的 agenthub 配置走完整链路
+packages/
+  plugin-sdk/            插件协议 v1 的 TypeScript SDK（runPlugin / defineStatusPlugin）
+  create-quorum-plugin/  插件脚手架（status / probe 两种模板）
+cmd/
+  quorum-status/         Go 写的状态 sidecar（壳与 Hub 的进程/端口探测）
 vendor/
   pi/                 pi 源码快照（不含 node_modules / test / docs）
                       npm run build:pi 从源码构建到 packages/coding-agent/dist/bundle/cli.js
 web/
-  omb.html + omb.css + omb.js + omb-data.js + omb-brand.js + omb-markdown.js + assets/
-                      OpenMausBot 风格会诊页，由 Hub 在 / 与 Electron 壳共同加载（唯一入口）。
-                      浏览器直接打开是 mock 预览；壳内（window.shell 存在）才切到真实 Hub 数据。
+  app.html + dist/app.js
+                      **唯一入口**：React + Astryx 会诊页，由 Hub 在 / 与 Electron 壳加载。
+  app/                App.jsx / Sidebar.jsx / ChatView.jsx / SettingsView.jsx /
+                      PluginMarketView.jsx / Onboarding.jsx / AgentHud.jsx / NativeView.jsx /
+                      useOmb.js（数据层）/ bridge.js（壳桥）/ *-theme.ts（Astryx 主题）
+  omb.html + omb.js + omb.css …
+                      legacy，仅历史回落与 smoke 夹具，不再作为入口
+  assets/             Agent 品牌图标、字体（SIL OFL 1.1）
 shell/
   src/main/web-pane.ts  WebContentsView 网页版（独立 persist 分区）
   src/main/desktop-pane.ts  macOS 桌面 App 浮窗覆盖
@@ -511,8 +662,10 @@ docs/DELIVERY.md      交付、验证矩阵、已知限制、回滚
 - **平台**：macOS only；Windows/Linux 未做。
 - **dsh 本地 Web UI**：401 鉴权未接，走桌面 App 浮窗。
 - **网页版登录**：ChatGPT / Gemini / Claude 的逐家登录流程未验证；Claude 曾受区域限制。
-- **单人本机**：没有多用户、多机互联、A2A。
-- **数据库**：SQLite（Node 实验特性），没有 schema 迁移/自动备份；升级前备份 `~/.agent-hub/hub.db`。
+- **单人本机**：没有多用户、A2A 联邦、跨 Hub 互联。**多宿主路由只做「把委派发到预先配置好的 SSH 主机执行」**——需要人工配好 key 与远端 `cwd`，且受上文「已知限制」（主机键 MITM 权衡、远端 pi 不支持、超时残留进程、非登录 shell PATH、同步 ssh 阻塞）约束。
+- **数据库**：SQLite（Node 实验特性）。只有轻量加列迁移（`ensureColumn`），没有版本化 schema 迁移、没有自动备份、没有降级路径；升级前请备份 `~/.agent-hub/hub.db`。
 - **许可**：本项目为 MIT；`vendor/pi` 为 MIT；字体为 SIL OFL 1.1（`web/assets/fonts/LICENSE-Geist.txt`），第三方声明见 `THIRD_PARTY_NOTICES.md`。
 - **群主质量/成本**：有每小时巡检次数上限，但没有 token/金额硬预算；模型质量未做系统评测。
-- Adapter 一键安装的交互式差异确认（已有 dry-run + 备份回滚）、`check_inbox` 交互会话轮询、多机协作仍未做。
+- Adapter 一键安装的交互式差异确认（已有 dry-run + 备份回滚）、`check_inbox` 交互会话轮询仍未做。
+- **委派限额**：`delegate_task` 受并发、能力门禁、权限天花板、续接跳数、每分钟频率与累计 token 预算限制；频率复用 `limits.ratePerMin`，预算复用 `limits.budgetTokens`，按发起方累计已落库的 `tokensUsed` 计算。
+- **outputSchema 是子集**：校验器只支持 `type / properties / required / items / enum / additionalProperties:false`，不是完整 JSON Schema。

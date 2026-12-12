@@ -156,16 +156,10 @@ async function handle(
         // 否则一个子任务的令牌能操作别人的线程。
         const boundThread = auth.sessionClaims?.thread ?? null;
         if (boundThread && (name === 'thread_send' || name === 'delegate_task')) {
-          // delegate_task 用的是 parentThreadId（camelCase），读 thread_id 永远是空 →
-          // 守卫形同不存在。两个键都要看，且绑定后必须显式匹配。
+          const scopeKey = name === 'delegate_task' ? 'parentThreadId' : 'thread_id';
           const argsAny = args as Record<string, unknown>;
-          // MCP 的 delegate_task 与 thread_send schema 都用 thread_id；
-          // parentThreadId 属于上层 Quorum/委派工具的输入，不是这里的 MCP 参数。
-          // thread_id 可选：省略时调用作用域自然继承令牌绑定线程；只有显式传了别的 id 才拒绝。
-          const rawTarget = argsAny.thread_id;
-          // 不能把令牌 claim 当作隐式 scope：callMcpTool 会按参数中的 thread_id
-          // 实际选线程。省略时显式注入 boundThread，显式不同则拒绝。
-          if (!rawTarget) argsAny.thread_id = boundThread;
+          const rawTarget = argsAny[scopeKey];
+          if (!rawTarget) argsAny[scopeKey] = boundThread;
           else if (String(rawTarget) !== boundThread) {
             rpcError(-32000, '会话令牌绑定线程 ' + boundThread + '，不能操作 ' + String(rawTarget));
             return;

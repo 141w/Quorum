@@ -137,6 +137,8 @@ export interface Delegation {
   host?: string | null;
   /** 调用方传入的 outputSchema（submit_output 校验依据） */
   outputSchemaJson?: string | null;
+  /** 该任务累计消耗的 token 粗估值（委派限额用） */
+  tokensUsed?: number;
   createdAt: string;
   updatedAt: string;
 }

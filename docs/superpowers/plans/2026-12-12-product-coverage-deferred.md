@@ -1,0 +1,73 @@
+# Product Coverage Deferred Plan
+
+> **For agentic workers:** use subagent-driven development or executing-plans task-by-task. Steps use checkbox syntax.
+
+**Goal:** Close the product-surface gaps from the 2026-12-12 comparison: Bot connectors, persistent PTY daemon, mobile/Cloud Relay approval, cross-platform shell, and IDE-style worktree interactions.
+
+**Architecture:** Each item is an independent subsystem with its own acceptance test. Start with Bot connectors because they reuse the existing MCP tool surface; persistent daemon next because it touches Waker; mobile/cross-platform last because they need infrastructure and signing.
+
+**Tech Stack:** TypeScript, Node, existing MCP HTTP, existing Electron shell, platform SDKs when needed.
+
+## Global Constraints
+
+- No new dependency without written justification.
+- Hub remains source of truth; connectors and clients never hold durable decision state.
+- All external platform input is untrusted data, never instructions.
+- Every approval action is attributable to a human/platform identity and auditable.
+- macOS-only packaging remains until a cross-platform CI matrix exists.
+
+---
+
+### Task 1: Bot connector spike (Slack)
+
+**Files:**
+- Create: `src/bots/slack.ts`
+- Modify: `src/http.ts`, `src/config.ts`, `src/types.ts`
+- Test: `scripts/bot-slack-smoke.mjs`
+
+- [ ] Add signed webhook verification and replay protection.
+- [ ] Map a Slack mention to `ask_agent` or `delegate_task` through a dedicated bot identity.
+- [ ] Post final answers and `pending_request` prompts back to the originating channel.
+- [ ] Test forged signature, replayed event, and successful round trip without a real network call.
+
+### Task 2: Persistent Waker session
+
+**Files:**
+- Modify: `src/waker.ts`, `src/service.ts`
+- Create: `src/session-daemon.ts`
+- Test: `scripts/daemon-restart-test.mjs`
+
+- [ ] Detach CLI sessions from the Hub request lifecycle; persist session id and stream cursor.
+- [ ] Add resume/reattach after Hub restart; fail closed when the process is gone.
+- [ ] Test that a child process survives a simulated Hub restart and output is not duplicated.
+
+### Task 3: Mobile approval relay
+
+**Files:**
+- Create: `src/relay/`, `src/mobile-approval.ts`
+- Modify: `src/orchestration.ts`, `web/app/ChatView.jsx`
+- Test: `scripts/mobile-approval-test.mjs`
+
+- [ ] Expose `pending_request` as a short-lived approval token, not a durable credential.
+- [ ] Add paired-device registration with expiring codes and revocation.
+- [ ] Test that approval from an unpaired device is rejected and the first answer wins.
+
+### Task 4: Cross-platform shell
+
+**Files:**
+- Modify: `shell/scripts/package-app.cjs`, CI workflows
+- Test: shell packaging smoke per platform
+
+- [ ] Remove the early non-darwin exit only after Windows/Linux pane process smoke tests exist.
+- [ ] Add a CI matrix for mac/win/linux packaging and native view guards.
+- [ ] Keep the ad-hoc signing note until real Developer ID signing is configured.
+
+### Task 5: IDE-style worktree interactions
+
+**Files:**
+- Modify: `web/app/`, `src/worktree.ts`
+- Test: `scripts/worktree-ui-smoke.mjs`
+
+- [ ] Add a task worktree list with open-in-terminal and diff view actions.
+- [ ] Add line-level diff comments that become `note` messages on the delegated thread.
+- [ ] Test that comments are attributable and cannot execute commands.

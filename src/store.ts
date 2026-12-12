@@ -210,15 +210,16 @@ export class Store {
     this.ensureColumn('delegations', 'output_schema_json', 'TEXT');
     this.ensureColumn('delegations', 'host', 'TEXT');
     this.ensureColumn('delegations', 'worktree_base', 'TEXT');
+    this.ensureColumn('delegations', 'tokens_used', 'INTEGER DEFAULT 0');
     this.db.prepare('INSERT INTO delegations ' +
-      '(id, thread_id, child_thread_id, parent_thread_id, from_agent, to_agent, role, isolation, status, client_request_id, session_id, output_json, output_error, worktree_path, pending_question_json, output_schema_json, host, worktree_base, created_at, updated_at) ' +
-      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+      '(id, thread_id, child_thread_id, parent_thread_id, from_agent, to_agent, role, isolation, status, client_request_id, session_id, output_json, output_error, worktree_path, pending_question_json, output_schema_json, host, worktree_base, tokens_used, created_at, updated_at) ' +
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
       d.id, d.threadId, d.childThreadId, d.parentThreadId, d.fromAgent, d.toAgent, d.role, d.isolation, d.status,
       d.clientRequestId, d.sessionId, d.outputJson, d.outputError, d.worktreePath, d.pendingQuestionJson,
-      d.outputSchemaJson ?? null, d.host ?? null, d.worktreeBase ?? null, d.createdAt, d.updatedAt);
+      d.outputSchemaJson ?? null, d.host ?? null, d.worktreeBase ?? null, d.tokensUsed ?? 0, d.createdAt, d.updatedAt);
   }
 
-  updateDelegation(id: string, patch: Partial<Pick<Delegation, 'status' | 'sessionId' | 'outputJson' | 'outputError' | 'worktreePath' | 'pendingQuestionJson' | 'outputSchemaJson' | 'host' | 'updatedAt'>>): void {
+  updateDelegation(id: string, patch: Partial<Pick<Delegation, 'status' | 'sessionId' | 'outputJson' | 'outputError' | 'worktreePath' | 'pendingQuestionJson' | 'outputSchemaJson' | 'host' | 'tokensUsed' | 'updatedAt'>>): void {
     const sets: string[] = [];
     const vals: unknown[] = [];
     if (patch.status !== undefined) { sets.push('status = ?'); vals.push(patch.status); }
@@ -229,6 +230,7 @@ export class Store {
     if (patch.pendingQuestionJson !== undefined) { sets.push('pending_question_json = ?'); vals.push(patch.pendingQuestionJson); }
     if (patch.outputSchemaJson !== undefined) { sets.push('output_schema_json = ?'); vals.push(patch.outputSchemaJson); }
     if (patch.host !== undefined) { sets.push('host = ?'); vals.push(patch.host); }
+    if (patch.tokensUsed !== undefined) { sets.push('tokens_used = ?'); vals.push(patch.tokensUsed); }
     sets.push('updated_at = ?'); vals.push(patch.updatedAt ?? new Date().toISOString());
     vals.push(id);
     this.db.prepare('UPDATE delegations SET ' + sets.join(', ') + ' WHERE id = ?').run(...(vals as never[]));
@@ -316,6 +318,7 @@ function rowToDelegation(r: Record<string, unknown>): Delegation {
     outputSchemaJson: r.output_schema_json == null ? null : String(r.output_schema_json),
     host: r.host == null ? null : String(r.host),
     worktreeBase: r.worktree_base == null ? null : String(r.worktree_base),
+    tokensUsed: Number(r.tokens_used ?? 0),
     createdAt: String(r.created_at), updatedAt: String(r.updated_at),
   };
 }

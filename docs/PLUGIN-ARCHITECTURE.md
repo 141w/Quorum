@@ -483,6 +483,8 @@ $AGENT_HUB_HOME/plugins/*/plugin.json + plugins-lock.json
 
 未实现（后续）：`GET /v1/plugins`、shell/web 三进程元数据合并、`detect/wake`、Tier 1 声明式探针、插件 SDK/模板、签名/WASI。
 
+> 上面这条是 10.1（P0）当时的状态快照。其中 `GET /v1/plugins`、三进程元数据合并、`detect/wake`、Tier 1 探针、插件 SDK/模板均已在此后各节落地；**当前仍未实现的只剩签名/公证与 WASI 强隔离**。
+
 ## 10.2 P1 进展：shell/web 元数据合并（2026-12-06）
 
 已实现：

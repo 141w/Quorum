@@ -70,6 +70,19 @@ async function main() {
   const mintDenied = await fetch(URL_BASE + '/v1/sessions', { method: 'POST', headers: O, body: JSON.stringify({ capabilities: ['read'] }) });
   check('orchestrate 会话不能再签发会话（403）', mintDenied.status === 403, mintDenied.status);
 
+  const badBind = await fetch(URL_BASE + '/mcp', {
+    method: 'POST', headers: O,
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'delegate_task', arguments: { to: 'ghost', task: 'x', parentThreadId: 'thr_other' } } }),
+  });
+  const badBindText = await badBind.text();
+  check('MCP delegate_task 拒绝跨绑定父线程', badBindText.includes('绑定线程'), badBindText.slice(0, 200));
+  const scoped = await fetch(URL_BASE + '/mcp', {
+    method: 'POST', headers: O,
+    body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'delegate_task', arguments: { to: 'ghost', task: 'x' } } }),
+  });
+  const scopedText = await scoped.text();
+  check('MCP delegate_task 缺省时继承绑定父线程并到达业务层', scopedText.includes('ghost') && !scopedText.includes('绑定线程'), scopedText.slice(0, 200));
+
   const issueSubmit = await fetch(URL_BASE + '/v1/sessions', { method: 'POST', headers: H, body: JSON.stringify({ capabilities: ['submit'] }) });
   const sub = await issueSubmit.json();
   const SB = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + sub.token };

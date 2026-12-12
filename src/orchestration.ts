@@ -18,7 +18,7 @@ import { wakeDisablesTools } from './prompt.js';
 import { renderDelegatePrompt } from './prompt.js';
 import { collectWorktreeDiff, createWorktree, removeWorktree } from './worktree.js';
 import { buildHandoff, type HandoffPacket } from './handoff.js';
-import { clamp, nowIso, shortId } from './util.js';
+import { clamp, estimateTokens, nowIso, shortId } from './util.js';
 import { issueSession, revokeSession, type Cap } from './session.js';
 import { ensurePiMcpExtension } from './pi-mcp-extension.js';
 
@@ -135,6 +135,7 @@ export class Orchestrator {
   private draining = new Set<string>();
   /** 线程世代：restart 时 +1，旧回合的迟到收尾据此让位 */
   private generations = new Map<string, number>();
+  private delegateWindow = new Map<string, number[]>();
 
   constructor(private readonly deps: OrchestratorDeps) {}
 
@@ -167,6 +168,21 @@ export class Orchestrator {
     if (target.id === fromAgent.id) throw new HubError('不能委派给自己', 'self_delegate', 400);
     if (isQuorumRole(target.role)) throw new HubError('群主 Quorum 不接受委派；请在群聊里 @Quorum', 'quorum_not_delegatee', 400);
     if (target.wakeMode === 'manual') throw new HubError('manual 模式的 Agent 不会自动执行，不能作为委派目标', 'manual_not_delegatee', 400);
+
+    const win = (this.delegateWindow.get(fromAgent.id) ?? []).filter((t) => Date.now() - t < 60_000);
+    if (win.length >= cfg.limits.ratePerMin) {
+      throw new HubError('触发委派频率限制（' + cfg.limits.ratePerMin + ' 次/分钟）', 'rate_limit', 429);
+    }
+    win.push(Date.now());
+    this.delegateWindow.set(fromAgent.id, win);
+
+    const estIn = estimateTokens(task + JSON.stringify(input.outputSchema ?? null));
+    const used = this.deps.store.listDelegations(500)
+      .filter((x) => x.fromAgent === fromAgent.id)
+      .reduce((sum, x) => sum + (x.tokensUsed ?? 0), 0);
+    if (used + estIn > cfg.limits.budgetTokens) {
+      throw new HubError('委派 token 预算超限（>' + cfg.limits.budgetTokens + '）', 'delegate_budget_limit', 429);
+    }
 
     // 能力门禁（借鉴 T3 Code ProviderCapabilities）：worktree 隔离必须目标声明支持
     if (isolation === 'worktree' && !resolveCapabilities(target).worktree) {
@@ -691,7 +707,7 @@ export class Orchestrator {
     if (opts.taskId) {
       store.updateDelegation(opts.taskId, {
         status: hasPendingQuestion ? 'running' : (res.ok ? 'completed' : 'failed'),
-        sessionId, updatedAt: nowIso(),
+        sessionId, tokensUsed: res.tokensEstimated, updatedAt: nowIso(),
       });
     }
 
