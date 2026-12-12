@@ -176,7 +176,9 @@ export function resolveCapabilities(agent: Pick<Agent, 'runtime' | 'wakeMode' | 
   const explicit = agent.capabilities ?? {};
   const catalog = findCatalogEntry(agent.runtime)?.capabilities ?? {};
   return {
-    steer: explicit.steer ?? catalog.steer ?? (agent.wake.steerable === true),
+    // steer 必须由真实 stdin 能力决定：catalog.steer 只是展示元数据，不能凭它 keepStdinOpen，
+    // 否则以 stdin EOF 结束的 CLI 会永远不退出（thread-send-smoke 的 fake-claude 回归）。
+    steer: explicit.steer ?? (agent.wake.steerable === true),
     sessionResume: explicit.sessionResume ?? catalog.sessionResume ?? (agent.runtime === 'claude'),
     worktree: explicit.worktree ?? catalog.worktree ?? (agent.runtime === 'claude' || agent.runtime === 'codex' || agent.runtime === 'opencode' || agent.runtime === 'pi'),
     structuredOutput: explicit.structuredOutput ?? (agent.wakeMode === 'consult'),

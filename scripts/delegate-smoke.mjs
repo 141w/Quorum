@@ -57,6 +57,8 @@ async function main() {
     method: 'POST', headers: H,
     body: JSON.stringify({
       id: 'echo-worker', runtime: 'generic', wake_mode: 'consult', cwd: REPO, display_name: '回显工人',
+      // 测试用 node 脚本 worker 能安全在 worktree 里跑，显式声明能力（generic runtime 默认不支持）
+      capabilities: { worktree: true },
       wake: { command: process.execPath, args: [join(HOME, 'echo-worker.mjs')], stdinPrompt: true, parse: 'raw' },
     }),
   });

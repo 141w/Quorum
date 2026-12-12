@@ -914,6 +914,7 @@ async function handle(
       displayName: body.display_name ? String(body.display_name) : undefined,
       cwd: body.cwd ? String(body.cwd) : undefined,
       skills: Array.isArray(body.skills) ? (body.skills as string[]) : undefined,
+      capabilities: body.capabilities as Agent['capabilities'],
       wakeMode,
       // 显式 wake 优先；否则用已信任插件的 wake 模板（仍由 makeAgent/hardenConsultWake 兜底）。
       wake: wakeCfg,

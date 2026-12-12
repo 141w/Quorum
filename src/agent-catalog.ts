@@ -12,6 +12,7 @@ export interface AgentCatalogEntry {
   /** 版本探测参数；缺省时 detectCommand 回退到 ['--version']。 */
   detectArgs?: string[];
   capabilities?: {
+    /** 仅展示用；是否真的可 steer 以 wake.steerable / 显式 capabilities.steer 为准。 */
     steer?: boolean;
     sessionResume?: boolean;
     worktree?: boolean;

@@ -89,9 +89,9 @@ async function checkProfiles(token) {
   const standard = (await rpc('standard')).result?.tools ?? [];
   const direct = (await rpc('direct')).result?.tools ?? [];
   const names = (rows) => rows.map((tool) => tool.name);
-  check('无 profile 返回全量 16 工具', full.length === 16, names(full));
+  check('无 profile 返回全量 17 工具', full.length === 17, names(full));
   check('standard 排除 delegate_task/thread_wait',
-    standard.length === 14 && !names(standard).includes('delegate_task') && !names(standard).includes('thread_wait'), names(standard));
+    standard.length === 15 && !names(standard).includes('delegate_task') && !names(standard).includes('thread_wait'), names(standard));
   check('direct 只含 delegate_task/thread_wait',
     names(direct).sort().join(',') === 'delegate_task,thread_wait', names(direct));
   const bad = await rpc('bogus');
