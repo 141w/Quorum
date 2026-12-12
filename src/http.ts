@@ -27,6 +27,7 @@ import { chainHash, merkleProof, merkleRoot, sha256Hex } from './audit-merkle.js
 import { signRevocations } from './revocations.js';
 import { deleteRating, reviewRating, submitRating, summarizeRatings, updateRating } from './plugin-ratings.js';
 import { verifyConnectorRequest, type ReplayGuard } from './connectors.js';
+import { peekApproval, redeemApproval } from './approvals.js';
 
 /** 一次请求的鉴权结果：静态 token → 全 cap；会话令牌 → claims.caps。 */
 interface AuthContext {
@@ -255,9 +256,44 @@ async function handle(
     return;
   }
 
+  // ---- 审批令牌：token 本身就是凭证，不需要 Agent token ----
+  if (path.startsWith('/v1/approvals/') && (req.method === 'GET' || req.method === 'POST')) {
+    const token = path.slice('/v1/approvals/'.length);
+    if (req.method === 'GET') {
+      try { sendJson(res, 200, peekApproval(svc.store, token)); }
+      catch (err) { const e = err as HubError; sendJson(res, e.status ?? 500, { error: e.message, code: e.code }); }
+      return;
+    }
+    const body = await readJson(req);
+    try {
+      const r = redeemApproval(svc.store, token, String(body.text ?? ''), String(body.by ?? 'approval'));
+      const out = await svc.orchestrator.pendingRequest(r.taskId, 'respond', String(body.text), 'approval');
+      sendJson(res, 200, { ok: true, ...out });
+    } catch (err) {
+      const e = err as HubError;
+      sendJson(res, e.status ?? 500, { error: e.message, code: e.code });
+    }
+    return;
+  }
+
   const auth = authenticate(svc, req);
   if (!auth) return sendJson(res, 401, { error: '未授权：需要有效的 Agent token（Authorization: Bearer <token>）' });
   const agent = auth.agent;
+
+  // 审批令牌签发：人类为某个待回答任务创建一次性令牌（移动端/外部审批页用）。
+  if (req.method === 'POST' && path === '/v1/approvals') {
+    requireCap(auth, 'read');
+    requireHuman(agent);
+    const body = await readJson(req);
+    try {
+      const r = svc.orchestrator.createApproval(String(body.task_id ?? ''));
+      sendJson(res, 200, r);
+    } catch (err) {
+      const e = err as HubError;
+      sendJson(res, e.status ?? 500, { error: e.message, code: e.code });
+    }
+    return;
+  }
 
   // 会话令牌签发：只认静态 Agent token。会话令牌不许再签发（杜绝逐级提权链）。
   if (req.method === 'POST' && path === '/v1/sessions') {

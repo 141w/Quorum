@@ -250,14 +250,14 @@ node dist/main.js rollback  --target claude [--profile desktop]
 ## 测试
 
 ```bash
-npm run smoke          # 34 条无模型测试全绿，不消耗模型额度
+npm run smoke          # 35 条无模型测试全绿，不消耗模型额度
 npm run smoke:quorum   # 只跑群主测试（假 pi + 假 worker，含旧名兼容层）
 npm run verify         # 完整本地验证：build + 插件 SDK/模板 + web/status 构建 + 全部 smoke + shell 冒烟
 npm run e2e            # 端到端：真实 claude 会话经 MCP 调用 ask_agent，Hub 拉起无头会诊实例作答
 npm run e2e:live:dry   # 真实互联 e2e 的 dry-run（不实际起模型）
 ```
 
-`npm run smoke` 覆盖 34 条无模型测试：基础 / 群主 / 服务 / 守卫 / 状态 / 探测 / 会话 / 存储 / 委派 / 委派限额 / 续接 / 输出 / 唤醒解析 / 接力 / MCP-HTTP / MCP-shim / OMB / OMB-React / MCP-安装 / MCP-per-agent / Pi 扩展 / 插件（模板·市场·索引·监听）/ 能力 / Agent 目录 / 任务图 / 宿主路由 / 远端 worktree / 远端执行 / 宿主端到端 / 事件内核 / 事件归档 / 事件端到端 / 连接器 / 持久会话 / eval-live。
+`npm run smoke` 覆盖 35 条无模型测试：基础 / 群主 / 服务 / 守卫 / 状态 / 探测 / 会话 / 存储 / 委派 / 委派限额 / 续接 / 输出 / 唤醒解析 / 接力 / MCP-HTTP / MCP-shim / OMB / OMB-React / MCP-安装 / MCP-per-agent / Pi 扩展 / 插件（模板·市场·索引·监听）/ 能力 / Agent 目录 / 任务图 / 宿主路由 / 远端 worktree / 远端执行 / 宿主端到端 / 事件内核 / 事件归档 / 事件端到端 / 连接器 / 持久会话 / 审批令牌 / eval-live。
 
 `npm run test:eval` 跑 recorded-output 计分（默认 3 个用例、不发模型请求、不花额度）；`npm run test:eval-live` 用假模型子进程验证 live 通路；`npm run eval:live -- --cmd "<模型命令>"` 才会真实调用模型（stdin 进、stdout 出 JSON）。`--self-test` 验证计分器能识别错误输出。
 
@@ -492,6 +492,31 @@ agent-hub events archive --keep-days 30 --apply  # 写 JSONL 并删除主库事�
 - 连接器触发的 `ask` / `delegate` 仍走 Router/Orchestrator 的速率、并发、权限与预算闸门。
 
 **当前边界**：只做**入站**触发；把结果回发到 Slack 线程、Bot 的 SOUL/记忆、平台 OAuth 仍未做。
+
+### 审批令牌（移动审批核心）
+
+`pending_request` 的问题可以换成一个**短期、一次性**令牌，让手机或外部审批页在**不持有 Agent token** 的情况下作答。
+
+```bash
+# 1) 人类为某个待回答任务签发令牌（需要 Agent token）
+curl -s -X POST http://127.0.0.1:7676/v1/approvals \
+  -H 'Authorization: Bearer <human-token>' -H 'Content-Type: application/json' \
+  -d '{"task_id":"task_xxx"}'
+
+# 2) 手机/外部页查看（令牌本身就是凭证，无需其他头）
+curl -s http://127.0.0.1:7676/v1/approvals/apv1.<token>
+
+# 3) 回答：首答生效
+curl -s -X POST http://127.0.0.1:7676/v1/approvals/apv1.<token> \
+  -H 'Content-Type: application/json' -d '{"text":"批准","by":"phone"}'
+```
+
+- 默认 15 分钟过期；同一任务新建令牌会吊销旧令牌。
+- 只存 token 的 sha256，不存明文；回答后状态变 `answered`，第二次回答返回 409。
+- 回答成功后会走正常的 `pendingRequest(respond)`：唤醒子任务继续执行。
+- 任务被正常代答/取消时，未使用的令牌自动吊销。
+
+**当前边界**：只有令牌与 HTTP 接口；**没有设备配对、推送（APNs/FCM）、Cloud Relay**。所以它是「移动审批可用的服务端核心」，不是完整移动端。
 
 ### 持久会话（Hub 重启不中断）
 

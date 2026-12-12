@@ -22,6 +22,7 @@ import { clamp, estimateTokens, nowIso, shortId } from './util.js';
 import { issueSession, revokeSession, type Cap } from './session.js';
 import { ensurePiMcpExtension } from './pi-mcp-extension.js';
 import { decisionCommandId, delegateCreatedEvent, delegateStatusEvent } from './event-kernel.js';
+import { createApproval as issueApproval, revokeApprovals } from './approvals.js';
 
 export interface OrchestratorDeps {
   home: string;
@@ -505,11 +506,25 @@ export class Orchestrator {
   }
 
   /** pending_request：read=取子任务卡住的问题；respond=代答并唤醒子任务续跑。 */
+  /** 为一个待回答任务签发审批令牌（HTTP /v1/approvals 用）。 */
+  createApproval(taskId: string): { token: string; expiresAt: string; question: unknown } {
+    const d = this.deps.store.getDelegation(taskId);
+    if (!d) throw new HubError('任务不存在: ' + taskId, 'task_not_found', 404);
+    const question = d.pendingQuestionJson ? safeParse(d.pendingQuestionJson) : null;
+    if (!question) throw new HubError('任务没有待回答问题', 'no_pending_question', 400);
+    const ap = issueApproval(this.deps.store, taskId, question);
+    return { token: ap.token, expiresAt: ap.expiresAt, question };
+  }
+
   async pendingRequest(taskId: string, action: 'read' | 'respond', text?: string, fromAgentId = 'human'): Promise<Record<string, unknown>> {
     const d = this.deps.store.getDelegation(taskId);
     if (!d) throw new HubError('任务不存在: ' + taskId, 'task_not_found', 404);
     if (action === 'read') {
-      return { ok: true, taskId, pendingQuestion: d.pendingQuestionJson ? safeParse(d.pendingQuestionJson) : null };
+      const pendingQuestion = d.pendingQuestionJson ? safeParse(d.pendingQuestionJson) : null;
+      if (!pendingQuestion) return { ok: true, taskId, pendingQuestion: null };
+      // 顺带签发一次性审批令牌：移动端/外部页拿它答题，不需要 Agent token。
+      const ap = issueApproval(this.deps.store, taskId, pendingQuestion);
+      return { ok: true, taskId, pendingQuestion, approval_token: ap.token, approval_expires_at: ap.expiresAt };
     }
     const body = (text ?? '').trim();
     if (!body) throw new HubError('respond 需要 text（代答内容）', 'empty_text', 400);
@@ -524,6 +539,7 @@ export class Orchestrator {
       hop: thread.hop, status: 'answered', createdAt: nowIso(),
     });
     this.deps.store.updateDelegation(taskId, { pendingQuestionJson: null, updatedAt: nowIso() });
+    revokeApprovals(this.deps.store, taskId);
     this.deps.emit('task.question_answered', d.childThreadId, fromAgentId, { taskId });
     await this.startTurn(thread, target, '【对上一轮提问的答复】' + body, fromAgentId, { respondedBy: fromAgentId });
     return { ok: true, taskId, resumed: true };

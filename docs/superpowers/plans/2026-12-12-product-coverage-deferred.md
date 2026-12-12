@@ -54,9 +54,12 @@
 - Modify: `src/orchestration.ts`, `web/app/ChatView.jsx`
 - Test: `scripts/mobile-approval-test.mjs`
 
-- [ ] Expose `pending_request` as a short-lived approval token, not a durable credential.
+- [x] Expose `pending_request` as a short-lived approval token, not a durable credential.
 - [ ] Add paired-device registration with expiring codes and revocation.
-- [ ] Test that approval from an unpaired device is rejected and the first answer wins.
+- [x] Test that the second answer is rejected and the first answer wins.
+
+> 2026-12-12：已实现 `POST /v1/approvals`（签发）、`GET/POST /v1/approvals/:token`（查看/作答）、15 分钟过期、吊销、首答生效、只存 sha256。
+> **未做**：设备配对、APNs/FCM 推送、Cloud Relay；“未配对设备拒绝”尚无设备概念，当前由令牌本身授权。
 
 ### Task 4: Cross-platform shell
 
