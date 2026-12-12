@@ -247,6 +247,22 @@ node dist/main.js rollback  --target claude [--profile desktop]
 
 网页 / 桌面 / 终端三类原生视图按 renderer 上报的矩形贴合。窗口缩放、进出全屏、侧栏折叠都会重算，避免全屏后仍按旧坐标被主页面遮住。
 
+### 跨平台打包（CI 骨架）
+
+完整安装包仍只产 macOS；但三平台现在都能做**打包预检**，提前发现构建产物缺失：
+
+```bash
+npm run package:check   # 输出 JSON：platform / supported / electronVersion / artifacts / missing
+npm run test:package    # 断言本机预检通过，并模拟 linux/win32 预检
+```
+
+- 预检检查：`shell/dist-electron/main/index.js`、`web/app.html`、`web/dist/app.js`，以及 `shell/package.json` 的 Electron 版本 pin。
+- 非 darwin：`supported=false`、`missing=[]` 时退出码仍为 0——只证明「能构建出可打包产物」，不产安装包。
+- `.github/workflows/package-matrix.yml`：PR（改到 shell/web/scripts/package 文件）或手动触发，在 `macos-latest` / `ubuntu-latest` / `windows-latest` 上跑 build + preflight。
+- 完整 macOS 打包仍是 `npm --prefix shell run package:app`（ad-hoc 签名、不公证）。
+
+**未做**：Windows/Linux 安装包（NSIS/AppImage/deb）、代码签名与公证、真正的跨平台原生面板。
+
 ## 测试
 
 ```bash

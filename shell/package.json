@@ -15,6 +15,7 @@
     "status-smoke": "npm run build && node scripts/status-smoke.cjs",
     "status-ipc-smoke": "npm run build && node scripts/status-ipc-smoke.cjs",
     "package:app": "npm run build && node scripts/package-app.cjs",
+    "package:check": "node scripts/package-app.cjs --check",
     "package:app:no-dmg": "npm run build && SKIP_DMG=1 node scripts/package-app.cjs",
     "make:dmg": "node scripts/make-dmg.cjs",
     "make:icon": "node scripts/make-icon.cjs",

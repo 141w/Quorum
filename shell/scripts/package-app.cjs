@@ -19,11 +19,12 @@ const pkg = JSON.parse(readFileSync(join(shellRoot, 'package.json'), 'utf8'));
 /** 产品名：产物 .app / dmg 都叫 Quorum。 */
 const PRODUCT_NAME = 'Quorum';
 
-// 只产出 macOS 包：非 darwin 上直接停手，避免把半成品当成成功结果。
-if (process.platform !== 'darwin') {
-  console.error('打包只支持 macOS（当前 ' + process.platform + '）');
-  process.exit(1);
-}
+const checkRequested = process.argv.includes('--check');
+const reportedPlatform = checkRequested && process.env.QUORUM_PACKAGE_PLATFORM
+  ? String(process.env.QUORUM_PACKAGE_PLATFORM)
+  : process.platform;
+const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+
 // packager 必须显式拿到 Electron 版本，否则它会去读暂存目录里那份最小 package.json，
 // 而 devDependencies 已被剥掉 → 只能靠猜，产物可能是错误版本的 Electron。
 const electronVersion = pkg.devDependencies?.electron;
@@ -33,7 +34,51 @@ if (!electronVersion) {
 }
 // devDependencies 可能写 ^44.7.0，比对时取版本号本体
 const electronVersionPin = String(electronVersion).replace(/^[\^~]/, '');
-const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+
+/**
+ * 跨平台预检（--check）：只验证构建产物与打包元数据，不产出安装包、不下载 Electron。
+ * 非 darwin 目前没有完整打包实现（Windows/Linux 安装包仍排期），所以 supported=false，
+ * 但预检本身通过——CI 用它确认三平台都能构建出可打包的产物。
+ */
+if (checkRequested) {
+  const artifacts = {
+    shellEntry: join(shellRoot, 'dist-electron', 'main', 'index.js'),
+    webEntry: join(repoRoot, 'web', 'app.html'),
+    webBundle: join(repoRoot, 'web', 'dist', 'app.js'),
+  };
+  const hints = {
+    shellEntry: 'npm --prefix shell run build',
+    webEntry: 'git checkout / 检查 web/app.html',
+    webBundle: 'npm run build:web',
+  };
+  const missing = [];
+  const present = {};
+  for (const [name, file] of Object.entries(artifacts)) {
+    const ok = existsSync(file);
+    present[name] = ok;
+    if (!ok) missing.push({ artifact: name, file, hint: hints[name] });
+  }
+  const supported = reportedPlatform === 'darwin';
+  console.log(JSON.stringify({
+    mode: 'package-check',
+    platform: reportedPlatform,
+    hostPlatform: process.platform,
+    arch,
+    supported,
+    electronVersion: electronVersionPin,
+    productName: PRODUCT_NAME,
+    artifacts: present,
+    missing,
+    note: supported ? 'macOS 打包可用' : '当前平台尚无完整安装包实现：预检通过，打包仍排期',
+  }, null, 2));
+  process.exit(missing.length ? 1 : 0);
+}
+
+// 只产出 macOS 包：非 darwin 上直接停手，避免把半成品当成成功结果。
+if (process.platform !== 'darwin') {
+  console.error('打包只支持 macOS（当前 ' + process.platform + '）');
+  process.exit(1);
+}
 const dmgPath = join(out, PRODUCT_NAME + '-' + pkg.version + '-' + arch + '.dmg');
 /** 可选 .icns 图标（有就带上，没有不阻塞打包）。 */
 const iconPath = join(shellRoot, 'assets', PRODUCT_NAME + '.icns');

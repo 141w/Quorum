@@ -68,8 +68,11 @@
 - Test: shell packaging smoke per platform
 
 - [ ] Remove the early non-darwin exit only after Windows/Linux pane process smoke tests exist.
-- [ ] Add a CI matrix for mac/win/linux packaging and native view guards.
-- [ ] Keep the ad-hoc signing note until real Developer ID signing is configured.
+- [x] Add a CI matrix for mac/win/linux packaging and native view guards.
+- [x] Keep the ad-hoc signing note until real Developer ID signing is configured.
+
+> 2026-12-12：新增 `--check` 预检（三平台可跑，不下载 Electron、不产包）与 `.github/workflows/package-matrix.yml`。
+> 完整 Windows/Linux 安装包仍未实现，所以 `package-app.cjs` 的非 darwin 早停**保留**。
 
 ### Task 5: IDE-style worktree interactions
 

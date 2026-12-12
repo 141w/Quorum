@@ -1,0 +1,47 @@
+name: package-matrix
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    paths:
+      - 'shell/**'
+      - 'web/**'
+      - 'scripts/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/package-matrix.yml'
+  workflow_dispatch:
+
+jobs:
+  preflight:
+    name: preflight (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            shell/package-lock.json
+      - name: Install Hub deps
+        run: npm ci
+      - name: Install shell deps (no Electron download)
+        run: npm --prefix shell ci --ignore-scripts
+      - name: Build Hub
+        run: npm run build
+      - name: Build web
+        run: npm run build:web
+      - name: Build plugin SDK
+        run: npm run build:plugin-sdk
+      - name: Build shell
+        run: npm --prefix shell run build
+      - name: Package preflight
+        run: npm run package:check
