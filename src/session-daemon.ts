@@ -172,7 +172,40 @@ export class SessionDaemon {
     if (!rec) return;
     rec.status = 'exited';
     try { this.writeMeta(rec); } catch {}
-    for (const f of [rec.outPath, rec.errPath, rec.promptPath]) { try { rmSync(f, { force: true }); } catch {} }
+    // 保留 stdout/stderr 供回放；prompt 含任务原文，回合结束后删掉。
+    try { rmSync(rec.promptPath, { force: true }); } catch {}
+  }
+
+  /** 会话列表（含已完成），按启动时间倒序；status 由退出标记/进程存活实时推导。 */
+  list(limit = 50): Array<SessionRecord & { runtimeStatus: 'running' | 'exited' | 'lost'; outputBytes: number }> {
+    if (!existsSync(this.dir)) return [];
+    const out: Array<SessionRecord & { runtimeStatus: 'running' | 'exited' | 'lost'; outputBytes: number }> = [];
+    for (const f of readdirSync(this.dir)) {
+      if (!f.endsWith('.json') || f.endsWith('.exit.json') || f === 'supervisor.mjs') continue;
+      const rec = this.readRecord(f.slice(0, -'.json'.length));
+      if (!rec) continue;
+      const runtimeStatus = existsSync(rec.exitPath) ? 'exited' : (this.alive(rec.supervisorPid) ? 'running' : 'lost');
+      let outputBytes = 0;
+      try { outputBytes = statSync(rec.outPath).size; } catch { /* 已清理 */ }
+      out.push({ ...rec, runtimeStatus, outputBytes });
+    }
+    out.sort((a, b) => b.startedAt - a.startedAt);
+    return out.slice(0, Math.max(1, Math.min(500, limit)));
+  }
+
+  /** 按字节偏移读取 stdout 回放；offset 由调用方保存，nextOffset 用于续读。 */
+  output(id: string, offset = 0, limit = 64 * 1024): { status: 'running' | 'exited' | 'lost'; text: string; nextOffset: number; size: number; eof: boolean } {
+    const rec = this.readRecord(id);
+    if (!rec) throw new Error('会话不存在: ' + id);
+    const status = existsSync(rec.exitPath) ? 'exited' : (this.alive(rec.supervisorPid) ? 'running' : 'lost');
+    let buf = Buffer.alloc(0);
+    try { buf = readFileSync(rec.outPath); } catch { /* 无输出 */ }
+    const start = Math.max(0, Math.min(buf.length, offset));
+    const end = Math.max(start, Math.min(buf.length, start + Math.max(1, Math.min(256 * 1024, limit))));
+    return {
+      status, text: buf.subarray(start, end).toString('utf8'),
+      nextOffset: end, size: buf.length, eof: end >= buf.length && status !== 'running',
+    };
   }
 
   prune(olderThanDays = 7): number {

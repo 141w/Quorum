@@ -10,6 +10,7 @@ import type { Runtime, WakeSpec } from './types.js';
 import { installMcp, uninstallMcp, rollback, type InstallTarget, type InstallTransport } from './installers.js';
 import { buildLaunchAgentPlist, buildServiceSpec, installService, restartService, serviceStatus, startService, stopService, uninstallService, waitForHealth } from './service.js';
 import { runDoctor, type DoctorLevel } from './doctor.js';
+import { SessionDaemon } from './session-daemon.js';
 import { scanHosts } from './host-discovery.js';
 import { probeHost } from './host-router.js';
 import { activatePlugin, addPlugin, listPlugins, pluginRoot, readManifest, removePlugin, trustPlugin, verifyPluginSignature } from './plugins.js';
@@ -171,6 +172,36 @@ export async function runCli(argv: string[]): Promise<number> {
     case 'serve':
     case 'mcp':
       return 0; // 由 main.ts 处理（常驻进程）
+
+    case 'sessions': {
+      const sub = _[1] ?? 'list';
+      const daemon = new SessionDaemon(home);
+      if (sub === 'list') {
+        const rows = daemon.list(Number(flagStr(flags, 'limit') ?? 30) || 30);
+        if (rows.length === 0) { console.log('（还没有持久会话）'); return 0; }
+        for (const s of rows) {
+          console.log(s.id + '  ' + s.runtimeStatus + '  ' + s.agentId + '  ' + s.threadId + '  ' + s.outputBytes + 'B  ' + new Date(s.startedAt).toISOString());
+        }
+        return 0;
+      }
+      if (sub === 'output') {
+        const id = _[2];
+        if (!id) { console.error('用法: agent-hub sessions output <session-id> [--offset N] [--limit N]'); return 2; }
+        try {
+          const offset = Number(flagStr(flags, 'offset') ?? 0) || 0;
+          const limit = Number(flagStr(flags, 'limit') ?? 0) || undefined;
+          const r = daemon.output(id, offset, limit);
+          process.stdout.write(r.text);
+          console.error('\n[session ' + id + ' status=' + r.status + ' nextOffset=' + r.nextOffset + ' size=' + r.size + ' eof=' + r.eof + ']');
+          return 0;
+        } catch (err) {
+          console.error('错误: ' + String(err instanceof Error ? err.message : err));
+          return 1;
+        }
+      }
+      console.error('用法: agent-hub sessions list [--limit N] | sessions output <id> [--offset N] [--limit N]');
+      return 2;
+    }
 
     case 'events': {
       const sub = _[1] ?? '';
@@ -1218,6 +1249,8 @@ function printHelp(): void {
   agent-hub serve [--port 7676] [--home DIR]     启动 Hub 守护进程（REST + SSE）
   agent-hub mcp                                   MCP stdio 垫片（由 Agent 运行时的 MCP 配置拉起）
   agent-hub doctor [--json]                      交付前自检（Node/dist/配置/pi/中继/服务/壳）
+  agent-hub sessions list [--limit N]            列出持久会话（运行中 / 已完成）
+  agent-hub sessions output <id> [--offset N]    回放会话 stdout（按字节偏移续读）
   agent-hub events rebuild [--dry-run] [--reset] 重放决策事件重建投影（先备份 hub.db）
   agent-hub events log [--since N] [--limit N]   查看决策事件日志
   agent-hub events actions [--limit N]          查看群主动作投影

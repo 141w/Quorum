@@ -64,6 +64,8 @@ export interface HubServices {
   waker: Waker;
   orchestrator: Orchestrator;
   quorum: Quorum;
+  /** 持久会话（输出回放用） */
+  sessions?: import('./session-daemon.js').SessionDaemon;
 }
 
 export function createHttpServer(
@@ -279,6 +281,39 @@ async function handle(
   const auth = authenticate(svc, req);
   if (!auth) return sendJson(res, 401, { error: '未授权：需要有效的 Agent token（Authorization: Bearer <token>）' });
   const agent = auth.agent;
+
+  // ---- 持久会话：列表 / 回放（只读，仅人类） ----
+  if (req.method === 'GET' && (path === '/v1/sessions' || path.startsWith('/v1/sessions/'))) {
+    requireCap(auth, 'read');
+    requireHuman(agent);
+    if (!svc.sessions) return sendJson(res, 503, { error: '持久会话未启用' });
+    if (path === '/v1/sessions') {
+      const limit = Number(url.searchParams.get('limit') ?? 50) || 50;
+      sendJson(res, 200, {
+        sessions: svc.sessions.list(limit).map((s) => ({
+          id: s.id, threadId: s.threadId, agentId: s.agentId, taskId: s.taskId,
+          startedAt: s.startedAt, timeoutS: s.timeoutS, runtimeStatus: s.runtimeStatus, outputBytes: s.outputBytes,
+        })),
+      });
+      return;
+    }
+    const rest = path.slice('/v1/sessions/'.length);
+    if (rest.endsWith('/output')) {
+      const id = rest.slice(0, -'/output'.length);
+      try {
+        const offset = Number(url.searchParams.get('offset') ?? 0) || 0;
+        const limit = Number(url.searchParams.get('limit') ?? 0) || undefined;
+        sendJson(res, 200, { id, ...svc.sessions.output(id, offset, limit) });
+      } catch (err) {
+        sendJson(res, 404, { error: String(err instanceof Error ? err.message : err) });
+      }
+      return;
+    }
+    const rec = svc.sessions.list(500).find((s) => s.id === rest);
+    if (!rec) return sendJson(res, 404, { error: '会话不存在: ' + rest });
+    sendJson(res, 200, { session: rec });
+    return;
+  }
 
   // 审批令牌签发：人类为某个待回答任务创建一次性令牌（移动端/外部审批页用）。
   if (req.method === 'POST' && path === '/v1/approvals') {

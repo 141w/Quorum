@@ -73,7 +73,7 @@ async function main(): Promise<number> {
       );
     };
     const orchestrator = new Orchestrator({ home, getConfig: () => services.cfg, store, router, waker, emit: broadcast, decisionSink, sessions });
-    const services: HubServices = { cfg, store, router, waker, orchestrator, quorum: undefined as unknown as Quorum };
+    const services: HubServices = { cfg, store, router, waker, orchestrator, quorum: undefined as unknown as Quorum, sessions };
     quorum = new Quorum({
       home,
       getConfig: () => services.cfg,

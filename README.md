@@ -250,14 +250,14 @@ node dist/main.js rollback  --target claude [--profile desktop]
 ## 测试
 
 ```bash
-npm run smoke          # 35 条无模型测试全绿，不消耗模型额度
+npm run smoke          # 36 条无模型测试全绿，不消耗模型额度
 npm run smoke:quorum   # 只跑群主测试（假 pi + 假 worker，含旧名兼容层）
 npm run verify         # 完整本地验证：build + 插件 SDK/模板 + web/status 构建 + 全部 smoke + shell 冒烟
 npm run e2e            # 端到端：真实 claude 会话经 MCP 调用 ask_agent，Hub 拉起无头会诊实例作答
 npm run e2e:live:dry   # 真实互联 e2e 的 dry-run（不实际起模型）
 ```
 
-`npm run smoke` 覆盖 35 条无模型测试：基础 / 群主 / 服务 / 守卫 / 状态 / 探测 / 会话 / 存储 / 委派 / 委派限额 / 续接 / 输出 / 唤醒解析 / 接力 / MCP-HTTP / MCP-shim / OMB / OMB-React / MCP-安装 / MCP-per-agent / Pi 扩展 / 插件（模板·市场·索引·监听）/ 能力 / Agent 目录 / 任务图 / 宿主路由 / 远端 worktree / 远端执行 / 宿主端到端 / 事件内核 / 事件归档 / 事件端到端 / 连接器 / 持久会话 / 审批令牌 / eval-live。
+`npm run smoke` 覆盖 36 条无模型测试：基础 / 群主 / 服务 / 守卫 / 状态 / 探测 / 会话 / 存储 / 委派 / 委派限额 / 续接 / 输出 / 唤醒解析 / 接力 / MCP-HTTP / MCP-shim / OMB / OMB-React / MCP-安装 / MCP-per-agent / Pi 扩展 / 插件（模板·市场·索引·监听）/ 能力 / Agent 目录 / 任务图 / 宿主路由 / 远端 worktree / 远端执行 / 宿主端到端 / 事件内核 / 事件归档 / 事件端到端 / 连接器 / 持久会话 / 会话回放 / 审批令牌 / eval-live。
 
 `npm run test:eval` 跑 recorded-output 计分（默认 3 个用例、不发模型请求、不花额度）；`npm run test:eval-live` 用假模型子进程验证 live 通路；`npm run eval:live -- --cmd "<模型命令>"` 才会真实调用模型（stdin 进、stdout 出 JSON）。`--self-test` 验证计分器能识别错误输出。
 
@@ -535,6 +535,35 @@ Hub → detached supervisor（<home>/sessions/supervisor.mjs）→ CLI 子进程
 - **失败关闭**：supervisor 消失但没有退出标记时，返回失败而不是假装成功。
 
 **边界**：这是**进程级持久化**，不是终端 PTY——没有 scrollback、没有热重放缓冲、没有多端 attach。远端 SSH 回合仍是原来的同步包装（不持久）。
+
+#### 会话输出回放 API
+
+持久会话的 stdout/stderr 在回合结束后仍保留（`sessions.prune(7)` 清 7 天前文件），可按字节偏移回放：
+
+```bash
+# 列出会话（人类 token）
+curl -s http://127.0.0.1:7676/v1/sessions?limit=20 \
+  -H 'Authorization: Bearer <human-token>'
+
+# 按偏移读取 stdout；nextOffset 用于续读，eof=true 表示读完
+curl -s 'http://127.0.0.1:7676/v1/sessions/sess_xxx/output?offset=0&limit=4096' \
+  -H 'Authorization: Bearer <human-token>'
+
+# 单条会话详情
+curl -s http://127.0.0.1:7676/v1/sessions/sess_xxx \
+  -H 'Authorization: Bearer <human-token>'
+```
+
+CLI 等价命令：
+
+```bash
+agent-hub sessions list --limit 20
+agent-hub sessions output sess_xxx --offset 0 --limit 4096
+```
+
+**边界**：只读回放，不是交互式 attach；`status` 可能是 `running` / `exited` / `lost`（supervisor 消失且无退出标记）。非人类 token（成员/会话令牌）访问返回 403。
+
+
 
 ### 多轮续接与会话恢复
 
