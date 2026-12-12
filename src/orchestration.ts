@@ -21,6 +21,7 @@ import { buildHandoff, type HandoffPacket } from './handoff.js';
 import { clamp, estimateTokens, nowIso, shortId } from './util.js';
 import { issueSession, revokeSession, type Cap } from './session.js';
 import { ensurePiMcpExtension } from './pi-mcp-extension.js';
+import { decisionCommandId, delegateCreatedEvent, delegateStatusEvent } from './event-kernel.js';
 
 export interface OrchestratorDeps {
   home: string;
@@ -29,6 +30,8 @@ export interface OrchestratorDeps {
   router: Router;
   waker: Waker;
   emit: EventSink;
+  /** 决策事件内核（可选）：有则把委派决策写成可重放事件。 */
+  decisionSink?: import('./event-sink.js').EventSink;
 }
 
 export interface DelegateInput {
@@ -251,6 +254,13 @@ export class Orchestrator {
       host: host.id,
       worktreeBase,
     } as Delegation);
+    // 决策事件：投影行已写入，事件同时落日志，便于重放与审计（失败不阻塞主流程）。
+    try {
+      this.deps.decisionSink?.commit(
+        { commandId: decisionCommandId('delegate_task', taskId, clientRequestId), kind: 'delegate_task', aggregateId: taskId, payload: {} },
+        [delegateCreatedEvent(this.deps.store.getDelegation(taskId) as Delegation)],
+      );
+    } catch { /* 事件日志失败不改变委派结果 */ }
     this.deps.emit('task.created', childThreadId, fromAgent.id, { taskId, to: target.id, role, isolation, host: host.id });
 
     const msg: Message = {
@@ -709,6 +719,16 @@ export class Orchestrator {
         status: hasPendingQuestion ? 'running' : (res.ok ? 'completed' : 'failed'),
         sessionId, tokensUsed: res.tokensEstimated, updatedAt: nowIso(),
       });
+      try {
+        const kind = hasPendingQuestion ? 'delegate.assigned' : (res.ok ? 'delegate.completed' : 'delegate.failed');
+        this.deps.decisionSink?.commit(
+          { commandId: decisionCommandId(kind, opts.taskId, String(opts.generation ?? 0)), kind, aggregateId: opts.taskId, payload: {} },
+          [delegateStatusEvent(kind, opts.taskId, {
+            status: hasPendingQuestion ? 'running' : (res.ok ? 'completed' : 'failed'),
+            sessionId, tokensUsed: res.tokensEstimated, updatedAt: nowIso(),
+          })],
+        );
+      } catch { /* 事件日志失败不改变任务结果 */ }
     }
 
     let worktree: DelegateResult['worktree'] = null;

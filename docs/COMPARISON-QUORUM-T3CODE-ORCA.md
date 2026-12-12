@@ -292,7 +292,7 @@ Quorum 与 T3 Code 都有 outputSchema / submit_output，但 Quorum 的校验器
 
 ### 11.3 可从 T3 Code 继续深挖
 
-1. **事件溯源内核**：Command→Event→Projection→Receipt→Outbox→EffectWorker，让群主决策与委派可重放、可审计；Quorum 目前仍直接写 tables。
+1. **事件溯源内核**：✅ 已落地（`src/event-kernel.ts` + `event-sink.ts` + `projection.ts` + `effect-worker.ts`）——决策命令经单事务写事件/投影/回执/outbox，支持 `events rebuild` 重放与 `events log` 审计；T3 的完整 ExecutionNode/checkpoint scope 仍属更深层演进。
 2. **Execution graph 实体**：✅ 轻量版已落地（task_graph + task_status.graph），但 T3 的完整 Attempt/ExecutionNode、lineage、checkpoint scope 仍属更深层演进。
 3. **能力→策略→降级矩阵**：✅ 六项能力已落地，但缺 T3 的 12 维 ProviderCapabilities 与「能力缺失时拒绝/排队/portable/checkpoint」策略映射。
 4. **线程血缘 + ContextTransfer**：在 handoff_create 之上补显式 transfer 记录、fork/merge-back、native/portable/delta/checkpoint 多策略。

@@ -172,6 +172,53 @@ export async function runCli(argv: string[]): Promise<number> {
     case 'mcp':
       return 0; // 由 main.ts 处理（常驻进程）
 
+    case 'events': {
+      const sub = _[1] ?? '';
+      if (sub === 'rebuild') {
+        const dry = flagBool(flags, 'dry-run');
+        const { Store } = await import('./store.js');
+        const { EventSink } = await import('./event-sink.js');
+        const { rebuildProjections } = await import('./projection.js');
+        const store = new Store(join(home, 'hub.db'));
+        try {
+          const sink = new EventSink(store);
+          const total = sink.countDecisionEvents();
+          if (dry) {
+            console.log('事件日志共 ' + total + ' 条；dry-run 不写投影。');
+            console.log('执行 agent-hub events rebuild 才会重放。');
+            return 0;
+          }
+          const r = rebuildProjections(store, sink, { reset: flagBool(flags, 'reset') });
+          console.log('已重放 ' + r.replayed + ' 条事件（fromSeq=' + r.fromSeq + '）');
+          console.log('委派投影: ' + r.delegations + ' 条；补建线程: ' + r.threads + ' 条');
+          if (flagBool(flags, 'reset')) console.log('（已先清空 delegations 再重建）');
+          return 0;
+        } finally {
+          store.close();
+        }
+      }
+      if (sub === 'log') {
+        const { Store } = await import('./store.js');
+        const { EventSink } = await import('./event-sink.js');
+        const store = new Store(join(home, 'hub.db'));
+        try {
+          const sink = new EventSink(store);
+          const since = Number(flagStr(flags, 'since') ?? 0) || 0;
+          const limit = Number(flagStr(flags, 'limit') ?? 50) || 50;
+          const rows = sink.listDecisionEvents(since, limit);
+          if (rows.length === 0) console.log('（还没有决策事件）');
+          for (const r of rows) {
+            console.log('#' + r.seq + '  ' + r.createdAt + '  ' + r.kind + '  ' + r.aggregateId);
+          }
+          return 0;
+        } finally {
+          store.close();
+        }
+      }
+      console.error('用法: agent-hub events rebuild [--dry-run] [--reset] | events log [--since N] [--limit N]');
+      return 2;
+    }
+
     case 'plugin': {
       const sub = _[1] ?? 'list';
       if (sub === 'list') {
@@ -1125,6 +1172,8 @@ function printHelp(): void {
   agent-hub serve [--port 7676] [--home DIR]     启动 Hub 守护进程（REST + SSE）
   agent-hub mcp                                   MCP stdio 垫片（由 Agent 运行时的 MCP 配置拉起）
   agent-hub doctor [--json]                      交付前自检（Node/dist/配置/pi/中继/服务/壳）
+  agent-hub events rebuild [--dry-run] [--reset] 重放决策事件重建投影（先备份 hub.db）
+  agent-hub events log [--since N] [--limit N]   查看决策事件日志
   agent-hub service install|uninstall|start|stop|restart|status|logs [--dry-run|--print]
                                                   macOS LaunchAgent 服务化（开机/崩溃拉起）
   agent-hub agents                               列出已注册 Agent

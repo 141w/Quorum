@@ -1,0 +1,103 @@
+/**
+ * 投影重建：把 decision_events 重放成可读的 delegations / threads 行。
+ *
+ * 投影是可丢弃的：删掉投影行后调用 rebuildProjections() 能还原同样的委派状态与任务图。
+ * 事件日志本身永不重建，它才是事实源。
+ */
+import type { Delegation, Thread } from './types.js';
+import type { Store } from './store.js';
+import type { EventSink } from './event-sink.js';
+
+export interface RebuildResult {
+  replayed: number;
+  delegations: number;
+  threads: number;
+  fromSeq: number;
+}
+
+/** 从事件 payload 还原 Delegation 行（delegate.created 存的是整行快照）。 */
+function toDelegation(payload: Record<string, unknown>): Delegation {
+  return {
+    id: String(payload.id),
+    threadId: String(payload.threadId),
+    childThreadId: String(payload.childThreadId),
+    parentThreadId: payload.parentThreadId == null ? null : String(payload.parentThreadId),
+    fromAgent: String(payload.fromAgent),
+    toAgent: String(payload.toAgent),
+    role: String(payload.role) as Delegation['role'],
+    isolation: String(payload.isolation) as Delegation['isolation'],
+    status: String(payload.status) as Delegation['status'],
+    clientRequestId: payload.clientRequestId == null ? null : String(payload.clientRequestId),
+    sessionId: payload.sessionId == null ? null : String(payload.sessionId),
+    outputJson: null,
+    outputError: null,
+    worktreePath: payload.worktreePath == null ? null : String(payload.worktreePath),
+    worktreeBase: payload.worktreeBase == null ? null : String(payload.worktreeBase),
+    pendingQuestionJson: null,
+    host: payload.host == null ? null : String(payload.host),
+    outputSchemaJson: payload.outputSchemaJson == null ? null : String(payload.outputSchemaJson),
+    tokensUsed: Number(payload.tokensUsed ?? 0),
+    createdAt: String(payload.createdAt),
+    updatedAt: String(payload.updatedAt),
+  };
+}
+
+/**
+ * 重放事件。默认不删除现有投影行（upsert 语义），传 reset=true 才先清空由事件派生出来的委派行。
+ * 不碰 messages / events 审计表：那些不是决策投影。
+ */
+export function rebuildProjections(store: Store, sink: EventSink, opts: { fromSeq?: number; reset?: boolean } = {}): RebuildResult {
+  const fromSeq = opts.fromSeq ?? 0;
+  if (opts.reset) store.db.exec('DELETE FROM delegations');
+  const events = sink.listDecisionEvents(fromSeq, 100000);
+  let delegations = 0;
+  let threads = 0;
+  const seen = new Set<string>();
+
+  for (const e of events) {
+    if (e.kind === 'delegate.created') {
+      const d = toDelegation(e.payload);
+      if (store.getDelegation(d.id)) {
+        store.updateDelegation(d.id, {
+          status: d.status, sessionId: d.sessionId, worktreePath: d.worktreePath,
+          host: d.host, tokensUsed: d.tokensUsed, updatedAt: d.updatedAt,
+        });
+      } else {
+        store.insertDelegation(d);
+      }
+      delegations++;
+      seen.add(d.id);
+      continue;
+    }
+    if (e.kind === 'delegate.assigned' || e.kind === 'delegate.completed' || e.kind === 'delegate.failed') {
+      const taskId = String(e.payload.taskId ?? e.aggregateId);
+      if (!store.getDelegation(taskId)) continue;
+      const status = e.kind === 'delegate.completed' ? 'completed' : e.kind === 'delegate.failed' ? 'failed' : 'running';
+      store.updateDelegation(taskId, {
+        status: (e.payload.status as Delegation['status']) ?? status,
+        sessionId: e.payload.sessionId === undefined ? undefined : (e.payload.sessionId == null ? null : String(e.payload.sessionId)),
+        tokensUsed: e.payload.tokensUsed === undefined ? undefined : Number(e.payload.tokensUsed),
+        outputJson: e.payload.outputJson === undefined ? undefined : (e.payload.outputJson == null ? null : String(e.payload.outputJson)),
+        outputError: e.payload.outputError === undefined ? undefined : (e.payload.outputError == null ? null : String(e.payload.outputError)),
+        updatedAt: String(e.payload.updatedAt ?? e.createdAt),
+      });
+      continue;
+    }
+  }
+
+  // 线程投影：委派子线程若缺失则补一条最小可读行，保证 task_status 能查到线程。
+  for (const id of seen) {
+    const d = store.getDelegation(id);
+    if (!d || store.getThread(d.childThreadId)) continue;
+    const t: Thread = {
+      id: d.childThreadId, fromAgent: d.fromAgent, toAgent: d.toAgent,
+      title: d.id, status: 'submitted', hop: 1, tokensUsed: d.tokensUsed ?? 0,
+      resolution: '', createdAt: d.createdAt, updatedAt: d.updatedAt,
+      parentThreadId: d.parentThreadId ?? undefined,
+    };
+    store.insertThread(t);
+    threads++;
+  }
+
+  return { replayed: events.length, delegations, threads, fromSeq };
+}

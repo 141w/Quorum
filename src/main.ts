@@ -16,6 +16,9 @@ import { Orchestrator } from './orchestration.js';
 import { runCli, parseArgs, homeFromFlags } from './cli.js';
 import { loadHomeEnv } from './env.js';
 import { auditSyncPeersFromEnv, startAuditSync } from './audit-sync.js';
+import { EventSink as DecisionSink } from './event-sink.js';
+import { startEffectWorker } from './effect-worker.js';
+import { rebuildProjections } from './projection.js';
 
 async function main(): Promise<number> {
   const argv = process.argv.slice(2);
@@ -58,7 +61,8 @@ async function main(): Promise<number> {
       quorum?.onEvent(kind, agentId, detail);
     };
     const router = new Router(cfg, store, waker, broadcast);
-    const orchestrator = new Orchestrator({ home, getConfig: () => services.cfg, store, router, waker, emit: broadcast });
+    const decisionSink = new DecisionSink(store);
+    const orchestrator = new Orchestrator({ home, getConfig: () => services.cfg, store, router, waker, emit: broadcast, decisionSink });
     const services: HubServices = { cfg, store, router, waker, orchestrator, quorum: undefined as unknown as Quorum };
     quorum = new Quorum({
       home,
@@ -69,6 +73,29 @@ async function main(): Promise<number> {
       emit: broadcast,
     });
     services.quorum = quorum;
+    // 决策事件内核：事件日志 + 回执 + outbox。与审计 events 表分开，不改变现有 SSE 行为。
+    // 老库首次升级：若只有投影行没有事件，先补一份 delegate.created 基线，避免重建时丢历史。
+    if (decisionSink.countDecisionEvents() === 0) {
+      for (const d of store.listDelegations(500)) {
+        try {
+          decisionSink.commit(
+            { commandId: 'baseline_' + d.id, kind: 'delegate_task', aggregateId: d.id, payload: {} },
+            [{ kind: 'delegate.created', aggregateId: d.id, payload: { ...d } }],
+          );
+        } catch { /* 单条基线失败不阻塞启动 */ }
+      }
+    }
+    const effectWorker = startEffectWorker(decisionSink, {
+      // Hub 重启后补跑「已提交但未执行」的委派：按 taskId 重新入队一轮。
+      'wake.run': (payload) => {
+        const taskId = String(payload.taskId ?? '');
+        if (!taskId) return;
+        const d = store.getDelegation(taskId);
+        if (!d || d.status === 'canceled') return;
+        void orchestrator.threadSend(d.childThreadId, '（Hub 恢复后自动补跑）', 'auto', 'human').catch(() => { /* 单次补跑失败留给 outbox 重试 */ });
+      },
+      'quorum.action': () => { void quorum?.review('effect_outbox'); },
+    });
     const { server } = createHttpServer(services, broadcast, sseClients);
 
     // listen 的 error 是事件，不挂监听会变成未捕获异常直接抛 stack；
@@ -98,6 +125,7 @@ async function main(): Promise<number> {
     const shutdown = () => {
       console.log('\n[agent-hub] 正在退出…');
       stopAuditSync();
+      effectWorker.stop();
       quorum?.stop();
       waker.stopAll();
       server.close();

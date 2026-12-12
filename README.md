@@ -429,6 +429,31 @@ HMAC-SHA256 签名，secret 落 `<home>/session-secret`（0600），TTL 60–360
 - **结构化契约**：`outputSchema` 追加进子任务提示词；子任务可调 `submit_output` 提交，Hub 校验通过才记为有效输出；没提交时从答复里的 json 代码块兜底提取并校验。
 - **反向提问上浮**：子任务用 `[[QUESTION]]{...}[[/QUESTION]]` 标记阻塞问题，Hub 立即中断父线程等待（`hasPendingQuestion: true`），父方或人类 `pending_request(respond)` 代答后续跑。
 
+### 决策事件内核（事件溯源）
+
+委派决策现在同时落两份数据：**投影**（`delegations` / `threads`，供查询）与**事件日志**（`decision_events`，append-only 事实源）。
+
+```
+命令（delegate_task / thread_send / quorum.action）
+   ↓  校验一次
+EventSink.commit()  单事务：decision_events + 投影 + command_receipts + effect_outbox
+   ↓
+EffectWorker 每 2s 排空 outbox（at-least-once，最多重试 5 次后进死信，行永不删除）
+```
+
+- **幂等**：`commandId` 由 `(kind, aggregateId, businessKey)` 哈希得出；重复提交返回原回执（`status: replayed`），不再追加事件。
+- **可重放**：`agent-hub events rebuild` 把事件重放成投影；`--reset` 先清空 `delegations` 再建，`--dry-run` 只报告事件条数。
+- **可审计**：`agent-hub events log [--since N] [--limit N]` 查看决策事件流。
+- **不破坏旧库**：首次启动若事件日志为空，会把现有 `delegations` 补成 `delegate.created` 基线，历史不丢。
+
+```bash
+agent-hub events log --limit 20          # 看最近的决策事件
+agent-hub events rebuild --dry-run       # 先确认事件条数
+agent-hub events rebuild --reset         # 重建投影（先备份 hub.db）
+```
+
+**边界**：投影重建只覆盖 `delegations` / `threads`；`messages` 与审计 `events` 表不由决策事件派生，重建不会触碰它们。重建前请备份 `~/.agent-hub/hub.db`。
+
 ### 多轮续接与会话恢复
 
 `thread_send` 四态：`auto`（空闲直接发/运行中排队）、`queue`（排到当前轮后）、`steer`（仅对声明 `steerable` 的运行时透传 stdin，否则回落 queue 并返回原因）、`restart`（杀当前轮用新指令重开；旧轮的迟到输出由世代守卫挡掉，不污染线程）。

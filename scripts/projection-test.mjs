@@ -1,0 +1,60 @@
+#!/usr/bin/env node
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const dist = pathToFileURL(join(process.cwd(), 'dist') + '/');
+const { Store } = await import(new URL('store.js', dist));
+const { EventSink } = await import(new URL('event-sink.js', dist));
+const { rebuildProjections } = await import(new URL('projection.js', dist));
+const k = await import(new URL('event-kernel.js', dist));
+
+const home = mkdtempSync(join(tmpdir(), 'quorum-projection-'));
+const store = new Store(join(home, 'hub.db'));
+const sink = new EventSink(store);
+
+const d = {
+  id: 'task_p1', threadId: 'task_p1', childThreadId: 'thr_p1', parentThreadId: null,
+  fromAgent: 'human', toAgent: 'worker', role: 'general', isolation: 'shared', status: 'queued',
+  clientRequestId: 'req-p1', sessionId: null, outputJson: null, outputError: null, worktreePath: null,
+  pendingQuestionJson: null, host: 'local', worktreeBase: null, tokensUsed: 0,
+  createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+};
+sink.commit(
+  { commandId: 'cmd_p1', kind: 'delegate_task', aggregateId: 'task_p1', payload: {} },
+  [k.delegateCreatedEvent(d)],
+);
+sink.commit(
+  { commandId: 'cmd_p2', kind: 'delegate_task', aggregateId: 'task_p1', payload: {} },
+  [k.delegateStatusEvent('delegate.completed', 'task_p1', { status: 'completed', tokensUsed: 42, updatedAt: '2026-01-02T00:00:00.000Z' })],
+);
+
+assert.equal(store.getDelegation('task_p1'), null, '事件写入不应自动投影');
+console.log('PASS 事件写入不隐式建投影行');
+
+const r1 = rebuildProjections(store, sink, { reset: true });
+assert.equal(r1.replayed, 2);
+assert.equal(r1.delegations, 1);
+const got = store.getDelegation('task_p1');
+assert.equal(got.status, 'completed');
+assert.equal(got.tokensUsed, 42);
+assert.equal(store.getThread('thr_p1') !== null, true);
+console.log('PASS 重放后委派状态与线程投影被还原');
+
+store.db.exec('DELETE FROM delegations; DELETE FROM threads;');
+assert.equal(store.getDelegation('task_p1'), null);
+const r2 = rebuildProjections(store, sink, { reset: false });
+assert.equal(store.getDelegation('task_p1').status, 'completed');
+assert.equal(r2.replayed, 2);
+console.log('PASS 删除投影后可重建出同样结果');
+
+const r3 = rebuildProjections(store, sink, { fromSeq: 9999 });
+assert.equal(r3.replayed, 0);
+assert.equal(store.getDelegation('task_p1').status, 'completed');
+console.log('PASS fromSeq 之后无事件时不破坏现有投影');
+
+store.close();
+rmSync(home, { recursive: true, force: true });
+console.log('projection-test: all passed');
