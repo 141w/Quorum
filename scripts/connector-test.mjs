@@ -8,7 +8,7 @@ const ROOT = process.cwd();
 const HOME = join(ROOT, '.connector-home');
 const PORT = 7833;
 const BASE = 'http://127.0.0.1:' + PORT;
-const SECRET = 'connector-secret-0123456789abcdef';
+const SECRET = 'test-connector-secret-0123456789';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (n, c, extra = '') => { console.log((c ? '  PASS ' : '  FAIL ') + n + (c || !extra ? '' : ' — ' + String(extra).slice(0, 300))); if (!c) failures++; };
@@ -29,14 +29,26 @@ writeFileSync(join(HOME, 'hub.json'), JSON.stringify({
   connectors: [{ id: 'slack', kind: 'webhook', agentId: 'slack-bot', secret: SECRET }],
 }, null, 2));
 
-const hub = spawn(process.execPath, [join(ROOT, 'dist/main.js'), 'serve'], { env: { ...process.env, AGENT_HUB_HOME: HOME }, stdio: ['ignore', 'pipe', 'pipe'] });
+let hub = null;
 let out = '';
-hub.stdout.on('data', (d) => { out += d; });
-hub.stderr.on('data', (d) => { out += d; });
+function startHub() {
+  hub = spawn(process.execPath, [join(ROOT, 'dist/main.js'), 'serve'], { env: { ...process.env, AGENT_HUB_HOME: HOME }, stdio: ['ignore', 'pipe', 'pipe'] });
+  hub.stdout.on('data', (d) => { out += d; });
+  hub.stderr.on('data', (d) => { out += d; });
+}
+async function stopHub() {
+  if (!hub) return;
+  hub.kill('SIGTERM');
+  await sleep(600);
+  try { hub.kill('SIGKILL'); } catch {}
+  hub = null;
+}
+async function waitReady() {
+  for (let i = 0; i < 80; i++) { try { if ((await fetch(BASE + '/v1/health')).ok) return true; } catch {} await sleep(200); }
+  return false;
+}
 
-const post = async (id, body, opts = {}) => {
-  const raw = JSON.stringify(body);
-  const headers = opts.headers ?? signConnectorBody(SECRET, raw, opts.nowMs);
+const postRaw = async (id, raw, headers) => {
   const r = await fetch(BASE + '/v1/connectors/' + id + '/events', {
     method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: raw,
   });
@@ -44,13 +56,18 @@ const post = async (id, body, opts = {}) => {
   let json = null; try { json = JSON.parse(text); } catch {}
   return { status: r.status, json, text };
 };
+const post = (id, body, opts = {}) => {
+  const raw = JSON.stringify(body);
+  return postRaw(id, raw, opts.headers ?? signConnectorBody(SECRET, raw, opts.nowMs));
+};
 
 try {
-  let ready = false;
-  for (let i = 0; i < 80; i++) { try { if ((await fetch(BASE + '/v1/health')).ok) { ready = true; break; } } catch {} await sleep(200); }
-  if (!ready) throw new Error('hub not ready: ' + out.slice(-800));
+  startHub();
+  if (!await waitReady()) throw new Error('hub not ready: ' + out.slice(-800));
 
-  const ok = await post('slack', { action: 'ask', to: 'echo', question: 'hello connector' });
+  const firstRaw = JSON.stringify({ action: 'ask', to: 'echo', question: 'hello connector' });
+  const firstHeaders = signConnectorBody(SECRET, firstRaw);
+  const ok = await postRaw('slack', firstRaw, firstHeaders);
   check('签名正确时 ask 成功', ok.status === 200 && ok.json?.ok === true, ok.text);
   check('ask 返回 thread_id', typeof ok.json?.thread_id === 'string', ok.text);
 
@@ -63,8 +80,8 @@ try {
   const stale = await post('slack', { action: 'ask', to: 'echo', question: 'stale' }, { nowMs: Date.now() - 600_000 });
   check('时间戳过期 401', stale.status === 401, stale.text);
 
-  const replay = await post('slack', { action: 'ask', to: 'echo', question: 'hello connector' });
-  check('重复签名 409（重放拒绝）', replay.status === 409, replay.text);
+  const replay = await postRaw('slack', firstRaw, firstHeaders);
+  check('同进程重复签名 409（重放拒绝）', replay.status === 409, replay.text);
 
   const unknown = await post('nope', { action: 'ask', to: 'echo', question: 'x' });
   check('未知连接器 404', unknown.status === 404, unknown.text);
@@ -75,10 +92,14 @@ try {
   const cfg = await fetch(BASE + '/v1/config', { headers: { Authorization: 'Bearer tok-human' } });
   const cfgText = await cfg.text();
   check('GET /v1/config 不泄露 connector secret', !cfgText.includes(SECRET), cfgText.slice(0, 200));
+
+  await stopHub();
+  startHub();
+  if (!await waitReady()) throw new Error('hub restart failed: ' + out.slice(-800));
+  const replayAfterRestart = await postRaw('slack', firstRaw, firstHeaders);
+  check('Hub 重启后仍拒绝重放 409', replayAfterRestart.status === 409, replayAfterRestart.text);
 } finally {
-  hub.kill('SIGTERM');
-  await sleep(500);
-  try { hub.kill('SIGKILL'); } catch {}
+  await stopHub();
 }
 
 if (failures) { console.error(failures + ' 项失败'); console.error(out.slice(-1200)); process.exit(1); }

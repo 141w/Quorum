@@ -26,7 +26,7 @@ import { auditEventId, verifyAuditBatch, withAuditIds, type AuditSignature } fro
 import { chainHash, merkleProof, merkleRoot, sha256Hex } from './audit-merkle.js';
 import { signRevocations } from './revocations.js';
 import { deleteRating, reviewRating, submitRating, summarizeRatings, updateRating } from './plugin-ratings.js';
-import { verifyConnectorRequest } from './connectors.js';
+import { verifyConnectorRequest, type ReplayGuard } from './connectors.js';
 
 /** 一次请求的鉴权结果：静态 token → 全 cap；会话令牌 → claims.caps。 */
 interface AuthContext {
@@ -109,7 +109,7 @@ async function handle(
     const connector = (svc.cfg.connectors ?? []).find((c) => c.id === id);
     if (!connector) { sendJson(res, 404, { error: '未知连接器: ' + id }); return; }
     const raw = await readRawBody(req);
-    const sig = verifyConnectorRequest(connector, req.headers, raw);
+    const sig = verifyConnectorRequest(connector, req.headers, raw, Date.now(), sqliteReplayGuard(svc.store));
     if (!sig.ok) { sendJson(res, sig.status, { error: sig.error }); return; }
     let payload: Record<string, unknown>;
     try { payload = JSON.parse(raw || '{}') as Record<string, unknown>; }
@@ -1364,6 +1364,25 @@ function authenticate(svc: HubServices, req: IncomingMessage): AuthContext | und
 
 // 请求体上限：没有上限时一个超大 body 就能把 Hub 内存吃光（DoS）。
 const MAX_JSON_BYTES = 8 * 1024 * 1024;
+
+/** 连接器重放缓存的 SQLite 实现：Hub 重启后仍拒绝窗口内重放。 */
+function sqliteReplayGuard(store: Store): ReplayGuard {
+  store.db.exec('CREATE TABLE IF NOT EXISTS connector_replays (key TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)');
+  return {
+    has(key, nowMs) {
+      const r = store.db.prepare('SELECT expires_at FROM connector_replays WHERE key = ?').get(key) as { expires_at: number } | undefined;
+      if (!r) return false;
+      if (Number(r.expires_at) <= nowMs) {
+        store.db.prepare('DELETE FROM connector_replays WHERE key = ?').run(key);
+        return false;
+      }
+      return true;
+    },
+    add(key, expiresAtMs) {
+      store.db.prepare('INSERT OR REPLACE INTO connector_replays (key, expires_at) VALUES (?, ?)').run(key, expiresAtMs);
+    },
+  };
+}
 
 async function readRawBody(req: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];

@@ -486,7 +486,7 @@ agent-hub events archive --keep-days 30 --apply  # 写 JSONL 并删除主库事�
 **安全边界**：
 
 - 签名覆盖 **timestamp + 原始 body**，用 `timingSafeEqual` 比较；时间戳偏移超过 5 分钟拒绝。
-- 同一 `(connector, signature)` 在窗口内只接受一次，重放返回 409。
+- 同一 `(connector, signature)` 在窗口内只接受一次，重放返回 409；重放缓存落 SQLite，**Hub 重启后仍生效**。
 - 未知连接器 404；签名错误统一 401，不区分「签名错」与「密钥错」。
 - 连接器密钥写在 `hub.json`（0600），`GET /v1/config` 不返回它。
 - 连接器触发的 `ask` / `delegate` 仍走 Router/Orchestrator 的速率、并发、权限与预算闸门。

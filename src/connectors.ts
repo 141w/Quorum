@@ -11,16 +11,28 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { ConnectorConfig } from './types.js';
 
 export const CONNECTOR_SKEW_S = 300;
-const replay = new Map<string, number>();
+
+/** 重放防护存储：默认进程内；Hub 用 SQLite 持久化，重启后仍能拒绝重放。 */
+export interface ReplayGuard {
+  has(key: string, nowMs: number): boolean;
+  add(key: string, expiresAtMs: number): void;
+}
+
+const memoryReplay = new Map<string, number>();
+const memoryGuard: ReplayGuard = {
+  has(key, nowMs) {
+    const exp = memoryReplay.get(key);
+    if (exp === undefined) return false;
+    if (exp <= nowMs) { memoryReplay.delete(key); return false; }
+    return true;
+  },
+  add(key, expiresAtMs) { memoryReplay.set(key, expiresAtMs); },
+};
 
 export interface ConnectorAuthResult {
   ok: boolean;
   status: number;
   error?: string;
-}
-
-function prune(now: number): void {
-  for (const [k, exp] of replay) if (exp <= now) replay.delete(k);
 }
 
 /** 校验签名与时间窗。错误信息不区分“签名错”和“密钥错”，避免探测。 */
@@ -29,6 +41,7 @@ export function verifyConnectorRequest(
   headers: Record<string, string | string[] | undefined>,
   rawBody: string,
   nowMs = Date.now(),
+  guard: ReplayGuard = memoryGuard,
 ): ConnectorAuthResult {
   const sigHeader = String(headers['x-quorum-signature'] ?? '');
   const tsHeader = String(headers['x-quorum-timestamp'] ?? '');
@@ -45,10 +58,9 @@ export function verifyConnectorRequest(
   const b = Buffer.from(got, 'utf8');
   if (a.length !== b.length || !timingSafeEqual(a, b)) return { ok: false, status: 401, error: '签名不匹配' };
 
-  prune(nowMs);
   const replayKey = connector.id + ':' + got;
-  if (replay.has(replayKey)) return { ok: false, status: 409, error: '重放请求' };
-  replay.set(replayKey, nowMs + CONNECTOR_SKEW_S * 1000);
+  if (guard.has(replayKey, nowMs)) return { ok: false, status: 409, error: '重放请求' };
+  guard.add(replayKey, nowMs + CONNECTOR_SKEW_S * 1000);
   return { ok: true, status: 200 };
 }
 
