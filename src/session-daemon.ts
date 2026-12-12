@@ -1,0 +1,193 @@
+/**
+ * 持久会话守护：把 CLI 子进程从 Hub 请求生命周期里解耦。
+ *
+ * 结构：Hub → detached supervisor（写到 <home>/sessions/supervisor.mjs）
+ *        → 真正的 CLI 子进程；stdin 来自 prompt 文件，stdout/stderr 落文件，
+ *        supervisor 退出时原子写 <id>.exit.json。
+ *
+ * Hub 崩溃/重启后：子进程继续跑；新 Hub 用 listRunning() 找到会话并 wait() 重连，
+ * 读完整输出一次、不重复消费。超时/急停通过杀 supervisor 进程组实现。
+ */
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { shortId } from './util.js';
+
+const SUPERVISOR_SOURCE = "// 持久会话 supervisor：脱离 Hub 运行，把子进程输出写文件，退出时写 *.exit.json。\n// 由 SessionDaemon 首次使用时写到 <home>/sessions/supervisor.mjs，随 Hub 一起分发。\nimport { spawn } from 'node:child_process';\nimport { closeSync, createWriteStream, openSync, renameSync, writeFileSync } from 'node:fs';\nconst a = process.argv.slice(2);\nconst arg = (n) => { const i = a.indexOf('--' + n); return i >= 0 ? a[i + 1] : undefined; };\nconst outPath = arg('out'), errPath = arg('err'), exitPath = arg('exit'), stdinPath = arg('stdin'), cwd = arg('cwd');\nconst sep = a.indexOf('--');\nconst cmd = a[sep + 1], args = a.slice(sep + 2);\nconst out = createWriteStream(outPath, { flags: 'a' });\nconst err = createWriteStream(errPath, { flags: 'a' });\nlet stdinFd = 'ignore';\nif (stdinPath) stdinFd = openSync(stdinPath, 'r');\nconst child = spawn(cmd, args, { cwd, env: process.env, stdio: [stdinFd, 'pipe', 'pipe'] });\nif (typeof stdinFd === 'number') { try { closeSync(stdinFd); } catch {} }\nchild.stdout.pipe(out);\nchild.stderr.pipe(err);\nlet done = false;\nfunction finish(code, signal) {\n  if (done) return; done = true;\n  try { writeFileSync(exitPath + '.tmp', JSON.stringify({ code, signal, endedAt: Date.now() })); renameSync(exitPath + '.tmp', exitPath); } catch {}\n  try { out.end(); err.end(); } catch {}\n  setTimeout(() => process.exit(0), 20);\n}\nchild.on('close', (code, signal) => finish(code, signal));\nchild.on('error', (e) => { try { err.write('\\n[spawn error] ' + String(e)); } catch {} finish(null, null); });\nfor (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {\n  process.on(sig, () => { try { process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch {} } });\n}\n";
+
+export interface SessionInput {
+  threadId: string;
+  agentId: string;
+  taskId?: string | null;
+  command: string;
+  args: string[];
+  cwd: string;
+  env: Record<string, string>;
+  prompt: string;
+  timeoutS: number;
+}
+
+export interface SessionRecord {
+  id: string;
+  threadId: string;
+  agentId: string;
+  taskId: string | null;
+  command: string;
+  args: string[];
+  cwd: string;
+  timeoutS: number;
+  startedAt: number;
+  supervisorPid: number;
+  outPath: string;
+  errPath: string;
+  exitPath: string;
+  promptPath: string;
+  metaPath: string;
+  status: 'running' | 'exited' | 'killed';
+}
+
+export interface SessionWaitResult {
+  stdout: string;
+  stderr: string;
+  exitCode: number | null;
+  timedOut: boolean;
+  elapsedMs: number;
+}
+
+export class SessionDaemon {
+  private dir: string;
+  private supervisorPath: string;
+
+  constructor(private home: string) {
+    this.dir = join(home, 'sessions');
+    mkdirSync(this.dir, { recursive: true });
+    this.supervisorPath = join(this.dir, 'supervisor.mjs');
+    if (!existsSync(this.supervisorPath)) writeFileSync(this.supervisorPath, SUPERVISOR_SOURCE, { mode: 0o700 });
+  }
+
+  private paths(id: string) {
+    return {
+      metaPath: join(this.dir, id + '.json'),
+      outPath: join(this.dir, id + '.out'),
+      errPath: join(this.dir, id + '.err'),
+      exitPath: join(this.dir, id + '.exit.json'),
+      promptPath: join(this.dir, id + '.prompt'),
+    };
+  }
+
+  start(input: SessionInput): SessionRecord {
+    const id = shortId('sess');
+    const p = this.paths(id);
+    writeFileSync(p.promptPath, input.prompt, { mode: 0o600 });
+    writeFileSync(p.outPath, '', { mode: 0o600 });
+    writeFileSync(p.errPath, '', { mode: 0o600 });
+    const child = spawn(process.execPath, [
+      this.supervisorPath,
+      '--out', p.outPath, '--err', p.errPath, '--exit', p.exitPath,
+      '--stdin', p.promptPath, '--cwd', input.cwd,
+      '--', input.command, ...input.args,
+    ], { detached: true, stdio: 'ignore', env: input.env });
+    child.unref();
+    const rec: SessionRecord = {
+      id, threadId: input.threadId, agentId: input.agentId, taskId: input.taskId ?? null,
+      command: input.command, args: input.args, cwd: input.cwd, timeoutS: input.timeoutS,
+      startedAt: Date.now(), supervisorPid: child.pid ?? 0,
+      outPath: p.outPath, errPath: p.errPath, exitPath: p.exitPath, promptPath: p.promptPath, metaPath: p.metaPath,
+      status: 'running',
+    };
+    this.writeMeta(rec);
+    return rec;
+  }
+
+  private writeMeta(rec: SessionRecord): void {
+    writeFileSync(rec.metaPath, JSON.stringify(rec, null, 2), { mode: 0o600 });
+  }
+
+  readRecord(id: string): SessionRecord | null {
+    const meta = this.paths(id).metaPath;
+    if (!existsSync(meta)) return null;
+    try { return JSON.parse(readFileSync(meta, 'utf8')) as SessionRecord; } catch { return null; }
+  }
+
+  listRunning(): SessionRecord[] {
+    if (!existsSync(this.dir)) return [];
+    const out: SessionRecord[] = [];
+    for (const f of readdirSync(this.dir)) {
+      if (!f.endsWith('.json') || f.endsWith('.exit.json') || f === 'supervisor.mjs') continue;
+      const id = f.slice(0, -'.json'.length);
+      const rec = this.readRecord(id);
+      if (!rec || rec.status !== 'running') continue;
+      if (existsSync(rec.exitPath)) continue;
+      if (this.alive(rec.supervisorPid)) out.push(rec);
+    }
+    return out;
+  }
+
+  private alive(pid: number): boolean {
+    if (!pid) return false;
+    try { process.kill(pid, 0); return true; } catch { return false; }
+  }
+
+  async wait(id: string, timeoutS: number): Promise<SessionWaitResult> {
+    const rec = this.readRecord(id);
+    if (!rec) throw new Error('会话不存在: ' + id);
+    const started = Date.now();
+    const deadline = timeoutS > 0 ? started + timeoutS * 1000 : 0;
+    let timedOut = false;
+    while (true) {
+      if (existsSync(rec.exitPath)) {
+        const exit = JSON.parse(readFileSync(rec.exitPath, 'utf8')) as { code: number | null; endedAt: number };
+        return {
+          stdout: readText(rec.outPath), stderr: readText(rec.errPath),
+          exitCode: typeof exit.code === 'number' ? exit.code : null,
+          timedOut: false, elapsedMs: Math.max(0, exit.endedAt - rec.startedAt),
+        };
+      }
+      if (!this.alive(rec.supervisorPid)) {
+        return { stdout: readText(rec.outPath), stderr: readText(rec.errPath) + '\n[supervisor 已退出且未写退出标记]', exitCode: null, timedOut: false, elapsedMs: Date.now() - rec.startedAt };
+      }
+      if (deadline && Date.now() >= deadline) { timedOut = true; this.kill(id); break; }
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    const grace = Date.now() + 2000;
+    while (Date.now() < grace && !existsSync(rec.exitPath)) await new Promise((r) => setTimeout(r, 50));
+    let exitCode: number | null = null;
+    if (existsSync(rec.exitPath)) {
+      try { exitCode = (JSON.parse(readFileSync(rec.exitPath, 'utf8')) as { code: number | null }).code ?? null; } catch {}
+    }
+    return { stdout: readText(rec.outPath), stderr: readText(rec.errPath), exitCode, timedOut, elapsedMs: Date.now() - rec.startedAt };
+  }
+
+  kill(id: string): void {
+    const rec = this.readRecord(id);
+    if (!rec) return;
+    try { process.kill(-rec.supervisorPid, 'SIGKILL'); }
+    catch { try { process.kill(rec.supervisorPid, 'SIGKILL'); } catch {} }
+    rec.status = 'killed';
+    try { this.writeMeta(rec); } catch {}
+  }
+
+  finalize(id: string): void {
+    const rec = this.readRecord(id);
+    if (!rec) return;
+    rec.status = 'exited';
+    try { this.writeMeta(rec); } catch {}
+    for (const f of [rec.outPath, rec.errPath, rec.promptPath]) { try { rmSync(f, { force: true }); } catch {} }
+  }
+
+  prune(olderThanDays = 7): number {
+    if (!existsSync(this.dir)) return 0;
+    const cutoff = Date.now() - olderThanDays * 86_400_000;
+    let n = 0;
+    for (const f of readdirSync(this.dir)) {
+      if (f === 'supervisor.mjs') continue;
+      const p = join(this.dir, f);
+      try { if (statSync(p).mtimeMs < cutoff) { rmSync(p, { force: true }); n++; } } catch {}
+    }
+    return n;
+  }
+}
+
+function readText(p: string): string {
+  try { return readFileSync(p, 'utf8'); } catch { return ''; }
+}

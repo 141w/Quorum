@@ -284,6 +284,7 @@ Quorum 与 T3 Code 都有 outputSchema / submit_output，但 Quorum 的校验器
 | P0 | Bot 入口（部分）✅ 入站已落地 | src/main/bots/：Slack/Linear/GitHub Webhook → Agent | `POST /v1/connectors/:id/events` 已支持 HMAC 签名、重放拒绝、ask/delegate；**出站回帖、SOUL/记忆、平台 OAuth 仍未做** |
 | P0 | 持久 PTY daemon | src/main/daemon/ + Rust orca-terminal-host | 终端 Agent 在壳重启/更新后继续跑 |
 | P1 | runtime: 宿主与 host-scoped 身份 | local/ssh:/runtime: worktree + plugin-host-api | Quorum 已落地 ssh，但 HostKind 只有 local/ssh，无 runtime: 与 VM recipe |
+| P1 | 持久会话 ✅ 进程级已落地 | Rust PTY daemon + prepareHandover + resumeStream | Quorum 用 detached supervisor + 文件日志实现「Hub 重启后子进程继续跑并接管」，但**不是 PTY**：无 scrollback / 热重放 / 多端 attach |
 | P1 | 移动端审批 | Cloud Relay + APNs/FCM + 24h session | pending_request 可由手机端人类拍板 |
 | P1 | Agent 配置化目录 ✅ 已落地 | 48 TuiAgent ID + 22 ACP spec + detect/launch 声明 | 已有 `src/agent-catalog.ts`（8 CLI），但远小于 Orca 目录，DSH ACP 未做 |
 | P1 | Diff 逐行批注 | docs/site/content/docs/review/annotate-ai-diff | 群主/worktree 产出 diff 可在 OMB 页内批注回灌 |

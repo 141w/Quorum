@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { loadConfig, makeAgent, saveConfig, resolveAgent, HUB_VERSION } from './config.js';
 import { Store } from './store.js';
 import { Waker } from './waker.js';
+import { SessionDaemon } from './session-daemon.js';
 import { Router, type EventSink } from './router.js';
 import { Quorum } from './quorum.js';
 import { createHttpServer, type HubServices } from './http.js';
@@ -47,7 +48,8 @@ async function main(): Promise<number> {
     saveConfig(cfg);
 
     const store = new Store(join(home, 'hub.db'));
-    const waker = new Waker();
+    const sessions = new SessionDaemon(home);
+    const waker = new Waker({ home });
     // 事件广播：落审计表 + 推 SSE 客户端 + 通知 Quorum
     const sseClients = new Set<import('node:http').ServerResponse>();
     let quorum: Quorum | undefined;
@@ -70,7 +72,7 @@ async function main(): Promise<number> {
         [threadMessageEvent(m)],
       );
     };
-    const orchestrator = new Orchestrator({ home, getConfig: () => services.cfg, store, router, waker, emit: broadcast, decisionSink });
+    const orchestrator = new Orchestrator({ home, getConfig: () => services.cfg, store, router, waker, emit: broadcast, decisionSink, sessions });
     const services: HubServices = { cfg, store, router, waker, orchestrator, quorum: undefined as unknown as Quorum };
     quorum = new Quorum({
       home,
@@ -125,6 +127,15 @@ async function main(): Promise<number> {
       process.exit(1);
     }
     quorum.start();
+    // 接管 Hub 重启前仍在跑的持久会话：等它们结束后照常收尾。
+    const orphanSessions = sessions.listRunning();
+    for (const rec of orphanSessions) {
+      void orchestrator.resumePersisted(rec).catch((err) => {
+        console.error('[agent-hub] 重连会话 ' + rec.id + ' 失败: ' + String(err instanceof Error ? err.message : err));
+      });
+    }
+    sessions.prune(7);
+    if (orphanSessions.length) console.log('[agent-hub] 已接管 ' + orphanSessions.length + ' 个未完成的持久会话');
     const stopAuditSync = startAuditSync({ home, port: cfg.port, peers: auditSyncPeersFromEnv() });
     console.log('[agent-hub] v' + HUB_VERSION + ' Hub 已启动: http://' + cfg.host + ':' + cfg.port);
     console.log('[agent-hub] home=' + home + '  agents=' + cfg.agents.length);
@@ -136,7 +147,8 @@ async function main(): Promise<number> {
       stopAuditSync();
       effectWorker.stop();
       quorum?.stop();
-      waker.stopAll();
+      // 正常退出不杀持久会话，留给下个 Hub 接管；急停走 /v1/stop（stopAll 默认杀）。
+      waker.stopAll({ keepPersistent: true });
       server.close();
       store.close();
       process.exit(0);

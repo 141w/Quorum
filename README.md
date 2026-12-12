@@ -250,14 +250,14 @@ node dist/main.js rollback  --target claude [--profile desktop]
 ## 测试
 
 ```bash
-npm run smoke          # 33 条无模型测试全绿，不消耗模型额度
+npm run smoke          # 34 条无模型测试全绿，不消耗模型额度
 npm run smoke:quorum   # 只跑群主测试（假 pi + 假 worker，含旧名兼容层）
 npm run verify         # 完整本地验证：build + 插件 SDK/模板 + web/status 构建 + 全部 smoke + shell 冒烟
 npm run e2e            # 端到端：真实 claude 会话经 MCP 调用 ask_agent，Hub 拉起无头会诊实例作答
 npm run e2e:live:dry   # 真实互联 e2e 的 dry-run（不实际起模型）
 ```
 
-`npm run smoke` 覆盖 33 条无模型测试：基础 / 群主 / 服务 / 守卫 / 状态 / 探测 / 会话 / 存储 / 委派 / 委派限额 / 续接 / 输出 / 唤醒解析 / 接力 / MCP-HTTP / MCP-shim / OMB / OMB-React / MCP-安装 / MCP-per-agent / Pi 扩展 / 插件（模板·市场·索引·监听）/ 能力 / Agent 目录 / 任务图 / 宿主路由 / 远端 worktree / 远端执行 / 宿主端到端 / 事件内核 / 事件归档 / 事件端到端 / 连接器 / eval-live。
+`npm run smoke` 覆盖 34 条无模型测试：基础 / 群主 / 服务 / 守卫 / 状态 / 探测 / 会话 / 存储 / 委派 / 委派限额 / 续接 / 输出 / 唤醒解析 / 接力 / MCP-HTTP / MCP-shim / OMB / OMB-React / MCP-安装 / MCP-per-agent / Pi 扩展 / 插件（模板·市场·索引·监听）/ 能力 / Agent 目录 / 任务图 / 宿主路由 / 远端 worktree / 远端执行 / 宿主端到端 / 事件内核 / 事件归档 / 事件端到端 / 连接器 / 持久会话 / eval-live。
 
 `npm run test:eval` 跑 recorded-output 计分（默认 3 个用例、不发模型请求、不花额度）；`npm run test:eval-live` 用假模型子进程验证 live 通路；`npm run eval:live -- --cmd "<模型命令>"` 才会真实调用模型（stdin 进、stdout 出 JSON）。`--self-test` 验证计分器能识别错误输出。
 
@@ -492,6 +492,24 @@ agent-hub events archive --keep-days 30 --apply  # 写 JSONL 并删除主库事�
 - 连接器触发的 `ask` / `delegate` 仍走 Router/Orchestrator 的速率、并发、权限与预算闸门。
 
 **当前边界**：只做**入站**触发；把结果回发到 Slack 线程、Bot 的 SOUL/记忆、平台 OAuth 仍未做。
+
+### 持久会话（Hub 重启不中断）
+
+本地、非 steer 的会诊/委派回合不再由 Hub 直接持有子进程：
+
+```
+Hub → detached supervisor（<home>/sessions/supervisor.mjs）→ CLI 子进程
+        ├─ 提示词写 <id>.prompt，作为子进程 stdin
+        ├─ stdout / stderr 落文件
+        └─ 退出时原子写 <id>.exit.json
+```
+
+- **Hub 崩溃/重启**：子进程继续跑；新 Hub 启动时扫描 `sessions/*.json`，打印「已接管 N 个未完成的持久会话」，等子进程结束后照常收尾。答复与事件只写一次。
+- **正常退出**：`SIGTERM` 时保留持久会话，留给下个 Hub 接管；`agent-hub stop`（急停）、`task_cancel`、`restart` 仍杀 supervisor 进程组。
+- **文件清理**：启动时调用 `sessions.prune(7)`，清掉 7 天前的会话文件。
+- **失败关闭**：supervisor 消失但没有退出标记时，返回失败而不是假装成功。
+
+**边界**：这是**进程级持久化**，不是终端 PTY——没有 scrollback、没有热重放缓冲、没有多端 attach。远端 SSH 回合仍是原来的同步包装（不持久）。
 
 ### 多轮续接与会话恢复
 

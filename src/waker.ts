@@ -3,11 +3,12 @@
  * 每个 Agent 同时最多 1 个会诊（由 Router 控制）；这里只负责"跑一个、可杀"。
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import type { Agent, HostSpec, WakeSpec } from './types.js';
 import { isRemote, wrapRemote } from './host-router.js';
 import { estimateTokens } from './util.js';
 import { revokeSession } from './session.js';
+import { SessionDaemon, type SessionRecord } from './session-daemon.js';
 
 export interface ConsultResult {
   ok: boolean;
@@ -24,7 +25,9 @@ export interface ConsultResult {
 interface Running {
   agentId: string;
   threadId: string;
-  child: ChildProcess;
+  child?: ChildProcess;
+  /** 持久会话 id：存在时用 daemon 杀，而不是 child.kill */
+  sessionId?: string;
   startedAt: number;
   /** steer 插话：true 表示该实例 stdin 保持打开，可中途追加输入 */
   steerable: boolean;
@@ -35,13 +38,19 @@ interface Running {
 export class Waker {
   private running = new Map<string, Running>();
   private stopped = false;
+  private daemon: SessionDaemon | null = null;
+
+  /** 传入 home 才启用持久会话；不传则保持旧的纯内存 spawn 行为（测试兼容）。 */
+  constructor(opts?: { home?: string }) {
+    if (opts?.home) this.daemon = new SessionDaemon(opts.home);
+  }
 
   /** 杀指定线程的会诊实例（restart / task_cancel 用）。返回杀掉的个数。 */
   stopThread(threadId: string): number {
     let n = 0;
     for (const [key, r] of this.running) {
       if (r.threadId === threadId) {
-        this.killTree(r.child);
+        this.killTree(r);
         this.revokeTemp(r);
         this.running.delete(key);
         n++;
@@ -66,7 +75,7 @@ export class Waker {
       if (r.threadId === threadId) {
         if (!r.steerable) return { ok: false, reason: '该运行时不支持中途插话（stdin 已 EOF）' };
         try {
-          r.child.stdin?.write(text + '\n');
+          r.child?.stdin?.write(text + '\n');
           return { ok: true };
         } catch (err) {
           return { ok: false, reason: String(err instanceof Error ? err.message : err) };
@@ -76,11 +85,15 @@ export class Waker {
     return { ok: false, reason: '没有正在运行的会诊实例（线程 ' + threadId + '）' };
   }
 
-  /** 急停：杀掉所有会诊实例 */
-  stopAll(): number {
+  /**
+   * 急停：杀掉所有会诊实例。
+   * keepPersistent=true 用于 Hub 正常退出/服务重启：持久会话不杀，留给新 Hub 接管。
+   */
+  stopAll(opts?: { keepPersistent?: boolean }): number {
     let n = 0;
     for (const r of this.running.values()) {
-      this.killTree(r.child);
+      if (opts?.keepPersistent && r.sessionId) continue;
+      this.killTree(r);
       this.revokeTemp(r);
       n++;
     }
@@ -94,7 +107,30 @@ export class Waker {
     return n;
   }
 
-  private killTree(child: ChildProcess): void {
+  /**
+   * 重连一个 Hub 重启前启动的持久会话，等它结束并按 agent 的解析器产出 ConsultResult。
+   * 只读文件一次，因此不会重复消费输出。
+   */
+  async resume(agent: Agent, record: SessionRecord): Promise<ConsultResult> {
+    if (!this.daemon) throw new Error('Waker 未启用持久会话');
+    const prompt = existsSync(record.promptPath) ? readFileSync(record.promptPath, 'utf8') : '';
+    const remaining = Math.max(1, record.timeoutS - (Date.now() - record.startedAt) / 1000);
+    const sr = await this.daemon.wait(record.id, remaining);
+    const text = parseOutput(agent.wake, sr.stdout);
+    const failed = text.startsWith('执行失败：');
+    this.daemon.finalize(record.id);
+    return {
+      ok: !sr.timedOut && sr.exitCode === 0 && text.length > 0 && !failed,
+      text, timedOut: sr.timedOut, exitCode: sr.exitCode, elapsedMs: sr.elapsedMs,
+      stderrTail: sr.stderr.slice(-2000), tokensEstimated: estimateTokens(prompt) + estimateTokens(text),
+      rawStdout: sr.stdout,
+    };
+  }
+
+  private killTree(r: Running): void {
+    if (r.sessionId && this.daemon) { try { this.daemon.kill(r.sessionId); } catch { /* 已退出 */ } return; }
+    const child = r.child;
+    if (!child) return;
     try {
       if (child.pid) process.kill(-child.pid, 'SIGKILL');
     } catch {
@@ -102,7 +138,7 @@ export class Waker {
     }
   }
 
-  async run(agent: Agent, prompt: string, timeoutS: number, threadId: string, opts?: { keepStdinOpen?: boolean; tempToken?: string; mcpUrl?: string; host?: HostSpec; worktreePath?: string | null }): Promise<ConsultResult> {
+  async run(agent: Agent, prompt: string, timeoutS: number, threadId: string, opts?: { keepStdinOpen?: boolean; tempToken?: string; mcpUrl?: string; host?: HostSpec; worktreePath?: string | null; persistent?: boolean; taskId?: string | null }): Promise<ConsultResult> {
     const spec: WakeSpec = agent.wake;
     if (!spec.command) {
       return { ok: false, text: 'Agent ' + agent.id + ' 未配置 wake.command', timedOut: false, exitCode: null, elapsedMs: 0, stderrTail: '', tokensEstimated: 0 };
@@ -184,6 +220,31 @@ export class Waker {
       spawnArgs = spec.args;
     }
 
+    // 持久会话：本地、非 steer 的回合交给 detached supervisor，Hub 重启后仍能重连。
+    const usePersistent = opts?.persistent === true && this.daemon !== null && !remote && opts?.keepStdinOpen !== true;
+    if (usePersistent) {
+      let pkey = agent.id + ':' + threadId;
+      for (let n = 2; this.running.has(pkey); n++) pkey = agent.id + ':' + threadId + '#' + n;
+      const rec = this.daemon!.start({
+        threadId, agentId: agent.id, taskId: opts?.taskId ?? null,
+        command: spawnCmd, args: spawnArgs, cwd, env, prompt, timeoutS,
+      });
+      const entry: Running = { agentId: agent.id, threadId, startedAt, steerable: false, sessionId: rec.id, ...(opts?.tempToken ? { tempToken: opts.tempToken } : {}) };
+      this.running.set(pkey, entry);
+      const sr = await this.daemon!.wait(rec.id, timeoutS);
+      this.revokeTemp(entry);
+      this.running.delete(pkey);
+      this.daemon!.finalize(rec.id);
+      const pText = parseOutput(spec, sr.stdout);
+      const pFailed = pText.startsWith('执行失败：');
+      return {
+        ok: !sr.timedOut && sr.exitCode === 0 && pText.length > 0 && !pFailed,
+        text: pText, timedOut: sr.timedOut, exitCode: sr.exitCode,
+        elapsedMs: sr.elapsedMs, stderrTail: sr.stderr.slice(-2000),
+        tokensEstimated: estimateTokens(prompt) + estimateTokens(pText), rawStdout: sr.stdout,
+      };
+    }
+
     const child = spawn(spawnCmd, spawnArgs, {
       cwd,
       env,
@@ -194,7 +255,8 @@ export class Waker {
     // 只用 agent:thread 会在并发下互相覆盖，丢掉句柄导致子进程泄漏。
     let key = agent.id + ':' + threadId;
     for (let n = 2; this.running.has(key); n++) key = agent.id + ':' + threadId + '#' + n;
-    this.running.set(key, { agentId: agent.id, threadId, child, startedAt, steerable: opts?.keepStdinOpen === true, ...(opts?.tempToken ? { tempToken: opts.tempToken } : {}) });
+    const entry: Running = { agentId: agent.id, threadId, child, startedAt, steerable: opts?.keepStdinOpen === true, ...(opts?.tempToken ? { tempToken: opts.tempToken } : {}) };
+    this.running.set(key, entry);
 
     let stdout = '';
     let stderr = '';
@@ -216,7 +278,7 @@ export class Waker {
 
     const timer = setTimeout(() => {
       timedOut = true;
-      this.killTree(child);
+      this.killTree(entry);
     }, Math.max(1, timeoutS) * 1000);
 
     const exitCode: number | null = await new Promise((resolve) => {

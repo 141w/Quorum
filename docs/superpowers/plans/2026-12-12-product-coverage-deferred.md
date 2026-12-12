@@ -39,9 +39,13 @@
 - Create: `src/session-daemon.ts`
 - Test: `scripts/daemon-restart-test.mjs`
 
-- [ ] Detach CLI sessions from the Hub request lifecycle; persist session id and stream cursor.
-- [ ] Add resume/reattach after Hub restart; fail closed when the process is gone.
-- [ ] Test that a child process survives a simulated Hub restart and output is not duplicated.
+- [x] Detach CLI sessions from the Hub request lifecycle; persist session id and stream cursor.
+- [x] Add resume/reattach after Hub restart; fail closed when the process is gone.
+- [x] Test that a child process survives a simulated Hub restart and output is not duplicated.
+
+> 2026-12-12：已实现**进程级**持久会话（`src/session-daemon.ts` + detached supervisor + 文件日志 + `Orchestrator.resumePersisted`）。
+> Hub 重启后子进程继续跑并自动接管，答复/事件只写一次；`agent-hub stop` 仍杀进程组。
+> **不是 PTY**：没有 scrollback、热重放缓冲、多端 attach；这些仍属于 Orca 式 terminal host 的范畴。
 
 ### Task 3: Mobile approval relay
 

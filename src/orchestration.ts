@@ -32,6 +32,8 @@ export interface OrchestratorDeps {
   emit: EventSink;
   /** 决策事件内核（可选）：有则把委派决策写成可重放事件。 */
   decisionSink?: import('./event-sink.js').EventSink;
+  /** 持久会话守护（可选）：用于 Hub 重启后重连未完成回合。 */
+  sessions?: import('./session-daemon.js').SessionDaemon;
 }
 
 export interface DelegateInput {
@@ -576,6 +578,37 @@ export class Orchestrator {
   }
 
   /** 启动一轮续接：claude 走 --resume；其余运行时用上轮摘要做 portable 续接。 */
+  /**
+   * Hub 重启后接管仍在运行的持久会话：等它结束后按正常回合收尾（写状态、答复、事件）。
+   * 找不到线程/目标/任务单时安全放弃，不伪造结果。
+   */
+  async resumePersisted(record: import('./session-daemon.js').SessionRecord): Promise<DelegateResult | null> {
+    const cfg = this.deps.getConfig();
+    const thread = this.deps.store.getThread(record.threadId);
+    if (!thread || (thread.status !== 'working' && thread.status !== 'submitted')) {
+      this.deps.sessions?.finalize(record.id);
+      return null;
+    }
+    const target = resolveAgent(cfg, thread.toAgent);
+    if (!target) { this.deps.sessions?.finalize(record.id); return null; }
+    const d = this.deps.store.getDelegationByChildThreadId(thread.id);
+    const res = await this.deps.waker.resume(target, record);
+    let outputSchema: Record<string, unknown> | undefined;
+    if (d?.outputSchemaJson) { try { outputSchema = JSON.parse(d.outputSchemaJson) as Record<string, unknown>; } catch { /* 坏 schema 忽略 */ } }
+    return this.finishTurn({
+      taskId: d?.id ?? record.taskId ?? null,
+      childThreadId: thread.id,
+      target,
+      prompt: '',
+      timeoutS: record.timeoutS,
+      worktreePath: d?.worktreePath ?? null,
+      role: d?.role,
+      outputSchema,
+      generation: 0,
+      host: resolveHost(cfg.hosts ?? [], d?.host ?? undefined) ?? undefined,
+    }, res);
+  }
+
   private async startTurn(thread: Thread, target: Agent, message: string, fromAgentId: string, opts?: { respondedBy?: string; force?: boolean }): Promise<DelegateResult | null> {
     const cfg = this.deps.getConfig();
     // force：restart 已同步杀旧轮，旧轮的 activeThreads 登记要等 close 事件才撤销，
@@ -652,7 +685,12 @@ export class Orchestrator {
         const baseArgs = target.wake.args.filter((a) => !NO_TOOL_ARGS.has(a));
         target = { ...target, wake: { ...target.wake, args: [...baseArgs, '--extension', ext] } };
       }
-      const res = await this.deps.waker.run(target, opts.prompt, opts.timeoutS, opts.childThreadId, { keepStdinOpen: steerable, tempToken, mcpUrl: this.mcpUrl(), host: opts.host, worktreePath: opts.worktreePath });
+      const res = await this.deps.waker.run(target, opts.prompt, opts.timeoutS, opts.childThreadId, {
+        keepStdinOpen: steerable, tempToken, mcpUrl: this.mcpUrl(), host: opts.host, worktreePath: opts.worktreePath,
+        // 本地非 steer 回合走持久会话：Hub 重启后子进程继续跑并可重连。
+        persistent: !isRemote(opts.host) && !steerable,
+        taskId: opts.taskId,
+      });
       return await this.finishTurn(opts, res);
     } finally {
       if (tempToken) revokeSession(tempToken);
