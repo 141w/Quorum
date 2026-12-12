@@ -250,14 +250,14 @@ node dist/main.js rollback  --target claude [--profile desktop]
 ## 测试
 
 ```bash
-npm run smoke          # 27 条无模型测试全绿，不消耗模型额度
+npm run smoke          # 30 条无模型测试全绿，不消耗模型额度
 npm run smoke:quorum   # 只跑群主测试（假 pi + 假 worker，含旧名兼容层）
 npm run verify         # 完整本地验证：build + 插件 SDK/模板 + web/status 构建 + 全部 smoke + shell 冒烟
 npm run e2e            # 端到端：真实 claude 会话经 MCP 调用 ask_agent，Hub 拉起无头会诊实例作答
 npm run e2e:live:dry   # 真实互联 e2e 的 dry-run（不实际起模型）
 ```
 
-`npm run smoke` 覆盖 28 条无模型测试：基础 / 群主 / 服务 / 守卫 / 状态 / 探测 / 会话 / 存储 / 委派 / 委派限额 / 续接 / 输出 / 唤醒解析 / 接力 / MCP-HTTP / MCP-shim / OMB / OMB-React / MCP-安装 / MCP-per-agent / Pi 扩展 / 插件（模板·市场·索引·监听）/ 能力 / Agent 目录 / 任务图 / 宿主路由 / 远端 worktree / 远端执行 / 宿主端到端。
+`npm run smoke` 覆盖 30 条无模型测试：基础 / 群主 / 服务 / 守卫 / 状态 / 探测 / 会话 / 存储 / 委派 / 委派限额 / 续接 / 输出 / 唤醒解析 / 接力 / MCP-HTTP / MCP-shim / OMB / OMB-React / MCP-安装 / MCP-per-agent / Pi 扩展 / 插件（模板·市场·索引·监听）/ 能力 / Agent 目录 / 任务图 / 宿主路由 / 远端 worktree / 远端执行 / 宿主端到端 / 事件内核 / 事件端到端。
 
 `npm run test:eval` 跑 recorded-output eval 骨架（默认 3 个用例、不发模型请求、不花额度）；`--self-test` 验证计分器能识别错误输出。真实模型 eval 仍是暂缓项。
 
