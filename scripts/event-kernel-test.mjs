@@ -36,4 +36,23 @@ assert.equal(st.kind, 'delegate.completed');
 assert.equal(st.payload.taskId, 'task_1');
 console.log('PASS delegateStatusEvent 载荷正确');
 
+const qa = k.quorumActionEvent({ type: 'note', detail: '已在线程贴条', threadId: 'thr_q1', extra: { message_id: 'msg_1' } });
+assert.equal(qa.kind, 'quorum.action');
+assert.equal(qa.aggregateId, 'thr_q1');
+assert.equal(qa.payload.action, 'note');
+assert.equal(qa.payload.message_id, 'msg_1');
+const qa2 = k.quorumActionEvent({ type: 'escalate', detail: '已升级给人' });
+assert.equal(qa2.aggregateId, 'quorum:escalate');
+console.log('PASS quorumActionEvent 载荷与聚合 id 正确');
+
+const tm = k.threadMessageEvent({
+  id: 'msg_t1', threadId: 'thr_t1', from: 'human', to: ['worker'], type: 'question',
+  text: 'hi', hop: 1, createdAt: '2026-01-01T00:00:00.000Z',
+});
+assert.equal(tm.kind, 'thread.message');
+assert.equal(tm.aggregateId, 'thr_t1');
+assert.equal(tm.payload.type, 'question');
+assert.deepEqual(tm.payload.to, ['worker']);
+console.log('PASS threadMessageEvent 载荷正确');
+
 console.log('event-kernel-test: all passed');

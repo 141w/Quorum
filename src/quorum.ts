@@ -18,6 +18,7 @@ import type { Waker } from './waker.js';
 import { defaultQuorumConfig, normalizeBrowse, piCliPath, resolveAgent } from './config.js';
 import { isQuorumRole } from './types.js';
 import { clamp } from './util.js';
+import { decisionCommandId, quorumActionEvent } from './event-kernel.js';
 
 const MEMBER_ALIASES: Record<string, string[]> = {
   // 注意：这里不要再给 claude 加 'claude code'。
@@ -76,6 +77,8 @@ export interface QuorumDeps {
   router: Router;
   waker: Waker;
   emit: EventSink;
+  /** 决策事件内核（可选）：群主动作成功后写入可重放事件。 */
+  decisionSink?: import('./event-sink.js').EventSink;
 }
 
 export interface QuorumReviewSummary {
@@ -737,8 +740,22 @@ export class Quorum {
       this.deps.emit('quorum.skipped', null, quorum.id, { action: type, detail });
       return { type, ok: false, detail };
     };
+    // 成功的群主动作统一写决策事件（dispatch / note / close / escalate）。
+    const record = (detail: string, extra: Record<string, unknown> = {}) => {
+      try {
+        const threadId = extra.thread_id == null ? null : String(extra.thread_id);
+        this.deps.decisionSink?.commit(
+          {
+            commandId: decisionCommandId('quorum.action', threadId || ('quorum:' + type), detail + JSON.stringify(extra)),
+            kind: 'quorum.action', aggregateId: threadId || ('quorum:' + type), payload: { type },
+          },
+          [quorumActionEvent({ type, detail, threadId, extra })],
+        );
+      } catch { /* 事件日志失败不改变动作结果 */ }
+    };
     const done = (detail: string, extra: Record<string, unknown> = {}) => {
       this.deps.emit('quorum.action', null, quorum.id, { action: type, detail, ...extra });
+      record(detail, extra);
       return { type, ok: true, detail };
     };
 
@@ -777,6 +794,7 @@ export class Quorum {
         this.deps.emit('quorum.suggested', null, quorum.id, {
           action: 'dispatch', to: target.id, question: clamp(question, 1000),
         });
+        record('suggest 模式：已记录派发建议，未执行', { to: target.id });
         return { type, ok: true, detail: 'suggest 模式：已记录派发建议，未执行' };
       }
       this.dispatchTimes.push(Date.now());
@@ -798,6 +816,7 @@ export class Quorum {
         const message = err instanceof HubError ? err.message : String(err);
         this.deps.emit('quorum.dispatch_failed', null, quorum.id, { to: target.id, error: message });
       });
+      record('已派发给 ' + target.id + '（后台执行）', { to: target.id });
       return { type, ok: true, detail: '已派发给 ' + target.id + '（后台执行）' };
     }
 

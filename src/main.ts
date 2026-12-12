@@ -17,6 +17,7 @@ import { runCli, parseArgs, homeFromFlags } from './cli.js';
 import { loadHomeEnv } from './env.js';
 import { auditSyncPeersFromEnv, startAuditSync } from './audit-sync.js';
 import { EventSink as DecisionSink } from './event-sink.js';
+import { decisionCommandId, threadMessageEvent } from './event-kernel.js';
 import { startEffectWorker } from './effect-worker.js';
 import { rebuildProjections } from './projection.js';
 
@@ -62,6 +63,13 @@ async function main(): Promise<number> {
     };
     const router = new Router(cfg, store, waker, broadcast);
     const decisionSink = new DecisionSink(store);
+    // 消息落库后写 thread.message 事件：幂等键用消息 id，重放不会重复。
+    store.onMessageInserted = (m) => {
+      decisionSink.commit(
+        { commandId: decisionCommandId('thread.message', m.threadId, m.id), kind: 'thread.message', aggregateId: m.threadId, payload: { id: m.id } },
+        [threadMessageEvent(m)],
+      );
+    };
     const orchestrator = new Orchestrator({ home, getConfig: () => services.cfg, store, router, waker, emit: broadcast, decisionSink });
     const services: HubServices = { cfg, store, router, waker, orchestrator, quorum: undefined as unknown as Quorum };
     quorum = new Quorum({
@@ -71,6 +79,7 @@ async function main(): Promise<number> {
       router,
       waker,
       emit: broadcast,
+      decisionSink,
     });
     services.quorum = quorum;
     // 决策事件内核：事件日志 + 回执 + outbox。与审计 events 表分开，不改变现有 SSE 行为。

@@ -89,6 +89,34 @@ export function delegateCreatedEvent(d: Delegation): DecisionEvent {
   };
 }
 
+/** 线程消息事件：question/answer/note 都进同一条流，投影可据此重建 messages。 */
+export function threadMessageEvent(m: {
+  id: string; threadId: string; from: string; to: string[]; type: string;
+  text: string; hop: number; createdAt: string; context?: unknown;
+}): DecisionEvent {
+  return {
+    kind: 'thread.message',
+    aggregateId: m.threadId,
+    payload: {
+      id: m.id, threadId: m.threadId, from: m.from, to: m.to, type: m.type,
+      text: m.text, hop: m.hop, createdAt: m.createdAt,
+      context: m.context ?? null,
+    },
+  };
+}
+
+/** 群主动作事件：dispatch/note/close_thread/escalate 的成功执行记录。 */
+export function quorumActionEvent(action: {
+  type: string; detail: string; threadId?: string | null; extra?: Record<string, unknown>;
+}): DecisionEvent {
+  const aggregateId = action.threadId || ('quorum:' + action.type);
+  return {
+    kind: 'quorum.action',
+    aggregateId,
+    payload: { action: action.type, detail: action.detail, threadId: action.threadId ?? null, ...(action.extra ?? {}) },
+  };
+}
+
 /** 任务状态迁移事件（完成 / 失败 / 指派）。 */
 export function delegateStatusEvent(
   kind: 'delegate.assigned' | 'delegate.completed' | 'delegate.failed',

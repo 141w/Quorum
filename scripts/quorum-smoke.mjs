@@ -923,6 +923,19 @@ async function main() {
 
   serve.kill('SIGTERM');
   await sleep(400);
+
+  console.log('9) 决策事件内核接入');
+  const { Store } = await import('file://' + join(ROOT, 'dist', 'store.js'));
+  const { EventSink } = await import('file://' + join(ROOT, 'dist', 'event-sink.js'));
+  const evStore = new Store(join(HOME, 'hub.db'));
+  const evSink = new EventSink(evStore);
+  const evs = evSink.listDecisionEvents();
+  const evKinds = evs.map((e) => e.kind);
+  check('quorum.action 已写入决策事件', evKinds.includes('quorum.action'), JSON.stringify([...new Set(evKinds)]));
+  check('thread.message 已写入决策事件', evKinds.includes('thread.message'), JSON.stringify([...new Set(evKinds)]));
+  check('决策事件带幂等回执', evStore.db.prepare('SELECT COUNT(*) AS n FROM command_receipts').get().n >= 1);
+  evStore.close();
+
   console.log(failures === 0 ? '\n群主 Quorum 冒烟测试全部通过' : '\n有 ' + failures + ' 项失败');
   process.exit(failures === 0 ? 0 : 1);
 }

@@ -434,7 +434,7 @@ HMAC-SHA256 签名，secret 落 `<home>/session-secret`（0600），TTL 60–360
 委派决策现在同时落两份数据：**投影**（`delegations` / `threads`，供查询）与**事件日志**（`decision_events`，append-only 事实源）。
 
 ```
-命令（delegate_task / thread_send / quorum.action）
+命令（delegate_task / thread_send / 群主动作）
    ↓  校验一次
 EventSink.commit()  单事务：decision_events + 投影 + command_receipts + effect_outbox
    ↓
@@ -443,7 +443,7 @@ EffectWorker 每 2s 排空 outbox（at-least-once，最多重试 5 次后进死�
 
 - **幂等**：`commandId` 由 `(kind, aggregateId, businessKey)` 哈希得出；重复提交返回原回执（`status: replayed`），不再追加事件。
 - **可重放**：`agent-hub events rebuild` 把事件重放成投影；`--reset` 先清空 `delegations` 再建，`--dry-run` 只报告事件条数。
-- **可审计**：`agent-hub events log [--since N] [--limit N]` 查看决策事件流。
+- **可审计**：`agent-hub events log [--since N] [--limit N]` 查看决策事件流；消息与群主动作成功执行后同样入日志。
 - **不破坏旧库**：首次启动若事件日志为空，会把现有 `delegations` 补成 `delegate.created` 基线，历史不丢。
 
 ```bash
@@ -452,7 +452,7 @@ agent-hub events rebuild --dry-run       # 先确认事件条数
 agent-hub events rebuild --reset         # 重建投影（先备份 hub.db）
 ```
 
-**边界**：投影重建只覆盖 `delegations` / `threads`；`messages` 与审计 `events` 表不由决策事件派生，重建不会触碰它们。重建前请备份 `~/.agent-hub/hub.db`。
+**覆盖范围**：`delegate.created/assigned/completed/failed`、`thread.message`（question/answer/note）、`quorum.action`（dispatch/note/close/escalate）。投影重建覆盖 `delegations` / `threads` / `messages`；`quorum.action` 只做审计、不参与投影。审计 `events` 表与决策事件是两套日志，重建不会触碰前者。重建前请备份 `~/.agent-hub/hub.db`。
 
 ### 多轮续接与会话恢复
 

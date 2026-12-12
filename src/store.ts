@@ -146,12 +146,19 @@ export class Store {
   }
 
   // ---- messages ----
+  /**
+   * 消息落库后的可选观察者（事件内核埋点用）。
+   * Store 不依赖事件内核，避免循环依赖：由 main.ts 注入一个把消息写成 thread.message 事件的回调。
+   */
+  onMessageInserted: ((m: Message) => void) | null = null;
+
   insertMessage(m: Message): void {
     this.db.prepare('INSERT INTO messages ' +
       '(id, thread_id, sender, recipients, type, text, context_json, hop, status, created_at) ' +
       'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
       m.id, m.threadId, m.from, JSON.stringify(m.to), m.type, m.text,
       m.context ? JSON.stringify(m.context) : null, m.hop, m.status, m.createdAt);
+    try { this.onMessageInserted?.(m); } catch { /* 事件写入失败不影响消息落库 */ }
   }
 
   updateMessageStatus(id: string, status: Message['status']): void {

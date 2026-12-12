@@ -4,7 +4,7 @@
  * 投影是可丢弃的：删掉投影行后调用 rebuildProjections() 能还原同样的委派状态与任务图。
  * 事件日志本身永不重建，它才是事实源。
  */
-import type { Delegation, Thread } from './types.js';
+import type { Delegation, Message, Thread } from './types.js';
 import type { Store } from './store.js';
 import type { EventSink } from './event-sink.js';
 
@@ -12,6 +12,7 @@ export interface RebuildResult {
   replayed: number;
   delegations: number;
   threads: number;
+  messages: number;
   fromSeq: number;
 }
 
@@ -85,6 +86,32 @@ export function rebuildProjections(store: Store, sink: EventSink, opts: { fromSe
     }
   }
 
+  // 线程消息投影：按 id upsert，重放不会产生重复消息。
+  // 重建期间禁用消息埋点，否则「重放消息 → 触发 thread.message → 再写事件」会自我增殖。
+  const prevHook = store.onMessageInserted;
+  store.onMessageInserted = null;
+  let messages = 0;
+  for (const e of events) {
+    if (e.kind !== 'thread.message') continue;
+    const p = e.payload;
+    const id = String(p.id ?? '');
+    const threadId = String(p.threadId ?? '');
+    if (!id || !threadId) continue;
+    // 幂等：消息 id 是主键，重放已存在的消息直接跳过（不覆盖人工修改）。
+    const exists = store.db.prepare('SELECT 1 FROM messages WHERE id = ?').get(id);
+    if (exists) continue;
+    store.insertMessage({
+      id, threadId, from: String(p.from ?? ''), to: Array.isArray(p.to) ? (p.to as string[]) : [],
+      type: String(p.type ?? 'note') as Message['type'],
+      text: String(p.text ?? ''),
+      context: (p.context ?? null) as Message['context'],
+      hop: Number(p.hop ?? 1), status: 'answered', createdAt: String(p.createdAt ?? e.createdAt),
+    });
+    messages++;
+  }
+
+  store.onMessageInserted = prevHook;
+
   // 线程投影：委派子线程若缺失则补一条最小可读行，保证 task_status 能查到线程。
   for (const id of seen) {
     const d = store.getDelegation(id);
@@ -99,5 +126,5 @@ export function rebuildProjections(store: Store, sink: EventSink, opts: { fromSe
     threads++;
   }
 
-  return { replayed: events.length, delegations, threads, fromSeq };
+  return { replayed: events.length, delegations, threads, messages, fromSeq };
 }

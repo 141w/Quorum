@@ -55,14 +55,24 @@ try {
   const { rebuildProjections } = await import('file://' + join(ROOT, 'dist/projection.js'));
   const store = new Store(join(HOME, 'hub.db'));
   const sink = new EventSink(store);
-  const kinds = sink.listDecisionEvents().map((e) => e.kind);
+  const allEvents = sink.listDecisionEvents();
+  const kinds = allEvents.map((e) => e.kind);
   check('决策事件已落库（created）', kinds.includes('delegate.created'), JSON.stringify(kinds));
   check('决策事件已落库（completed/failed）', kinds.some((k) => k === 'delegate.completed' || k === 'delegate.failed'), JSON.stringify(kinds));
+  const msgEvents = allEvents.filter((e) => e.kind === 'thread.message');
+  check('thread.message 事件已落库', msgEvents.length > 0, String(msgEvents.length));
+  const msgTypes = msgEvents.map((e) => String(e.payload.type));
+  check('thread.message 覆盖 question 与 answer', msgTypes.includes('question') && msgTypes.includes('answer'), JSON.stringify(msgTypes));
+  const childThreadId = d.json?.childThreadId;
+  const msgsBefore = store.listMessages(childThreadId).length;
+  check('线程消息可读', msgsBefore >= 2, String(msgsBefore));
   const before = store.getDelegation(taskId);
-  store.db.exec('DELETE FROM delegations');
+  store.db.exec('DELETE FROM delegations; DELETE FROM threads; DELETE FROM messages;');
   rebuildProjections(store, sink, { reset: false });
   const after = store.getDelegation(taskId);
   check('删除投影后可重建出同一任务', after !== null && after.status === before.status, JSON.stringify({ before: before?.status, after: after?.status }));
+  const msgsAfter = store.listMessages(childThreadId).length;
+  check('删除投影后可重建出线程消息', msgsAfter === msgsBefore, JSON.stringify({ before: msgsBefore, after: msgsAfter }));
   store.close();
 } finally {
   try { hub.kill('SIGKILL'); } catch {}

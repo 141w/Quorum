@@ -34,7 +34,12 @@ sink.commit(
 assert.equal(store.getDelegation('task_p1'), null, '事件写入不应自动投影');
 console.log('PASS 事件写入不隐式建投影行');
 
+let hookCalls = 0;
+store.onMessageInserted = () => { hookCalls++; };
 const r1 = rebuildProjections(store, sink, { reset: true });
+assert.equal(hookCalls, 0, '重建期间不得触发消息埋点');
+assert.equal(typeof store.onMessageInserted, 'function', '重建后必须恢复埋点');
+console.log('PASS 重建期间抑制消息埋点且结束后恢复');
 assert.equal(r1.replayed, 2);
 assert.equal(r1.delegations, 1);
 const got = store.getDelegation('task_p1');

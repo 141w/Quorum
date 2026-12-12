@@ -30,9 +30,9 @@
 - Consumes: existing `DelegateInput`, `Delegation`, `HubEvent`.
 - Produces: `DecisionCommand`, `DecisionEvent`, `CommandReceipt`, `appendDecision()`.
 
-- [ ] Define a discriminated union for `delegate.created`, `delegate.assigned`, `delegate.completed`, `delegate.failed`, `quorum.action`, `thread.message`.
-- [ ] Define receipt shape `{ commandId, status, resultRef, createdAt }` persisted in a new `command_receipts` table.
-- [ ] Assert test: two identical command ids produce one event sequence and the same receipt.
+- [x] Define a discriminated union for `delegate.created`, `delegate.assigned`, `delegate.completed`, `delegate.failed`, `quorum.action`, `thread.message`.
+- [x] Define receipt shape `{ commandId, status, resultRef, createdAt }` persisted in a new `command_receipts` table.
+- [x] Assert test: two identical command ids produce one event sequence and the same receipt.
 
 ### Task 2: Transactional EventSink
 
@@ -41,9 +41,9 @@
 - Create: `src/event-sink.ts`
 - Test: `scripts/event-sink-test.mjs`
 
-- [ ] Add tables `decision_events(seq, kind, aggregate_id, payload, created_at)`, `decision_projections(name, cursor)`, `effect_outbox(id, event_seq, kind, payload, attempts, created_at)`.
-- [ ] Implement `commitDecision(command, events, effects)` in one SQLite transaction: events, projection upserts, receipt, outbox.
-- [ ] Test that a failing projection update rolls back events and receipt together.
+- [x] Add tables `decision_events(seq, kind, aggregate_id, payload, created_at)`, `decision_projections(name, cursor)`, `effect_outbox(id, event_seq, kind, payload, attempts, created_at)`.
+- [x] Implement `commitDecision(command, events, effects)` in one SQLite transaction: events, projection upserts, receipt, outbox.
+- [x] Test that a failing projection update rolls back events and receipt together.
 
 ### Task 3: Rebuild projections
 
@@ -51,9 +51,9 @@
 - Create: `src/projection.ts`
 - Test: `scripts/projection-test.mjs`
 
-- [ ] Implement `rebuildProjections(fromSeq = 0)` replaying `decision_events` into `delegations`, `threads`, `messages`.
-- [ ] Add CLI `agent-hub events rebuild [--dry-run]`.
-- [ ] Test: delete projection rows, rebuild, delegation status and task graph are restored.
+- [x] Implement `rebuildProjections(fromSeq = 0)` replaying `decision_events` into `delegations`, `threads`, `messages`.
+- [x] Add CLI `agent-hub events rebuild [--dry-run]`.
+- [x] Test: delete projection rows, rebuild, delegation status and task graph are restored.
 
 ### Task 4: Effect worker
 
@@ -62,15 +62,15 @@
 - Modify: `src/orchestration.ts`, `src/service.ts`, `package.json`
 - Test: `scripts/effect-worker-test.mjs`
 
-- [ ] Drain `effect_outbox` in small batches; dispatch `wake.run` and `quorum.action` through existing services.
-- [ ] Track attempts, dead-letter after a fixed retry count, never delete outbox rows.
-- [ ] Start the worker from `serve`; add `npm run test:event-kernel` to `smoke`.
+- [x] Drain `effect_outbox` in small batches; dispatch `wake.run` and `quorum.action` through existing services.
+- [x] Track attempts, dead-letter after a fixed retry count, never delete outbox rows.
+- [x] Start the worker from `serve`; add `npm run test:event-kernel` to `smoke`.
 
 ### Task 5: Documentation and migration
 
 **Files:**
 - Modify: `README.md`, `docs/COMPARISON-QUORUM-T3CODE-ORCA.md`, `docs/DELIVERY.md`
 
-- [ ] Document replay/rebuild commands and backup requirements.
-- [ ] Mark event sourcing as landed only after replay and effect-worker tests pass.
-- [ ] Verify: `npm run build && npm run smoke && npm run test:event-kernel`.
+- [x] Document replay/rebuild commands and backup requirements.
+- [x] Mark event sourcing as landed only after replay and effect-worker tests pass.
+- [x] Verify: `npm run build && npm run smoke && npm run test:event-kernel`.
