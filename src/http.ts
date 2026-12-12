@@ -26,6 +26,7 @@ import { auditEventId, verifyAuditBatch, withAuditIds, type AuditSignature } fro
 import { chainHash, merkleProof, merkleRoot, sha256Hex } from './audit-merkle.js';
 import { signRevocations } from './revocations.js';
 import { deleteRating, reviewRating, submitRating, summarizeRatings, updateRating } from './plugin-ratings.js';
+import { verifyConnectorRequest } from './connectors.js';
 
 /** 一次请求的鉴权结果：静态 token → 全 cap；会话令牌 → claims.caps。 */
 interface AuthContext {
@@ -99,6 +100,56 @@ async function handle(
 
   if (req.method === 'GET' && path === '/v1/health') {
     sendJson(res, 200, { ok: true, version: HUB_VERSION, agents: svc.cfg.agents.length });
+    return;
+  }
+
+  // ---- Bot / Webhook 连接器入口：HMAC 鉴权，不用 Agent token ----
+  if (req.method === 'POST' && path.startsWith('/v1/connectors/') && path.endsWith('/events')) {
+    const id = path.slice('/v1/connectors/'.length, -'/events'.length);
+    const connector = (svc.cfg.connectors ?? []).find((c) => c.id === id);
+    if (!connector) { sendJson(res, 404, { error: '未知连接器: ' + id }); return; }
+    const raw = await readRawBody(req);
+    const sig = verifyConnectorRequest(connector, req.headers, raw);
+    if (!sig.ok) { sendJson(res, sig.status, { error: sig.error }); return; }
+    let payload: Record<string, unknown>;
+    try { payload = JSON.parse(raw || '{}') as Record<string, unknown>; }
+    catch { sendJson(res, 400, { error: '请求体不是合法 JSON' }); return; }
+    const connectorAgent = resolveAgent(svc.cfg, connector.agentId);
+    if (!connectorAgent) { sendJson(res, 500, { error: '连接器指向的 Agent 不存在: ' + connector.agentId }); return; }
+    const action = String(payload.action ?? 'ask');
+    try {
+      if (action === 'ask') {
+        const to = String(payload.to ?? '').trim();
+        const question = String(payload.question ?? '').trim();
+        if (!to || !question) { sendJson(res, 400, { error: 'ask 需要 to 与 question' }); return; }
+        const r = await svc.router.ask(connectorAgent, {
+          to, question,
+          context: (payload.context ?? undefined) as never,
+          timeoutS: typeof payload.timeout_s === 'number' ? payload.timeout_s : undefined,
+        });
+        sendJson(res, 200, { ok: true, action, thread_id: r.threadId, status: r.status, answer: r.answer });
+        return;
+      }
+      if (action === 'delegate') {
+        const to = String(payload.to ?? '').trim();
+        const task = String(payload.task ?? '').trim();
+        if (!to || !task) { sendJson(res, 400, { error: 'delegate 需要 to 与 task' }); return; }
+        const r = await svc.orchestrator.delegate(connectorAgent, {
+          to, task,
+          role: typeof payload.role === 'string' ? payload.role as never : undefined,
+          isolation: typeof payload.isolation === 'string' ? payload.isolation as never : undefined,
+          mode: payload.mode === 'wait' ? 'wait' : 'async',
+          timeoutS: typeof payload.timeout_s === 'number' ? payload.timeout_s : undefined,
+          clientRequestId: typeof payload.client_request_id === 'string' ? payload.client_request_id : undefined,
+        });
+        sendJson(res, 200, { ok: true, action, task_id: r.taskId, child_thread_id: r.childThreadId, status: r.status });
+        return;
+      }
+      sendJson(res, 400, { error: '不支持的动作: ' + action + '（可用 ask / delegate）' });
+    } catch (err) {
+      if (err instanceof HubError) sendJson(res, err.status, { error: err.message, code: err.code });
+      else sendJson(res, 500, { error: String(err instanceof Error ? err.message : err) });
+    }
     return;
   }
 
@@ -1313,6 +1364,20 @@ function authenticate(svc: HubServices, req: IncomingMessage): AuthContext | und
 
 // 请求体上限：没有上限时一个超大 body 就能把 Hub 内存吃光（DoS）。
 const MAX_JSON_BYTES = 8 * 1024 * 1024;
+
+async function readRawBody(req: IncomingMessage): Promise<string> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const c of req) {
+    const buf = c as Buffer;
+    total += buf.length;
+    if (total > MAX_JSON_BYTES) {
+      throw new HubError('请求体超过 ' + MAX_JSON_BYTES + ' 字节上限', 'body_too_large', 413);
+    }
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
 
 async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];

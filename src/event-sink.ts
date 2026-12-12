@@ -61,6 +61,15 @@ export class EventSink {
         created_at TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_effect_outbox_pending ON effect_outbox(done_at, created_at);
+      CREATE TABLE IF NOT EXISTS quorum_actions (
+        event_seq INTEGER PRIMARY KEY,
+        action TEXT NOT NULL,
+        detail TEXT NOT NULL,
+        thread_id TEXT,
+        payload_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_quorum_actions_thread ON quorum_actions(thread_id);
     `);
   }
 
@@ -130,6 +139,17 @@ export class EventSink {
   countDecisionEvents(): number {
     const r = this.db().prepare('SELECT COUNT(*) AS n FROM decision_events').get() as { n: number };
     return Number(r.n);
+  }
+
+  /** 群主动作投影（由 quorum.action 事件派生，可随事件重建）。 */
+  listQuorumActions(limit = 100): Array<{ eventSeq: number; action: string; detail: string; threadId: string | null; payload: Record<string, unknown>; createdAt: string }> {
+    const rows = this.db().prepare('SELECT * FROM quorum_actions ORDER BY event_seq DESC LIMIT ?').all(limit) as Record<string, unknown>[];
+    return rows.map((r) => ({
+      eventSeq: Number(r.event_seq), action: String(r.action), detail: String(r.detail),
+      threadId: r.thread_id == null ? null : String(r.thread_id),
+      payload: JSON.parse(String(r.payload_json)) as Record<string, unknown>,
+      createdAt: String(r.created_at),
+    }));
   }
 
   listPendingEffects(limit = 50): Array<{ id: string; eventSeq: number; kind: string; payload: Record<string, unknown>; attempts: number }> {

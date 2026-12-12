@@ -281,7 +281,7 @@ Quorum 与 T3 Code 都有 outputSchema / submit_output，但 Quorum 的校验器
 | 优先级 | 能力 | Orca 参考实现 | 对 Quorum 的价值 |
 | :--- | :--- | :--- | :--- |
 | P0 | MCP delegate_task 线程绑定修复 ✅ 已落地 | T3 session credential 绑定 thread/instance + linkOrigin | HTTP 守卫现在按工具选择 parentThreadId/thread_id；缺省继承绑定线程，跨线程拒绝 |
-| P0 | Bot 入口 | src/main/bots/：Slack/Linear/GitHub Webhook → Agent | 从 Agent 内部工具扩展到人从外部平台触发协作 |
+| P0 | Bot 入口（部分）✅ 入站已落地 | src/main/bots/：Slack/Linear/GitHub Webhook → Agent | `POST /v1/connectors/:id/events` 已支持 HMAC 签名、重放拒绝、ask/delegate；**出站回帖、SOUL/记忆、平台 OAuth 仍未做** |
 | P0 | 持久 PTY daemon | src/main/daemon/ + Rust orca-terminal-host | 终端 Agent 在壳重启/更新后继续跑 |
 | P1 | runtime: 宿主与 host-scoped 身份 | local/ssh:/runtime: worktree + plugin-host-api | Quorum 已落地 ssh，但 HostKind 只有 local/ssh，无 runtime: 与 VM recipe |
 | P1 | 移动端审批 | Cloud Relay + APNs/FCM + 24h session | pending_request 可由手机端人类拍板 |
@@ -297,7 +297,7 @@ Quorum 与 T3 Code 都有 outputSchema / submit_output，但 Quorum 的校验器
 3. **能力→策略→降级矩阵**：✅ 六项能力已落地，但缺 T3 的 12 维 ProviderCapabilities 与「能力缺失时拒绝/排队/portable/checkpoint」策略映射。
 4. **线程血缘 + ContextTransfer**：在 handoff_create 之上补显式 transfer 记录、fork/merge-back、native/portable/delta/checkpoint 多策略。
 5. **外部 MCP + 内部 MCP 双层模型**：T3 外部 OAuth MCP 与内部 thread/instance/session-scoped 短期凭证隔离；Quorum 的 ?profile=standard|direct 已有雏形，但 MCP delegate 线程绑定仍有缺口。
-6. **Evals 体系**：✅ recorded-output 骨架已落地（`evals/tool-use/` + `npm run test:eval`，默认不花模型额度）；**真实模型 eval 仍暂缓**，T3 用它测 tool description / agent instructions / thread title / PR content 质量。
+6. **Evals 体系**：✅ recorded-output 与 live 通路都已落地（`npm run test:eval` 默认不花额度；`eval:live --cmd` 注入模型命令才会真实调用）。CI 不跑付费调用；真实模型跑分需自备凭据与预算。
 7. **Checkpoint/Rollback**：hidden-ref + 对话状态协调；Quorum 只有 detached worktree 与 diff 收集。
 
 ---

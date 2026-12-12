@@ -190,8 +190,54 @@ export async function runCli(argv: string[]): Promise<number> {
           }
           const r = rebuildProjections(store, sink, { reset: flagBool(flags, 'reset') });
           console.log('已重放 ' + r.replayed + ' 条事件（fromSeq=' + r.fromSeq + '）');
-          console.log('委派投影: ' + r.delegations + ' 条；补建线程: ' + r.threads + ' 条');
+          console.log('委派投影: ' + r.delegations + ' 条；补建线程: ' + r.threads + ' 条；消息: ' + r.messages + ' 条；群主动作: ' + r.quorumActions + ' 条');
           if (flagBool(flags, 'reset')) console.log('（已先清空 delegations 再重建）');
+          return 0;
+        } finally {
+          store.close();
+        }
+      }
+      if (sub === 'archive') {
+        const { Store } = await import('./store.js');
+        const { EventSink } = await import('./event-sink.js');
+        const { archiveDecisionEvents } = await import('./event-archive.js');
+        const store = new Store(join(home, 'hub.db'));
+        try {
+          const sink = new EventSink(store);
+          const keepDays = flagStr(flags, 'keep-days');
+          const before = flagStr(flags, 'before');
+          const out = flagStr(flags, 'out');
+          const apply = flagBool(flags, 'apply');
+          const r = archiveDecisionEvents(store, sink, {
+            home, keepDays: keepDays ? Number(keepDays) : undefined, before: before || undefined,
+            out: out || undefined, apply,
+          });
+          if (!apply) {
+            console.log('将归档 ' + r.events + ' 条事件（截止 ' + r.cutoff + '）；dry-run，未写盘未删除。');
+            console.log('加 --apply 才会写 JSONL 并删除主库事件。');
+          } else if (r.events === 0) {
+            console.log('无需归档：截止 ' + r.cutoff + ' 之前没有事件。');
+          } else {
+            console.log('已归档 ' + r.events + ' 条事件 → ' + r.file);
+            console.log('command_receipts 与 effect_outbox 已保留（幂等与未完成副作用不丢）。');
+          }
+          return 0;
+        } finally {
+          store.close();
+        }
+      }
+      if (sub === 'actions') {
+        const { Store } = await import('./store.js');
+        const { EventSink } = await import('./event-sink.js');
+        const store = new Store(join(home, 'hub.db'));
+        try {
+          const sink = new EventSink(store);
+          const limit = Number(flagStr(flags, 'limit') ?? 30) || 30;
+          const rows = sink.listQuorumActions(limit);
+          if (rows.length === 0) console.log('（还没有群主动作投影；先跑 agent-hub events rebuild）');
+          for (const r of rows) {
+            console.log('#' + r.eventSeq + '  ' + r.createdAt + '  ' + r.action + '  ' + (r.threadId ?? '-') + '  ' + r.detail);
+          }
           return 0;
         } finally {
           store.close();
@@ -1174,6 +1220,9 @@ function printHelp(): void {
   agent-hub doctor [--json]                      交付前自检（Node/dist/配置/pi/中继/服务/壳）
   agent-hub events rebuild [--dry-run] [--reset] 重放决策事件重建投影（先备份 hub.db）
   agent-hub events log [--since N] [--limit N]   查看决策事件日志
+  agent-hub events actions [--limit N]          查看群主动作投影
+  agent-hub events archive [--keep-days N|--before ISO] [--out FILE] [--apply]
+                                                归档窗口外决策事件（默认 dry-run）
   agent-hub service install|uninstall|start|stop|restart|status|logs [--dry-run|--print]
                                                   macOS LaunchAgent 服务化（开机/崩溃拉起）
   agent-hub agents                               列出已注册 Agent

@@ -13,6 +13,7 @@ export interface RebuildResult {
   delegations: number;
   threads: number;
   messages: number;
+  quorumActions: number;
   fromSeq: number;
 }
 
@@ -112,6 +113,16 @@ export function rebuildProjections(store: Store, sink: EventSink, opts: { fromSe
 
   store.onMessageInserted = prevHook;
 
+  // 群主动作投影：按事件 seq 幂等 upsert，重建后可查询历史动作。
+  let actions = 0;
+  for (const e of events) {
+    if (e.kind !== 'quorum.action') continue;
+    store.db.prepare('INSERT OR REPLACE INTO quorum_actions (event_seq, action, detail, thread_id, payload_json, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(e.seq, String(e.payload.action ?? 'unknown'), String(e.payload.detail ?? ''),
+        e.payload.threadId == null ? null : String(e.payload.threadId), JSON.stringify(e.payload), e.createdAt);
+    actions++;
+  }
+
   // 线程投影：委派子线程若缺失则补一条最小可读行，保证 task_status 能查到线程。
   for (const id of seen) {
     const d = store.getDelegation(id);
@@ -126,5 +137,5 @@ export function rebuildProjections(store: Store, sink: EventSink, opts: { fromSe
     threads++;
   }
 
-  return { replayed: events.length, delegations, threads, messages, fromSeq };
+  return { replayed: events.length, delegations, threads, messages, quorumActions: actions, fromSeq };
 }

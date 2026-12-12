@@ -248,6 +248,7 @@ export function defaultConfig(home: string): HubConfig {
     home,
     shell: { defaultTerminal: 'warp' },
     hosts: [{ id: 'local', kind: 'local', displayName: '本机' }],
+    connectors: [],
     quorum: defaultQuorumConfig(home),
     limits: {
       maxHops: 4,
@@ -308,6 +309,28 @@ export function peekConfig(home: string): HubConfig | null {
   }
 }
 
+/** 归一连接器：只认 webhook；id/agentId/secret 不合法就丢弃该条并告警（不拖垮 Hub）。 */
+export function normalizeConnectors(raw: unknown): import('./types.js').ConnectorConfig[] {
+  if (!Array.isArray(raw)) return [];
+  const out: import('./types.js').ConnectorConfig[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    const r = item as Partial<import('./types.js').ConnectorConfig>;
+    const id = typeof r.id === 'string' ? r.id.trim() : '';
+    if (!/^[a-zA-Z0-9._-]+$/.test(id) || seen.has(id)) continue;
+    if (r.kind !== 'webhook') continue;
+    const agentId = typeof r.agentId === 'string' ? r.agentId.trim() : '';
+    const secret = typeof r.secret === 'string' ? r.secret : '';
+    if (!agentId || secret.length < 16) {
+      console.warn('[agent-hub] 连接器 ' + id + ' 缺少 agentId 或 secret 少于 16 字符，已忽略');
+      continue;
+    }
+    seen.add(id);
+    out.push({ id, kind: 'webhook', agentId, secret });
+  }
+  return out;
+}
+
 export function loadConfig(home: string): HubConfig {
   const p = configPath(home);
   if (!existsSync(p)) {
@@ -332,6 +355,7 @@ export function loadConfig(home: string): HubConfig {
   cfg.host = raw.host ?? cfg.host;
   cfg.shell = normalizeShell(raw.shell);
   cfg.hosts = normalizeHosts((raw as { hosts?: unknown }).hosts);
+  cfg.connectors = normalizeConnectors((raw as { connectors?: unknown }).connectors);
   cfg.limits = { ...cfg.limits, ...(raw.limits ?? {}) };
   // 配置键 quorum 为主；steward 是旧键，仍能读（写回时统一成 quorum）
   const quorumRaw = raw.quorum ?? raw.steward;

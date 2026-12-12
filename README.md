@@ -250,16 +250,16 @@ node dist/main.js rollback  --target claude [--profile desktop]
 ## 测试
 
 ```bash
-npm run smoke          # 30 条无模型测试全绿，不消耗模型额度
+npm run smoke          # 33 条无模型测试全绿，不消耗模型额度
 npm run smoke:quorum   # 只跑群主测试（假 pi + 假 worker，含旧名兼容层）
 npm run verify         # 完整本地验证：build + 插件 SDK/模板 + web/status 构建 + 全部 smoke + shell 冒烟
 npm run e2e            # 端到端：真实 claude 会话经 MCP 调用 ask_agent，Hub 拉起无头会诊实例作答
 npm run e2e:live:dry   # 真实互联 e2e 的 dry-run（不实际起模型）
 ```
 
-`npm run smoke` 覆盖 30 条无模型测试：基础 / 群主 / 服务 / 守卫 / 状态 / 探测 / 会话 / 存储 / 委派 / 委派限额 / 续接 / 输出 / 唤醒解析 / 接力 / MCP-HTTP / MCP-shim / OMB / OMB-React / MCP-安装 / MCP-per-agent / Pi 扩展 / 插件（模板·市场·索引·监听）/ 能力 / Agent 目录 / 任务图 / 宿主路由 / 远端 worktree / 远端执行 / 宿主端到端 / 事件内核 / 事件端到端。
+`npm run smoke` 覆盖 33 条无模型测试：基础 / 群主 / 服务 / 守卫 / 状态 / 探测 / 会话 / 存储 / 委派 / 委派限额 / 续接 / 输出 / 唤醒解析 / 接力 / MCP-HTTP / MCP-shim / OMB / OMB-React / MCP-安装 / MCP-per-agent / Pi 扩展 / 插件（模板·市场·索引·监听）/ 能力 / Agent 目录 / 任务图 / 宿主路由 / 远端 worktree / 远端执行 / 宿主端到端 / 事件内核 / 事件归档 / 事件端到端 / 连接器 / eval-live。
 
-`npm run test:eval` 跑 recorded-output eval 骨架（默认 3 个用例、不发模型请求、不花额度）；`--self-test` 验证计分器能识别错误输出。真实模型 eval 仍是暂缓项。
+`npm run test:eval` 跑 recorded-output 计分（默认 3 个用例、不发模型请求、不花额度）；`npm run test:eval-live` 用假模型子进程验证 live 通路；`npm run eval:live -- --cmd "<模型命令>"` 才会真实调用模型（stdin 进、stdout 出 JSON）。`--self-test` 验证计分器能识别错误输出。
 
 群主测试用假 pi 覆盖：结构化动作解析、派发、重复派发拒绝、线程贴条、群聊公告、`@Quorum` / `@steward` 触发、`suggest` 模式、CLI 入口，以及 `vendor/pi` 构建产物可启动（无凭据时明确报 `No API key`，不烧额度）。
 
@@ -448,11 +448,50 @@ EffectWorker 每 2s 排空 outbox（at-least-once，最多重试 5 次后进死�
 
 ```bash
 agent-hub events log --limit 20          # 看最近的决策事件
+agent-hub events actions --limit 20      # 看群主动作投影
 agent-hub events rebuild --dry-run       # 先确认事件条数
 agent-hub events rebuild --reset         # 重建投影（先备份 hub.db）
+agent-hub events archive --keep-days 30  # 归档窗口外事件（默认 dry-run）
+agent-hub events archive --keep-days 30 --apply  # 写 JSONL 并删除主库事件
 ```
 
-**覆盖范围**：`delegate.created/assigned/completed/failed`、`thread.message`（question/answer/note）、`quorum.action`（dispatch/note/close/escalate）。投影重建覆盖 `delegations` / `threads` / `messages`；`quorum.action` 只做审计、不参与投影。审计 `events` 表与决策事件是两套日志，重建不会触碰前者。重建前请备份 `~/.agent-hub/hub.db`。
+**覆盖范围**：`delegate.created/assigned/completed/failed`、`thread.message`（question/answer/note）、`quorum.action`（dispatch/note/close/escalate）。投影重建覆盖 `delegations` / `threads` / `messages` / `quorum_actions`；审计 `events` 表与决策事件是两套日志，重建不会触碰前者。重建前请备份 `~/.agent-hub/hub.db`。
+
+**日志增长**：`events archive` 先把窗口外事件写成 JSONL（默认 `<home>/archives/`），再删主库行；`command_receipts` 与 `effect_outbox` 始终保留，前者维持幂等、后者保住未完成副作用。默认 dry-run，必须显式 `--apply`。
+
+### Bot / Webhook 连接器（入站）
+
+外部平台（Slack / GitHub / Linear 或自建服务）可以用共享密钥签名后触发 Agent，**不需要把 Agent token 交给第三方**。
+
+```json
+{
+  "connectors": [
+    { "id": "slack", "kind": "webhook", "agentId": "slack-bot", "secret": "<至少 16 字符的随机串>" }
+  ]
+}
+```
+
+`agentId` 必须是已注册的成员 Agent；连接器只以它的身份执行，不能提权。
+
+```bash
+# 请求体
+# { "action": "ask", "to": "worker", "question": "..." }
+# { "action": "delegate", "to": "worker", "task": "...", "mode": "async" }
+#
+# 签名：HMAC(secret, "<timestamp>.<raw_body>")
+# 头：X-Quorum-Timestamp: <unix 秒>
+#     X-Quorum-Signature: sha256=<hex>
+```
+
+**安全边界**：
+
+- 签名覆盖 **timestamp + 原始 body**，用 `timingSafeEqual` 比较；时间戳偏移超过 5 分钟拒绝。
+- 同一 `(connector, signature)` 在窗口内只接受一次，重放返回 409。
+- 未知连接器 404；签名错误统一 401，不区分「签名错」与「密钥错」。
+- 连接器密钥写在 `hub.json`（0600），`GET /v1/config` 不返回它。
+- 连接器触发的 `ask` / `delegate` 仍走 Router/Orchestrator 的速率、并发、权限与预算闸门。
+
+**当前边界**：只做**入站**触发；把结果回发到 Slack 线程、Bot 的 SOUL/记忆、平台 OAuth 仍未做。
 
 ### 多轮续接与会话恢复
 

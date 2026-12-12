@@ -25,10 +25,12 @@
 - Modify: `src/http.ts`, `src/config.ts`, `src/types.ts`
 - Test: `scripts/bot-slack-smoke.mjs`
 
-- [ ] Add signed webhook verification and replay protection.
-- [ ] Map a Slack mention to `ask_agent` or `delegate_task` through a dedicated bot identity.
+- [x] Add signed webhook verification and replay protection.
+- [x] Map a Slack mention to `ask_agent` or `delegate_task` through a dedicated bot identity.
 - [ ] Post final answers and `pending_request` prompts back to the originating channel.
-- [ ] Test forged signature, replayed event, and successful round trip without a real network call.
+- [x] Test forged signature, replayed event, and successful ingress without a real network call.
+
+> 2026-12-12：入站已实现为通用 `POST /v1/connectors/:id/events`（HMAC + 时间窗 + 重放拒绝，ask/delegate）。出站回帖仍未做。
 
 ### Task 2: Persistent Waker session
 

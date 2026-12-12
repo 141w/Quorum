@@ -60,6 +60,18 @@ assert.equal(r3.replayed, 0);
 assert.equal(store.getDelegation('task_p1').status, 'completed');
 console.log('PASS fromSeq 之后无事件时不破坏现有投影');
 
+const qaCmd = { commandId: 'cmd_qa1', kind: 'quorum.action', aggregateId: 'thr_q1', payload: {} };
+sink.commit(qaCmd, [k.quorumActionEvent({ type: 'note', detail: '已在线程贴条', threadId: 'thr_q1' })]);
+const ra = rebuildProjections(store, sink, { reset: false });
+assert.equal(ra.quorumActions, 1, JSON.stringify(ra));
+const acts = sink.listQuorumActions(10);
+assert.equal(acts.length, 1);
+assert.equal(acts.some((x) => x.action === 'note' && x.threadId === 'thr_q1'), true, JSON.stringify(acts));
+console.log('PASS quorum.action 纳入投影并可查询');
+const againA = rebuildProjections(store, sink, { reset: false });
+assert.equal(sink.listQuorumActions(10).length, 1, '重复重建不得重复动作');
+console.log('PASS 重复重建群主动作不重复');
+
 store.close();
 rmSync(home, { recursive: true, force: true });
 console.log('projection-test: all passed');

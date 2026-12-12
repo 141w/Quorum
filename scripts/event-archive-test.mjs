@@ -1,0 +1,57 @@
+#!/usr/bin/env node
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const dist = pathToFileURL(join(process.cwd(), 'dist') + '/');
+const { Store } = await import(new URL('store.js', dist));
+const { EventSink } = await import(new URL('event-sink.js', dist));
+const { archiveDecisionEvents } = await import(new URL('event-archive.js', dist));
+
+const home = mkdtempSync(join(tmpdir(), 'quorum-archive-'));
+const store = new Store(join(home, 'hub.db'));
+const sink = new EventSink(store);
+
+for (let i = 1; i <= 3; i++) {
+  sink.commit(
+    { commandId: 'cmd_a' + i, kind: 'delegate_task', aggregateId: 'task_a' + i, payload: {} },
+    [{ kind: 'delegate.created', aggregateId: 'task_a' + i, payload: { id: 'task_a' + i } }],
+  );
+}
+// 人为把前两条改成 10 天前，第三条保持现在。
+store.db.exec("UPDATE decision_events SET created_at = '2020-01-01T00:00:00.000Z' WHERE seq <= 2");
+assert.equal(sink.countDecisionEvents(), 3);
+
+const dry = archiveDecisionEvents(store, sink, { home, keepDays: 7 });
+assert.equal(dry.events, 2);
+assert.equal(dry.file, null);
+assert.equal(sink.countDecisionEvents(), 3);
+console.log('PASS dry-run 只报告不删除');
+
+assert.throws(() => archiveDecisionEvents(store, sink, { home, keepDays: 0 }), /keep-days/);
+assert.throws(() => archiveDecisionEvents(store, sink, { home, before: 'not-a-date' }), /before/);
+console.log('PASS 非法保留参数被拒绝');
+
+const out = join(home, 'archives', 'old.jsonl');
+const applied = archiveDecisionEvents(store, sink, { home, keepDays: 7, out, apply: true });
+assert.equal(applied.events, 2);
+assert.equal(applied.applied, true);
+assert.equal(existsSync(out), true);
+const lines = readFileSync(out, 'utf8').trim().split('\n');
+assert.equal(lines.length, 2);
+assert.equal(JSON.parse(lines[0]).kind, 'delegate.created');
+assert.equal(sink.countDecisionEvents(), 1);
+console.log('PASS apply 写 JSONL 并删除窗口外事件');
+
+assert.equal(sink.getReceipt('cmd_a1')?.commandId, 'cmd_a1', '回执必须保留以维持幂等');
+console.log('PASS 归档保留 command_receipts');
+
+const again = archiveDecisionEvents(store, sink, { home, keepDays: 7, out: join(home, 'archives', 'again.jsonl'), apply: true });
+assert.equal(again.events, 0);
+console.log('PASS 再次归档无事件可归档');
+
+store.close();
+rmSync(home, { recursive: true, force: true });
+console.log('event-archive-test: all passed');

@@ -263,6 +263,16 @@ export interface ShellConfig {
   defaultTerminal: TerminalId;
 }
 
+/** 外部平台连接器：共享密钥签名，只能以指定 Agent 身份执行 ask/delegate。 */
+export interface ConnectorConfig {
+  id: string;
+  kind: 'webhook';
+  /** 入站事件以哪个 Agent 身份执行（必须是已注册成员）。 */
+  agentId: string;
+  /** HMAC 共享密钥，至少 16 字符。 */
+  secret: string;
+}
+
 export interface HubConfig {
   port: number;
   host: string;
@@ -275,6 +285,8 @@ export interface HubConfig {
   /** 内部字段：上次 load 时的配置快照，saveConfig 用它做三方合并，避免并发丢更新 */
   __baseline?: string;
   quorum: QuorumConfig;
+  /** 外部平台连接器（可选，默认空） */
+  connectors?: ConnectorConfig[];
   limits: {
     /** 线程跳数上限，默认 4（方案 5） */
     maxHops: number;
