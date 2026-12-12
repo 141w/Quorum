@@ -63,7 +63,7 @@ async function main() {
   const names = (list.json?.result?.tools ?? []).map((t) => t.name);
   const ORCH = ['orchestrator_capabilities', 'delegate_task', 'task_status', 'task_cancel', 'thread_send', 'thread_read', 'thread_wait', 'submit_output', 'pending_request', 'handoff_create'];
   const LEGACY = ['list_agents', 'ask_agent', 'check_thread', 'reply', 'post_message', 'close_thread'];
-  check('16 个工具全部在目录里', names.length === 16 && ORCH.every((n) => names.includes(n)) && LEGACY.every((n) => names.includes(n)), names);
+  check('17 个工具全部在目录里', names.length === 17 && ORCH.every((n) => names.includes(n)) && LEGACY.every((n) => names.includes(n)), names);
   check('delegate_task 带 inputSchema 与必填', (() => {
     const t = list.json.result.tools.find((x) => x.name === 'delegate_task');
     return t && t.inputSchema && JSON.stringify(t.inputSchema.required).includes('to') && JSON.stringify(t.inputSchema.required).includes('task');

@@ -43,6 +43,16 @@ export interface WakeSpec {
   steerable?: boolean;
 }
 
+/** 能力声明：描述 Agent 运行时支持哪些编排动作（借鉴 T3 Code ProviderCapabilities）。 */
+export interface AgentCapabilities {
+  steer: boolean;
+  sessionResume: boolean;
+  worktree: boolean;
+  structuredOutput: boolean;
+  mcp: boolean;
+  fork: boolean;
+}
+
 export interface Agent {
   id: string;
   runtime: Runtime;
@@ -56,6 +66,8 @@ export interface Agent {
   role: AgentRole;
   /** 是否允许群主 Quorum 向它派发任务；默认 true */
   dispatchable: boolean;
+  /** 显式能力声明；未提供时按 runtime/wakeMode/wake 推断 */
+  capabilities?: Partial<AgentCapabilities>;
   /** 该 Agent 接入 Hub 所用的 token（install 时写入其 MCP 配置） */
   token: string;
   createdAt: string;
@@ -117,8 +129,12 @@ export interface Delegation {
   /** 最近一次校验失败的字段级错误 */
   outputError: string | null;
   worktreePath: string | null;
+  /** worktree 创建时的 base 仓库目录（取消回收时用它，避免 host.cwd/agent.cwd 之后被改导致删错仓库） */
+  worktreeBase?: string | null;
   /** 子任务反向提问上浮的负载（question/options） */
   pendingQuestionJson: string | null;
+  /** 执行宿主 id（缺省 local）；远端宿主时子任务在 ssh 主机上跑 */
+  host?: string | null;
   /** 调用方传入的 outputSchema（submit_output 校验依据） */
   outputSchemaJson?: string | null;
   createdAt: string;
@@ -225,6 +241,20 @@ export interface QuorumBrowseConfig {
   provider?: string;
 }
 
+/** 执行宿主类型：local=本机；ssh=远端 SSH 主机（借鉴 Orca 的 local/ssh:/runtime: 宿主路由）。 */
+export type HostKind = 'local' | 'ssh';
+
+/** 执行宿主声明。id 唯一；local 保留给本机，不可被覆盖。 */
+export interface HostSpec {
+  id: string;
+  kind: HostKind;
+  /** ssh 目标（user@host 或 ~/.ssh/config 别名）；kind='local' 时忽略 */
+  target?: string;
+  /** 远端默认工作目录；kind='local' 时忽略 */
+  cwd?: string;
+  displayName?: string;
+}
+
 /** 壳与本机探测配置（NEXT_PLAN Phase 1）。 */
 export interface ShellConfig {
   /** CLI 类 Agent 唤起时贴合的目标终端；默认 warp */
@@ -236,6 +266,8 @@ export interface HubConfig {
   host: string;
   home: string;
   shell: ShellConfig;
+  /** 执行宿主列表；首项恒为 local */
+  hosts: HostSpec[];
   /** 内部字段：hub.json 的 mtime，用于热重载判断 */
   __mtime?: number;
   /** 内部字段：上次 load 时的配置快照，saveConfig 用它做三方合并，避免并发丢更新 */

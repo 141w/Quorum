@@ -8,6 +8,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir, platform } from 'node:os';
 import { join } from 'node:path';
 import { loadTrustedPlugins } from './plugins.js';
+import { AGENT_CATALOG, detectCommand } from './agent-catalog.js';
 
 export type CandidateKind = 'cli' | 'desktop';
 
@@ -67,17 +68,12 @@ const TERMINAL_CATALOG: Array<{ id: TerminalId; name: string; apps: string[] }> 
   { id: 'terminal', name: 'Terminal.app', apps: ['Terminal.app'] },
 ];
 
-/** Agent CLI 目录：id → 命令名。版本探测统一走 --version（3s 超时）。 */
-const AGENT_CATALOG: Array<{ id: string; command: string }> = [
-  { id: 'claude', command: 'claude' },
-  { id: 'codex', command: 'codex' },
-  { id: 'opencode', command: 'opencode' },
-  { id: 'pi', command: 'pi' },
-  { id: 'dsh', command: 'dsh' },
-  { id: 'gemini', command: 'gemini' },
-  { id: 'qwen', command: 'qwen' },
-  { id: 'crush', command: 'crush' },
-];
+/** Agent CLI 探测项：从声明式目录派生，探测参数由 detectCommand 决定。 */
+const AGENT_PROBES = AGENT_CATALOG.map((e) => ({
+  id: e.id,
+  command: e.command,
+  detectArgs: detectCommand(e).slice(1),
+}));
 
 function appDirs(): string[] {
   // /System/Applications/Utilities 是 macOS 自带 Terminal.app 的所在；漏扫会让它显示未安装
@@ -95,16 +91,21 @@ export function scanTerminals(): TerminalInfo[] {
   });
 }
 
-/** 探测 CLI：存在性 + --version 第一行。找不到命令时 installed=false，不抛错。 */
-export function probeAgentCommand(command: string): { installed: boolean; version?: string } {
-  const r = spawnSync(command, ['--version'], { timeout: 3000, encoding: 'utf8' });
+/** 探测 CLI：存在性 + 探测参数输出的第一行。找不到命令时 installed=false，不抛错。 */
+function probeCommandArgs(command: string, args: string[]): { installed: boolean; version?: string } {
+  const r = spawnSync(command, args, { timeout: 3000, encoding: 'utf8' });
   if (r.error || r.status === null) return { installed: false };
   const out = ((r.stdout ?? '') + '\n' + (r.stderr ?? '')).split('\n').map((l) => l.trim()).find(Boolean);
   return { installed: true, ...(out ? { version: out.slice(0, 60) } : {}) };
 }
 
+/** 兼容旧调用：插件 detect.cli 没有目录条目，沿用 --version。 */
+export function probeAgentCommand(command: string): { installed: boolean; version?: string } {
+  return probeCommandArgs(command, ['--version']);
+}
+
 export function scanAgents(): AgentProbe[] {
-  return AGENT_CATALOG.map((a) => ({ id: a.id, command: a.command, ...probeAgentCommand(a.command) }));
+  return AGENT_PROBES.map((a) => ({ id: a.id, command: a.command, ...probeCommandArgs(a.command, a.detectArgs) }));
 }
 
 /** 桌面应用探测目录：只读检查 bundle id / app bundle / 配置目录，不启动进程、不读凭据。 */

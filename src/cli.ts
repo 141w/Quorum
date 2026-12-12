@@ -11,6 +11,7 @@ import { installMcp, uninstallMcp, rollback, type InstallTarget, type InstallTra
 import { buildLaunchAgentPlist, buildServiceSpec, installService, restartService, serviceStatus, startService, stopService, uninstallService, waitForHealth } from './service.js';
 import { runDoctor, type DoctorLevel } from './doctor.js';
 import { scanHosts } from './host-discovery.js';
+import { probeHost } from './host-router.js';
 import { activatePlugin, addPlugin, listPlugins, pluginRoot, readManifest, removePlugin, trustPlugin, verifyPluginSignature } from './plugins.js';
 import { downloadPluginTarball, fetchIndex, findManifestDir, isRevoked, loadIndexCache, parseIndex, platformKey, resolveInstallPlan, saveIndexCache, verifyIndexSignature } from './plugin-index.js';
 import { satisfies } from './semver.js';
@@ -557,8 +558,20 @@ export async function runCli(argv: string[]): Promise<number> {
       // 本机探测：纯本地扫描，不连 Hub（--json 供壳层消费）
       const cfg = loadConfig(home);
       const scan = scanHosts(cfg.shell?.defaultTerminal ?? 'warp', home);
+      // 已配置的执行宿主：本地恒可达；远端跑一次 echo 探活（BatchMode，失败即报错不挂起）。
+      // --no-probe 供脚本/壳层轮询 --json 时跳过可达性探测，避免被不可达主机各拖 5s。
+      // --json 是脚本/壳层轮询路径：默认不探活（避免被不可达主机各拖 5s），需显式 --probe 才探活；
+      // 交互式 hosts 仍默认探活，--no-probe 可关。
+      const noProbe = flagBool(flags, 'no-probe') || (flagBool(flags, 'json') && !flagBool(flags, 'probe'));
+      const configuredHosts = (cfg.hosts ?? []).map((h) => {
+        const isLocal = h.kind === 'local';
+        const probed = !noProbe && !isLocal; // 只对远端、且未跳过时真正探活
+        const p = probed ? probeHost(h) : { ok: isLocal, detail: noProbe && !isLocal ? 'skipped' : 'local' };
+        // reachable: null 表示「未探测」，与「探测失败(false)」明确区分，避免壳层把未探测误判为不可达。
+        return { id: h.id, kind: h.kind, target: h.target ?? null, cwd: h.cwd ?? null, displayName: h.displayName ?? h.id, probed, reachable: probed || isLocal ? p.ok : null, detail: p.detail };
+      });
       if (flagBool(flags, 'json')) {
-        console.log(JSON.stringify(scan, null, 2));
+        console.log(JSON.stringify({ ...scan, configuredHosts }, null, 2));
         return 0;
       }
       console.log('本机探测（' + scan.platform + '）· 默认终端: ' + scan.defaultTerminal);
@@ -569,6 +582,12 @@ export async function runCli(argv: string[]): Promise<number> {
       console.log('Agent CLI:');
       for (const a of scan.agents) {
         console.log('  ' + (a.installed ? '[x] ' : '[ ] ') + a.id.padEnd(10) + a.command + (a.version ? '  ' + a.version : ''));
+      }
+      console.log('执行宿主:');
+      for (const h of configuredHosts) {
+        const mark = h.reachable === null ? '[?] ' : h.reachable ? '[x] ' : '[ ] ';
+        const where = h.kind === 'local' ? '本机' : (h.target ?? '') + (h.cwd ? ':' + h.cwd : '');
+        console.log('  ' + mark + h.id.padEnd(12) + where + (h.reachable === true ? '' : '  — ' + h.detail));
       }
       return 0;
     }

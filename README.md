@@ -300,7 +300,7 @@ Hub 守护进程（node dist/main.js serve，127.0.0.1:7676）
         └─ 群主（vendor/pi 源码构建的 pi --print，只读、无工具）
 ```
 
-## MCP 工具（16 个：/mcp HTTP 端点与 stdio 垫片同一份目录）
+## MCP 工具（17 个：/mcp HTTP 端点与 stdio 垫片同一份目录）
 
 兼容工具面（ask_agent 体系）：
 
@@ -317,10 +317,11 @@ Hub 守护进程（node dist/main.js serve，127.0.0.1:7676）
 
 | 工具 | 说明 |
 | --- | --- |
-| `orchestrator_capabilities` | 能力自省：可委派的 Agent 清单、运行模式、是否支持 steer/会话恢复、限额 |
+| `orchestrator_capabilities` | 能力自省：可委派的 Agent 清单、运行模式、完整 `capabilities`（steer/sessionResume/worktree/structuredOutput/mcp/fork）、限额 |
 | `delegate_task` | 委派子任务：role（implementation/research/review/design/test/general）、isolation（shared/worktree）、outputSchema、clientRequestId 幂等、mode（wait/async） |
-| `task_status` | 任务单：状态、答复、待决问题、结构化输出、worktree、session_id |
+| `task_status` | 任务单：状态、答复、待决问题、结构化输出、worktree、session_id、graph（parent/children） |
 | `task_cancel` | 取消任务：杀进程、清队列、回收 worktree |
+| `task_graph` | 委派任务父子关系图：返回 tasks 与 parent→child 边；仅返回调用方参与的任务，可传 root_task_id 只看一条链 |
 | `thread_send` | 多轮追问四态：auto / queue / steer（不支持时回落 queue 并如实告知）/ restart |
 | `thread_read` | 游标分页读线程（cursor 取上一页 nextCursor） |
 | `thread_wait` | 长轮询等终态（≤25s）；禁止 sleep 轮询，结束由 Hub 事件唤醒 |
@@ -345,6 +346,7 @@ HMAC-SHA256 签名，secret 落 `<home>/session-secret`（0600），TTL 60–360
 ### delegate_task 的硬规则
 
 - **幂等**：`clientRequestId` 同一 `(发起方, 键)` 只建一单，重试返回原收据（`receipt: true`），不会重复拉起子任务。
+- **能力门禁**：目标 Agent 的 `capabilities.worktree` 为 false 时禁止 `isolation: "worktree"`（400 capability_unsupported）；能力由 `src/config.ts resolveCapabilities()` 按「显式声明 > agent-catalog 声明 > runtime/wake 推断」解析，`orchestrator_capabilities` 完整输出。`makeAgent` 保留原始 partial 声明，不把推断默认值固化进 hub.json。
 - **权限天花板**：发起方自身是只读运行时（wake 禁工具）时，写角色（implementation/test）必须 `isolation: "worktree"` 物理隔离，否则 403。
 - **Worktree 隔离**：`.agent-hub/worktrees/<taskId>` 基于当前 HEAD 切 detached worktree，子任务在其中真改代码跑测试，收尾回收 `git diff --stat` 与改动文件清单；非 git 目录明确报错并提示改用 `shared`。
 - **禁止轮询**：`mode: "wait"` 超时不杀任务，返回 `{ waitTimedOut: true, next: "wait_for_wakeup" }`；完成与待决问题都走事件（SSE）通知。
@@ -366,7 +368,50 @@ HMAC-SHA256 签名，secret 落 `<home>/session-secret`（0600），TTL 60–360
 
 `GET /v1/hosts`（human）与 `agent-hub hosts [--json]`：扫描本机终端（Warp/WarpOss、iTerm2、Ghostty、Wave、Terminal.app）
 与 Agent CLI（claude/codex/opencode/pi/dsh/gemini/qwen/crush）的存在性与版本，30s 缓存；
+CLI Agent 目录为声明式单一事实源 `src/agent-catalog.ts`（id / command / aliases / runtime / detectArgs / capabilities），新增一种 Agent 只需追加一条；`host-discovery.ts` 从目录派生探测项。
+
 默认终端存 `hub.json` 的 `shell.defaultTerminal`（`PATCH /v1/config` 修改），壳的设置页「本机探测」分区可视化管理与选择。
+
+### 多宿主路由（远端 SSH 执行）
+
+借鉴 Orca 的 `local/ssh:/runtime:` 宿主路由：委派任务可以指定在远端 SSH 主机上执行，而不是只在本机。
+
+在 `hub.json` 声明宿主（首项恒为 `local`，无需手写）：
+
+```json
+{
+  "hosts": [
+    { "id": "build-box", "kind": "ssh", "target": "dev@10.0.0.5", "cwd": "/srv/app", "displayName": "构建机" }
+  ]
+}
+```
+
+`delegate_task` 增加 `host` 参数：
+
+```json
+{ "to": "claude-consult", "task": "跑一遍集成测试", "isolation": "worktree", "host": "build-box" }
+```
+
+**行为约定**
+
+- 未指定 `host` 时走本机，行为与之前**完全一致**（本地路径连 `spawn` 参数都不变）。
+- 远端执行把唤醒命令包装成 `ssh <target> -- cd '<cwd>' && '<cmd>' '<arg>'`，提示词仍走 stdin；命令与参数做 shell 单引号转义。
+- 一律带 `-o BatchMode=yes -o ConnectTimeout=5`：**禁止交互式密码提示**，连不上立即失败并把 stderr 尾部写进线程答案，不会挂起巡检。因此要求预先配好 SSH key（`ssh-copy-id` 或 `~/.ssh/config`）。
+- 主机键策略为 `StrictHostKeyChecking=accept-new`（首次连接自动信任新主机键）：这是**已知的 MITM 权衡**。高安全场景请先把目标主机键写入 `~/.ssh/known_hosts`（`ssh-keyscan host >> ~/.ssh/known_hosts`），此后主机键变化会直接拒绝。默认另加 `PermitLocalCommand=no`、`ClearAllForwardings=yes`、`ControlPath=none`、`SendEnv=-*`，禁止 `~/.ssh/config` 本地命令与转发、避免本地环境泄漏到远端。
+- `agent-hub hosts --no-probe` 可跳过远端可达性探测（脚本/壳层轮询 `--json` 时用）；跳过时 `reachable` 为 `null`（未探测），与探测失败 `false` 明确区分。
+- 未知宿主 id 明确返回 `400 host_not_found`，**不静默降级到本机**——静默降级会让「以为跑在远端」的任务实际改坏本地文件。
+- `isolation: "worktree"` 在远端同样生效：`git worktree add` 在远端的 `cwd` 上执行，worktree 路径也是远端路径。
+- `task_status` / `delegate_task` 返回 `host` 字段；`agent-hub hosts` 会逐条探活（`[x]` 可达 / `[ ]` 不可达并附原因），`GET /v1/hosts` 返回 `configuredHosts` 元信息（不探活，避免请求被 ssh 超时拖住）。
+
+**已知限制**：
+
+- 远端宿主上的 `steer` 依赖该 CLI 本身支持 stdin 长连接；会话 `--resume` 目前只对本机 claude 验证过，远端未验证，能力声明不谎报。
+- 远端暂不支持 `pi` 运行时（其 MCP 扩展路径与 `QUORUM_MCP_*` 回调地址都在 Hub 本机，远端无法使用）——调用会明确报错而不是静默退化成无回调回合。
+- 远端回合超时只会杀掉本地 `ssh` 客户端，远端进程可能残留（持有 worktree/branch）；不使用 `timeout` 包远端命令，因为 macOS 远端默认无 GNU `timeout`，强加会破坏所有远端委派。
+- 远端 `worktree` 隔离要求 `hosts[].cwd` 为绝对路径（不接受 `~`），否则 `git worktree` 会建在工作区的字面 `~` 目录里。
+- **性能**：远端 `git worktree` / 探活用的是同步 `execFileSync`（单次 120s 上限），一个慢或挂死的远端会在该次委派/取消期间阻塞 Node 事件循环。生产环境请给远端配置可达的 `cwd` 与稳定网络，或对脚本轮询使用 `hosts --no-probe`（`hosts --json` 默认已不探活）；后续可改为异步 `execFile` 并行化。
+- **远端 PATH**：`ssh host '<cmd>'` 是非登录 shell，不会 source `~/.zshrc`/`~/.bash_profile`；用 nvm/asdf/volta 安装的 `claude`/`codex` 可能不在该 PATH 上（表现为 `exit=127 command not found`）。请在 `hosts[].wake` 或 Agent 的 wake.command 里写绝对路径，或把命令软链到远端系统 PATH。
+- **远端诊断**：`isGitRepo` 在远端把连不上/超时/认证失败都归为「不是 Git 仓库」，报错可能与真相不符；排查时先用 `agent-hub hosts --probe` 确认宿主可达与 cwd 正确。
 
 ## 接入（install，支持 dry-run / 卸载 / 回滚）
 

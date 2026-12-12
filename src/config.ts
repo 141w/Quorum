@@ -7,8 +7,9 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { newToken, nowIso } from './util.js';
-import type { Agent, AgentRole, HubConfig, QuorumBrowseConfig, QuorumConfig, Runtime, WakeSpec } from './types.js';
+import type { Agent, AgentCapabilities, AgentRole, HostSpec, HubConfig, QuorumBrowseConfig, QuorumConfig, Runtime, WakeSpec } from './types.js';
 import { isTerminalId, type TerminalId } from './host-discovery.js';
+import { findCatalogEntry } from './agent-catalog.js';
 
 export const HUB_VERSION = '0.3.0';
 
@@ -87,6 +88,39 @@ export function normalizeBrowse(base: QuorumBrowseConfig, raw: Partial<QuorumBro
   };
 }
 
+/**
+ * hub.json 的 hosts 段归一：首项恒为 local；丢弃非法项（非 local 的 id 叫 local、ssh 缺 target）；id 去重保留先出现者。
+ * 脏数据不能让 Hub 起不来——非法项静默丢弃，只保留可用宿主。
+ */
+export function normalizeHosts(raw: unknown): HostSpec[] {
+  const list: HostSpec[] = [{ id: 'local', kind: 'local', displayName: '本机' }];
+  if (!Array.isArray(raw)) return list;
+  const seen = new Set(['local']);
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    const id = typeof r.id === 'string' ? r.id.trim() : '';
+    const kind = r.kind === 'ssh' ? 'ssh' : r.kind === 'local' ? 'local' : null;
+    if (!id) { console.warn('[agent-hub] 丢弃 host 条目：缺少 id'); continue; }
+    if (id === 'local') continue; // 本机恒在首位；默认配置也声明 local，重复视为无害，静默跳过
+    if (seen.has(id)) { console.warn('[agent-hub] 丢弃 host 条目：id 重复 ' + id); continue; }
+    if (!kind) { console.warn('[agent-hub] 丢弃 host 条目 ' + id + '：kind 必须是 local 或 ssh'); continue; }
+    if (kind === 'ssh') {
+      const target = typeof r.target === 'string' ? r.target.trim() : '';
+      if (!target) { console.warn('[agent-hub] 丢弃 host 条目 ' + id + '：ssh 宿主必须有 target（user@host）'); continue; }
+      list.push({
+        id, kind, target,
+        cwd: typeof r.cwd === 'string' && r.cwd.trim() ? r.cwd.trim() : undefined,
+        displayName: typeof r.displayName === 'string' && r.displayName.trim() ? r.displayName.trim() : id,
+      });
+    } else {
+      list.push({ id, kind, displayName: typeof r.displayName === 'string' && r.displayName.trim() ? r.displayName.trim() : id });
+    }
+    seen.add(id);
+  }
+  return list;
+}
+
 /** hub.json 的 shell 段归一：只认已知终端 id，脏数据回退默认 warp（fail-closed 到最常用终端）。 */
 export function normalizeShell(raw: Partial<{ defaultTerminal: unknown }> | undefined): { defaultTerminal: TerminalId } {
   return { defaultTerminal: isTerminalId(raw?.defaultTerminal) ? raw!.defaultTerminal : 'warp' };
@@ -137,6 +171,22 @@ export function defaultWakeSpec(runtime: Runtime): WakeSpec {
   }
 }
 
+/** 能力解析：显式声明 > 目录声明 > 运行时推断（借鉴 T3 Code ProviderCapabilities）。 */
+export function resolveCapabilities(agent: Pick<Agent, 'runtime' | 'wakeMode' | 'wake' | 'capabilities'>): AgentCapabilities {
+  const explicit = agent.capabilities ?? {};
+  const catalog = findCatalogEntry(agent.runtime)?.capabilities ?? {};
+  return {
+    // steer 必须由真实 stdin 能力决定：catalog.steer 只是展示元数据，不能凭它 keepStdinOpen，
+    // 否则以 stdin EOF 结束的 CLI 会永远不退出（thread-send-smoke 的 fake-claude 回归）。
+    steer: explicit.steer ?? (agent.wake.steerable === true),
+    sessionResume: explicit.sessionResume ?? catalog.sessionResume ?? (agent.runtime === 'claude'),
+    worktree: explicit.worktree ?? catalog.worktree ?? (agent.runtime === 'claude' || agent.runtime === 'codex' || agent.runtime === 'opencode' || agent.runtime === 'pi'),
+    structuredOutput: explicit.structuredOutput ?? (agent.wakeMode === 'consult'),
+    mcp: explicit.mcp ?? false,
+    fork: explicit.fork ?? false,
+  };
+}
+
 /** 角色归一：steward（旧名）→ quorum；无法识别时返回 undefined 交给推断 */
 function normalizeRole(role: string | undefined): AgentRole | undefined {
   if (role === 'steward') return 'quorum';
@@ -174,6 +224,7 @@ export function makeAgent(partial: Partial<Agent> & { id: string; runtime: Runti
   const role: AgentRole = normalizeRole(partial.role)
     ?? (partial.runtime === 'human' || partial.id === 'human' ? 'human'
       : partial.id === 'steward' || partial.id === 'quorum' ? 'quorum' : 'member');
+  const wake = hardenConsultWake(partial.wake ?? (wakeMode === 'consult' ? defaultWakeSpec(partial.runtime) : { command: '', args: [], stdinPrompt: true, parse: 'raw' }));
   return {
     id: partial.id,
     runtime: partial.runtime,
@@ -181,9 +232,10 @@ export function makeAgent(partial: Partial<Agent> & { id: string; runtime: Runti
     cwd: partial.cwd ?? process.cwd(),
     skills: partial.skills ?? [],
     wakeMode,
-    wake: hardenConsultWake(partial.wake ?? (wakeMode === 'consult' ? defaultWakeSpec(partial.runtime) : { command: '', args: [], stdinPrompt: true, parse: 'raw' })),
+    wake,
     role,
     dispatchable: partial.dispatchable ?? (role === 'member'),
+    capabilities: partial.capabilities,
     token: partial.token ?? newToken(),
     createdAt: partial.createdAt ?? nowIso(),
   };
@@ -195,6 +247,7 @@ export function defaultConfig(home: string): HubConfig {
     host: '127.0.0.1',
     home,
     shell: { defaultTerminal: 'warp' },
+    hosts: [{ id: 'local', kind: 'local', displayName: '本机' }],
     quorum: defaultQuorumConfig(home),
     limits: {
       maxHops: 4,
@@ -278,6 +331,7 @@ export function loadConfig(home: string): HubConfig {
   cfg.port = raw.port ?? cfg.port;
   cfg.host = raw.host ?? cfg.host;
   cfg.shell = normalizeShell(raw.shell);
+  cfg.hosts = normalizeHosts((raw as { hosts?: unknown }).hosts);
   cfg.limits = { ...cfg.limits, ...(raw.limits ?? {}) };
   // 配置键 quorum 为主；steward 是旧键，仍能读（写回时统一成 quorum）
   const quorumRaw = raw.quorum ?? raw.steward;

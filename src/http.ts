@@ -263,7 +263,12 @@ async function handle(
   if (req.method === 'GET' && path === '/v1/hosts') {
     requireCap(auth, 'read');
     requireHuman(agent);
-    sendJson(res, 200, scanHosts(svc.cfg.shell?.defaultTerminal ?? 'warp', svc.cfg.home));
+    const scan = scanHosts(svc.cfg.shell?.defaultTerminal ?? 'warp', svc.cfg.home);
+    // 已配置执行宿主的元信息（不探活，避免 HTTP 请求被 ssh 超时拖住；探活走 CLI hosts）。
+    const configuredHosts = (svc.cfg.hosts ?? []).map((h) => ({
+      id: h.id, kind: h.kind, target: h.target ?? null, cwd: h.cwd ?? null, displayName: h.displayName ?? h.id,
+    }));
+    sendJson(res, 200, { ...scan, configuredHosts });
     return;
   }
 
@@ -909,6 +914,7 @@ async function handle(
       displayName: body.display_name ? String(body.display_name) : undefined,
       cwd: body.cwd ? String(body.cwd) : undefined,
       skills: Array.isArray(body.skills) ? (body.skills as string[]) : undefined,
+      capabilities: body.capabilities as Agent['capabilities'],
       wakeMode,
       // 显式 wake 优先；否则用已信任插件的 wake 模板（仍由 makeAgent/hardenConsultWake 兜底）。
       wake: wakeCfg,
@@ -1099,6 +1105,7 @@ async function handle(
       mode: body.mode === 'async' ? 'async' : 'wait',
       timeoutS: typeof body.timeoutS === 'number' ? body.timeoutS : (typeof body.timeout_s === 'number' ? body.timeout_s : undefined),
       parentThreadId: typeof body.parentThreadId === 'string' ? body.parentThreadId : undefined,
+      host: typeof body.host === 'string' ? body.host.trim() : undefined,
     });
     sendJson(res, 200, result);
     return;
