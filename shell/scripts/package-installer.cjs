@@ -1,11 +1,12 @@
 /**
  * 生成安装包：
- *   --targets linux  → AppImage + deb
- *   --targets win32  → NSIS
+ *   --targets linux  → AppImage（electron-builder）+ deb（dpkg-deb，从 linux-unpacked 打）
+ *   --targets win32  → NSIS（electron-builder）
  * Linux/Windows 安装包在原生 runner 上构建；本地 macOS 无 NSIS/wine/AppImage 工具链。
  * 暂存复用 stage-app.cjs；Hub 作为 extraResources 打进安装目录。
  */
-const { existsSync, writeFileSync } = require('node:fs');
+const { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { execFileSync } = require('node:child_process');
 const { join } = require('node:path');
 
 const { stageApp, shellRoot, repoRoot, PRODUCT_NAME, pkgJson } = require('./stage-app.cjs');
@@ -50,14 +51,14 @@ const common = {
 const config = target === 'linux'
   ? Object.assign({}, common, {
       linux: {
-        target: ['AppImage', 'deb'],
+        // deb 由下方 buildDeb() 自己打：electron-builder 的 deb 文件清单会漏掉 extraResources。
+        target: ['AppImage'],
         category: 'Utility',
         icon,
         maintainer: 'Quorum <maintainers@quorum.local>',
         synopsis: 'Multi-agent orchestration hub',
         description: 'Quorum multi-agent orchestration desktop app',
       },
-      deb: { priority: 'optional' },
     })
   : Object.assign({}, common, {
       win: { target: ['nsis'], icon },
@@ -70,14 +71,62 @@ const config = target === 'linux'
       },
     });
 
+/** 从 electron-builder 的 linux-unpacked 目录手工打 deb，确保包含 resources/hub。 */
+function buildDeb() {
+  const unpacked = join(out, 'linux-unpacked');
+  if (!existsSync(unpacked)) throw new Error('缺少 linux-unpacked，无法打 deb');
+  const root = join(out, 'deb-root');
+  rmSync(root, { recursive: true, force: true });
+  const appDir = join(root, 'opt', PRODUCT_NAME);
+  mkdirSync(appDir, { recursive: true });
+  cpSync(unpacked, appDir, { recursive: true });
+  const debian = join(root, 'DEBIAN');
+  mkdirSync(debian, { recursive: true });
+  const control = [
+    'Package: ' + pkg.name,
+    'Version: ' + pkg.version,
+    'Architecture: amd64',
+    'Maintainer: Quorum <maintainers@quorum.local>',
+    'Section: utils',
+    'Priority: optional',
+    'Installed-Size: ' + Math.ceil(Number(execFileSync('du', ['-sk', appDir], { encoding: 'utf8' }).trim().split(/\s+/)[0])),
+    'Depends: libgtk-3-0, libnss3, libasound2, libgbm1',
+    'Description: Quorum multi-agent orchestration desktop app',
+    ' Multi-agent orchestration hub with a desktop UI.',
+    '',
+  ].join('\n');
+  writeFileSync(join(debian, 'control'), control, { mode: 0o644 });
+  const apps = join(root, 'usr', 'share', 'applications');
+  mkdirSync(apps, { recursive: true });
+  writeFileSync(join(apps, 'quorum.desktop'), [
+    '[Desktop Entry]',
+    'Name=Quorum',
+    'Comment=Multi-agent orchestration hub',
+    'Exec=/opt/' + PRODUCT_NAME + '/' + PRODUCT_NAME + ' %U',
+    'Terminal=false',
+    'Type=Application',
+    'Categories=Utility;',
+    'Icon=quorum',
+    '',
+  ].join('\n'), { mode: 0o644 });
+  const icons = join(root, 'usr', 'share', 'icons', 'hicolor', '512x512', 'apps');
+  mkdirSync(icons, { recursive: true });
+  cpSync(icon, join(icons, 'quorum.png'));
+  const deb = join(out, PRODUCT_NAME + '-' + pkg.version + '-linux-amd64.deb');
+  execFileSync('dpkg-deb', ['--build', '--root-owner-group', root, deb], { stdio: 'inherit' });
+  rmSync(root, { recursive: true, force: true });
+  return deb;
+}
+
 build({
   projectDir: stage,
   targets: target === 'linux'
-    ? Platform.LINUX.createTarget(['AppImage', 'deb'], Arch.x64)
+    ? Platform.LINUX.createTarget(['AppImage'], Arch.x64)
     : Platform.WINDOWS.createTarget(['nsis'], Arch.x64),
   config,
   publish: 'never',
 }).then((files) => {
+  if (target === 'linux') files.push(buildDeb());
   writeFileSync(join(out, 'artifacts.json'), JSON.stringify({ target, arch: archName, statusStaged, hub: { js: hubInfo.jsCount, deps: hubInfo.depCount }, files }, null, 2));
   console.log(JSON.stringify({ ok: true, target, arch: archName, files, statusStaged }, null, 2));
 }).catch((err) => {
