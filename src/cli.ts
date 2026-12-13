@@ -733,6 +733,7 @@ export async function runCli(argv: string[]): Promise<number> {
             args: flagStr(flags, 'args') ? flagStr(flags, 'args')!.split(' ') : [],
             stdinPrompt: !flagBool(flags, 'no-stdin'),
             parse: (flagStr(flags, 'parse') ?? 'raw') as WakeSpec['parse'],
+            pty: flagBool(flags, 'pty') || undefined,
           };
         }
         const roleFlag = flagStr(flags, 'role');
@@ -1260,7 +1261,7 @@ function printHelp(): void {
                                                   macOS LaunchAgent 服务化（开机/崩溃拉起）
   agent-hub agents                               列出已注册 Agent
   agent-hub agent add --id ID --runtime claude [--cwd DIR] [--wake-mode consult|manual]
-                   [--command CMD --args "..."] [--skills a,b] [--name 名字] [--show-token]
+                   [--command CMD --args "..."] [--pty] [--skills a,b] [--name 名字] [--show-token]
   agent-hub agent rm --id ID
   agent-hub ask --to ID --q "问题" [--context-json FILE] [--timeout-s 120]
   agent-hub reply --thread THR --text "答案"      人工回复（网页版 AI 半自动链路）

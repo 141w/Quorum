@@ -41,6 +41,8 @@ export interface WakeSpec {
   env?: Record<string, string>;
   /** steer 插话：true 表示该运行时可中途读 stdin（Waker 保持 stdin 打开） */
   steerable?: boolean;
+  /** true 时用 node-pty 分配真实 TTY（需要原生模块可用） */
+  pty?: boolean;
 }
 
 /** 能力声明：描述 Agent 运行时支持哪些编排动作（借鉴 T3 Code ProviderCapabilities）。 */

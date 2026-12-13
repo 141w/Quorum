@@ -1,0 +1,54 @@
+#!/usr/bin/env node
+/**
+ * node-pty 真 TTY 测试。
+ * - 本机无 PTY 设备时：验证 SessionDaemon 的 pty 模式不会挂死、会写退出标记并明确失败。
+ * - CI（CI=true）必须有 PTY：验证 process.stdin.isTTY === true、输入与 resize 可用。
+ */
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { SessionDaemon } from '../dist/session-daemon.js';
+
+const home = mkdtempSync(join(tmpdir(), 'quorum-pty-'));
+const d = new SessionDaemon(home);
+const probe = join(home, 'probe.mjs');
+const { writeFileSync } = await import('node:fs');
+
+let canPty = true;
+let pty;
+try {
+  pty = (await import('node-pty')).default;
+  const p = pty.spawn(process.execPath, ['-e', "process.stdout.write(String(process.stdin.isTTY))"], { cwd: home, env: process.env, cols: 80, rows: 24 });
+  let out = '';
+  p.onData((x) => { out += x; });
+  await new Promise((r) => setTimeout(r, 500));
+  try { p.kill(); } catch {}
+  canPty = out.includes('true');
+} catch (err) {
+  canPty = false;
+}
+
+if (!canPty) {
+  if (process.env.CI) throw new Error('CI 中未能分配 PTY');
+  writeFileSync(probe, "process.stdout.write('never');");
+  const rec = d.start({ threadId: 'thr_pty', agentId: 'fake', command: process.execPath, args: [probe], cwd: home, env: process.env, prompt: 'x', timeoutS: 5, pty: true });
+  const r = await d.wait(rec.id, 5);
+  assert.equal(r.timedOut, false);
+  assert.equal(r.exitCode, null);
+  assert.match(r.stderr, /PTY 启动失败/);
+  console.log('SKIP 本机无 PTY 设备；已验证 pty 模式优雅失败（CI 中会验证真 TTY）');
+} else {
+  writeFileSync(probe, "let s='';process.stdin.on('data',c=>{s+=c; if(s.includes('PING')){process.stdout.write('TTY='+process.stdin.isTTY+' GOT='+s.trim());process.exit(0);}});process.stdout.write('READY\n');");
+  const rec = d.start({ threadId: 'thr_pty', agentId: 'fake', command: process.execPath, args: [probe], cwd: home, env: process.env, prompt: '', timeoutS: 10, pty: true, cols: 100, rows: 30 });
+  await d.ping(rec.id);
+  await d.resize(rec.id, 100, 30);
+  await d.writeInput(rec.id, 'PING\r');
+  const r = await d.wait(rec.id, 10);
+  assert.equal(r.exitCode, 0, JSON.stringify(r));
+  assert.match(r.stdout, /TTY=true/);
+  assert.match(r.stdout, /GOT=PING/);
+  console.log('PASS node-pty 真 TTY：isTTY=true，输入与 resize 可用');
+}
+rmSync(home, { recursive: true, force: true });
+console.log('pty-test: done');

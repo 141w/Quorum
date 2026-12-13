@@ -45,3 +45,4 @@ logo/elements/*_full.png
 .live-check-home/
 .outbox-home/
 .connector-out-home/
+.npm-cache/

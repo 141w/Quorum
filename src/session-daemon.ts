@@ -10,7 +10,9 @@
  */
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, rmSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { connect } from 'node:net';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { shortId } from './util.js';
 
 const SUPERVISOR_SOURCE = "// 持久会话 supervisor：脱离 Hub 运行，把子进程输出写文件，退出时写 *.exit.json。\n// 由 SessionDaemon 首次使用时写到 <home>/sessions/supervisor.mjs，随 Hub 一起分发。\nimport { spawn } from 'node:child_process';\nimport { closeSync, createWriteStream, openSync, renameSync, writeFileSync } from 'node:fs';\nconst a = process.argv.slice(2);\nconst arg = (n) => { const i = a.indexOf('--' + n); return i >= 0 ? a[i + 1] : undefined; };\nconst outPath = arg('out'), errPath = arg('err'), exitPath = arg('exit'), stdinPath = arg('stdin'), cwd = arg('cwd');\nconst sep = a.indexOf('--');\nconst cmd = a[sep + 1], args = a.slice(sep + 2);\nconst out = createWriteStream(outPath, { flags: 'a' });\nconst err = createWriteStream(errPath, { flags: 'a' });\nlet stdinFd = 'ignore';\nif (stdinPath) stdinFd = openSync(stdinPath, 'r');\nconst child = spawn(cmd, args, { cwd, env: process.env, stdio: [stdinFd, 'pipe', 'pipe'] });\nif (typeof stdinFd === 'number') { try { closeSync(stdinFd); } catch {} }\nchild.stdout.pipe(out);\nchild.stderr.pipe(err);\nlet done = false;\nfunction finish(code, signal) {\n  if (done) return; done = true;\n  try { writeFileSync(exitPath + '.tmp', JSON.stringify({ code, signal, endedAt: Date.now() })); renameSync(exitPath + '.tmp', exitPath); } catch {}\n  try { out.end(); err.end(); } catch {}\n  setTimeout(() => process.exit(0), 20);\n}\nchild.on('close', (code, signal) => finish(code, signal));\nchild.on('error', (e) => { try { err.write('\\n[spawn error] ' + String(e)); } catch {} finish(null, null); });\nfor (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {\n  process.on(sig, () => { try { process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch {} } });\n}\n";
@@ -25,6 +27,10 @@ export interface SessionInput {
   env: Record<string, string>;
   prompt: string;
   timeoutS: number;
+  /** true 时用 node-pty 分配真实 TTY；需要 node-pty 原生模块可用。 */
+  pty?: boolean;
+  cols?: number;
+  rows?: number;
 }
 
 export interface SessionRecord {
@@ -43,6 +49,8 @@ export interface SessionRecord {
   exitPath: string;
   promptPath: string;
   metaPath: string;
+  socketPath?: string;
+  pty?: boolean;
   status: 'running' | 'exited' | 'killed';
 }
 
@@ -72,6 +80,7 @@ export class SessionDaemon {
       errPath: join(this.dir, id + '.err'),
       exitPath: join(this.dir, id + '.exit.json'),
       promptPath: join(this.dir, id + '.prompt'),
+      socketPath: join(this.dir, id + '.sock'),
     };
   }
 
@@ -81,18 +90,27 @@ export class SessionDaemon {
     writeFileSync(p.promptPath, input.prompt, { mode: 0o600 });
     writeFileSync(p.outPath, '', { mode: 0o600 });
     writeFileSync(p.errPath, '', { mode: 0o600 });
-    const child = spawn(process.execPath, [
-      this.supervisorPath,
-      '--out', p.outPath, '--err', p.errPath, '--exit', p.exitPath,
-      '--stdin', p.promptPath, '--cwd', input.cwd,
-      '--', input.command, ...input.args,
-    ], { detached: true, stdio: 'ignore', env: input.env });
+    const ptyMode = input.pty === true;
+    const ptyScript = join(dirname(fileURLToPath(import.meta.url)), 'pty-supervisor.js');
+    const spawnArgs = ptyMode
+      ? [ptyScript,
+          '--out', p.outPath, '--err', p.errPath, '--exit', p.exitPath,
+          '--sock', p.socketPath!, '--prompt', p.promptPath, '--cwd', input.cwd,
+          '--cols', String(input.cols ?? 120), '--rows', String(input.rows ?? 40),
+          '--', input.command, ...input.args]
+      : [this.supervisorPath,
+          '--out', p.outPath, '--err', p.errPath, '--exit', p.exitPath,
+          '--stdin', p.promptPath, '--cwd', input.cwd,
+          '--', input.command, ...input.args];
+    const child = spawn(process.execPath, spawnArgs, { detached: true, stdio: 'ignore', env: input.env });
     child.unref();
     const rec: SessionRecord = {
       id, threadId: input.threadId, agentId: input.agentId, taskId: input.taskId ?? null,
       command: input.command, args: input.args, cwd: input.cwd, timeoutS: input.timeoutS,
       startedAt: Date.now(), supervisorPid: child.pid ?? 0,
       outPath: p.outPath, errPath: p.errPath, exitPath: p.exitPath, promptPath: p.promptPath, metaPath: p.metaPath,
+      socketPath: ptyMode ? p.socketPath : undefined,
+      pty: ptyMode,
       status: 'running',
     };
     this.writeMeta(rec);
@@ -174,6 +192,35 @@ export class SessionDaemon {
     try { this.writeMeta(rec); } catch {}
     // 保留 stdout/stderr 供回放；prompt 含任务原文，回合结束后删掉。
     try { rmSync(rec.promptPath, { force: true }); } catch {}
+  }
+
+  /** 向 PTY 会话写输入（base64 之前先做 JSON 转义由调用方负责）。 */
+  writeInput(id: string, text: string): Promise<void> {
+    return this.command(id, 'WRITE ' + Buffer.from(text, 'utf8').toString('base64'));
+  }
+
+  /** 调整 PTY 窗口尺寸。 */
+  resize(id: string, cols: number, rows: number): Promise<void> {
+    return this.command(id, 'RESIZE ' + Math.max(20, cols) + ' ' + Math.max(5, rows));
+  }
+
+  /** 探测 PTY supervisor 是否仍可连接。 */
+  ping(id: string): Promise<void> {
+    return this.command(id, 'PING');
+  }
+
+  private command(id: string, line: string): Promise<void> {
+    const rec = this.readRecord(id);
+    if (!rec?.pty || !rec.socketPath || !existsSync(rec.socketPath)) return Promise.reject(new Error('PTY 会话不可连接: ' + id));
+    return new Promise((resolve, reject) => {
+      const socket = connect(rec.socketPath!);
+      let out = '';
+      const timer = setTimeout(() => { socket.destroy(); reject(new Error('PTY 命令超时')); }, 2000);
+      socket.on('connect', () => socket.write(line + '\n'));
+      socket.on('data', (d) => { out += d.toString(); });
+      socket.on('end', () => { clearTimeout(timer); out.startsWith('ERR') ? reject(new Error(out)) : resolve(); });
+      socket.on('error', (err) => { clearTimeout(timer); reject(err); });
+    });
   }
 
   /** 会话列表（含已完成），按启动时间倒序；status 由退出标记/进程存活实时推导。 */

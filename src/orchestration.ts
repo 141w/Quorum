@@ -709,6 +709,7 @@ export class Orchestrator {
         keepStdinOpen: steerable, tempToken, mcpUrl: this.mcpUrl(), host: opts.host, worktreePath: opts.worktreePath,
         // 本地非 steer 回合走持久会话：Hub 重启后子进程继续跑并可重连。
         persistent: !isRemote(opts.host) && !steerable,
+        pty: target.wake.pty === true,
         taskId: opts.taskId,
       });
       return await this.finishTurn(opts, res);

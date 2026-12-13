@@ -28,6 +28,8 @@ interface Running {
   child?: ChildProcess;
   /** 持久会话 id：存在时用 daemon 杀，而不是 child.kill */
   sessionId?: string;
+  /** 该持久会话是否持有真实 PTY */
+  pty?: boolean;
   startedAt: number;
   /** steer 插话：true 表示该实例 stdin 保持打开，可中途追加输入 */
   steerable: boolean;
@@ -73,6 +75,10 @@ export class Waker {
   steer(threadId: string, text: string): { ok: boolean; reason?: string } {
     for (const r of this.running.values()) {
       if (r.threadId === threadId) {
+        if (r.pty && r.sessionId && this.daemon) {
+          void this.daemon.writeInput(r.sessionId, text + '\r').catch(() => { /* 下一轮会看见失败 */ });
+          return { ok: true };
+        }
         if (!r.steerable) return { ok: false, reason: '该运行时不支持中途插话（stdin 已 EOF）' };
         try {
           r.child?.stdin?.write(text + '\n');
@@ -138,7 +144,7 @@ export class Waker {
     }
   }
 
-  async run(agent: Agent, prompt: string, timeoutS: number, threadId: string, opts?: { keepStdinOpen?: boolean; tempToken?: string; mcpUrl?: string; host?: HostSpec; worktreePath?: string | null; persistent?: boolean; taskId?: string | null }): Promise<ConsultResult> {
+  async run(agent: Agent, prompt: string, timeoutS: number, threadId: string, opts?: { keepStdinOpen?: boolean; tempToken?: string; mcpUrl?: string; host?: HostSpec; worktreePath?: string | null; persistent?: boolean; taskId?: string | null; pty?: boolean }): Promise<ConsultResult> {
     const spec: WakeSpec = agent.wake;
     if (!spec.command) {
       return { ok: false, text: 'Agent ' + agent.id + ' 未配置 wake.command', timedOut: false, exitCode: null, elapsedMs: 0, stderrTail: '', tokensEstimated: 0 };
@@ -221,15 +227,17 @@ export class Waker {
     }
 
     // 持久会话：本地、非 steer 的回合交给 detached supervisor，Hub 重启后仍能重连。
-    const usePersistent = opts?.persistent === true && this.daemon !== null && !remote && opts?.keepStdinOpen !== true;
+    const usePersistent = (opts?.persistent === true || spec.pty === true) && this.daemon !== null && !remote && opts?.keepStdinOpen !== true;
     if (usePersistent) {
       let pkey = agent.id + ':' + threadId;
       for (let n = 2; this.running.has(pkey); n++) pkey = agent.id + ':' + threadId + '#' + n;
       const rec = this.daemon!.start({
         threadId, agentId: agent.id, taskId: opts?.taskId ?? null,
         command: spawnCmd, args: spawnArgs, cwd, env, prompt, timeoutS,
+        pty: spec.pty === true,
+        cols: 120, rows: 40,
       });
-      const entry: Running = { agentId: agent.id, threadId, startedAt, steerable: false, sessionId: rec.id, ...(opts?.tempToken ? { tempToken: opts.tempToken } : {}) };
+      const entry: Running = { agentId: agent.id, threadId, startedAt, steerable: false, sessionId: rec.id, pty: rec.pty, ...(opts?.tempToken ? { tempToken: opts.tempToken } : {}) };
       this.running.set(pkey, entry);
       const sr = await this.daemon!.wait(rec.id, timeoutS);
       this.revokeTemp(entry);
