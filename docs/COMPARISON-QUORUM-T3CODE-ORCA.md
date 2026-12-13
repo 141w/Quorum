@@ -159,7 +159,7 @@ Mobile App（iOS/Android）配对后远程审批/回复
 
 ### 4.2 鉴权模型
 
-- **Quorum**：静态 Agent token → POST /v1/sessions 签发 HMAC Bearer（TTL 60–3600s，caps: read/orchestrate/submit/write），secret 0600；静态 token 视为全 cap。pending_request(respond) 按 action 提权。REST /v1/delegate 校验父线程绑定，但 **MCP delegate_task 只有 parentThreadId、没有 thread_id，绑定检查目前不构成安全边界**——本轮对比发现的实际安全缺口。
+- **Quorum**：静态 Agent token → POST /v1/sessions 签发 HMAC Bearer（TTL 60–3600s，caps: read/orchestrate/submit/write），secret 0600；静态 token 视为全 cap。pending_request(respond) 按 action 提权。REST `/v1/delegate` 与 MCP `delegate_task`（按工具使用 `parentThreadId`）均校验父线程绑定，缺省继承绑定线程，跨线程拒绝。
 - **T3 Code**：双层——外部 Agent 走 HTTP MCP + OAuth（30 天有效可撤销）；内部 Provider session 由 McpSessionRegistry 签发绑定 (env, parentThread, providerInstance, providerSession) 的短期 bearer，raw token 不持久化；高权能力需明确授权；relay token 不是环境登录。
 - **Orca**：桌面 App 为信任根，daemon/IPC 管理；Bot 走平台 OAuth/Webhook（SOUL.md 定义人格与权限）；Cloud 手机-桌面不直连，各开出站 WS 到 relay cell，X25519 换 24h session。
 
@@ -245,7 +245,7 @@ Quorum 与 T3 Code 都有 outputSchema / submit_output，但 Quorum 的校验器
 | :--- | :--- | :--- | :--- |
 | 递归/成本失控 | 跳数≤4、token 预算 200k、10 次/分、并发 1、群主每小时上限+冷却 | CommandPolicy、dispatch mode 限制、预算 | Bot 审批 gate + Decision gate |
 | 误改文件 | claude 默认 `--strict-mcp-config` + `--disallowedTools Edit,Write,NotebookEdit,Bash,WebFetch,WebSearch,Task,ToolSearch`；不再设 0.5 美元预算；写角色仅 worktree + `acceptEdits` 例外 | Checkpoint + CheckpointRollbackService；worktree per thread | Worktree/VM 隔离 + diff 审核后合并 |
-| 跨线程越权 | 静态 token 全 cap；MCP delegate_task 线程绑定有缺口（见 §4.2） | OAuth + session credential 绑定 thread/instance + linkOrigin 不可抬权 | 桌面信任根 + 平台 OAuth + X25519 配对 |
+| 跨线程越权 | 静态 token 全 cap；REST/MCP 委派均已校验线程绑定，缺省继承绑定线程 | OAuth + session credential 绑定 thread/instance + linkOrigin 不可抬权 | 桌面信任根 + 平台 OAuth + X25519 配对 |
 | SSH 远端 | BatchMode/ConnectTimeout/PermitLocalCommand=no/ClearAllForwardings/ControlPath=none/SendEnv=-*；accept-new 是 MITM 权衡 | 连接只改可达性，不改执行模型 | local/ssh:/runtime: 统一领域逻辑 |
 | 身份冒充 | 静态 token + HMAC 会话 + reply 仅被求助方可答 | OAuth + pairing scope + DPoP-like + session credential 绑定 agent instance | 桌面信任根 + 平台 OAuth + X25519 配对 |
 | 提示词注入 | 群主 --no-tools --no-extensions --no-mcp，快照文本仅作数据 | Provider adapter 边界转换 | Bot 输入来自可信平台 + 审批 + SOUL.md 权限 |
@@ -297,7 +297,7 @@ Quorum 与 T3 Code 都有 outputSchema / submit_output，但 Quorum 的校验器
 2. **Execution graph 实体**：✅ 轻量版已落地（task_graph + task_status.graph），但 T3 的完整 Attempt/ExecutionNode、lineage、checkpoint scope 仍属更深层演进。
 3. **能力→策略→降级矩阵**：✅ 六项能力已落地，但缺 T3 的 12 维 ProviderCapabilities 与「能力缺失时拒绝/排队/portable/checkpoint」策略映射。
 4. **线程血缘 + ContextTransfer**：在 handoff_create 之上补显式 transfer 记录、fork/merge-back、native/portable/delta/checkpoint 多策略。
-5. **外部 MCP + 内部 MCP 双层模型**：T3 外部 OAuth MCP 与内部 thread/instance/session-scoped 短期凭证隔离；Quorum 的 ?profile=standard|direct 已有雏形，但 MCP delegate 线程绑定仍有缺口。
+5. **外部 MCP + 内部 MCP 双层模型**：T3 外部 OAuth MCP 与内部 thread/instance/session-scoped 短期凭证隔离；Quorum 的 `?profile=standard|direct` 已有雏形，REST/MCP 委派线程绑定已补齐，但仍缺 T3 式 OAuth + instance-scoped credential。
 6. **Evals 体系**：✅ recorded-output 与 live 通路都已落地（`npm run test:eval` 默认不花额度；`eval:live --cmd` 注入模型命令才会真实调用）。CI 不跑付费调用；真实模型跑分需自备凭据与预算。
 7. **Checkpoint/Rollback**：hidden-ref + 对话状态协调；Quorum 只有 detached worktree 与 diff 收集。
 

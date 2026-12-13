@@ -430,7 +430,7 @@ HMAC-SHA256 签名，secret 落 `<home>/session-secret`（0600），TTL 60–360
 
 **按 action 提权**：`pending_request` 声明 `cap: 'read'`，但 `action: 'respond'` 在 HTTP 层额外要求 `submit`，只读令牌不能代答。
 
-**线程绑定**：会话令牌绑定的父线程会约束 `thread_send` / `delegate_task`。REST `/v1/delegate` 会校验绑定；但 MCP 的 `delegate_task` 参数里没有 `thread_id`（只有 `parentThreadId`），**该路径的父线程绑定目前不构成安全边界**，修复前不要依赖它隔离跨线程操作。
+**线程绑定**：会话令牌绑定的父线程会约束 `thread_send` / `delegate_task`。REST `/v1/delegate` 校验 `parentThreadId`；MCP 守卫按工具选择字段（`delegate_task` 用 `parentThreadId`，`thread_send` 用 `thread_id`），缺省继承绑定线程，显式不同则拒绝。该路径已纳入安全边界，并有回归测试覆盖。
 
 ### delegate_task 的硬规则
 
@@ -477,7 +477,7 @@ agent-hub events archive --keep-days 30 --apply  # 写 JSONL 并删除主库事�
 
 **日志增长**：`events archive` 先把窗口外事件写成 JSONL（默认 `<home>/archives/`），再删主库行；`command_receipts` 与 `effect_outbox` 始终保留，前者维持幂等、后者保住未完成副作用。默认 dry-run，必须显式 `--apply`。
 
-### Bot / Webhook 连接器（入站）
+### Bot / Webhook 连接器（入站 + 出站回帖）
 
 外部平台（Slack / GitHub / Linear 或自建服务）可以用共享密钥签名后触发 Agent，**不需要把 Agent token 交给第三方**。
 
@@ -509,7 +509,7 @@ agent-hub events archive --keep-days 30 --apply  # 写 JSONL 并删除主库事�
 - 连接器密钥写在 `hub.json`（0600），`GET /v1/config` 不返回它。
 - 连接器触发的 `ask` / `delegate` 仍走 Router/Orchestrator 的速率、并发、权限与预算闸门。
 
-**当前边界**：只做**入站**触发；把结果回发到 Slack 线程、Bot 的 SOUL/记忆、平台 OAuth 仍未做。
+**当前边界**：入站触发与**签名出站回帖**已做；平台专用适配器、Bot 的 SOUL/记忆、平台 OAuth、`pending_request` 提问卡回投仍未做。
 
 ### 审批令牌（移动审批核心）
 

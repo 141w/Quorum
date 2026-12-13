@@ -27,10 +27,11 @@
 
 - [x] Add signed webhook verification and replay protection.
 - [x] Map a Slack mention to `ask_agent` or `delegate_task` through a dedicated bot identity.
-- [ ] Post final answers and `pending_request` prompts back to the originating channel.
+- [x] Post final answers back to the originating channel (signed `replyUrl` + `reply_ref`).
+- [ ] Post `pending_request` prompts back to the originating channel.
 - [x] Test forged signature, replayed event, and successful ingress without a real network call.
 
-> 2026-12-12：入站已实现为通用 `POST /v1/connectors/:id/events`（HMAC + 时间窗 + 重放拒绝，ask/delegate）。出站回帖仍未做。
+> 2026-12-13：入站 `POST /v1/connectors/:id/events`（HMAC + 时间窗 + 重放拒绝，ask/delegate）与签名出站回帖（`replyUrl` + `reply_ref`，只回 Agent answer，失败进 outbox 重试）均已实现；`pending_request` 提问卡回投仍未做。
 
 ### Task 2: Persistent Waker session
 
