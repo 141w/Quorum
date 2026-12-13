@@ -76,6 +76,8 @@ jobs:
         run: npm --prefix shell ci --ignore-scripts
       - name: Build Hub
         run: npm run build
+      - name: Build vendored pi
+        run: npm run build:pi
       - name: Build shell
         run: npm --prefix shell run build
       - name: Package portable directory
@@ -116,6 +118,8 @@ jobs:
         run: npm --prefix shell ci
       - name: Build Hub
         run: npm run build
+      - name: Build vendored pi
+        run: npm run build:pi
       - name: Build shell
         run: npm --prefix shell run build
       - name: Build installer

@@ -6,10 +6,11 @@
  * 用法: node scripts/packaged-app-check.mjs --app "shell/dist-app/Quorum-darwin-arm64/Quorum.app"
  */
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
+const EXPECTED_VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const args = process.argv.slice(2);
 const appArgIdx = args.indexOf('--app');
 function defaultApp() {
@@ -50,7 +51,7 @@ const H = { 'Content-Type': 'application/json', Authorization: 'Bearer tok-human
 
 try {
   let ready = false;
-  for (let i = 0; i < 120; i++) { try { const r = await fetch(BASE + '/v1/health'); if (r.ok) { const j = await r.json(); check('包内 Hub 健康检查 v0.3.0', j.ok && j.version === '0.3.0', JSON.stringify(j)); ready = true; break; } } catch {} await sleep(200); }
+  for (let i = 0; i < 120; i++) { try { const r = await fetch(BASE + '/v1/health'); if (r.ok) { const j = await r.json(); check('包内 Hub 健康检查 v' + EXPECTED_VERSION, j.ok && j.version === EXPECTED_VERSION, JSON.stringify(j)); ready = true; break; } } catch {} await sleep(200); }
   if (!ready) throw new Error('包内 Hub 未启动: ' + logs.slice(-800));
 
   const d = await fetch(BASE + '/v1/delegate', { method: 'POST', headers: H, body: JSON.stringify({ to: 'worker', task: 'packaged check', mode: 'async', timeout_s: 20 }) });

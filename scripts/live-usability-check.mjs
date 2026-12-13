@@ -4,10 +4,11 @@
  * 不调用外部模型，不依赖网络，不写用户 home（用仓库内临时目录）。
  */
 import { spawn } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const ROOT = process.cwd();
+const EXPECTED_VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const HOME = join(ROOT, '.live-check-home');
 const PORT = 7839;
 const BASE = 'http://127.0.0.1:' + PORT;
@@ -31,7 +32,7 @@ const H = { 'Content-Type': 'application/json', Authorization: 'Bearer tok-human
 
 try {
   let ready = false;
-  for (let i = 0; i < 100; i++) { try { const r = await fetch(BASE + '/v1/health'); if (r.ok) { const j = await r.json(); check('Hub 健康检查', j.ok === true && j.version === '0.3.0', JSON.stringify(j)); ready = true; break; } } catch {} await sleep(150); }
+  for (let i = 0; i < 100; i++) { try { const r = await fetch(BASE + '/v1/health'); if (r.ok) { const j = await r.json(); check('Hub 健康检查', j.ok === true && j.version === EXPECTED_VERSION, JSON.stringify(j)); ready = true; break; } } catch {} await sleep(150); }
   if (!ready) throw new Error('Hub 未启动: ' + logs.slice(-600));
 
   const d = await fetch(BASE + '/v1/delegate', { method: 'POST', headers: H, body: JSON.stringify({ to: 'worker', task: 'live check', mode: 'async', timeout_s: 20 }) });

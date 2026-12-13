@@ -1,0 +1,143 @@
+name: release-beta
+
+permissions:
+  contents: write
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  macos:
+    name: build-macos
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            shell/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+      - name: Install Hub deps
+        run: npm ci
+      - name: Install shell deps (no Electron download)
+        run: npm --prefix shell ci --ignore-scripts
+      - name: Build Hub
+        run: npm run build
+      - name: Build status binary
+        run: npm run build:status
+      - name: Build vendored pi
+        run: npm run build:pi
+      - name: Build shell
+        run: npm --prefix shell run build
+      - name: Package macOS app
+        run: SKIP_DMG=1 npm --prefix shell run package:app:no-dmg
+      - name: Zip macOS app
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          ditto -c -k --sequesterRsrc --keepParent shell/dist-app/Quorum-darwin-arm64/Quorum.app "Quorum-${VERSION}-macos-arm64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: Quorum-*-macos-arm64.zip
+          if-no-files-found: error
+
+  linux:
+    name: build-linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            shell/package-lock.json
+      - name: Install Linux packaging tools
+        run: sudo apt-get update && sudo apt-get install -y libarchive-tools rpm fakeroot squashfs-tools
+      - name: Install Hub deps
+        run: npm ci
+      - name: Install shell deps
+        run: npm --prefix shell ci --ignore-scripts
+      - name: Build Hub
+        run: npm run build
+      - name: Build vendored pi
+        run: npm run build:pi
+      - name: Build shell
+        run: npm --prefix shell run build
+      - name: Build Linux installer
+        run: npm run package:installer -- --targets linux --arch x64
+      - name: Verify Linux installer
+        run: npm run check:installer -- --targets linux --dir shell/dist-installer/linux-x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: |
+            shell/dist-installer/linux-x64/*.AppImage
+            shell/dist-installer/linux-x64/*.deb
+          if-no-files-found: error
+
+  windows:
+    name: build-windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            shell/package-lock.json
+      - name: Install Hub deps
+        run: npm ci
+      - name: Install shell deps
+        run: npm --prefix shell ci --ignore-scripts
+      - name: Build Hub
+        run: npm run build
+      - name: Build vendored pi
+        run: npm run build:pi
+      - name: Build shell
+        run: npm --prefix shell run build
+      - name: Build Windows installer
+        run: npm run package:installer -- --targets win32 --arch x64
+      - name: Verify Windows installer
+        run: npm run check:installer -- --targets win32 --dir shell/dist-installer/win32-x64
+      - name: Silent install and verify
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem 'shell/dist-installer/win32-x64/*.exe' | Select-Object -First 1
+          $dir = Join-Path $env:RUNNER_TEMP 'QuorumInstall'
+          Start-Process -FilePath $exe.FullName -ArgumentList '/S', "/D=$dir" -Wait
+          if (!(Test-Path (Join-Path $dir 'Quorum.exe'))) { throw 'Quorum.exe missing' }
+          if (!(Test-Path (Join-Path $dir 'resources/hub/main.js'))) { throw 'hub missing' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: shell/dist-installer/win32-x64/*.exe
+          if-no-files-found: error
+
+  publish:
+    name: publish-beta
+    needs: [macos, linux, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Publish pre-release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/**
+          prerelease: true
+          body_path: release/RELEASE-NOTES.md
+          fail_on_unmatched_files: true

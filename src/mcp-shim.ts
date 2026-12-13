@@ -39,7 +39,7 @@ async function hubRpc(method: string, params: unknown): Promise<Record<string, u
 }
 
 const server = new Server(
-  { name: 'agent-hub', version: '0.3.0' },
+  { name: 'agent-hub', version: '0.3.1-beta.1' },
   { capabilities: { tools: {} } },
 );
 

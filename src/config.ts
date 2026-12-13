@@ -11,7 +11,7 @@ import type { Agent, AgentCapabilities, AgentRole, HostSpec, HubConfig, QuorumBr
 import { isTerminalId, type TerminalId } from './host-discovery.js';
 import { findCatalogEntry } from './agent-catalog.js';
 
-export const HUB_VERSION = '0.3.0';
+export const HUB_VERSION = '0.3.1-beta.1';
 
 export function defaultHome(): string {
   return process.env.AGENT_HUB_HOME ?? join(homedir(), '.agent-hub');
