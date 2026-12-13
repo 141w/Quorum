@@ -581,7 +581,7 @@ agent-hub agent add --id claude-consult --runtime claude --pty
 
 - PTY supervisor 输出落会话文件；socket 支持 `PING` / `WRITE <base64>` / `RESIZE cols rows`。
 - `Waker.steer()` 对 PTY 会话直接写 TTY，不需要 `steerable` 声明。
-- **当前验收环境无 PTY 设备**：本机测试验证优雅失败；CI（macOS runner）会断言真 TTY。
+- **当前验收环境无 PTY 设备**：本机测试验证优雅失败；CI runner 同样无 PTY，测试明确 SKIP；真 TTY 需在有 PTY 的本机终端验收。
 - 影响：项目不再是零原生依赖；`node-pty` 是可选平台能力，打包时需带对应架构的 prebuild。
 
 **传统会话边界**：不启用 `wake.pty` 时仍是进程级持久化，不是终端 PTY——没有 scrollback、没有热重放缓冲、没有多端 attach。远端 SSH 回合仍是原来的同步包装（不持久）。

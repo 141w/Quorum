@@ -25,7 +25,7 @@
 **选项 B**：引入 `node-pty`（原生模块），提供真 TTY。需要放弃零原生依赖或设 optional + 预编译。
 **选项 C**：自写 Rust/Go PTY helper。保持 JS 零原生，但引入第二个二进制与发布矩阵，成本最高。
 
-**决策点**：用户已选择 **B（node-pty）**。已实现 PTY supervisor + 会话重连 + steer/resize；本机无 PTY 设备只能验证优雅失败，CI 中验证真 TTY。
+**决策点**：用户已选择 **B（node-pty）**。已实现 PTY supervisor + 会话重连 + steer/resize；本机无 PTY 设备只能验证优雅失败，CI 中 SKIP，真 TTY 需在有 PTY 的本机验收。
 
 ## Gap 2 — 平台 OAuth / SOUL.md / 记忆
 
