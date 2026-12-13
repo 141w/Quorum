@@ -41,7 +41,6 @@ const common = {
   electronVersion,
   npmRebuild: false,
   directories: { output: out, buildResources: join(shellRoot, 'assets') },
-  files: ['**/*'],
   extraResources: existsSync(join(hubResourceDir, 'main.js')) ? [{ from: hubResourceDir, to: 'hub' }] : [],
   asar: true,
   asarUnpack: ['bin/**'],
