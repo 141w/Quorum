@@ -122,6 +122,16 @@ jobs:
         run: npm run package:installer -- --targets ${{ matrix.platform }} --arch ${{ matrix.arch }}
       - name: Verify installer artifacts
         run: npm run check:installer -- --targets ${{ matrix.platform }} --dir shell/dist-installer/${{ matrix.platform }}-${{ matrix.arch }}
+      - name: Silent install and verify Windows app
+        if: matrix.platform == 'win32'
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem 'shell/dist-installer/win32-x64/*.exe' | Select-Object -First 1
+          $dir = Join-Path $env:RUNNER_TEMP 'QuorumInstall'
+          Start-Process -FilePath $exe.FullName -ArgumentList '/S', "/D=$dir" -Wait
+          if (!(Test-Path (Join-Path $dir 'Quorum.exe'))) { throw 'Quorum.exe missing after install' }
+          if (!(Test-Path (Join-Path $dir 'resources/hub/main.js'))) { throw 'hub/main.js missing after install' }
+          Write-Host 'silent install ok'
       - name: Upload installer artifacts
         uses: actions/upload-artifact@v4
         with:

@@ -1,6 +1,8 @@
 #!/usr/bin/env node
-/** 安装包产物验收：检查 AppImage / deb / NSIS 的文件魔数、大小与可执行位。 */
-import { openSync, readSync, statSync, existsSync, readFileSync, readdirSync } from 'node:fs';
+/** 安装包产物验收：魔数/大小 + 原生平台深度检查（deb 内容、AppImage 解包、NSIS 静默安装）。 */
+import { openSync, readSync, statSync, existsSync, readFileSync, readdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const argv = process.argv.slice(2);
@@ -9,13 +11,16 @@ const target = arg('targets', 'linux');
 const dir = resolve(arg('dir', join('shell', 'dist-installer', (target === 'win32' ? 'win32' : 'linux') + '-x64')));
 
 let failures = 0;
-const check = (name, cond, extra = '') => { console.log((cond ? '  PASS ' : '  FAIL ') + name + (cond || !extra ? '' : ' — ' + extra)); if (!cond) failures++; };
+const check = (name, cond, extra = '') => { console.log((cond ? '  PASS ' : '  FAIL ') + name + (cond || !extra ? '' : ' — ' + String(extra).slice(0, 400))); if (!cond) failures++; };
 
 function head(path, n = 8) {
   const fd = openSync(path, 'r');
   const buf = Buffer.alloc(n);
-  try { readSync(fd, buf, 0, n, 0); } finally { /* noop */ }
+  try { readSync(fd, buf, 0, n, 0); } finally { /* closed by process */ }
   return buf;
+}
+function has(cmd, args) {
+  try { execFileSync(cmd, args, { stdio: 'ignore' }); return true; } catch { return false; }
 }
 
 if (!existsSync(dir)) { console.error('目录不存在: ' + dir); process.exit(1); }
@@ -29,10 +34,29 @@ for (const f of files) {
   if (f.endsWith('.AppImage')) {
     check(f + ' 是 ELF', h[0] === 0x7f && h[1] === 0x45 && h[2] === 0x4c && h[3] === 0x46, h.toString('hex'));
     check(f + ' 大于 40MB', size > 40 * 1024 * 1024, String(size));
-} else if (f.endsWith('.deb')) {
+    if (process.platform === 'linux') {
+      const work = mkdtempSync(join(tmpdir(), 'appimage-'));
+      try {
+        execFileSync('chmod', ['+x', p]);
+        execFileSync(p, ['--appimage-extract'], { cwd: work, stdio: 'ignore', timeout: 120000 });
+        check(f + ' 解包后有 AppRun', existsSync(join(work, 'squashfs-root', 'AppRun')));
+        check(f + ' 解包后含 resources/hub/main.js', existsSync(join(work, 'squashfs-root', 'resources', 'hub', 'main.js')));
+      } catch (err) { check(f + ' AppImage 解包', false, String(err)); }
+      finally { rmSync(work, { recursive: true, force: true }); }
+    }
+  } else if (f.endsWith('.deb')) {
     check(f + ' 是 ar 归档', h.toString('ascii').startsWith('!<arch>'), h.toString('ascii'));
     check(f + ' 大于 10MB', size > 10 * 1024 * 1024, String(size));
-} else if (f.endsWith('.exe')) {
+    if (process.platform === 'linux' && has('dpkg-deb', ['--version'])) {
+      try {
+        const name = execFileSync('dpkg-deb', ['-f', p, 'Package'], { encoding: 'utf8' }).trim();
+        check(f + ' control Package=' + name, name.length > 0, name);
+        const contents = execFileSync('dpkg-deb', ['-c', p], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+        check(f + ' 含 /opt/Quorum 可执行文件', /opt\/Quorum\/Quorum$/.test(contents), contents.slice(0, 200));
+        check(f + ' 含 resources/hub/main.js', /resources\/hub\/main\.js$/.test(contents));
+      } catch (err) { check(f + ' dpkg-deb 检查', false, String(err)); }
+    }
+  } else if (f.endsWith('.exe')) {
     check(f + ' 是 PE', h[0] === 0x4d && h[1] === 0x5a, h.toString('hex'));
     check(f + ' 大于 20MB', size > 20 * 1024 * 1024, String(size));
   }
