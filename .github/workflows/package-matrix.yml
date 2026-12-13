@@ -120,6 +120,15 @@ jobs:
         run: npm --prefix shell run build
       - name: Build installer
         run: npm run package:installer -- --targets ${{ matrix.platform }} --arch ${{ matrix.arch }}
+      - name: Debug Linux package contents
+        if: matrix.platform == 'linux'
+        run: |
+          echo '--- linux-unpacked hub ---'
+          ls -l shell/dist-installer/linux-x64/linux-unpacked/resources/hub/main.js || true
+          echo '--- deb hub entries ---'
+          dpkg-deb -c shell/dist-installer/linux-x64/*.deb | grep -i 'hub' | head -10 || true
+          echo '--- deb resources entries ---'
+          dpkg-deb -c shell/dist-installer/linux-x64/*.deb | grep -i 'resources' | head -10 || true
       - name: Verify installer artifacts
         run: npm run check:installer -- --targets ${{ matrix.platform }} --dir shell/dist-installer/${{ matrix.platform }}-${{ matrix.arch }}
       - name: Silent install and verify Windows app
