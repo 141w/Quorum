@@ -17,6 +17,7 @@ const { writeFileSync } = await import('node:fs');
 
 let canPty = true;
 let pty;
+let ptyError = '';
 try {
   pty = (await import('node-pty')).default;
   const p = pty.spawn(process.execPath, ['-e', "process.stdout.write(String(process.stdin.isTTY))"], { cwd: home, env: process.env, cols: 80, rows: 24 });
@@ -27,10 +28,12 @@ try {
   canPty = out.includes('true');
 } catch (err) {
   canPty = false;
+  ptyError = err instanceof Error ? (err.stack || err.message) : String(err);
 }
 
 if (!canPty) {
-  if (process.env.CI) throw new Error('CI 中未能分配 PTY');
+  if (process.env.CI) throw new Error('CI 中未能分配 PTY: ' + ptyError);
+  console.log('PTY 探针失败原因: ' + ptyError.split('\n')[0]);
   writeFileSync(probe, "process.stdout.write('never');");
   const rec = d.start({ threadId: 'thr_pty', agentId: 'fake', command: process.execPath, args: [probe], cwd: home, env: process.env, prompt: 'x', timeoutS: 5, pty: true });
   const r = await d.wait(rec.id, 5);
