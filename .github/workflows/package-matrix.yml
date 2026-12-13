@@ -45,3 +45,40 @@ jobs:
         run: npm --prefix shell run build
       - name: Package preflight
         run: npm run package:check
+
+  portable:
+    name: portable (${{ matrix.platform }}-${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux
+            arch: x64
+            flag: ''
+          - os: windows-latest
+            platform: win32
+            arch: x64
+            flag: '--win32'
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            shell/package-lock.json
+      - name: Install Hub deps
+        run: npm ci
+      - name: Install shell deps (no Electron download)
+        run: npm --prefix shell ci --ignore-scripts
+      - name: Build Hub
+        run: npm run build
+      - name: Build shell
+        run: npm --prefix shell run build
+      - name: Package portable directory
+        run: npm run package:portable -- --platform ${{ matrix.platform }} --arch ${{ matrix.arch }}
+      - name: Verify portable directory
+        run: npm run check:portable -- --dir shell/dist-portable/${{ matrix.platform }}-${{ matrix.arch }}/Quorum-${{ matrix.platform }}-${{ matrix.arch }} ${{ matrix.flag }}

@@ -46,3 +46,4 @@ logo/elements/*_full.png
 .outbox-home/
 .connector-out-home/
 .npm-cache/
+.electron-cache/

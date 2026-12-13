@@ -261,6 +261,25 @@ npm run test:package    # 断言本机预检通过，并模拟 linux/win32 预�
 - `.github/workflows/package-matrix.yml`：PR（改到 shell/web/scripts/package 文件）或手动触发，在 `macos-latest` / `ubuntu-latest` / `windows-latest` 上跑 build + preflight。
 - 完整 macOS 打包仍是 `npm --prefix shell run package:app`（ad-hoc 签名、不公证）。
 
+### Windows / Linux 便携目录
+
+不产安装包，但可以产出可直接运行的便携目录，用于跨平台验证与内部分发：
+
+```bash
+npm run package:portable -- --platform linux --arch x64
+npm run package:portable -- --platform win32 --arch x64
+
+npm run check:portable -- --dir shell/dist-portable/linux-x64/Quorum-linux-x64
+npm run check:portable -- --dir shell/dist-portable/win32-x64/Quorum-win32-x64 --win32
+```
+
+- 产物：`shell/dist-portable/<platform>-<arch>/Quorum-<platform>-<arch>/`（已被 gitignore）。
+- 包含：Electron 可执行文件、`resources/app.asar`（主进程 + React UI）、`resources/hub`（Hub + node-pty 依赖）。
+- 状态服务二进制：有对应平台产物才带上；缺失时便携目录仍可用，状态服务降级。
+- CI：`.github/workflows/package-matrix.yml` 的 `portable` job 在 ubuntu / windows runner 上真实产出并验收结构。
+
+**未做**：NSIS / AppImage / deb 安装包、代码签名与公证、Windows/Linux 原生面板行为回归。
+
 **未做**：Windows/Linux 安装包（NSIS/AppImage/deb）、代码签名与公证、真正的跨平台原生面板。
 
 ## 测试

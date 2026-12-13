@@ -4,3 +4,4 @@ selftest-*.png
 selftest-*.json
 *.log
 dist-app/
+dist-portable/

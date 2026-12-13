@@ -68,6 +68,7 @@
 - Modify: `shell/scripts/package-app.cjs`, CI workflows
 - Test: shell packaging smoke per platform
 
+- [x] Produce Windows/Linux portable directories (no installer) and verify structure in CI.
 - [ ] Remove the early non-darwin exit only after Windows/Linux pane process smoke tests exist.
 - [x] Add a CI matrix for mac/win/linux packaging and native view guards.
 - [x] Keep the ad-hoc signing note until real Developer ID signing is configured.
