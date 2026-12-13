@@ -76,6 +76,8 @@ jobs:
         run: npm --prefix shell ci --ignore-scripts
       - name: Build Hub
         run: npm run build
+      - name: Hydrate pi model data
+        run: node scripts/hydrate-pi.mjs
       - name: Build vendored pi
         run: npm run build:pi
       - name: Build shell
@@ -118,6 +120,8 @@ jobs:
         run: npm --prefix shell ci
       - name: Build Hub
         run: npm run build
+      - name: Hydrate pi model data
+        run: node scripts/hydrate-pi.mjs
       - name: Build vendored pi
         run: npm run build:pi
       - name: Build shell

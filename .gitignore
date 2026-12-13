@@ -49,3 +49,5 @@ logo/elements/*_full.png
 .electron-cache/
 .installer-work/
 .electron-builder-cache/
+release/macos/
+release/ci/
