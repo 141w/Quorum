@@ -82,3 +82,50 @@ jobs:
         run: npm run package:portable -- --platform ${{ matrix.platform }} --arch ${{ matrix.arch }}
       - name: Verify portable directory
         run: npm run check:portable -- --dir shell/dist-portable/${{ matrix.platform }}-${{ matrix.arch }}/Quorum-${{ matrix.platform }}-${{ matrix.arch }} ${{ matrix.flag }}
+
+  installer:
+    name: installer (${{ matrix.platform }}-${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux
+            arch: x64
+            check_flag: ''
+          - os: windows-latest
+            platform: win32
+            arch: x64
+            check_flag: ''
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            shell/package-lock.json
+      - name: Install Linux packaging tools
+        if: matrix.platform == 'linux'
+        run: sudo apt-get update && sudo apt-get install -y libarchive-tools rpm fakeroot squashfs-tools
+      - name: Install Hub deps
+        run: npm ci
+      - name: Install shell deps
+        run: npm --prefix shell ci
+      - name: Build Hub
+        run: npm run build
+      - name: Build shell
+        run: npm --prefix shell run build
+      - name: Build installer
+        run: npm run package:installer -- --targets ${{ matrix.platform }} --arch ${{ matrix.arch }}
+      - name: Verify installer artifacts
+        run: npm run check:installer -- --targets ${{ matrix.platform }} --dir shell/dist-installer/${{ matrix.platform }}-${{ matrix.arch }}
+      - name: Upload installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.platform }}-${{ matrix.arch }}
+          path: shell/dist-installer/${{ matrix.platform }}-${{ matrix.arch }}/*.{AppImage,deb,exe}
+          if-no-files-found: error
+

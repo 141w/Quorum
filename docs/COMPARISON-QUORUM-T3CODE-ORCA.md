@@ -289,7 +289,7 @@ Quorum 与 T3 Code 都有 outputSchema / submit_output，但 Quorum 的校验器
 | P1 | Agent 配置化目录 ✅ 已落地 | 48 TuiAgent ID + 22 ACP spec + detect/launch 声明 | 已有 `src/agent-catalog.ts`（8 CLI），但远小于 Orca 目录，DSH ACP 未做 |
 | P1 | Diff 逐行批注 | docs/site/content/docs/review/annotate-ai-diff | 群主/worktree 产出 diff 可在 OMB 页内批注回灌 |
 | P2 | 插件执行档 | data/declarative/sandboxed-ui/trusted-worker 四级 | Quorum 插件 SDK 补强安全分层 |
-| P2 | 全平台支持 | Electron mac/win/linux | macOS 有 .app；**Windows/Linux 已产出便携目录并在 CI 验收**；安装包（NSIS/AppImage/deb）与签名未做 |
+| P2 | 全平台支持 | Electron mac/win/linux | macOS 有 .app；Windows/Linux 有便携目录；**NSIS/AppImage/deb 安装包在原生 CI 构建并验收**；签名与公证未做 |
 
 ### 11.3 可从 T3 Code 继续深挖
 

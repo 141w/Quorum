@@ -27,6 +27,7 @@
     "@electron/packager": "^20.3.0",
     "@types/node": "^22.10.0",
     "electron": "44.7.0",
+    "electron-builder": "^26.18.0",
     "typescript": "^5.6.0"
   }
 }

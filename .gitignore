@@ -47,3 +47,5 @@ logo/elements/*_full.png
 .connector-out-home/
 .npm-cache/
 .electron-cache/
+.installer-work/
+.electron-builder-cache/

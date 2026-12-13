@@ -49,6 +49,8 @@
     "package:check": "node shell/scripts/package-app.cjs --check",
     "package:portable": "node shell/scripts/package-portable.cjs",
     "check:portable": "node scripts/portable-check.mjs",
+    "package:installer": "node shell/scripts/package-installer.cjs",
+    "check:installer": "node scripts/installer-check.mjs",
     "test:portable": "node scripts/portable-check.mjs --dir shell/dist-portable/linux-x64/Quorum-linux-x64",
     "test:package": "node scripts/package-matrix-smoke.mjs",
     "test:pty": "node scripts/pty-test.mjs",

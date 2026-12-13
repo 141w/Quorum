@@ -5,3 +5,4 @@ selftest-*.json
 *.log
 dist-app/
 dist-portable/
+dist-installer/
