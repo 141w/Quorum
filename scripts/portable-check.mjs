@@ -26,9 +26,10 @@ check(exe + ' 存在', existsSync(app), app);
 check('resources/hub/main.js 存在', existsSync(hub), hub);
 check('resources/app.asar 存在', existsSync(asarPath), asarPath);
 
-const entries = asar.listPackage(asarPath);
+// Windows 上 listPackage 返回反斜杠分隔，先统一成 POSIX 再比对。
+const entries = new Set(asar.listPackage(asarPath).map((p) => p.replace(/\\/g, '/')));
 for (const p of ['/package.json', '/dist-electron/main/index.js', '/web/app.html', '/web/dist/app.js']) {
-  check('asar 含 ' + p, entries.includes(p));
+  check('asar 含 ' + p, entries.has(p));
 }
 const manifest = JSON.parse(asar.extractFile(asarPath, 'package.json').toString());
 check('main 指向 dist-electron/main/index.js', manifest.main === 'dist-electron/main/index.js', String(manifest.main));
