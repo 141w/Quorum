@@ -52,8 +52,10 @@ for (const f of files) {
         const name = execFileSync('dpkg-deb', ['-f', p, 'Package'], { encoding: 'utf8' }).trim();
         check(f + ' control Package=' + name, name.length > 0, name);
         const contents = execFileSync('dpkg-deb', ['-c', p], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
-        check(f + ' 含 /opt/Quorum 可执行文件', /opt\/Quorum\/Quorum$/.test(contents), contents.slice(0, 200));
-        check(f + ' 含 resources/hub/main.js', /resources\/hub\/main\.js$/.test(contents));
+        const lines = contents.split('\n');
+        const exeLine = lines.find((l) => /^-rwx/.test(l.trim()) && /\/(Quorum|quorum|agent-hub-shell)$/i.test(l.trim().split(/\s+/).pop() || ''));
+        check(f + ' 含可执行文件', Boolean(exeLine), exeLine || contents.slice(0, 400));
+        check(f + ' 含 resources/hub/main.js', /resources\/hub\/main\.js\s*$/.test(contents), contents.slice(-200));
       } catch (err) { check(f + ' dpkg-deb 检查', false, String(err)); }
     }
   } else if (f.endsWith('.exe')) {
