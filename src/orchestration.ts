@@ -262,6 +262,8 @@ export class Orchestrator {
       this.deps.decisionSink?.commit(
         { commandId: decisionCommandId('delegate_task', taskId, clientRequestId), kind: 'delegate_task', aggregateId: taskId, payload: {} },
         [delegateCreatedEvent(this.deps.store.getDelegation(taskId) as Delegation)],
+        // 崩溃恢复意图：若回合在真正跑起来前 Hub 就死了，effect worker 会补跑一次。
+        { effects: [{ kind: 'wake.run', payload: { taskId } }] },
       );
     } catch { /* 事件日志失败不改变委派结果 */ }
     this.deps.emit('task.created', childThreadId, fromAgent.id, { taskId, to: target.id, role, isolation, host: host.id });
@@ -273,6 +275,8 @@ export class Orchestrator {
     this.deps.store.insertMessage(msg);
     this.deps.store.updateThread(childThreadId, { status: 'working' });
     this.deps.store.updateDelegation(taskId, { status: 'running', updatedAt: nowIso() });
+    // 回合已真正起跑：清掉崩溃恢复意图，避免重启后重复补跑同一任务。
+    try { this.deps.decisionSink?.completeWakeEffectForTask(taskId); } catch { /* 事件日志问题不影响回合 */ }
     this.deps.emit('consult.started', childThreadId, target.id, { taskId, agent: target.id, runtime: target.runtime });
 
     const timeoutS = Math.min(Math.max(1, input.timeoutS ?? cfg.limits.consultTimeoutS), 600);

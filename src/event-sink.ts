@@ -164,6 +164,21 @@ export class EventSink {
     this.db().prepare('UPDATE effect_outbox SET done_at = ? WHERE id = ?').run(new Date().toISOString(), id);
   }
 
+  /** 回合真正开始执行时，把该任务的 wake.run 意图标记完成（避免崩溃恢复时重复补跑）。 */
+  completeWakeEffectForTask(taskId: string): number {
+    const rows = this.db().prepare("SELECT id, payload_json FROM effect_outbox WHERE done_at IS NULL AND kind = 'wake.run'").all() as Array<{ id: string; payload_json: string }>;
+    let n = 0;
+    for (const r of rows) {
+      try {
+        const p = JSON.parse(r.payload_json) as { taskId?: string };
+        if (p.taskId !== taskId) continue;
+        this.markEffectDone(r.id);
+        n++;
+      } catch { /* 坏载荷跳过 */ }
+    }
+    return n;
+  }
+
   markEffectFailed(id: string, error: string): void {
     this.db().prepare('UPDATE effect_outbox SET attempts = attempts + 1, last_error = ? WHERE id = ?').run(error.slice(0, 500), id);
   }
