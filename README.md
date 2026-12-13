@@ -291,7 +291,7 @@ npm run check:installer -- --targets win32 --dir shell/dist-installer/win32-x64
 ```
 
 - 产物：`shell/dist-installer/<platform>-<arch>/`（已被 gitignore）。
-- 技术栈：electron-builder 26；暂存逻辑与便携目录共用 `stage-app.cjs`。
+- 技术栈：AppImage 与 NSIS 用 electron-builder 26；deb 从 `linux-unpacked` 用 `dpkg-deb` 手工组装（electron-builder 的 deb 文件清单会漏 `extraResources`）。暂存逻辑与便携目录共用 `stage-app.cjs`。
 - Hub 作为 `extraResources` 打进 `resources/hub`，`bin/` 从 asar 解包。
 - CI：`.github/workflows/package-matrix.yml` 的 `installer` job 在 ubuntu（AppImage/deb）与 windows（NSIS）上真实构建并上传 artifact。
 - 未做：代码签名、公证、自动更新、macOS dmg（已有的 dmg 通道需另外补）。
