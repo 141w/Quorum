@@ -536,6 +536,25 @@ curl -s -X POST http://127.0.0.1:7676/v1/approvals/apv1.<token> \
 
 **当前边界**：只有令牌与 HTTP 接口；**没有设备配对、推送（APNs/FCM）、Cloud Relay**。所以它是「移动审批可用的服务端核心」，不是完整移动端。
 
+#### 出站回帖
+
+连接器可配置 `replyUrl`；入站请求带 `reply_ref` 时，Hub 会把该线程里** Agent 的答复**签名 POST 回去：
+
+```json
+{ "id": "slack", "kind": "webhook", "agentId": "slack-bot", "secret": "<同一密钥>", "replyUrl": "https://example.com/quorum/reply" }
+```
+
+```bash
+# 入站时带 reply_ref
+# { "action": "ask", "to": "worker", "question": "...", "reply_ref": "msg-42" }
+```
+
+- 出站与入站用**同一 HMAC secret**；接收方可按 `X-Quorum-Timestamp` + 原始 body 验签。
+- 只回投 Agent 的 `answer`；入站 question / note 不回，避免回声。未带 `reply_ref` 或未配 `replyUrl` 的线程不外发。
+- 投递失败进 `connector_outbox`，每 3s 重试，最多 5 次后进死信；行永不删除。
+
+
+
 ### 持久会话（Hub 重启不中断）
 
 本地、非 steer 的会诊/委派回合不再由 Hub 直接持有子进程：

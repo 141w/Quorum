@@ -281,7 +281,7 @@ Quorum 与 T3 Code 都有 outputSchema / submit_output，但 Quorum 的校验器
 | 优先级 | 能力 | Orca 参考实现 | 对 Quorum 的价值 |
 | :--- | :--- | :--- | :--- |
 | P0 | MCP delegate_task 线程绑定修复 ✅ 已落地 | T3 session credential 绑定 thread/instance + linkOrigin | HTTP 守卫现在按工具选择 parentThreadId/thread_id；缺省继承绑定线程，跨线程拒绝 |
-| P0 | Bot 入口（部分）✅ 入站已落地 | src/main/bots/：Slack/Linear/GitHub Webhook → Agent | `POST /v1/connectors/:id/events` 已支持 HMAC 签名、重放拒绝、ask/delegate；**出站回帖、SOUL/记忆、平台 OAuth 仍未做** |
+| P0 | Bot 入口（部分）✅ 入站 + 出站回帖已落地 | src/main/bots/：Slack/Linear/GitHub Webhook → Agent | `POST /v1/connectors/:id/events`（HMAC + 重放拒绝 + ask/delegate）+ `replyUrl`/`reply_ref` 签名回帖；**SOUL/记忆、平台 OAuth 仍未做** |
 | P0 | 持久 PTY daemon | src/main/daemon/ + Rust orca-terminal-host | 终端 Agent 在壳重启/更新后继续跑 |
 | P1 | runtime: 宿主与 host-scoped 身份 | local/ssh:/runtime: worktree + plugin-host-api | Quorum 已落地 ssh，但 HostKind 只有 local/ssh，无 runtime: 与 VM recipe |
 | P1 | 持久会话 ✅ 进程级已落地 | Rust PTY daemon + prepareHandover + resumeStream | Quorum 用 detached supervisor + 文件日志实现「Hub 重启后子进程继续跑并接管」，但**不是 PTY**：无 scrollback / 热重放 / 多端 attach |

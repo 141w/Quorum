@@ -325,8 +325,13 @@ export function normalizeConnectors(raw: unknown): import('./types.js').Connecto
       console.warn('[agent-hub] 连接器 ' + id + ' 缺少 agentId 或 secret 少于 16 字符，已忽略');
       continue;
     }
+    const replyUrl = typeof r.replyUrl === 'string' ? r.replyUrl.trim() : '';
+    // 只接受 http(s)：避免把签名 POST 到 file:// 之类的本地协议。
+    if (replyUrl && !/^https?:\/\//i.test(replyUrl)) {
+      console.warn('[agent-hub] 连接器 ' + id + ' 的 replyUrl 不是 http(s)，已忽略回帖地址');
+    }
     seen.add(id);
-    out.push({ id, kind: 'webhook', agentId, secret });
+    out.push({ id, kind: 'webhook', agentId, secret, ...(replyUrl && /^https?:\/\//i.test(replyUrl) ? { replyUrl } : {}) });
   }
   return out;
 }

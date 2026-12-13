@@ -19,6 +19,7 @@ import { loadHomeEnv } from './env.js';
 import { auditSyncPeersFromEnv, startAuditSync } from './audit-sync.js';
 import { EventSink as DecisionSink } from './event-sink.js';
 import { decisionCommandId, threadMessageEvent } from './event-kernel.js';
+import { enqueueMessageReply, flushOutbound } from './connector-outbound.js';
 import { startEffectWorker } from './effect-worker.js';
 import { rebuildProjections } from './projection.js';
 
@@ -65,15 +66,18 @@ async function main(): Promise<number> {
     };
     const router = new Router(cfg, store, waker, broadcast);
     const decisionSink = new DecisionSink(store);
+    const orchestrator = new Orchestrator({ home, getConfig: () => services.cfg, store, router, waker, emit: broadcast, decisionSink, sessions });
+    const services: HubServices = { cfg, store, router, waker, orchestrator, quorum: undefined as unknown as Quorum, sessions };
     // 消息落库后写 thread.message 事件：幂等键用消息 id，重放不会重复。
+    // 必须放在 services 声明之后：hook 内引用 services，提前会命中 TDZ 并被 catch 吞掉。
     store.onMessageInserted = (m) => {
       decisionSink.commit(
         { commandId: decisionCommandId('thread.message', m.threadId, m.id), kind: 'thread.message', aggregateId: m.threadId, payload: { id: m.id } },
         [threadMessageEvent(m)],
       );
+      // 连接器出站：只有绑定了 reply_ref 的线程才外发（失败只记 outbox，不影响回合）。
+      try { enqueueMessageReply(store, services.cfg.connectors ?? [], m); } catch (err) { console.warn('[agent-hub] 连接器出站入队失败: ' + String(err instanceof Error ? err.message : err)); }
     };
-    const orchestrator = new Orchestrator({ home, getConfig: () => services.cfg, store, router, waker, emit: broadcast, decisionSink, sessions });
-    const services: HubServices = { cfg, store, router, waker, orchestrator, quorum: undefined as unknown as Quorum, sessions };
     quorum = new Quorum({
       home,
       getConfig: () => services.cfg,
@@ -107,6 +111,11 @@ async function main(): Promise<number> {
       },
       'quorum.action': () => { void quorum?.review('effect_outbox'); },
     });
+    // 连接器出站回帖：独立周期投递（失败留在 outbox，下次继续重试）。
+    const replyTimer = setInterval(() => {
+      void flushOutbound(store, services.cfg.connectors ?? []).catch(() => { /* 单批失败不影响下一轮 */ });
+    }, 3000);
+    replyTimer.unref?.();
     const { server } = createHttpServer(services, broadcast, sseClients);
 
     // listen 的 error 是事件，不挂监听会变成未捕获异常直接抛 stack；
@@ -146,6 +155,7 @@ async function main(): Promise<number> {
       console.log('\n[agent-hub] 正在退出…');
       stopAuditSync();
       effectWorker.stop();
+      clearInterval(replyTimer);
       quorum?.stop();
       // 正常退出不杀持久会话，留给下个 Hub 接管；急停走 /v1/stop（stopAll 默认杀）。
       waker.stopAll({ keepPersistent: true });

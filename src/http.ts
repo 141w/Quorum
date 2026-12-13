@@ -28,6 +28,7 @@ import { signRevocations } from './revocations.js';
 import { deleteRating, reviewRating, submitRating, summarizeRatings, updateRating } from './plugin-ratings.js';
 import { verifyConnectorRequest, type ReplayGuard } from './connectors.js';
 import { peekApproval, redeemApproval } from './approvals.js';
+import { bindReplyRef, enqueueExistingReplies } from './connector-outbound.js';
 
 /** 一次请求的鉴权结果：静态 token → 全 cap；会话令牌 → claims.caps。 */
 interface AuthContext {
@@ -120,6 +121,14 @@ async function handle(
     const connectorAgent = resolveAgent(svc.cfg, connector.agentId);
     if (!connectorAgent) { sendJson(res, 500, { error: '连接器指向的 Agent 不存在: ' + connector.agentId }); return; }
     const action = String(payload.action ?? 'ask');
+    // 出站回帖：入站显式带 reply_ref 时，记住这条线程的答复要回到哪。
+    const replyRef = typeof payload.reply_ref === 'string' ? payload.reply_ref.trim() : '';
+    const bindRef = (threadId: string) => {
+      if (!replyRef) return;
+      if (!connector.replyUrl) { console.warn('[agent-hub] 连接器 ' + connector.id + ' 未配置 replyUrl，reply_ref 已忽略'); return; }
+      bindReplyRef(svc.store, threadId, connector.id, replyRef);
+      enqueueExistingReplies(svc.store, svc.cfg.connectors ?? [], threadId);
+    };
     try {
       if (action === 'ask') {
         const to = String(payload.to ?? '').trim();
@@ -130,7 +139,8 @@ async function handle(
           context: (payload.context ?? undefined) as never,
           timeoutS: typeof payload.timeout_s === 'number' ? payload.timeout_s : undefined,
         });
-        sendJson(res, 200, { ok: true, action, thread_id: r.threadId, status: r.status, answer: r.answer });
+        bindRef(r.threadId);
+        sendJson(res, 200, { ok: true, action, thread_id: r.threadId, status: r.status, answer: r.answer, reply_bound: Boolean(replyRef && connector.replyUrl) });
         return;
       }
       if (action === 'delegate') {
@@ -145,7 +155,8 @@ async function handle(
           timeoutS: typeof payload.timeout_s === 'number' ? payload.timeout_s : undefined,
           clientRequestId: typeof payload.client_request_id === 'string' ? payload.client_request_id : undefined,
         });
-        sendJson(res, 200, { ok: true, action, task_id: r.taskId, child_thread_id: r.childThreadId, status: r.status });
+        bindRef(r.childThreadId);
+        sendJson(res, 200, { ok: true, action, task_id: r.taskId, child_thread_id: r.childThreadId, status: r.status, reply_bound: Boolean(replyRef && connector.replyUrl) });
         return;
       }
       sendJson(res, 400, { error: '不支持的动作: ' + action + '（可用 ask / delegate）' });

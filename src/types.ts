@@ -271,6 +271,11 @@ export interface ConnectorConfig {
   agentId: string;
   /** HMAC 共享密钥，至少 16 字符。 */
   secret: string;
+  /**
+   * 出站回帖地址（可选）。设置后，入站请求带 reply_ref 的线程产生答复时，
+   * Hub 会用同一 secret 签名 POST 回这个地址。
+   */
+  replyUrl?: string;
 }
 
 export interface HubConfig {
