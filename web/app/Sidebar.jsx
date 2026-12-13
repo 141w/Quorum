@@ -1,7 +1,6 @@
 import React from 'react';
 import {HStack, VStack, StackItem} from '@astryxdesign/core/Layout';
 import {Text} from '@astryxdesign/core/Text';
-import {StatusDot} from '@astryxdesign/core/StatusDot';
 import {Card} from '@astryxdesign/core/Card';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {Icon} from '@astryxdesign/core/Icon';
@@ -67,10 +66,10 @@ function FootRow({label, icon, onClick, rail, id}) {
   return (
     <Card data-testid={id} variant="footrow" role="button" tabIndex={0} aria-label={label} onClick={onClick} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onClick?.(); } }}>
       <Card variant="footrow-inner">
-        <Card variant="foot-dot"><StatusDot variant="success" label="可用" /></Card>
-        {rail ? null : <Text type="foot-label" color="row-primary">{label}</Text>}
-        <StackItem size="fill" />
-        {rail ? null : <Icon icon={icon} size="sm" color="secondary" />}
+        {rail ? <StackItem size="fill" /> : <Text type="foot-label" color="row-primary">{label}</Text>}
+        {rail ? null : <StackItem size="fill" />}
+        <Icon icon={icon} size="sm" color="secondary" />
+        {rail ? <StackItem size="fill" /> : null}
       </Card>
     </Card>
   );
