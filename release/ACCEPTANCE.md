@@ -1,5 +1,7 @@
 # 内测验收清单
 
+> GUI 人工验收请使用 [GUI-ACCEPTANCE.md](GUI-ACCEPTANCE.md)，可直接转发给测试者。
+
 ## A. 安装与启动
 - [ ] macOS：解压 zip → 放入 Applications → 右键打开成功
 - [ ] Windows：NSIS 安装完成，开始菜单/桌面快捷方式可用
