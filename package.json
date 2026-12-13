@@ -47,6 +47,7 @@
     "package:check": "node shell/scripts/package-app.cjs --check",
     "test:package": "node scripts/package-matrix-smoke.mjs",
     "check:live": "node scripts/live-usability-check.mjs",
+    "check:packaged": "node scripts/packaged-app-check.mjs",
     "test:status": "cd cmd/quorum-status && go test ./...",
     "smoke:plugin": "node scripts/plugin-smoke.mjs",
     "smoke:plugin-meta": "node scripts/plugin-meta-smoke.mjs",

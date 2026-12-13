@@ -267,6 +267,7 @@ npm run test:package    # 断言本机预检通过，并模拟 linux/win32 预�
 
 ```bash
 npm run check:live     # 本机可用性检查：起真 Hub → 委派 → 完成 → 回放会话输出
+npm run check:packaged # 打包产物验收：用 .app 内自带 Hub 跑委派（需先 package:app:no-dmg）
 npm run smoke          # 36 条无模型测试全绿，不消耗模型额度
 npm run smoke:quorum   # 只跑群主测试（假 pi + 假 worker，含旧名兼容层）
 npm run verify         # 完整本地验证：build + 插件 SDK/模板 + web/status 构建 + 全部 smoke + shell 冒烟
