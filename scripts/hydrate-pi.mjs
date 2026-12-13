@@ -6,8 +6,9 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const rev = JSON.parse(readFileSync('vendor/pi/nix/model-catalog.json', 'utf8')).revision;
-const catalog = readFileSync('vendor/pi-model-catalog/models.all.json');
-const digest = 'sha256-' + createHash('sha256').update(catalog).digest('hex');
+// Windows checkout 可能把 LF 改成 CRLF，哈希前统一回 LF。
+const catalog = readFileSync('vendor/pi-model-catalog/models.all.json', 'utf8').replace(/\r\n/g, '\n');
+const digest = 'sha256-' + createHash('sha256').update(Buffer.from(catalog, 'utf8')).digest('hex');
 if (digest !== rev) {
   console.error('catalog revision mismatch: ' + digest + ' != ' + rev);
   process.exit(1);
