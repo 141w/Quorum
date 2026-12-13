@@ -10,7 +10,9 @@ const { join } = require('node:path');
 
 const { stageApp, shellRoot, repoRoot, PRODUCT_NAME, pkgJson } = require('./stage-app.cjs');
 process.env.ELECTRON_CACHE = process.env.ELECTRON_CACHE || join(repoRoot, '.electron-cache');
-process.env.ELECTRON_BUILDER_CACHE = process.env.ELECTRON_BUILDER_CACHE || join(repoRoot, '.electron-builder-cache');
+// 必须放在仓库外：仓库根 package.json 是 type=module，builder 下载的 icon-tool.js
+// 若落在仓库内会被当成 ESM，报 require is not defined。
+process.env.ELECTRON_BUILDER_CACHE = process.env.ELECTRON_BUILDER_CACHE || join(require('node:os').tmpdir(), 'quorum-electron-builder-cache');
 const { build, Platform, Arch } = require('electron-builder');
 
 const argv = process.argv.slice(2);

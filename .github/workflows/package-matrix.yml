@@ -126,6 +126,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: installer-${{ matrix.platform }}-${{ matrix.arch }}
-          path: shell/dist-installer/${{ matrix.platform }}-${{ matrix.arch }}/*.{AppImage,deb,exe}
+          path: |
+            shell/dist-installer/${{ matrix.platform }}-${{ matrix.arch }}/*.AppImage
+            shell/dist-installer/${{ matrix.platform }}-${{ matrix.arch }}/*.deb
+            shell/dist-installer/${{ matrix.platform }}-${{ matrix.arch }}/*.exe
           if-no-files-found: error
 
