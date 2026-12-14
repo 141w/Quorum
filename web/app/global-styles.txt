@@ -3292,6 +3292,7 @@ input::placeholder, textarea::placeholder { color: var(--color-text-disabled); o
 /* 侧栏悬停：仅未选中行；选中态背景优先，避免遮掉当前上下文。 */
 [data-testid="roster-row"]:hover:not([aria-pressed="true"]),
 [data-testid="market-btn"]:hover,
-[data-testid="settings-btn"]:hover {
+[data-testid="settings-btn"]:hover,
+[data-model-row]:hover {
   background: var(--quorum-panel-hover) !important;
 }

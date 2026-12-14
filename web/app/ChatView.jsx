@@ -82,7 +82,121 @@ function Approval({token, onAnswer}) {
   );
 }
 
-export default function ChatView({view, messages, quorum, members, threads, send, onRefresh, onGroup, onOpenThread, onOpenSettings, loading, error, model, onToast}) {
+/** 顶栏模型选择弹层：锚定胶囊，列出当前 provider 的已配置模型；沿用 OMB 的“列表 + 当前项 + 管理入口”结构。 */
+function ModelPickerPill({model, onOpenSettings, onModelSaved}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [choices, setChoices] = useState([]);
+  const [meta, setMeta] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const rootRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const outside = (event) => {
+      if (!(event.target instanceof Element) || !rootRef.current?.contains(event.target)) setOpen(false);
+    };
+    const escape = (event) => { if (event.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', outside);
+    document.addEventListener('keydown', escape);
+    return () => { document.removeEventListener('mousedown', outside); document.removeEventListener('keydown', escape); };
+  }, [open]);
+
+  async function toggle() {
+    const next = !open;
+    setOpen(next);
+    if (!next) return;
+    setBusy(true); setError(''); setQuery('');
+    try {
+      const data = await window.shell?.quorumModels?.();
+      const current = data?.current || {};
+      const configured = (Array.isArray(current.models) ? current.models : []).filter(Boolean).map((value) => ({value, label: value}));
+      const options = (Array.isArray(data?.options) ? data.options : [])
+        .filter((option) => option && typeof option.value === 'string')
+        .map((option) => ({value: option.value, label: option.label || option.value}));
+      const merged = [];
+      const seen = new Set();
+      for (const choice of [{value: model, label: model}, ...configured, ...options]) {
+        const value = String(choice?.value || '').trim();
+        if (!value || seen.has(value)) continue;
+        seen.add(value);
+        merged.push({value, label: String(choice.label || value)});
+      }
+      setChoices(merged);
+      setMeta(current);
+    } catch (err) {
+      setError('读取模型列表失败：' + String(err?.message || err));
+    } finally { setBusy(false); }
+  }
+
+  async function pick(value) {
+    if (!value || value === model || busy) { setOpen(false); return; }
+    const current = meta || {};
+    setBusy(true); setError('');
+    try {
+      const result = await window.shell?.saveQuorumModel?.({
+        providerId: current.providerId || 'hub',
+        baseUrl: current.baseUrl || '',
+        apiKey: '',
+        ...(current.apiKeyEnv ? {apiKeyEnv: current.apiKeyEnv} : {}),
+        model: value,
+        ...(current.api ? {api: current.api} : {}),
+        ...(current.displayName ? {displayName: current.displayName} : {}),
+        models: choices.map((choice) => choice.value),
+        ...(Array.isArray(current.modelDetails) ? {modelDetails: current.modelDetails} : {}),
+      });
+      if (result && result.ok === false) throw new Error(result.error || '保存失败');
+      setOpen(false);
+      await onModelSaved?.();
+    } catch (err) {
+      setError('切换失败：' + String(err?.message || err));
+    } finally { setBusy(false); }
+  }
+
+  const filtered = choices.filter((choice) => !query.trim() || (choice.value + ' ' + choice.label).toLowerCase().includes(query.trim().toLowerCase()));
+  return (
+    <Card ref={rootRef} variant="model-picker-root" data-model-picker>
+      <ClickableCard
+        label={model || '模型未配置'}
+        variant="ctl-pill"
+        onClick={() => void toggle()}
+        title={model ? '当前模型 ' + model + '，点击切换' : '模型未配置，点击选择'}>
+        {model || '模型未配置'}
+      </ClickableCard>
+      {open ? (
+        <Card variant="model-menu" data-model-picker>
+          <Card variant="model-menu-head">
+            <Text type="settings-row-title" color="primary">切换模型</Text>
+            <ClickableCard label="关闭模型列表" variant="model-menu-close" onClick={() => setOpen(false)}>✕</ClickableCard>
+          </Card>
+          <TextInput label="搜索模型" isLabelHidden size="sm" value={query} onChange={setQuery} placeholder="搜索模型" />
+          {error ? <Text type="supporting" color="error">{error}</Text> : null}
+          <Card variant="model-menu-list">
+            {busy && !choices.length ? <Text type="supporting" color="secondary">加载中…</Text> : null}
+            {!busy && !filtered.length ? <Text type="supporting" color="secondary">没有匹配的模型</Text> : null}
+            {filtered.map((choice) => (
+              <ClickableCard
+                key={choice.value}
+                label={choice.label}
+                variant={choice.value === model ? 'model-row-current' : 'model-row'}
+                data-model-row
+                aria-pressed={choice.value === model}
+                onClick={() => void pick(choice.value)}>
+                <Text type="row-title" color={choice.value === model ? 'accent' : 'row-primary'} maxLines={1}>{choice.label}</Text>
+                {choice.value !== choice.label ? <Text type="row-sub" color="secondary" maxLines={1}>{choice.value}</Text> : null}
+                {choice.value === model ? <Text type="row-state-done" color="success">✓</Text> : null}
+              </ClickableCard>
+            ))}
+          </Card>
+          <ClickableCard label="管理模型" variant="model-menu-manage" onClick={() => { setOpen(false); onOpenSettings?.('model'); }}>管理模型 / 添加提供商</ClickableCard>
+        </Card>
+      ) : null}
+    </Card>
+  );
+}
+
+export default function ChatView({view, messages, quorum, members, threads, send, onRefresh, onGroup, onOpenThread, onOpenSettings, onModelSaved, loading, error, model, onToast}) {
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [plusOpen, setPlusOpen] = useState(false);
@@ -267,13 +381,7 @@ export default function ChatView({view, messages, quorum, members, threads, send
               }
             }} title="中断这次会诊（杀掉运行中的实例）">■ 取消会诊</ClickableCard>
           ) : null}
-          <ClickableCard
-            label={model || '模型未配置'}
-            variant="ctl-pill"
-            onClick={() => onOpenSettings?.('model')}
-            title={model ? '当前模型 ' + model + '，点击切换' : '模型未配置，点击去设置'}>
-            {model || '模型未配置'}
-          </ClickableCard>
+          <ModelPickerPill model={model} onOpenSettings={onOpenSettings} onModelSaved={onModelSaved} />
           <Card variant="member-faces">
             {(members || []).slice(0, 3).map((m) => (
               <Card variant="member-face" key={m.id}><BrandImage kind="member" src={brandSrc(m.runtime || m.id)} alt={m.display_name || m.id} /></Card>

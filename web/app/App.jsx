@@ -112,8 +112,15 @@ export default function App({skin, setSkin}) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  async function refreshModel() {
+    try {
+      const cfg = await window.shell?.getConfig?.();
+      setModel(cfg?.quorum?.model || '');
+    } catch { /* 顶栏保持旧值 */ }
+  }
+
   useEffect(() => {
-    window.shell?.getConfig?.().then((cfg) => setModel(cfg?.quorum?.model || '')).catch(() => {});
+    void refreshModel();
   }, []);
 
   useEffect(() => {
@@ -472,7 +479,7 @@ export default function App({skin, setSkin}) {
             skin={skin}
             setSkin={setSkin}
             initialTab={settingsInitialTab}
-            onModelSaved={() => void omb.refresh()}
+            onModelSaved={() => { void refreshModel(); void omb.refresh(); }}
           />
         ) : marketOpen ? (
           <PluginMarketView onBack={closeMarket} />
@@ -490,6 +497,7 @@ export default function App({skin, setSkin}) {
             onGroup={omb.openGroup}
             onOpenThread={omb.openThread}
             onOpenSettings={(tab) => void openSettings(tab)}
+            onModelSaved={() => void refreshModel()}
             onToast={showToast}
             loading={omb.loading}
             error={omb.error}
