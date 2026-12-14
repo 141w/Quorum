@@ -45,7 +45,7 @@ check('原生面板打开后二次同步 slot 边界', app.includes('setDesktopP
 check('桌面 pane 多实例按 pid 定位', shellDesktopPane.includes('targetPid') && shellDesktopPane.includes('resolveProcess') && shellDesktopPane.includes('first process whose unix id'));
 check('设置页使用 Astryx Grid', settings.includes("from '@astryxdesign/core/Grid'") && (settings.match(/<Grid/g) || []).length >= 2);
 check('支持的 Agent 在同一区域下方默认折叠', settings.includes('useCollapsible') && settings.includes('isCollapsible') && installedAgentSection.includes('AgentSupportCollapsible') && settings.includes('settings-count'));
-check('侧栏可拖拽且最小宽度放开到 96', app.includes('Math.max(96') && app.includes('startResize'));
+check('侧栏可拖拽且折叠吸附到 64', app.includes('raw < 168 ? 64') && app.includes('startResize'));
 check('窄侧栏进入 rail 只留头像', sidebar.includes('size < 168') && sidebar.includes("data-state={rail ? 'rail' : 'expanded'}"));
 check('终端选择只列已安装项', settings.includes('installedTerminals') && settings.includes("terminal.installed !== false") && settings.includes('terminalSelect'));
 check('终端与 Agent 区共用重新扫描', settings.includes('scanHosts') && (settings.match(/重新扫描/g) || []).length >= 2);
@@ -91,8 +91,9 @@ check('设置页有选择性清理历史', settings.includes('purgeSelected') &&
 check('恢复出厂可保留 Agent', settings.includes('keepAgentsOnReset'));
 check('设置页支持 Escape 关闭', settings.includes("e.key !== 'Escape'"));
 check('支持 ⌘B 切换侧栏', app.includes("toLowerCase() !== 'b'"));
-check('rail 宽度可持久化', app.includes('saved === 88'));
-check('rail 态用宽度 prop', sidebar.includes('rail ? 88 : size'));
+check('rail 宽度可持久化', app.includes('saved === 64'));
+check('中间展开宽度重启恢复', app.includes('saved >= 168 && saved <= 420'));
+check('rail 态用 64px 宽度 prop', sidebar.includes('rail ? 64 : size'));
 check('rail 态有悬停提示', sidebar.includes('title={name'));
 check('重启恢复等首次加载完成', app.includes('if (omb.loading) return;') && app.includes('restoredRef'));
 check('原生视图错误订阅面板状态', app.includes('onDesktopPaneState') && app.includes('onWebPaneState'));

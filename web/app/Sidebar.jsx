@@ -81,7 +81,7 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
   const rail = size < 168;
   const busyCount = members.filter((a) => a.state === 'busy' || a.state === 'waiting').length;
   return (
-    <Card data-testid="sidebar" variant="sidebar" data-state={rail ? 'rail' : 'expanded'} width={rail ? 88 : size} height="100%">
+    <Card data-testid="sidebar" variant="sidebar" data-state={rail ? 'rail' : 'expanded'} width={rail ? 64 : size} height="100%">
       <HStack height={46} paddingInlineStart={72} />
       {rail ? null : <Card variant="search-icon"><Icon icon={MagnifyingGlassIcon} size="xsm" color="tertiary" /></Card>}
       {rail ? null : (
@@ -96,7 +96,7 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
           placeholder="搜索"
         />
       )}
-      <VStack gap={0} isScrollable paddingInline={2}>
+      <VStack gap={0} isScrollable paddingInline={rail ? 0 : 2}>
         {rail ? null : <Text type="group-label" color="secondary">会诊</Text>}
         <AgentRow
           agent={quorum || {id: 'quorum', display_name: 'Quorum 会诊群', runtime: 'quorum', state: 'idle'}}

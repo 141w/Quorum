@@ -27,7 +27,7 @@
   --fw-normal:415; --tracking-ui:0.012em;
   --shadow-float:0 0 #0000;
   --shadow-composer:0 2px 8px -1px rgb(0 0 0 / 0.05),0 1px 2px rgb(0 0 0 / 0.03),0 0 0 1px rgb(28 28 28 / 0.04);
-  --sidebar-w:280px; --rail-w:88px; --chat-column-max:960px; --hud-size:40px; --hud-ring:3px;
+  --sidebar-w:280px; --rail-w:64px; --chat-column-max:960px; --hud-size:40px; --hud-ring:3px;
 }
 :root[data-skin="daylight"] {
   color-scheme:light;

@@ -46,7 +46,7 @@ function main() {
     ['--card:#1f1f1f', '--card:#1f1f1f'], ['--ink:#f5f5f5', '--ink:#f5f5f5'],
     ['--bubble-user:#5a5a5a', '--bubble-user:#5a5a5a'], ['--accent:#1084fe', '--accent:#1084fe'],
     ['Daylight app', 'data-skin="daylight"'], ['sidebar 280px', '--sidebar-w:280px'],
-    ['rail 88px', '--rail-w:88px'],
+    ['rail 64px', '--rail-w:64px'],
   ]) check('CSS 含 ' + name, css.includes(value));
   let syntaxOk = false;
   try { execFileSync(process.execPath, ['--check', join(WEB, 'omb.js')], { encoding: 'utf8' }); syntaxOk = true; } catch { /* 解析失败 */ }
