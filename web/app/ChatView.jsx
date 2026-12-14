@@ -210,6 +210,8 @@ function ModelPickerPill({model, onOpenSettings, onModelSaved}) {
 export default function ChatView({view, messages, quorum, members, threads, send, onRefresh, onGroup, onOpenThread, onOpenSettings, onModelSaved, loading, error, model, onToast}) {
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
+  const [awaitingReply, setAwaitingReply] = useState(false);
+  const replyBaselineRef = useRef(0);
   const [plusOpen, setPlusOpen] = useState(false);
   const [mentionQuery, setMentionQuery] = useState(null);
   const [mentionIndex, setMentionIndex] = useState(0);
@@ -284,14 +286,28 @@ export default function ChatView({view, messages, quorum, members, threads, send
     const text = draft.trim();
     if (!text || sending) return;
     setSending(true);
-    if (quorum?.snapshot?.hub?.quorum_enabled === false) {
+    const quorumEnabled = quorum?.snapshot?.hub?.quorum_enabled !== false;
+    if (!quorumEnabled) {
       onToast?.({body: '群主未启用：消息已记录，但不会自动生成回复。到 设置 → 模型 开启群主。', type: 'info', autoHideDuration: 6000, uniqueID: 'quorum-disabled'});
     }
     const ok = await send(text);
-    if (ok) setDraft('');
+    if (ok) {
+      setDraft('');
+      if (quorumEnabled) {
+        replyBaselineRef.current = (messages || []).filter((token) => token && token.type === 'bubble').length;
+        setAwaitingReply(true);
+      }
+    }
     setSending(false);
     inputRef.current?.focus();
   }
+
+  useEffect(() => {
+    if (!awaitingReply) return undefined;
+    const timer = setTimeout(() => setAwaitingReply(false), 120000);
+    if ((messages || []).filter((token) => token && token.type === 'bubble').length > replyBaselineRef.current) setAwaitingReply(false);
+    return () => clearTimeout(timer);
+  }, [messages, awaitingReply]);
 
   function insertTemplate(kind) {
     const fence = String.fromCharCode(96).repeat(3);
@@ -418,7 +434,7 @@ export default function ChatView({view, messages, quorum, members, threads, send
           {loading && nodes.length === 0 ? <Card variant="day-separator">正在加载…</Card> : null}
           {!loading && nodes.length === 0 ? <Card variant="day-separator">还没有消息。在下面输入内容，开始第一次会诊。</Card> : null}
           {nodes}
-          {busy ? (
+          {busy || awaitingReply ? (
             <Card variant="msg-row" key="thinking">
               <Card variant="msg-avatar" aria-hidden="true"><BrandImage kind="message" src={brandSrc(thread ? 'generic' : 'quorum')} alt="" /></Card>
               <Card variant="msg-body">
