@@ -423,10 +423,12 @@ export class Quorum {
         browse_enabled: browseOn,
         ...(browseBlocked ? { browse_blocked: browseBlocked } : {}),
       });
+      this.deps.emit('quorum.stage', null, quorum.id, { stage: 'reading', label: '读取群聊上下文', reason });
 
       const runAgent = this.prepareAgent(quorum, cfg, agentDir, cwd, { browse: browseOn });
       const prompt = this.buildPrompt(cfg, snapshot, browseOn ? browseCfg : null, reason);
       const timeoutS = Math.max(10, cfg.quorum.reviewTimeoutS);
+      this.deps.emit('quorum.stage', null, quorum.id, { stage: 'thinking', label: '调用模型分析', reason });
       const res = await this.deps.waker.run(runAgent, prompt, timeoutS, 'quorum-review');
       if (!res.ok) {
         const error = 'Quorum 巡检失败：' + (res.timedOut ? '超时 ' + timeoutS + 's' : 'exit=' + String(res.exitCode)) +
@@ -452,13 +454,16 @@ export class Quorum {
       const results: QuorumReviewSummary['results'] = [];
       const maxActions = Math.max(1, Math.min(10, cfg.quorum.maxActions));
       const actions = parsed.actions.slice(0, maxActions);
+      this.deps.emit('quorum.stage', null, quorum.id, { stage: 'deciding', label: '解析决策结果', reason });
       if (parsed.say) {
+        this.deps.emit('quorum.stage', null, quorum.id, { stage: 'replying', label: '发布群主回复', reason });
         this.say(quorum, parsed.say, cfg);
       } else if (reason === 'mention' && actions.length === 0) {
         // @Quorum 是明确呼叫：模型没给话也没动作时，至少回一句，避免群里「没人理」。
         this.say(quorum, '收到，已查看当前群状态；暂时没有需要我派发或处理的动作。', cfg);
       }
       for (const action of actions) {
+        this.deps.emit('quorum.stage', null, quorum.id, { stage: 'acting', label: '执行动作 · ' + String(action.type || 'unknown'), reason });
         const result = await this.executeAction(action, quorum, cfg, snapshot);
         results.push(result);
       }

@@ -15,7 +15,6 @@ const chatImageStyles = {
   mention: {width: '16px', height: '16px', objectFit: 'contain', display: 'block'},
 };
 
-const THINKING_PHRASES = ['梳理群聊上下文', '检查待处理线程', '判断是否需要派发', '整理本轮回复'];
 function formatElapsed(ms) {
   const total = Math.max(0, Math.floor(ms / 1000));
   const s = total % 60;
@@ -225,7 +224,7 @@ export default function ChatView({view, messages, quorum, members, threads, send
   const replyBaselineRef = useRef(0);
   const [thinkingSince, setThinkingSince] = useState(null);
   const [thinkingElapsed, setThinkingElapsed] = useState(0);
-  const [thinkingPhrase, setThinkingPhrase] = useState(0);
+  const [thinkingStage, setThinkingStage] = useState('');
   const [plusOpen, setPlusOpen] = useState(false);
   const [mentionQuery, setMentionQuery] = useState(null);
   const [mentionIndex, setMentionIndex] = useState(0);
@@ -329,16 +328,25 @@ export default function ChatView({view, messages, quorum, members, threads, send
     if (!active && thinkingSince !== null) {
       setThinkingSince(null);
       setThinkingElapsed(0);
-      setThinkingPhrase(0);
+      setThinkingStage('');
     }
   }, [busy, awaitingReply, thinkingSince]);
+
+  useEffect(() => {
+    const off = window.shell?.onEvent?.((event) => {
+      if (!event) return;
+      if (event.kind === 'quorum.review_started') setThinkingStage(event.detail?.reason === 'mention' ? '响应 @Quorum 呼叫' : '读取群聊上下文');
+      else if (event.kind === 'quorum.stage' && event.detail?.label) setThinkingStage(String(event.detail.label));
+      else if (event.kind === 'quorum.review_finished' || event.kind === 'quorum.error') setThinkingStage('');
+    });
+    return () => off?.();
+  }, []);
 
   useEffect(() => {
     if (thinkingSince === null) return undefined;
     setThinkingElapsed(Date.now() - thinkingSince);
     const clock = setInterval(() => setThinkingElapsed(Date.now() - thinkingSince), 1000);
-    const rotate = setInterval(() => setThinkingPhrase((i) => (i + 1) % THINKING_PHRASES.length), 4000);
-    return () => { clearInterval(clock); clearInterval(rotate); };
+    return () => clearInterval(clock);
   }, [thinkingSince]);
 
   function insertTemplate(kind) {
@@ -473,7 +481,7 @@ export default function ChatView({view, messages, quorum, members, threads, send
                 <Card variant="thinking-line">
                   <Text type="supporting" color="secondary">{thread ? title : 'Quorum'} 正在思考</Text>
                   <Text type="supporting" color="secondary">·</Text>
-                  <Text type="supporting" color="secondary" data-thinking-shimmer>{THINKING_PHRASES[thinkingPhrase]}</Text>
+                  <Text type="supporting" color="secondary" data-thinking-shimmer>{thinkingStage || (awaitingReply ? '等待群主接单' : '等待回复')}</Text>
                   <Text type="supporting" color="secondary">·</Text>
                   <Text type="supporting" color="secondary" data-thinking-timer>{formatElapsed(thinkingElapsed)}</Text>
                 </Card>

@@ -320,6 +320,9 @@ async function main() {
     await sleep(200);
   }
   check('普通消息触发巡检', plainTriggered, beforePlain + ' -> ' + afterPlain);
+  const stageEvents = (await (await fetch(URL_BASE + '/v1/events/history?since=0', { headers: H })).json()).events
+    .filter((e) => e.kind === 'quorum.stage').length;
+  check('巡检发出实时阶段事件', stageEvents > 0, String(stageEvents));
   let plainReplied = false;
   for (let i = 0; i < 40; i++) {
     const plainMsgs = (await (await fetch(URL_BASE + '/v1/group/messages?limit=10', { headers: H })).json()).group_messages;
