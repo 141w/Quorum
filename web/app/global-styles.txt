@@ -3302,6 +3302,11 @@ input::placeholder, textarea::placeholder { color: var(--color-text-disabled); o
   outline: none !important;
   box-shadow: none !important;
 }
+.astryx-text-area:has(#composerInput:focus),
+.astryx-text-area:has(#composerInput:focus-visible) {
+  outline: none !important;
+  box-shadow: none !important;
+}
 
 /* OMB style: a shimmer sweeps across the working phrase instead of a bubble/dots. */
 [data-thinking-shimmer] {
