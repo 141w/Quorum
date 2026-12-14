@@ -145,7 +145,7 @@ check('市场无缓存显示空态而非示例卡片', !shellIpc.includes('sampl
 check('设置页不再包含插件市场区块', !settings.includes('title="插件市场"'));
 check('DSH 桌面应用兼容旧键', shellDesktopPane.includes("apps['dsh-desktop'] = apps['dsh-main']"));
 check('窗口接受第一下点击', shellWindow.includes('acceptFirstMouse: true'));
-check('Agent 页可进入设置', app.includes('async function openSettings') && app.includes('await closeNativeView()') && app.includes('onOpenSettings={() => void openSettings()}'));
+check('Agent 页可进入设置', app.includes('async function openSettings') && app.includes('await closeNativeView()') && app.includes('onOpenSettings={(tab) => void openSettings(tab)}'));
 check('完成提醒由状态事件驱动', app.includes('onStatusEvent') && app.includes('agent.state_changed'));
 check('完成提醒有 toast 与系统通知', app.includes('useToast') && app.includes('showToast') && app.includes('shell.notify'));
 check('侧栏完成信息在右侧显示用时', sidebar.includes('doneInfo.durationS') && sidebar.includes('已用时') && css.includes('.row-state.st-done') && app.includes('busyStartsRef'));
@@ -167,6 +167,7 @@ check('AgentRow 使用 AgentHud 而非裸 Avatar', sidebar.includes('AgentHud') 
 check('rail 态底部保留图标且移除状态灯', sidebar.includes('<Icon icon={icon} size="sm" color="secondary" />') && !sidebar.includes('StatusDot'));
 check('rail 选中态不铺深色方块', (() => { const m = read('web/app/quorum-theme.ts').match(/variant:row-rail-selected'\s*:\s*\{backgroundColor:\s*'([^']+)'/); return m && m[1] === 'transparent'; })());
 check('侧栏 hover 只作用于未选中行', read('web/app/global-styles.txt').includes('[data-testid="roster-row"]:hover:not([aria-pressed="true"])'));
+check('顶栏模型胶囊可点击进入模型设置', (read('web/app/ChatView.jsx').match(/onOpenSettings\?\.\('model'\)/g) || []).length >= 2);
 check('壳内隐藏页面假交通灯', main.includes("document.documentElement.dataset.shell = '1'"));
 check('主题 mode 跟随皮肤设置', main.includes('mode={mode}') && main.includes('resolveSkin(skin, dark)'));
 check('data-skin 与 Astryx mode 同步', main.includes('document.documentElement.dataset.skin = resolved'));

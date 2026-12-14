@@ -489,7 +489,7 @@ export default function App({skin, setSkin}) {
             onRefresh={omb.refresh}
             onGroup={omb.openGroup}
             onOpenThread={omb.openThread}
-            onOpenSettings={() => void openSettings()}
+            onOpenSettings={(tab) => void openSettings(tab)}
             onToast={showToast}
             loading={omb.loading}
             error={omb.error}

@@ -267,7 +267,13 @@ export default function ChatView({view, messages, quorum, members, threads, send
               }
             }} title="中断这次会诊（杀掉运行中的实例）">■ 取消会诊</ClickableCard>
           ) : null}
-          <ClickableCard label={model || '模型未配置'} variant="ctl-pill">{model || '模型未配置'}</ClickableCard>
+          <ClickableCard
+            label={model || '模型未配置'}
+            variant="ctl-pill"
+            onClick={() => onOpenSettings?.('model')}
+            title={model ? '当前模型 ' + model + '，点击切换' : '模型未配置，点击去设置'}>
+            {model || '模型未配置'}
+          </ClickableCard>
           <Card variant="member-faces">
             {(members || []).slice(0, 3).map((m) => (
               <Card variant="member-face" key={m.id}><BrandImage kind="member" src={brandSrc(m.runtime || m.id)} alt={m.display_name || m.id} /></Card>
