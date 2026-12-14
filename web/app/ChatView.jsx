@@ -438,13 +438,8 @@ export default function ChatView({view, messages, quorum, members, threads, send
             <Card variant="msg-row" key="thinking">
               <Card variant="msg-avatar" aria-hidden="true"><BrandImage kind="message" src={brandSrc(thread ? 'generic' : 'quorum')} alt="" /></Card>
               <Card variant="msg-body">
-                <Card variant="thinking-bubble">
-                  <Text type="supporting" color="secondary">{thread ? title + ' 正在思考' : 'Quorum 正在思考'}</Text>
-                  <Card variant="thinking-dots" aria-hidden="true">
-                    <Card variant="thinking-dot" />
-                    <Card variant="thinking-dot" />
-                    <Card variant="thinking-dot" />
-                  </Card>
+                <Card variant="thinking-line">
+                  <Text type="supporting" color="secondary" data-thinking-shimmer>{thread ? title + ' 正在思考' : 'Quorum 正在思考'}</Text>
                 </Card>
               </Card>
             </Card>
