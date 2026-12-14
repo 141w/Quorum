@@ -284,6 +284,9 @@ export default function ChatView({view, messages, quorum, members, threads, send
     const text = draft.trim();
     if (!text || sending) return;
     setSending(true);
+    if (quorum?.snapshot?.hub?.quorum_enabled === false) {
+      onToast?.({body: '群主未启用：消息已记录，但不会自动生成回复。到 设置 → 模型 开启群主。', type: 'info', autoHideDuration: 6000, uniqueID: 'quorum-disabled'});
+    }
     const ok = await send(text);
     if (ok) setDraft('');
     setSending(false);

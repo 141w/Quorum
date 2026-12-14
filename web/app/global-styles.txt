@@ -3296,3 +3296,9 @@ input::placeholder, textarea::placeholder { color: var(--color-text-disabled); o
 [data-model-row]:hover {
   background: var(--quorum-panel-hover) !important;
 }
+
+/* 输入框点击后不要出现焦点高亮边框 */
+#composerInput, #composerInput:focus, #composerInput:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+}
