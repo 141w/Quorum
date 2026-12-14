@@ -89,6 +89,7 @@ function ModelPickerPill({model, onOpenSettings, onModelSaved}) {
   const [choices, setChoices] = useState([]);
   const [meta, setMeta] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState('');
   const rootRef = useRef(null);
 
@@ -103,11 +104,9 @@ function ModelPickerPill({model, onOpenSettings, onModelSaved}) {
     return () => { document.removeEventListener('mousedown', outside); document.removeEventListener('keydown', escape); };
   }, [open]);
 
-  async function toggle() {
-    const next = !open;
-    setOpen(next);
-    if (!next) return;
-    setBusy(true); setError(''); setQuery('');
+  async function loadModels(showBusy) {
+    if (showBusy) setBusy(true);
+    setError('');
     try {
       const data = await window.shell?.quorumModels?.();
       const current = data?.current || {};
@@ -125,11 +124,22 @@ function ModelPickerPill({model, onOpenSettings, onModelSaved}) {
       }
       setChoices(merged);
       setMeta(current);
+      setLoaded(true);
     } catch (err) {
       setError('读取模型列表失败：' + String(err?.message || err));
-    } finally { setBusy(false); }
+    } finally { if (showBusy) setBusy(false); }
   }
 
+  async function toggle() {
+    const next = !open;
+    setOpen(next);
+    if (!next) return;
+    setQuery('');
+    if (!loaded) await loadModels(true);
+    else void loadModels(false);
+  }
+
+  useEffect(() => { void loadModels(true); }, []);
   async function pick(value) {
     if (!value || value === model || busy) { setOpen(false); return; }
     const current = meta || {};
@@ -165,8 +175,8 @@ function ModelPickerPill({model, onOpenSettings, onModelSaved}) {
         {model || '模型未配置'}
       </ClickableCard>
       {open ? (
-        <Card variant="model-menu" data-model-picker>
-          <Card variant="model-menu-head">
+        <Card variant="model-menu" data-model-picker padding={2}>
+          <Card variant="model-menu-head" padding={0}>
             <Text type="settings-row-title" color="primary">切换模型</Text>
             <ClickableCard label="关闭模型列表" variant="model-menu-close" onClick={() => setOpen(false)}>✕</ClickableCard>
           </Card>
@@ -180,6 +190,7 @@ function ModelPickerPill({model, onOpenSettings, onModelSaved}) {
                 key={choice.value}
                 label={choice.label}
                 variant={choice.value === model ? 'model-row-current' : 'model-row'}
+                padding={2}
                 data-model-row
                 aria-pressed={choice.value === model}
                 onClick={() => void pick(choice.value)}>
@@ -189,7 +200,7 @@ function ModelPickerPill({model, onOpenSettings, onModelSaved}) {
               </ClickableCard>
             ))}
           </Card>
-          <ClickableCard label="管理模型" variant="model-menu-manage" onClick={() => { setOpen(false); onOpenSettings?.('model'); }}>管理模型 / 添加提供商</ClickableCard>
+          <ClickableCard label="管理模型" variant="model-menu-manage" padding={1} onClick={() => { setOpen(false); onOpenSettings?.('model'); }}>管理模型 / 添加提供商</ClickableCard>
         </Card>
       ) : null}
     </Card>
