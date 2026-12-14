@@ -3288,3 +3288,10 @@ html[data-focus-modality="pointer"] input:focus-visible, html[data-focus-modalit
 :root[data-skin="midnight"] { --quorum-scrollbar-width: none; }
 
 input::placeholder, textarea::placeholder { color: var(--color-text-disabled); opacity: 1; }
+
+/* 侧栏悬停：仅未选中行；选中态背景优先，避免遮掉当前上下文。 */
+[data-testid="roster-row"]:hover:not([aria-pressed="true"]),
+[data-testid="market-btn"]:hover,
+[data-testid="settings-btn"]:hover {
+  background: var(--quorum-panel-hover) !important;
+}
