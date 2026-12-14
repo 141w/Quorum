@@ -165,6 +165,7 @@ check('侧栏头像带 canvas 状态圆环', read('web/app/AgentHud.jsx').includ
 check('rail 态圆环放大到 52/3.5/28', hud.includes('{size: 52, ring: 3.5, logo: 28}') && hud.includes('{size: 40, ring: 3, logo: 22}'));
 check('AgentRow 使用 AgentHud 而非裸 Avatar', sidebar.includes('AgentHud') && !sidebar.includes('@astryxdesign/core/Avatar'));
 check('rail 态底部保留图标且移除状态灯', sidebar.includes('<Icon icon={icon} size="sm" color="secondary" />') && !sidebar.includes('StatusDot'));
+check('rail 选中态不铺深色方块', (() => { const m = read('web/app/quorum-theme.ts').match(/variant:row-rail-selected'\s*:\s*\{backgroundColor:\s*'([^']+)'/); return m && m[1] === 'transparent'; })());
 check('壳内隐藏页面假交通灯', main.includes("document.documentElement.dataset.shell = '1'"));
 check('主题 mode 跟随皮肤设置', main.includes('mode={mode}') && main.includes('resolveSkin(skin, dark)'));
 check('data-skin 与 Astryx mode 同步', main.includes('document.documentElement.dataset.skin = resolved'));
