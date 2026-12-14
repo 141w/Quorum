@@ -14,6 +14,17 @@ const chatImageStyles = {
   member: {width: '100%', height: '100%', objectFit: 'contain', maxWidth: '100%', maxHeight: '100%', display: 'block'},
   mention: {width: '16px', height: '16px', objectFit: 'contain', display: 'block'},
 };
+
+const THINKING_PHRASES = ['梳理群聊上下文', '检查待处理线程', '判断是否需要派发', '整理本轮回复'];
+function formatElapsed(ms) {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const s = total % 60;
+  const m = Math.floor(total / 60) % 60;
+  const h = Math.floor(total / 3600);
+  if (h) return h + ' 时 ' + m + ' 分 ' + s + ' 秒';
+  if (m) return m + ' 分 ' + s + ' 秒';
+  return s + ' 秒';
+}
 function BrandImage({kind = 'message', ...props}) { return React.createElement('img', {...props, style: chatImageStyles[kind] || chatImageStyles.message}); }
 
 function ClickableCard({label, role = 'button', isDisabled = false, hoverOpacity, onClick, onKeyDown, children, ...props}) {
@@ -212,6 +223,9 @@ export default function ChatView({view, messages, quorum, members, threads, send
   const [sending, setSending] = useState(false);
   const [awaitingReply, setAwaitingReply] = useState(false);
   const replyBaselineRef = useRef(0);
+  const [thinkingSince, setThinkingSince] = useState(null);
+  const [thinkingElapsed, setThinkingElapsed] = useState(0);
+  const [thinkingPhrase, setThinkingPhrase] = useState(0);
   const [plusOpen, setPlusOpen] = useState(false);
   const [mentionQuery, setMentionQuery] = useState(null);
   const [mentionIndex, setMentionIndex] = useState(0);
@@ -308,6 +322,24 @@ export default function ChatView({view, messages, quorum, members, threads, send
     if ((messages || []).filter((token) => token && token.type === 'bubble').length > replyBaselineRef.current) setAwaitingReply(false);
     return () => clearTimeout(timer);
   }, [messages, awaitingReply]);
+
+  useEffect(() => {
+    const active = busy || awaitingReply;
+    if (active && thinkingSince === null) setThinkingSince(Date.now());
+    if (!active && thinkingSince !== null) {
+      setThinkingSince(null);
+      setThinkingElapsed(0);
+      setThinkingPhrase(0);
+    }
+  }, [busy, awaitingReply, thinkingSince]);
+
+  useEffect(() => {
+    if (thinkingSince === null) return undefined;
+    setThinkingElapsed(Date.now() - thinkingSince);
+    const clock = setInterval(() => setThinkingElapsed(Date.now() - thinkingSince), 1000);
+    const rotate = setInterval(() => setThinkingPhrase((i) => (i + 1) % THINKING_PHRASES.length), 4000);
+    return () => { clearInterval(clock); clearInterval(rotate); };
+  }, [thinkingSince]);
 
   function insertTemplate(kind) {
     const fence = String.fromCharCode(96).repeat(3);
@@ -439,7 +471,11 @@ export default function ChatView({view, messages, quorum, members, threads, send
               <Card variant="msg-avatar" aria-hidden="true"><BrandImage kind="message" src={brandSrc(thread ? 'generic' : 'quorum')} alt="" /></Card>
               <Card variant="msg-body">
                 <Card variant="thinking-line">
-                  <Text type="supporting" color="secondary" data-thinking-shimmer>{thread ? title + ' 正在思考' : 'Quorum 正在思考'}</Text>
+                  <Text type="supporting" color="secondary">{thread ? title : 'Quorum'} 正在思考</Text>
+                  <Text type="supporting" color="secondary">·</Text>
+                  <Text type="supporting" color="secondary" data-thinking-shimmer>{THINKING_PHRASES[thinkingPhrase]}</Text>
+                  <Text type="supporting" color="secondary">·</Text>
+                  <Text type="supporting" color="secondary" data-thinking-timer>{formatElapsed(thinkingElapsed)}</Text>
                 </Card>
               </Card>
             </Card>

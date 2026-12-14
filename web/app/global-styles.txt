@@ -3317,3 +3317,4 @@ input::placeholder, textarea::placeholder { color: var(--color-text-disabled); o
   0% { background-position: 200% 0; }
   100% { background-position: -200% 0; }
 }
+[data-thinking-timer] { font-variant-numeric: tabular-nums; }
