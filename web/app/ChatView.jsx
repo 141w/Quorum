@@ -418,6 +418,21 @@ export default function ChatView({view, messages, quorum, members, threads, send
           {loading && nodes.length === 0 ? <Card variant="day-separator">正在加载…</Card> : null}
           {!loading && nodes.length === 0 ? <Card variant="day-separator">还没有消息。在下面输入内容，开始第一次会诊。</Card> : null}
           {nodes}
+          {busy ? (
+            <Card variant="msg-row" key="thinking">
+              <Card variant="msg-avatar" aria-hidden="true"><BrandImage kind="message" src={brandSrc(thread ? 'generic' : 'quorum')} alt="" /></Card>
+              <Card variant="msg-body">
+                <Card variant="thinking-bubble">
+                  <Text type="supporting" color="secondary">{thread ? title + ' 正在思考' : 'Quorum 正在思考'}</Text>
+                  <Card variant="thinking-dots" aria-hidden="true">
+                    <Card variant="thinking-dot" />
+                    <Card variant="thinking-dot" />
+                    <Card variant="thinking-dot" />
+                  </Card>
+                </Card>
+              </Card>
+            </Card>
+          ) : null}
         </Card>
       </Card>
       {!atBottom ? (
