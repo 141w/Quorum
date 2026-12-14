@@ -306,9 +306,9 @@ export class Quorum {
       }
       // @Quorum：走巡检，且用独立配额。
       if (mentionsQuorum(text)) { this.schedule('mention'); return; }
-      // 普通闲聊默认不惊动群主；只有存在未结束线程时才巡检——
-      // 那时人可能在说「算了不用了」，需要群主去收尾。
-      if (this.openThreads().length > 0) this.schedule('group-message');
+      // 群聊里的直接发言也交给群主处理：没有这行时，未 @ 人且没有未结束线程的消息
+      // 只会入库，不会生成任何回复，用户看到的就是「发了但没人理」。
+      this.schedule('group-message');
       return;
     }
     if (kind === 'message.created') {

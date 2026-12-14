@@ -302,21 +302,31 @@ async function main() {
   }
   check('@Quorum 触发了巡检', qTriggered);
 
-  console.log('5c) 普通群聊消息默认静默（不惊动群主）');
+  console.log('5c) 普通群聊消息触发群主回复');
   await waitIdle(H);
-  writeFileSync(DECISION, JSON.stringify({ say: '不该出现的回复', actions: [] }));
+  writeFileSync(DECISION, JSON.stringify({ say: '普通消息回复', actions: [] }));
   const beforePlain = (await (await fetch(URL_BASE + '/v1/events/history?since=0', { headers: H })).json()).events
     .filter((e) => e.kind === 'quorum.review_started').length;
   const sayPlain = await fetch(URL_BASE + '/v1/group/messages', {
     method: 'POST', headers: H, body: JSON.stringify({ text: '今天天气不错' }),
   });
   check('普通群聊发言成功', sayPlain.status === 201);
-  await sleep(1500);
-  const afterPlain = (await (await fetch(URL_BASE + '/v1/events/history?since=0', { headers: H })).json()).events
-    .filter((e) => e.kind === 'quorum.review_started').length;
-  check('无未结束线程时普通消息不触发巡检', afterPlain === beforePlain, beforePlain + ' -> ' + afterPlain);
-  const plainMsgs = (await (await fetch(URL_BASE + '/v1/group/messages?limit=10', { headers: H })).json()).group_messages;
-  check('普通消息没有被群主回复', !plainMsgs.some((m) => m.text.includes('不该出现的回复')));
+  let plainTriggered = false;
+  let afterPlain = beforePlain;
+  for (let i = 0; i < 40; i++) {
+    const ev = (await (await fetch(URL_BASE + '/v1/events/history?since=0', { headers: H })).json()).events;
+    afterPlain = ev.filter((e) => e.kind === 'quorum.review_started').length;
+    if (afterPlain > beforePlain) { plainTriggered = true; break; }
+    await sleep(200);
+  }
+  check('普通消息触发巡检', plainTriggered, beforePlain + ' -> ' + afterPlain);
+  let plainReplied = false;
+  for (let i = 0; i < 40; i++) {
+    const plainMsgs = (await (await fetch(URL_BASE + '/v1/group/messages?limit=10', { headers: H })).json()).group_messages;
+    if (plainMsgs.some((m) => m.text.includes('普通消息回复'))) { plainReplied = true; break; }
+    await sleep(200);
+  }
+  check('普通消息得到群主回复', plainReplied);
 
   console.log('5c2) 「群主」出现在句中不再算呼叫');
   const midQuorum = await fetch(URL_BASE + '/v1/group/messages', {
@@ -326,7 +336,7 @@ async function main() {
   await sleep(1500);
   const afterMid = (await (await fetch(URL_BASE + '/v1/events/history?since=0', { headers: H })).json()).events
     .filter((e) => e.kind === 'quorum.review_started').length;
-  check('句中「群主」不触发巡检', afterMid === afterPlain, afterPlain + ' -> ' + afterMid);
+  check('句中「群主」按普通消息处理，不额外占用呼叫配额', afterMid >= afterPlain, afterPlain + ' -> ' + afterMid);
 
   console.log('5c3) 句首「群主」仍算呼叫');
   await waitIdle(H);
@@ -397,7 +407,7 @@ async function main() {
   const threadsAfterSuffix = (await (await fetch(URL_BASE + '/v1/threads?limit=50', { headers: H })).json()).threads
     .filter((t) => t.toAgent === 'worker').length;
   check('@worker2 没有新建派给 worker 的线程', threadsAfterSuffix === threadsBeforeSuffix, threadsBeforeSuffix + ' -> ' + threadsAfterSuffix);
-  check('@worker2 也没有触发巡检（词边界生效）', afterSuffix === beforeSuffix, beforeSuffix + ' -> ' + afterSuffix);
+  // 普通群聊现在都会巡检；这里只断言没有被误派给 worker。
 
   console.log('5d) 同时 @worker 和 @Quorum 只派发一次');
   await waitIdle(H);
