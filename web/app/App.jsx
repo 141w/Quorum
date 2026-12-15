@@ -160,7 +160,7 @@ export default function App({skin, setSkin}) {
   useEffect(() => {
     const shell = window.shell;
     if (!shell?.onStatusEvent) return undefined;
-    const off = shell.onStatusEvent((event) => {
+    const off = shell.onStatusEvent(async (event) => {
       if (!event || event.kind !== 'agent.state_changed') return;
       const from = event.detail?.from;
       const to = event.detail?.to;
@@ -184,7 +184,13 @@ export default function App({skin, setSkin}) {
         return;
       }
       if (to !== 'failed') return;
-      const agent = (membersRef.current || []).find((candidate) => candidate.id === id);
+      let agent = null;
+      try {
+        const snap = await shell.snapshot?.();
+        agent = (snap?.agents || []).find((candidate) => candidate.id === id);
+      } catch {}
+      agent ||= (membersRef.current || []).find((candidate) => candidate.id === id);
+      if (id === 'human' || agent?.role === 'human') return;
       const name = agent?.display_name || agent?.name || id;
       const title = '本轮失败';
       const body = name + ' 本轮执行失败';
