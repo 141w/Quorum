@@ -1,4 +1,4 @@
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {useToast} from '@astryxdesign/core/Toast';
 import {Text} from '@astryxdesign/core/Text';
 import {Card} from '@astryxdesign/core/Card';
@@ -60,7 +60,32 @@ function UnreadBar({count, onClick}) {
 
 export default function App({skin, setSkin}) {
   const omb = useOmb();
-  const showToast = useToast();
+  const baseToast = useToast();
+  const showToast = useCallback((options) => {
+    if (!options?.onClick) return baseToast(options);
+    const {onClick, actionLabel, ...rest} = options;
+    return baseToast({
+      ...rest,
+      renderContent: ({body, dismiss}) => (
+        <Card
+          variant="toast-action"
+          role="button"
+          tabIndex={0}
+          aria-label={actionLabel || '查看'}
+          onClick={() => { dismiss(); onClick(); }}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' && event.key !== ' ') return;
+            event.preventDefault();
+            dismiss();
+            onClick();
+          }}
+        >
+          {body}
+          <Text type="supporting" color="accent">{actionLabel || '查看'}</Text>
+        </Card>
+      ),
+    });
+  }, [baseToast]);
   // 兼容旧调用点（少量非组件路径仍读全局）。在 effect 里写而不是 render 期：
   // render 期改全局属于副作用，并发渲染下会被重复执行。
   useEffect(() => {
@@ -78,6 +103,7 @@ export default function App({skin, setSkin}) {
   // effect 里的事件回调需要读到最新值，用 ref 避免闭包捕获旧的 inGroup。
   const inGroupRef = useRef(false);
   const membersRef = useRef(omb.members);
+  const selectAgentRef = useRef(null);
   membersRef.current = omb.members;
   const busyStartsRef = useRef({});
   const [model, setModel] = useState('');
@@ -184,24 +210,34 @@ export default function App({skin, setSkin}) {
         return;
       }
       if (to !== 'failed') return;
+      let snap = null;
       let agent = null;
       try {
-        const snap = await shell.snapshot?.();
+        snap = await shell.snapshot?.();
         agent = (snap?.agents || []).find((candidate) => candidate.id === id);
       } catch {}
       agent ||= (membersRef.current || []).find((candidate) => candidate.id === id);
       if (id === 'human' || agent?.role === 'human') return;
       const name = agent?.display_name || agent?.name || id;
       const title = '本轮失败';
-      const body = name + ' 本轮执行失败';
+      const message = name + ' 本轮执行失败';
+      const failedThread = (snap?.attention || []).find((item) => item.kind === 'failed_thread' && item.to === id);
+      const threadId = failedThread?.thread_id || null;
       if (document.hasFocus()) {
-        showToast({body: <Text>{title}：{body}</Text>, type: 'error', autoHideDuration: 6000, uniqueID: 'agent-' + id + '-failed'});
+        showToast({
+          body: <Text>{title}：{message}</Text>,
+          type: 'error',
+          autoHideDuration: 6000,
+          uniqueID: 'agent-' + id + '-failed',
+          actionLabel: threadId ? '查看会诊' : '查看 Agent',
+          onClick: () => { if (threadId) void omb.openThread(threadId); else void selectAgentRef.current?.(agent); },
+        });
       } else {
-        void shell.notify?.({title: 'Quorum · ' + title, body});
+        void shell.notify?.({title: 'Quorum · ' + title, body: message});
       }
     });
     return () => off?.();
-  }, [showToast]);
+  }, [showToast, omb.openThread]);
 
   // 重启后回到上次的视图：若上次停在某个 Agent，重新打开它的原生面板。
   const restoredRef = useRef(false);
@@ -419,6 +455,7 @@ export default function App({skin, setSkin}) {
     const route = await openNative(agent);
     if (route) setNative({agent, route});
   }
+  selectAgentRef.current = selectAgent;
 
   async function closeNativeView() {
     await closeNative();
