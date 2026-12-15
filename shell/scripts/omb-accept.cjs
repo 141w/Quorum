@@ -177,7 +177,7 @@ app.whenReady().then(async () => {
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'b', modifiers: ['meta'] });
     await sleep(600);
     const afterW = await evalJs(win, 'document.querySelector("[data-testid=sidebar]")?.getBoundingClientRect().width || 0');
-    check('⌘B 切换到 88px rail', Number(afterW) === 88, { beforeW, afterW });
+    check('⌘B 切换到 64px rail', Number(afterW) === 64, { beforeW, afterW });
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'b', modifiers: ['meta'] });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'b', modifiers: ['meta'] });
     await sleep(600);

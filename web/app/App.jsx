@@ -5,6 +5,7 @@ import {Card} from '@astryxdesign/core/Card';
 import Sidebar from './Sidebar';
 import Onboarding from './Onboarding';
 import ChatView from './ChatView';
+import StatusBar from './StatusBar';
 import NativeView from './NativeView';
 import SettingsView from './SettingsView';
 import PluginMarketView from './PluginMarketView';
@@ -545,6 +546,7 @@ export default function App({skin, setSkin}) {
   return (
     <Card variant="app-shell">
       <Card variant="app-backdrop" aria-hidden="true" />
+      <Card variant="app-body">
       <Sidebar
         quorum={omb.quorum}
         members={omb.members}
@@ -603,6 +605,8 @@ export default function App({skin, setSkin}) {
           />
         )}
       </Card>
+      </Card>
+      <StatusBar online={omb.online} model={model} snapshot={omb.quorum?.snapshot} onRefresh={() => { void omb.refresh(); void refreshModel(); }} />
       {!onboarded ? <Onboarding onDone={finishOnboarding} /> : null}
     </Card>
   );

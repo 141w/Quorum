@@ -6,7 +6,7 @@ import {TextInput} from '@astryxdesign/core/TextInput';
 import {Icon} from '@astryxdesign/core/Icon';
 import {Popover} from '@astryxdesign/core/Popover';
 import {Item} from '@astryxdesign/core/Item';
-import {BellIcon, Cog6ToothIcon, MagnifyingGlassIcon, PuzzlePieceIcon} from '@heroicons/react/24/outline';
+import {BellIcon, ChatBubbleLeftEllipsisIcon, Cog6ToothIcon, MagnifyingGlassIcon, PuzzlePieceIcon, ViewColumnsIcon} from '@heroicons/react/24/outline';
 import AgentHud from './AgentHud';
 
 const SearchIcon = (props) => React.createElement(Icon, {...props, icon: MagnifyingGlassIcon, size: 'xsm', color: 'disabled'});
@@ -113,7 +113,15 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
   const busyCount = members.filter((a) => a.state === 'busy' || a.state === 'waiting').length;
   return (
     <Card data-testid="sidebar" variant="sidebar" data-state={rail ? 'rail' : 'expanded'} width={rail ? 64 : size} height="100%">
-      <HStack height={46} paddingInlineStart={72} />
+      {rail ? <HStack height={46} paddingInlineStart={72} /> : (
+        <Card variant="sidebar-brandrow">
+          <Text type="sidebar-brand">Quorum</Text>
+          <StackItem size="fill" />
+          <Card variant="sidebar-chrome-btn" role="button" tabIndex={0} aria-label="切换侧边栏" title="切换侧边栏（⌘B）" onClick={() => window.dispatchEvent(new KeyboardEvent('keydown', {key: 'b', metaKey: true, ctrlKey: true, bubbles: true}))} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); window.dispatchEvent(new KeyboardEvent('keydown', {key: 'b', metaKey: true, ctrlKey: true, bubbles: true})); } }}>
+            <Icon icon={ViewColumnsIcon} size="sm" color="secondary" />
+          </Card>
+        </Card>
+      )}
       {rail ? null : <Card variant="search-icon"><Icon icon={MagnifyingGlassIcon} size="xsm" color="tertiary" /></Card>}
       {rail ? null : (
         <TextInput
@@ -127,8 +135,20 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
           placeholder="搜索"
         />
       )}
+      {rail ? null : (
+        <Card variant="sidebar-nav">
+          <Card variant="sidebar-nav-item" role="button" tabIndex={0} aria-label="会话" onClick={() => onQuorum?.()} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onQuorum?.(); } }}>
+            <Icon icon={ChatBubbleLeftEllipsisIcon} size="sm" color="secondary" />
+            <Text type="sidebar-nav-label">会话</Text>
+          </Card>
+          <Card variant="sidebar-nav-item" role="button" tabIndex={0} aria-label="插件市场" onClick={() => onMarket?.()} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onMarket?.(); } }}>
+            <Icon icon={PuzzlePieceIcon} size="sm" color="secondary" />
+            <Text type="sidebar-nav-label">插件市场</Text>
+          </Card>
+        </Card>
+      )}
       <VStack gap={0} isScrollable paddingInline={rail ? 0 : 2}>
-        {rail ? null : <Text type="group-label" color="secondary">会诊</Text>}
+        {rail ? null : (<Card variant="sidebar-section-row"><Text type="sidebar-section-title" color="secondary">会诊</Text></Card>)}
         <AgentRow
           agent={quorum || {id: 'quorum', display_name: 'Quorum 会诊群', runtime: 'quorum', state: 'idle'}}
           selected={selected === 'quorum'}
@@ -138,7 +158,7 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
           unread={groupUnread}
           busyCount={busyCount}
         />
-        {rail ? null : <Text type="group-label" color="secondary">本机 Agent</Text>}
+        {rail ? null : (<Card variant="sidebar-section-row"><Text type="sidebar-section-title" color="secondary">本机 Agent</Text><StackItem size="fill" /><Card variant="sidebar-host-count">{members.length}</Card></Card>)}
         {visible.map((agent) => (
           <AgentRow key={agent.id} agent={agent} selected={selected === agent.id} onSelect={onSelect} rail={rail} doneInfo={doneAgents[agent.id]} />
         ))}
