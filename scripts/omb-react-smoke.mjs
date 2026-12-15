@@ -147,7 +147,7 @@ check('DSH 桌面应用兼容旧键', shellDesktopPane.includes("apps['dsh-deskt
 check('窗口接受第一下点击', shellWindow.includes('acceptFirstMouse: true'));
 check('Agent 页可进入设置', app.includes('async function openSettings') && app.includes('await closeNativeView()') && app.includes('onOpenSettings={(tab) => void openSettings(tab)}'));
 check('完成提醒由状态事件驱动', app.includes('onStatusEvent') && app.includes('agent.state_changed'));
-check('完成提醒有 toast 与系统通知', app.includes('useToast') && app.includes('showToast') && app.includes('shell.notify'));
+check('失败提醒有 toast 与系统通知，成功不再弹', app.includes('useToast') && app.includes('if (to !== \'failed\') return;') && app.includes('showToast') && app.includes('shell.notify') && !app.includes('已完成本轮回复'));
 check('侧栏完成信息在右侧显示用时', sidebar.includes('doneInfo.durationS') && sidebar.includes('已用时') && css.includes('.row-state.st-done') && app.includes('busyStartsRef'));
 check('系统通知 IPC 已接入', shellIpc.includes('shell:notify') && preload.includes('notify:'));
 check('禁用原生全屏改用 simple fullscreen', shellWindow.includes('fullscreenable: false') && shellIpc.includes('setSimpleFullScreen') && preload.includes('toggleFullScreen'));

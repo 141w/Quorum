@@ -177,18 +177,19 @@ export default function App({skin, setSkin}) {
         return;
       }
       if (from !== 'busy' && from !== 'waiting') return;
-      const agent = (membersRef.current || []).find((candidate) => candidate.id === id);
-      const name = agent?.display_name || agent?.name || id;
-      if (to !== 'idle' && to !== 'done' && to !== 'waiting' && to !== 'failed') return;
-      const title = to === 'failed' ? '本轮失败' : to === 'waiting' ? '需要你确认' : '本轮完成';
-      const body = to === 'failed' ? name + ' 本轮执行失败' : to === 'waiting' ? name + ' 正在等你回复' : name + ' 已完成本轮回复';
       if (to === 'idle' || to === 'done') {
         const started = busyStartsRef.current[id];
         const durationS = started ? Math.max(1, Math.round((Date.now() - started) / 1000)) : null;
         setDoneAgents((previous) => ({...previous, [id]: {at: Date.now(), durationS}}));
+        return;
       }
+      if (to !== 'failed') return;
+      const agent = (membersRef.current || []).find((candidate) => candidate.id === id);
+      const name = agent?.display_name || agent?.name || id;
+      const title = '本轮失败';
+      const body = name + ' 本轮执行失败';
       if (document.hasFocus()) {
-        showToast({body: <Text>{title}：{body}</Text>, type: to === 'failed' ? 'error' : 'info', autoHideDuration: 6000, uniqueID: 'agent-' + id + '-' + to});
+        showToast({body: <Text>{title}：{body}</Text>, type: 'error', autoHideDuration: 6000, uniqueID: 'agent-' + id + '-failed'});
       } else {
         void shell.notify?.({title: 'Quorum · ' + title, body});
       }
