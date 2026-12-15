@@ -458,8 +458,8 @@ export class Quorum {
       if (parsed.say) {
         this.deps.emit('quorum.stage', null, quorum.id, { stage: 'replying', label: '发布群主回复', reason });
         this.say(quorum, parsed.say, cfg);
-      } else if (reason === 'mention' && actions.length === 0) {
-        // @Quorum 是明确呼叫：模型没给话也没动作时，至少回一句，避免群里「没人理」。
+      } else if ((reason === 'mention' || reason === 'group-message') && actions.length === 0) {
+        // 明确呼叫或直发群聊：模型没给话也没动作时，至少回一句，避免群里「没人理」。
         this.say(quorum, '收到，已查看当前群状态；暂时没有需要我派发或处理的动作。', cfg);
       }
       for (const action of actions) {

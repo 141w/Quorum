@@ -337,7 +337,7 @@ export default function ChatView({view, messages, quorum, members, threads, send
       if (!event) return;
       if (event.kind === 'quorum.review_started') setThinkingStage(event.detail?.reason === 'mention' ? '响应 @Quorum 呼叫' : '读取群聊上下文');
       else if (event.kind === 'quorum.stage' && event.detail?.label) setThinkingStage(String(event.detail.label));
-      else if (event.kind === 'quorum.review_finished' || event.kind === 'quorum.error') setThinkingStage('');
+      else if (event.kind === 'quorum.review_finished' || event.kind === 'quorum.error') { setThinkingStage(''); setAwaitingReply(false); }
     });
     return () => off?.();
   }, []);
