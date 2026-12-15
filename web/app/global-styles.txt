@@ -3348,3 +3348,10 @@ html[data-skin="daylight"] body,
 html[data-skin="midnight"] body {
   background-color: transparent;
 }
+
+/* rail 态底栏竖排，展开态单行 */
+[data-testid="sidebar"][data-state="rail"] [data-variant="sidebar-footer"] {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  padding: 6px 0;
+}
