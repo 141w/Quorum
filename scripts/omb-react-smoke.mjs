@@ -151,6 +151,9 @@ check('失败提醒有 toast 与系统通知，成功不再弹', app.includes('u
 check('失败 toast 排除 human 并从快照读显示名', app.includes("id === 'human' || agent?.role === 'human'") && app.includes('const snap = await shell.snapshot?.()'));
 check('失败 toast 可点击跳转并关闭', app.includes('renderContent') && app.includes('dismiss(); onClick();') && app.includes('查看会诊') && app.includes('variant="toast-action"'));
 check('侧栏完成信息在右侧显示用时', sidebar.includes('doneInfo.durationS') && sidebar.includes('已用时') && css.includes('.row-state.st-done') && app.includes('busyStartsRef'));
+check('toast 位于左下角并避开侧栏底部', main.includes("position: 'bottomStart'") && main.includes('--quorum-sidebar-width') && app.includes('--quorum-sidebar-width'));
+check('侧栏有通知铃铛与历史列表', sidebar.includes('notifications-btn') && sidebar.includes('NotificationPanel') && sidebar.includes('unreadNotifications') && app.includes('NOTIFICATIONS_KEY'));
+check('通知历史点击后自动关闭弹层', sidebar.includes('notificationsOpen') && sidebar.includes('onItemClick'));
 check('系统通知 IPC 已接入', shellIpc.includes('shell:notify') && preload.includes('notify:'));
 check('禁用原生全屏改用 simple fullscreen', shellWindow.includes('fullscreenable: false') && shellIpc.includes('setSimpleFullScreen') && preload.includes('toggleFullScreen'));
 check('主进程 focus 时保持 pane 前台', shellMain.includes("win.on('focus'") && shellMain.includes('pane.activate()'));

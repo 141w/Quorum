@@ -1,10 +1,12 @@
-import React from 'react';
+import React, {useState} from 'react';
 import {HStack, VStack, StackItem} from '@astryxdesign/core/Layout';
 import {Text} from '@astryxdesign/core/Text';
 import {Card} from '@astryxdesign/core/Card';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {Icon} from '@astryxdesign/core/Icon';
-import {Cog6ToothIcon, MagnifyingGlassIcon, PuzzlePieceIcon} from '@heroicons/react/24/outline';
+import {Popover} from '@astryxdesign/core/Popover';
+import {Item} from '@astryxdesign/core/Item';
+import {BellIcon, Cog6ToothIcon, MagnifyingGlassIcon, PuzzlePieceIcon} from '@heroicons/react/24/outline';
 import AgentHud from './AgentHud';
 
 const SearchIcon = (props) => React.createElement(Icon, {...props, icon: MagnifyingGlassIcon, size: 'xsm', color: 'disabled'});
@@ -62,12 +64,13 @@ function AgentRow({agent, selected, onSelect, primary, rail, doneInfo, unread = 
   );
 }
 
-function FootRow({label, icon, onClick, rail, id}) {
+function FootRow({label, icon, onClick, rail, id, badge = 0}) {
   return (
     <Card data-testid={id} variant="footrow" role="button" tabIndex={0} aria-label={label} onClick={onClick} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onClick?.(); } }}>
       <Card variant="footrow-inner">
         {rail ? <StackItem size="fill" /> : <Text type="foot-label" color="row-primary">{label}</Text>}
         {rail ? null : <StackItem size="fill" />}
+        {badge > 0 ? <Card variant="footrow-badge">{badge > 99 ? '99+' : badge}</Card> : null}
         <Icon icon={icon} size="sm" color="secondary" />
         {rail ? <StackItem size="fill" /> : null}
       </Card>
@@ -75,10 +78,38 @@ function FootRow({label, icon, onClick, rail, id}) {
   );
 }
 
-export default function Sidebar({quorum, members, selected, onSelect, onQuorum, onSettings, onMarket, filter, setFilter, size, onResizeStart, doneAgents = {}, groupUnread = 0}) {
+function NotificationPanel({notifications, onClear, onOpen, onItemClick}) {
+  return (
+    <Card variant="notification-panel">
+      <Card variant="notification-head">
+        <Text type="supporting" color="primary">通知</Text>
+        <StackItem size="fill" />
+        <Card variant="notification-clear" role="button" tabIndex={0} aria-label="清空通知" onClick={onClear} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onClear?.(); } }}>
+          <Text type="supporting" color="secondary">清空</Text>
+        </Card>
+      </Card>
+      {notifications.length ? notifications.map((item) => (
+        <Item
+          key={item.id}
+          data-testid="notification-row"
+          label={item.title}
+          description={item.message}
+          descriptionLines={2}
+          onClick={() => { onOpen?.(item); onItemClick?.(); }}
+          endContent={<Text type="supporting" color="disabled">{relTime(Math.round((Date.now() - item.at) / 1000))}</Text>}
+        />
+      )) : (
+        <Card variant="notification-empty"><Text type="supporting" color="secondary">暂无通知</Text></Card>
+      )}
+    </Card>
+  );
+}
+
+export default function Sidebar({quorum, members, selected, onSelect, onQuorum, onSettings, onMarket, filter, setFilter, size, onResizeStart, doneAgents = {}, groupUnread = 0, notifications = [], unreadNotifications = 0, onNotificationsOpen, onNotificationClear, onNotificationOpen}) {
   const q = filter.trim().toLowerCase();
   const visible = members.filter((a) => !q || String(a.display_name || a.id).toLowerCase().includes(q) || String(a.id).toLowerCase().includes(q));
   const rail = size < 168;
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const busyCount = members.filter((a) => a.state === 'busy' || a.state === 'waiting').length;
   return (
     <Card data-testid="sidebar" variant="sidebar" data-state={rail ? 'rail' : 'expanded'} width={rail ? 64 : size} height="100%">
@@ -117,6 +148,18 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
       </VStack>
       <StackItem size="fill" />
       <Card variant="sidebar-footer">
+        <Popover
+          label="通知中心"
+          placement="above"
+          alignment="start"
+          width={320}
+          padding={0}
+          isOpen={notificationsOpen}
+          onOpenChange={(open) => { setNotificationsOpen(open); if (open) onNotificationsOpen?.(); }}
+          content={<NotificationPanel notifications={notifications} onClear={onNotificationClear} onOpen={onNotificationOpen} onItemClick={() => setNotificationsOpen(false)} />}
+        >
+          <FootRow id="notifications-btn" label="通知" icon={BellIcon} badge={unreadNotifications} rail={rail} />
+        </Popover>
         <FootRow id="market-btn" label="插件市场" icon={PuzzlePieceIcon} onClick={onMarket} rail={rail} />
         <FootRow id="settings-btn" label="设置" icon={Cog6ToothIcon} onClick={onSettings} rail={rail} />
       </Card>

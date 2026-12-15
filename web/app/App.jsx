@@ -12,6 +12,14 @@ import {useOmb} from './useOmb';
 import {closeNative, openNative} from './bridge';
 
 const LAST_SEEN_KEY = 'quorum.omb.groupLastSeen';
+const NOTIFICATIONS_KEY = 'quorum.omb.notifications';
+
+function readNotifications() {
+  try {
+    const value = JSON.parse(window.localStorage.getItem(NOTIFICATIONS_KEY) || '[]');
+    return Array.isArray(value) ? value.slice(0, 50) : [];
+  } catch { return []; }
+}
 
 function readLastSeen() {
   try {
@@ -61,9 +69,25 @@ function UnreadBar({count, onClick}) {
 export default function App({skin, setSkin}) {
   const omb = useOmb();
   const baseToast = useToast();
+  const [notifications, setNotifications] = useState(readNotifications);
+  const recordNotification = useCallback((options) => {
+    const message = options?.history?.message || (typeof options?.body === 'string' ? options.body : '');
+    if (!message) return;
+    const entry = {
+      id: String(Date.now()) + '-' + Math.random().toString(36).slice(2, 7),
+      title: options?.history?.title || (options?.type === 'error' ? '错误' : '通知'),
+      message,
+      type: options?.type || 'info',
+      action: options?.history?.action || null,
+      at: Date.now(),
+      read: false,
+    };
+    setNotifications((previous) => [entry, ...previous].slice(0, 50));
+  }, []);
   const showToast = useCallback((options) => {
+    recordNotification(options);
     if (!options?.onClick) return baseToast(options);
-    const {onClick, actionLabel, ...rest} = options;
+    const {onClick, actionLabel, history, ...rest} = options;
     return baseToast({
       ...rest,
       renderContent: ({body, dismiss}) => (
@@ -85,7 +109,7 @@ export default function App({skin, setSkin}) {
         </Card>
       ),
     });
-  }, [baseToast]);
+  }, [baseToast, recordNotification]);
   // 兼容旧调用点（少量非组件路径仍读全局）。在 effect 里写而不是 render 期：
   // render 期改全局属于副作用，并发渲染下会被重复执行。
   useEffect(() => {
@@ -97,6 +121,10 @@ export default function App({skin, setSkin}) {
   const [marketOpen, setMarketOpen] = useState(false);
   const [native, setNative] = useState(null);
   const [doneAgents, setDoneAgents] = useState({});
+  useEffect(() => {
+    try { window.localStorage.setItem(NOTIFICATIONS_KEY, JSON.stringify(notifications)); } catch {}
+  }, [notifications]);
+  const unreadNotifications = notifications.filter((item) => !item.read).length;
   const [selected, setSelected] = useState(() => readLastView());
   // 群聊有新消息、但人正停在 Agent 原生视图或设置页时，提示他切回会诊。
   const [groupUnread, setGroupUnread] = useState(0);
@@ -117,6 +145,9 @@ export default function App({skin, setSkin}) {
       return saved >= 168 && saved <= 420 ? Math.round(saved) : 280;
     } catch { return 280; }
   });
+  useEffect(() => {
+    document.documentElement.style.setProperty('--quorum-sidebar-width', (size < 168 ? 64 : size) + 'px');
+  }, [size]);
   const [onboarded, setOnboarded] = useState(() => {
     try { return window.localStorage.getItem('quorum.omb.onboarded') === '1'; } catch { return true; }
   });
@@ -230,6 +261,7 @@ export default function App({skin, setSkin}) {
           autoHideDuration: 6000,
           uniqueID: 'agent-' + id + '-failed',
           actionLabel: threadId ? '查看会诊' : '查看 Agent',
+          history: {title: '本轮失败', message, action: threadId ? {kind: 'thread', id: threadId} : {kind: 'agent', id}},
           onClick: () => { if (threadId) void omb.openThread(threadId); else void selectAgentRef.current?.(agent); },
         });
       } else {
@@ -493,6 +525,23 @@ export default function App({skin, setSkin}) {
     await omb.openGroup();
   }
 
+  function markNotificationsRead() {
+    setNotifications((previous) => previous.map((item) => item.read ? item : {...item, read: true}));
+  }
+
+  function clearNotifications() {
+    setNotifications([]);
+  }
+
+  function openNotification(item) {
+    markNotificationsRead();
+    if (item.action?.kind === 'thread') { void omb.openThread(item.action.id); return; }
+    if (item.action?.kind === 'agent') {
+      const agent = (omb.members || []).find((candidate) => candidate.id === item.action.id);
+      if (agent) void selectAgentRef.current?.(agent);
+    }
+  }
+
   return (
     <Card variant="app-shell">
       <Card variant="app-backdrop" aria-hidden="true" />
@@ -512,6 +561,11 @@ export default function App({skin, setSkin}) {
         onResizeStart={startResize}
         doneAgents={doneAgents}
         groupUnread={inGroup ? 0 : groupUnread}
+        notifications={notifications}
+        unreadNotifications={unreadNotifications}
+        onNotificationsOpen={markNotificationsRead}
+        onNotificationClear={clearNotifications}
+        onNotificationOpen={openNotification}
       />
       {groupUnread > 0 && !inGroup ? <UnreadBar count={groupUnread} onClick={() => void selectQuorum()} /> : null}
       <Card variant="app-main" id="ombNativeHost">

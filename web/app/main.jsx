@@ -64,7 +64,10 @@ function Root() {
       <Theme theme={themes[defaultThemeSlug]} mode={mode}>
         {/* LayerProvider 统一承载 Toast 与浮层：不包会让 Toast 脱离 #root 自挂载，
             bottomEnd / maxVisible:3 等配置全部失效，控制台还会报 LayerProvider 警告。 */}
-        <LayerProvider toast={{position: 'bottomEnd', maxVisible: 3}}>
+        <LayerProvider
+          inset={{inlineStart: 'calc(var(--quorum-sidebar-width, 280px) + 16px)', blockEnd: '144px'}}
+          toast={{position: 'bottomStart', maxVisible: 3}}
+        >
           <App skin={skin} setSkin={setSkin} />
         </LayerProvider>
       </Theme>
