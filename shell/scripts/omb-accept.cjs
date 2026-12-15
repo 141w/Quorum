@@ -12,7 +12,7 @@
 const { app, BrowserWindow } = require('electron');
 const { mkdirSync, writeFileSync, rmSync, existsSync } = require('node:fs');
 const { join } = require('node:path');
-const { spawn, execSync } = require('node:child_process');
+const { spawn, execFileSync } = require('node:child_process');
 const { tmpdir } = require('node:os');
 
 const OUT = process.env.SHELL_ACCEPT_OUT || join(tmpdir(), 'quorum-accept');
@@ -80,11 +80,13 @@ async function stopIsolatedHub() {
 /** 退出后不得残留本进程拉起的 quorum-status。 */
 function assertNoOrphanStatus() {
   try {
-    const out = execSync('ps axo pid,ppid,command | grep quorum-status | grep -v grep || true', { encoding: 'utf8' });
-    const mine = out.split('\n').filter((line) => line.includes(String(process.pid)));
+    // 不用 shell 管道：管道会把 ps 的失败吃掉，grep 无匹配时也要靠退出码区分。
+    const out = execFileSync('ps', ['axo', 'pid,ppid,command'], { encoding: 'utf8' });
+    const mine = out.split('\n').filter((line) => line.includes('quorum-status') && line.includes(String(process.pid)));
     check('退出后无残留 quorum-status 子进程', mine.length === 0, mine.slice(0, 3));
-  } catch {
-    check('退出后无残留 quorum-status 子进程', true);
+  } catch (err) {
+    // 探测失败就是无法证明干净，不能算通过。
+    check('退出后无残留 quorum-status 子进程', false, String(err && err.message || err).slice(0, 200));
   }
 }
 
