@@ -683,7 +683,7 @@ export class Quorum {
       '判断准则：',
       '- 求助方和被求助方都是 Agent 时，优先让最擅长该技能的成员处理；没有合适成员就 escalate。',
       '- 一个线程已经有答案（last_message.type=answer）且状态 completed，不要再派发或贴条。',
-      '- 群聊消息里只有明确 @Quorum（或 @steward）/ 提到群主时才需要回应；闲聊不要接。',
+      '- 除明确 @Quorum（或 @steward）外，只有本轮由群聊消息直接触发的这条发言需要回应；其它闲聊不要接。',
       '- 如果不知道该怎么办，escalate 比乱派发更安全。',
     ];
     if (browse) {
@@ -710,6 +710,14 @@ export class Quorum {
       '当前群状态（JSON）：',
       JSON.stringify(snapshot, null, 2),
     );
+    if (reason === 'group-message') {
+      lines.push(
+        '',
+        '【本轮由一条新的群聊消息触发】',
+        '请读 group_messages 里最新一条来自 human 的消息，并用 say 直接回应它的内容。',
+        'say 不能为空：可以简短，也可以说明你需要更多信息；不要装作没看见。',
+      );
+    }
     if (reason === 'mention') {
       lines.push(
         '',
