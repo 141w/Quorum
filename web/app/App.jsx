@@ -558,6 +558,7 @@ export default function App({skin, setSkin}) {
         onSettings={() => void openSettings()}
         onMarket={() => void openMarket()}
         onRefresh={() => void omb.refresh()}
+        onExpandRail={() => { setSize(280); try { window.localStorage.setItem('quorum.omb.sidebarWidth', '280'); } catch { /* ignore */ } }}
         filter={filter}
         setFilter={setFilter}
         size={size}

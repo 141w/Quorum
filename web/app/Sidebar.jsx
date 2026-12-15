@@ -67,8 +67,8 @@ function AgentRow({agent, selected, onSelect, primary, rail, doneInfo, unread = 
 
 function FootRow({label, icon, onClick, rail, id, badge = 0}) {
   return (
-    <Card data-testid={id} variant="footrow" role="button" tabIndex={0} aria-label={label} onClick={onClick} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onClick?.(); } }}>
-      <Card variant="footrow-inner">
+    <Card data-testid={id} variant={rail ? 'footrow-rail' : 'footrow'} role="button" tabIndex={0} aria-label={label} title={label} onClick={onClick} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onClick?.(); } }}>
+      <Card variant={rail ? 'footrow-rail-inner' : 'footrow-inner'}>
         {rail ? <StackItem size="fill" /> : <Text type="foot-label" color="row-primary">{label}</Text>}
         {rail ? null : <StackItem size="fill" />}
         {badge > 0 ? <Card variant="footrow-badge">{badge > 99 ? '99+' : badge}</Card> : null}
@@ -124,7 +124,7 @@ function NotificationPanel({notifications, onClear, onOpen, onItemClick}) {
   );
 }
 
-export default function Sidebar({quorum, members, selected, onSelect, onQuorum, onSettings, onMarket, onRefresh, filter, setFilter, size, onResizeStart, doneAgents = {}, groupUnread = 0, notifications = [], unreadNotifications = 0, onNotificationsOpen, onNotificationClear, onNotificationOpen}) {
+export default function Sidebar({quorum, members, selected, onSelect, onQuorum, onSettings, onMarket, onRefresh, onExpandRail, filter, setFilter, size, onResizeStart, doneAgents = {}, groupUnread = 0, notifications = [], unreadNotifications = 0, onNotificationsOpen, onNotificationClear, onNotificationOpen}) {
   const q = filter.trim().toLowerCase();
   const visible = members.filter((a) => !q || String(a.display_name || a.id).toLowerCase().includes(q) || String(a.id).toLowerCase().includes(q));
   const rail = size < 168;
@@ -233,18 +233,7 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
       <Card variant="sidebar-footer">
         {rail ? (
           <>
-            <Popover
-              label="通知中心"
-              placement="above"
-              alignment="start"
-              width={320}
-              padding={0}
-              isOpen={notificationsOpen}
-              onOpenChange={(open) => { setNotificationsOpen(open); if (open) onNotificationsOpen?.(); }}
-              content={<NotificationPanel notifications={notifications} onClear={onNotificationClear} onOpen={onNotificationOpen} onItemClick={() => setNotificationsOpen(false)} />}
-            >
-              <FootRow id="notifications-btn" label="通知" icon={BellIcon} badge={unreadNotifications} rail={rail} />
-            </Popover>
+            <FootRow id="rail-expand-btn" label="展开侧边栏" icon={ViewColumnsIcon} onClick={onExpandRail} rail={rail} />
             <FootRow id="market-btn" label="插件市场" icon={PuzzlePieceIcon} onClick={onMarket} rail={rail} />
             <FootRow id="settings-btn" label="设置" icon={Cog6ToothIcon} onClick={onSettings} rail={rail} />
           </>

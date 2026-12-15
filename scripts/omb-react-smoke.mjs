@@ -194,5 +194,7 @@ check('本机 Agent 与项目视图可切换', sidebar.includes('projectView') &
 
 check('分组标题仅文字可点且右侧有动作', sidebar.includes('sidebar-section-title-btn') && sidebar.includes('sidebar-section-action') && sidebar.includes('title={projectView'));
 
+check('rail 态用展开按钮替换通知', sidebar.includes('rail-expand-btn') && sidebar.includes('onExpandRail') && app.includes('onExpandRail') && !/rail \? \([\s\S]{0,400}notifications-btn/.test(sidebar));
+
 console.log('\nomb-react-smoke: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
