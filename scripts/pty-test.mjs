@@ -42,10 +42,16 @@ if (!canPty) {
   assert.match(r.stderr, /PTY 启动失败/);
   console.log('SKIP 本机无 PTY 设备；已验证 pty 模式优雅失败（CI 中会验证真 TTY）');
 } else {
-  writeFileSync(probe, "let s='';process.stdin.on('data',c=>{s+=c; if(s.includes('PING')){process.stdout.write('TTY='+process.stdin.isTTY+' GOT='+s.trim());process.exit(0);}});process.stdout.write('READY\n');");
+  // 注意：这里要写转义后的 \n，直接写换行会把 probe 源码截断成语法错误。
+  writeFileSync(probe, "let s='';process.stdin.on('data',c=>{s+=c; if(s.includes('PING')){process.stdout.write('TTY='+process.stdin.isTTY+' GOT='+s.trim());process.exit(0);}});process.stdout.write('READY\\n');");
   const rec = d.start({ threadId: 'thr_pty', agentId: 'fake', command: process.execPath, args: [probe], cwd: home, env: process.env, prompt: '', timeoutS: 10, pty: true, cols: 100, rows: 30 });
   await d.ping(rec.id);
   await d.resize(rec.id, 100, 30);
+  // 等 probe 打出 READY 再发输入：PTY 是异步的，提前写会把 'PING' 顶进源码首行。
+  for (let i = 0; i < 40; i += 1) {
+    try { if (readFileSync(join(home, 'sessions', rec.id + '.out'), 'utf8').includes('READY')) break; } catch { /* not yet */ }
+    await new Promise((r) => setTimeout(r, 50));
+  }
   await d.writeInput(rec.id, 'PING\r');
   const r = await d.wait(rec.id, 10);
   assert.equal(r.exitCode, 0, JSON.stringify(r));

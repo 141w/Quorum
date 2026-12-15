@@ -32,7 +32,11 @@ try {
 
 term.onData((d: string) => { try { appendFileSync(outPath, d); } catch {} });
 if (promptPath && existsSync(promptPath)) {
-  setTimeout(() => { try { term.write(readFileSync(promptPath, 'utf8') + '\r'); } catch {} }, 50);
+  // 空 prompt 不能发一个裸 \r：那会打到子进程 stdin 上，把脚本源码顶歪。
+  const promptText = readFileSync(promptPath, 'utf8');
+  if (promptText.length > 0) {
+    setTimeout(() => { try { term.write(promptText + '\r'); } catch {} }, 50);
+  }
 }
 
 let done = false;
@@ -50,6 +54,9 @@ term.onExit(({ exitCode, signal }: { exitCode: number; signal?: number }) => fin
 
 const server = createServer((socket) => {
   let buf = '';
+  // 客户端可能随时断开（例如 daemon 收到响应就 destroy）：
+  // 没有 error 监听时 EPIPE 会直接打崩整个 supervisor，socket 文件随之消失。
+  socket.on('error', () => { try { socket.destroy(); } catch {} });
   socket.on('data', (chunk) => {
     buf += chunk.toString('utf8');
     let i = buf.indexOf('\n');
@@ -58,9 +65,10 @@ const server = createServer((socket) => {
       buf = buf.slice(i + 1);
       const [op, ...rest] = line.split(' ');
       try {
+        // 每条命令都回一行：调用方按「收到整行」判定完成，不回就会等到超时。
         if (op === 'PING') socket.write('PONG\n');
-        else if (op === 'WRITE') term.write(Buffer.from(rest.join(' '), 'base64').toString('utf8'));
-        else if (op === 'RESIZE') term.resize(Number(rest[0]) || 80, Number(rest[1]) || 24);
+        else if (op === 'WRITE') { term.write(Buffer.from(rest.join(' '), 'base64').toString('utf8')); socket.write('OK\n'); }
+        else if (op === 'RESIZE') { term.resize(Number(rest[0]) || 80, Number(rest[1]) || 24); socket.write('OK\n'); }
         else socket.write('ERR unknown\n');
       } catch (err) { socket.write('ERR ' + String(err instanceof Error ? err.message : err) + '\n'); }
       i = buf.indexOf('\n');

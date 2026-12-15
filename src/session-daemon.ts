@@ -209,16 +209,36 @@ export class SessionDaemon {
     return this.command(id, 'PING');
   }
 
-  private command(id: string, line: string): Promise<void> {
+  private async command(id: string, line: string): Promise<void> {
     const rec = this.readRecord(id);
-    if (!rec?.pty || !rec.socketPath || !existsSync(rec.socketPath)) return Promise.reject(new Error('PTY 会话不可连接: ' + id));
+    if (!rec?.pty || !rec.socketPath) return Promise.reject(new Error('PTY 会话不可连接: ' + id));
+    // supervisor 是刚拉起的子进程：socket 要等它 listen 完才存在。
+    // 这里等一小段（最多 ~1.5s），否则 start() 之后立刻 ping/write 会误判成不可连接。
+    const sockPath = rec.socketPath;
+    for (let i = 0; i < 30 && !existsSync(sockPath); i += 1) {
+      if (existsSync(rec.exitPath)) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    if (!existsSync(sockPath)) return Promise.reject(new Error('PTY 会话不可连接: ' + id));
     return new Promise((resolve, reject) => {
-      const socket = connect(rec.socketPath!);
+      const socket = connect(sockPath);
       let out = '';
       const timer = setTimeout(() => { socket.destroy(); reject(new Error('PTY 命令超时')); }, 2000);
       socket.on('connect', () => socket.write(line + '\n'));
-      socket.on('data', (d) => { out += d.toString(); });
-      socket.on('end', () => { clearTimeout(timer); out.startsWith('ERR') ? reject(new Error(out)) : resolve(); });
+      // supervisor 回一行就结束本次调用（它不会主动关连接），
+      // 因此拿到整行响应就 resolve，不能等 'end' 否则永远超时。
+      socket.on('data', (d) => {
+        out += d.toString();
+        if (out.includes('\n')) {
+          clearTimeout(timer);
+          socket.destroy();
+          out.startsWith('ERR') ? reject(new Error(out.trim())) : resolve();
+        }
+      });
+      socket.on('end', () => {
+        clearTimeout(timer);
+        out.startsWith('ERR') ? reject(new Error(out.trim())) : resolve();
+      });
       socket.on('error', (err) => { clearTimeout(timer); reject(err); });
     });
   }
