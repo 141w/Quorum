@@ -188,5 +188,9 @@ check('Orca 风 token 已定义', read('web/app/quorum-theme.ts').includes('--qu
 check('workspace / worktree 树接入侧栏', sidebar.includes('WorkspaceTree') && read('web/app/WorkspaceTree.jsx').includes('workspace-project-row') && read('web/app/WorkspaceTree.jsx').includes('workspace-row'));
 check('usage popover 已实现', read('web/app/StatusBar.jsx').includes('Popover') && read('web/app/StatusBar.jsx').includes('usage-panel') && read('web/app/StatusBar.jsx').includes('maxOpenThreads'));
 
+check('侧栏毛玻璃与标题避让红绿灯', read('web/app/quorum-theme.ts').includes('--quorum-sidebar-bg-glass') && read('web/app/quorum-theme.ts').includes("backdropFilter: 'blur(48px) saturate(220%)'") && read('web/app/quorum-theme.ts').includes("padding: '0px 12px 0px 104px'"));
+check('底部按钮为图标行且无重复市场入口', sidebar.includes('FootIcon') && sidebar.includes('footer-icons') && (sidebar.match(/id="market-btn"/g) || []).length === 2 && !sidebar.includes('sidebar-nav-label">插件市场'));
+check('本机 Agent 与项目视图可切换', sidebar.includes('projectView') && sidebar.includes('切换到项目视图') && sidebar.includes('WorkspaceTree'));
+
 console.log('\nomb-react-smoke: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

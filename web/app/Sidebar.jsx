@@ -6,7 +6,7 @@ import {TextInput} from '@astryxdesign/core/TextInput';
 import {Icon} from '@astryxdesign/core/Icon';
 import {Popover} from '@astryxdesign/core/Popover';
 import {Item} from '@astryxdesign/core/Item';
-import {BellIcon, ChatBubbleLeftEllipsisIcon, Cog6ToothIcon, MagnifyingGlassIcon, PuzzlePieceIcon, ViewColumnsIcon} from '@heroicons/react/24/outline';
+import {BellIcon, ChatBubbleLeftEllipsisIcon, Cog6ToothIcon, FolderIcon, MagnifyingGlassIcon, PuzzlePieceIcon, ViewColumnsIcon} from '@heroicons/react/24/outline';
 import AgentHud from './AgentHud';
 import WorkspaceTree from './WorkspaceTree';
 
@@ -79,6 +79,24 @@ function FootRow({label, icon, onClick, rail, id, badge = 0}) {
   );
 }
 
+function FootIcon({label, icon, onClick, id, badge = 0, active = false}) {
+  return (
+    <Card
+      data-testid={id}
+      variant={active ? 'foot-icon-btn-active' : 'foot-icon-btn'}
+      role="button"
+      tabIndex={0}
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onClick?.(); } }}
+    >
+      <Icon icon={icon} size="sm" color={active ? 'accent' : 'secondary'} />
+      {badge > 0 ? <Card variant="foot-icon-badge">{badge > 99 ? '99+' : badge}</Card> : null}
+    </Card>
+  );
+}
+
 function NotificationPanel({notifications, onClear, onOpen, onItemClick}) {
   return (
     <Card variant="notification-panel">
@@ -122,6 +140,7 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
   });
   const treeVisible = treeAgents.filter((agent) => !q || [agent.display_name, agent.id, agent.last_thread_title, agent.runtime, agent.cwd].some((value) => String(value || '').toLowerCase().includes(q)));
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [projectView, setProjectView] = useState(false);
   const busyCount = members.filter((a) => a.state === 'busy' || a.state === 'waiting').length;
   return (
     <Card data-testid="sidebar" variant="sidebar" data-state={rail ? 'rail' : 'expanded'} width={rail ? 64 : size} height="100%">
@@ -153,10 +172,6 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
             <Icon icon={ChatBubbleLeftEllipsisIcon} size="sm" color="secondary" />
             <Text type="sidebar-nav-label">会话</Text>
           </Card>
-          <Card variant="sidebar-nav-item" role="button" tabIndex={0} aria-label="插件市场" onClick={() => onMarket?.()} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onMarket?.(); } }}>
-            <Icon icon={PuzzlePieceIcon} size="sm" color="secondary" />
-            <Text type="sidebar-nav-label">插件市场</Text>
-          </Card>
         </Card>
       )}
       <VStack gap={0} isScrollable paddingInline={rail ? 0 : 2}>
@@ -170,13 +185,31 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
           unread={groupUnread}
           busyCount={busyCount}
         />
-        {rail ? null : (<Card variant="sidebar-section-row"><Text type="sidebar-section-title" color="secondary">本机 Agent</Text><StackItem size="fill" /><Card variant="sidebar-host-count">{members.length}</Card></Card>)}
-        {rail || filter.trim() ? (
+        {rail ? null : (
+          <Card
+            variant="sidebar-section-row"
+            role="button"
+            tabIndex={0}
+            aria-label={projectView ? '返回本机 Agent' : '切换到项目视图'}
+            aria-expanded={projectView}
+            onClick={() => setProjectView((value) => !value)}
+            onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setProjectView((value) => !value); } }}
+          >
+            <Icon icon={projectView ? FolderIcon : ChatBubbleLeftEllipsisIcon} size="xsm" color="secondary" />
+            <Text type="sidebar-section-title" color="secondary">{projectView ? '项目' : '本机 Agent'}</Text>
+            <StackItem size="fill" />
+            <Card variant="sidebar-host-count">{members.length}</Card>
+          </Card>
+        )}
+        {projectView && !rail && !filter.trim() ? (
+          <>
+            {rail ? null : (<Card variant="sidebar-section-row"><Text type="sidebar-section-title" color="secondary">工作区</Text></Card>)}
+            <WorkspaceTree agents={treeVisible} selected={selected} onSelect={onSelect} />
+          </>
+        ) : (
           visible.map((agent) => (
             <AgentRow key={agent.id} agent={agent} selected={selected === agent.id} onSelect={onSelect} rail={rail} doneInfo={doneAgents[agent.id]} />
           ))
-        ) : (
-          <WorkspaceTree agents={treeVisible} selected={selected} onSelect={onSelect} />
         )}
         {visible.length === 0 && !rail ? (
           <Text type="supporting" padding={2}>{filter.trim() ? '没有匹配的 Agent' : '还没有已注册的 Agent'}</Text>
@@ -184,20 +217,48 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
       </VStack>
       <StackItem size="fill" />
       <Card variant="sidebar-footer">
-        <Popover
-          label="通知中心"
-          placement="above"
-          alignment="start"
-          width={320}
-          padding={0}
-          isOpen={notificationsOpen}
-          onOpenChange={(open) => { setNotificationsOpen(open); if (open) onNotificationsOpen?.(); }}
-          content={<NotificationPanel notifications={notifications} onClear={onNotificationClear} onOpen={onNotificationOpen} onItemClick={() => setNotificationsOpen(false)} />}
-        >
-          <FootRow id="notifications-btn" label="通知" icon={BellIcon} badge={unreadNotifications} rail={rail} />
-        </Popover>
-        <FootRow id="market-btn" label="插件市场" icon={PuzzlePieceIcon} onClick={onMarket} rail={rail} />
-        <FootRow id="settings-btn" label="设置" icon={Cog6ToothIcon} onClick={onSettings} rail={rail} />
+        {rail ? (
+          <>
+            <Popover
+              label="通知中心"
+              placement="above"
+              alignment="start"
+              width={320}
+              padding={0}
+              isOpen={notificationsOpen}
+              onOpenChange={(open) => { setNotificationsOpen(open); if (open) onNotificationsOpen?.(); }}
+              content={<NotificationPanel notifications={notifications} onClear={onNotificationClear} onOpen={onNotificationOpen} onItemClick={() => setNotificationsOpen(false)} />}
+            >
+              <FootRow id="notifications-btn" label="通知" icon={BellIcon} badge={unreadNotifications} rail={rail} />
+            </Popover>
+            <FootRow id="market-btn" label="插件市场" icon={PuzzlePieceIcon} onClick={onMarket} rail={rail} />
+            <FootRow id="settings-btn" label="设置" icon={Cog6ToothIcon} onClick={onSettings} rail={rail} />
+          </>
+        ) : (
+          <>
+            <Card variant="footer-icons">
+              <FootIcon id="settings-btn" label="设置" icon={Cog6ToothIcon} onClick={onSettings} />
+              <Popover
+                label="通知中心"
+                placement="above"
+                alignment="start"
+                width={320}
+                padding={0}
+                isOpen={notificationsOpen}
+                onOpenChange={(open) => { setNotificationsOpen(open); if (open) onNotificationsOpen?.(); }}
+                content={<NotificationPanel notifications={notifications} onClear={onNotificationClear} onOpen={onNotificationOpen} onItemClick={() => setNotificationsOpen(false)} />}
+              >
+                <FootIcon id="notifications-btn" label="通知" icon={BellIcon} badge={unreadNotifications} />
+              </Popover>
+              <FootIcon id="market-btn" label="插件市场" icon={PuzzlePieceIcon} onClick={onMarket} />
+            </Card>
+            <Card variant="foot-icon-spacer" />
+            <Card variant="footer-icons">
+              <FootIcon id="project-toggle-btn" label={projectView ? '返回本机 Agent' : '切换到项目视图'} icon={FolderIcon} active={projectView} onClick={() => setProjectView((value) => !value)} />
+              <FootIcon id="rail-toggle-btn" label="切换侧边栏" icon={ViewColumnsIcon} onClick={() => window.dispatchEvent(new KeyboardEvent('keydown', {key: 'b', metaKey: true, ctrlKey: true, bubbles: true}))} />
+            </Card>
+          </>
+        )}
       </Card>
       <Card variant="resize-handle" role="separator" aria-label="调整侧边栏宽度" onPointerDown={onResizeStart} />
     </Card>
