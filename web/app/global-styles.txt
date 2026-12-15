@@ -3323,3 +3323,28 @@ input::placeholder, textarea::placeholder { color: var(--color-text-disabled); o
   100% { background-position: -200% 0; }
 }
 [data-thinking-timer] { font-variant-numeric: tabular-nums; }
+
+/* --- Orca 侧栏：分组标题仅文字可点，hover 有反馈 --- */
+[data-variant="sidebar-section-title-btn"]:hover {
+  background-color: color-mix(in srgb, var(--quorum-sidebar-fg) 8%, transparent);
+}
+[data-variant="sidebar-section-action"]:hover {
+  background-color: color-mix(in srgb, var(--quorum-sidebar-fg) 10%, transparent);
+}
+[data-variant="sidebar-section-actions"] {
+  opacity: 0.35;
+  transition: opacity 120ms ease;
+}
+[data-variant="sidebar-section-row"]:hover [data-variant="sidebar-section-actions"],
+[data-variant="sidebar-section-row"]:focus-within [data-variant="sidebar-section-actions"] {
+  opacity: 1;
+}
+[data-variant="foot-icon-btn"]:hover,
+[data-variant="foot-icon-btn-active"]:hover {
+  background-color: color-mix(in srgb, var(--quorum-sidebar-fg) 10%, transparent);
+}
+/* 让玻璃透出桌面：侧栏背景层不再被实色 body 盖住 */
+html[data-skin="daylight"] body,
+html[data-skin="midnight"] body {
+  background-color: transparent;
+}

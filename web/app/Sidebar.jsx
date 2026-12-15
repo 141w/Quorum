@@ -6,7 +6,7 @@ import {TextInput} from '@astryxdesign/core/TextInput';
 import {Icon} from '@astryxdesign/core/Icon';
 import {Popover} from '@astryxdesign/core/Popover';
 import {Item} from '@astryxdesign/core/Item';
-import {BellIcon, ChatBubbleLeftEllipsisIcon, Cog6ToothIcon, FolderIcon, MagnifyingGlassIcon, PuzzlePieceIcon, ViewColumnsIcon} from '@heroicons/react/24/outline';
+import {ArrowPathIcon, BellIcon, ChatBubbleLeftEllipsisIcon, Cog6ToothIcon, FolderIcon, MagnifyingGlassIcon, PlusIcon, PuzzlePieceIcon, UserPlusIcon, ViewColumnsIcon} from '@heroicons/react/24/outline';
 import AgentHud from './AgentHud';
 import WorkspaceTree from './WorkspaceTree';
 
@@ -124,7 +124,7 @@ function NotificationPanel({notifications, onClear, onOpen, onItemClick}) {
   );
 }
 
-export default function Sidebar({quorum, members, selected, onSelect, onQuorum, onSettings, onMarket, filter, setFilter, size, onResizeStart, doneAgents = {}, groupUnread = 0, notifications = [], unreadNotifications = 0, onNotificationsOpen, onNotificationClear, onNotificationOpen}) {
+export default function Sidebar({quorum, members, selected, onSelect, onQuorum, onSettings, onMarket, onRefresh, filter, setFilter, size, onResizeStart, doneAgents = {}, groupUnread = 0, notifications = [], unreadNotifications = 0, onNotificationsOpen, onNotificationClear, onNotificationOpen}) {
   const q = filter.trim().toLowerCase();
   const visible = members.filter((a) => !q || String(a.display_name || a.id).toLowerCase().includes(q) || String(a.id).toLowerCase().includes(q));
   const rail = size < 168;
@@ -186,19 +186,33 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
           busyCount={busyCount}
         />
         {rail ? null : (
-          <Card
-            variant="sidebar-section-row"
-            role="button"
-            tabIndex={0}
-            aria-label={projectView ? '返回本机 Agent' : '切换到项目视图'}
-            aria-expanded={projectView}
-            onClick={() => setProjectView((value) => !value)}
-            onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setProjectView((value) => !value); } }}
-          >
-            <Icon icon={projectView ? FolderIcon : ChatBubbleLeftEllipsisIcon} size="xsm" color="secondary" />
-            <Text type="sidebar-section-title" color="secondary">{projectView ? '项目' : '本机 Agent'}</Text>
+          <Card variant="sidebar-section-row">
+            <Card
+              variant="sidebar-section-title-btn"
+              role="button"
+              tabIndex={0}
+              title={projectView ? '返回本机 Agent 视图' : '切换到项目视图'}
+              aria-label={projectView ? '返回本机 Agent 视图' : '切换到项目视图'}
+              aria-expanded={projectView}
+              onClick={() => setProjectView((value) => !value)}
+              onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setProjectView((value) => !value); } }}
+            >
+              <Icon icon={projectView ? FolderIcon : ChatBubbleLeftEllipsisIcon} size="xsm" color="secondary" />
+              <Text type="sidebar-section-title" color="secondary">{projectView ? '项目' : '本机 Agent'}</Text>
+              <Card variant="sidebar-host-count">{members.length}</Card>
+            </Card>
             <StackItem size="fill" />
-            <Card variant="sidebar-host-count">{members.length}</Card>
+            <Card variant="sidebar-section-actions">
+              <Card variant="sidebar-section-action" role="button" tabIndex={0} title="新建会话" aria-label="新建会话" onClick={() => onQuorum?.()} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onQuorum?.(); } }}>
+                <Icon icon={PlusIcon} size="xsm" color="secondary" />
+              </Card>
+              <Card variant="sidebar-section-action" role="button" tabIndex={0} title="新建 Agent" aria-label="新建 Agent" onClick={() => onSettings?.('agents')} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSettings?.('agents'); } }}>
+                <Icon icon={UserPlusIcon} size="xsm" color="secondary" />
+              </Card>
+              <Card variant="sidebar-section-action" role="button" tabIndex={0} title="刷新 Agent 列表" aria-label="刷新 Agent 列表" onClick={() => onRefresh?.()} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onRefresh?.(); } }}>
+                <Icon icon={ArrowPathIcon} size="xsm" color="secondary" />
+              </Card>
+            </Card>
           </Card>
         )}
         {projectView && !rail && !filter.trim() ? (

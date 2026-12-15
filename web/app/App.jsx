@@ -557,6 +557,7 @@ export default function App({skin, setSkin}) {
         // 侧栏「设置」按钮点了完全没反应（T6 改 prop 名时漏改了这一处）。
         onSettings={() => void openSettings()}
         onMarket={() => void openMarket()}
+        onRefresh={() => void omb.refresh()}
         filter={filter}
         setFilter={setFilter}
         size={size}
