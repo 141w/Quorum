@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useEffect, useState} from 'react';
 import {HStack, VStack, StackItem} from '@astryxdesign/core/Layout';
 import {Text} from '@astryxdesign/core/Text';
 import {Card} from '@astryxdesign/core/Card';
@@ -8,6 +8,7 @@ import {Popover} from '@astryxdesign/core/Popover';
 import {Item} from '@astryxdesign/core/Item';
 import {BellIcon, ChatBubbleLeftEllipsisIcon, Cog6ToothIcon, MagnifyingGlassIcon, PuzzlePieceIcon, ViewColumnsIcon} from '@heroicons/react/24/outline';
 import AgentHud from './AgentHud';
+import WorkspaceTree from './WorkspaceTree';
 
 const SearchIcon = (props) => React.createElement(Icon, {...props, icon: MagnifyingGlassIcon, size: 'xsm', color: 'disabled'});
 
@@ -109,6 +110,17 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
   const q = filter.trim().toLowerCase();
   const visible = members.filter((a) => !q || String(a.display_name || a.id).toLowerCase().includes(q) || String(a.id).toLowerCase().includes(q));
   const rail = size < 168;
+  const [snapshotAgents, setSnapshotAgents] = useState([]);
+  useEffect(() => {
+    let alive = true;
+    try { Promise.resolve(window.shell?.snapshot?.()).then((snap) => { if (alive && Array.isArray(snap?.agents)) setSnapshotAgents(snap.agents); }).catch(() => {}); } catch { /* ignore */ }
+    return () => { alive = false; };
+  }, []);
+  const treeAgents = members.map((agent) => {
+    const raw = snapshotAgents.find((a) => a && a.id === agent.id);
+    return {...agent, cwd: raw?.cwd || agent.cwd || ''};
+  });
+  const treeVisible = treeAgents.filter((agent) => !q || [agent.display_name, agent.id, agent.last_thread_title, agent.runtime, agent.cwd].some((value) => String(value || '').toLowerCase().includes(q)));
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const busyCount = members.filter((a) => a.state === 'busy' || a.state === 'waiting').length;
   return (
@@ -159,9 +171,13 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
           busyCount={busyCount}
         />
         {rail ? null : (<Card variant="sidebar-section-row"><Text type="sidebar-section-title" color="secondary">本机 Agent</Text><StackItem size="fill" /><Card variant="sidebar-host-count">{members.length}</Card></Card>)}
-        {visible.map((agent) => (
-          <AgentRow key={agent.id} agent={agent} selected={selected === agent.id} onSelect={onSelect} rail={rail} doneInfo={doneAgents[agent.id]} />
-        ))}
+        {rail || filter.trim() ? (
+          visible.map((agent) => (
+            <AgentRow key={agent.id} agent={agent} selected={selected === agent.id} onSelect={onSelect} rail={rail} doneInfo={doneAgents[agent.id]} />
+          ))
+        ) : (
+          <WorkspaceTree agents={treeVisible} selected={selected} onSelect={onSelect} />
+        )}
         {visible.length === 0 && !rail ? (
           <Text type="supporting" padding={2}>{filter.trim() ? '没有匹配的 Agent' : '还没有已注册的 Agent'}</Text>
         ) : null}

@@ -185,5 +185,8 @@ check('Orca 风侧栏：品牌头 / 导航 / section 行', sidebar.includes('sid
 check('底部信号栏接入 App 且含数据指标', app.includes('StatusBar') && app.includes('app-body') && read('web/app/StatusBar.jsx').includes('data-testid="statusbar"') && read('web/app/StatusBar.jsx').includes('reviews_last_hour') && read('web/app/StatusBar.jsx').includes('statusbar-meter'));
 check('Orca 风 token 已定义', read('web/app/quorum-theme.ts').includes('--quorum-sidebar-bg') && read('web/app/quorum-theme.ts').includes('--quorum-statusbar-bg'));
 
+check('workspace / worktree 树接入侧栏', sidebar.includes('WorkspaceTree') && read('web/app/WorkspaceTree.jsx').includes('workspace-project-row') && read('web/app/WorkspaceTree.jsx').includes('workspace-row'));
+check('usage popover 已实现', read('web/app/StatusBar.jsx').includes('Popover') && read('web/app/StatusBar.jsx').includes('usage-panel') && read('web/app/StatusBar.jsx').includes('maxOpenThreads'));
+
 console.log('\nomb-react-smoke: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
