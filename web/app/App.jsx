@@ -128,6 +128,44 @@ export default function App({skin, setSkin}) {
   const unreadNotifications = notifications.filter((item) => !item.read).length;
   const [selected, setSelected] = useState(() => readLastView());
   const [workspacePane, setWorkspacePane] = useState(null);
+  const [workspaceMessages, setWorkspaceMessages] = useState([]);
+
+  // 工作区自己的消息：只取与该工作区 Agent 相关的线程消息 + 群聊里属于它们的发言/点名。
+  // 不能直接拿 omb.messages（会诊群全量），否则又变成同一个页面。
+  useEffect(() => {
+    if (!workspacePane) { setWorkspaceMessages([]); return undefined; }
+    let alive = true;
+    void (async () => {
+      const agents = workspacePane.agents || [];
+      const ids = new Set(agents.map((a) => String(a.id)));
+      const names = agents.map((a) => String(a.display_name || a.id)).filter(Boolean);
+      const threads = (omb.threads || []).filter((t) => {
+        const hay = [t.title, t.display_name, t.last_thread_title, t.fromAgent, t.toAgent].map((v) => String(v || '')).join(' ');
+        return names.some((n) => hay.includes(n)) || ids.has(String(t.fromAgent || '')) || ids.has(String(t.toAgent || ''));
+      });
+      const threadTokens = [];
+      for (const t of threads) {
+        try {
+          const m = await window.__ombData?.loadThreadMessages?.(t.id);
+          if (m && m.length) { threadTokens.push({type: 'day', text: t.title || t.display_name || t.id}); threadTokens.push(...m); }
+        } catch { /* ignore */ }
+      }
+      const groupTokens = [];
+      let speaker = '';
+      for (const token of omb.messages || []) {
+        if (!token) continue;
+        if (token.type === 'speaker' || token.type === 'peer-label') { speaker = token.name || ''; continue; }
+        if (token.type === 'bubble' && names.includes(speaker)) {
+          groupTokens.push({type: 'speaker', name: speaker, color: '', meta: '', mark: '•'});
+          groupTokens.push(token);
+        } else if (token.type === 'bubble-user' && names.some((n) => String(token.text || '').includes(n))) {
+          groupTokens.push(token);
+        }
+      }
+      if (alive) setWorkspaceMessages([...groupTokens, ...threadTokens]);
+    })();
+    return () => { alive = false; };
+  }, [workspacePane, omb.threads, omb.messages]);
   // 群聊有新消息、但人正停在 Agent 原生视图或设置页时，提示他切回会诊。
   const [groupUnread, setGroupUnread] = useState(0);
   // effect 里的事件回调需要读到最新值，用 ref 避免闭包捕获旧的 inGroup。
@@ -608,7 +646,7 @@ export default function App({skin, setSkin}) {
         ) : (
           <ChatView
             view={omb.view}
-            messages={omb.messages}
+            messages={workspacePane ? workspaceMessages : omb.messages}
             quorum={omb.quorum}
             members={omb.members}
             threads={omb.threads}

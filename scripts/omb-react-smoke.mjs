@@ -198,5 +198,7 @@ check('rail 态用展开按钮替换通知', sidebar.includes('rail-expand-btn')
 
 check('项目视图复用会诊群 ChatView 设计', read('web/app/App.jsx').includes('workspace={workspacePane || undefined}') && read('web/app/ChatView.jsx').includes('onViewAgent') && read('web/app/ChatView.jsx').includes('view-agent-btn') && read('web/app/Sidebar.jsx').includes('onOpenWorkspace') && read('web/app/WorkspaceTree.jsx').includes('onViewAgent'));
 
+check('工作区消息只取该工作区的数据', read('web/app/App.jsx').includes('workspaceMessages') && read('web/app/App.jsx').includes('workspacePane ? workspaceMessages : omb.messages') && read('web/app/ChatView.jsx').includes('这个工作区还没有专属消息'));
+
 console.log('\nomb-react-smoke: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

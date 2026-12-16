@@ -479,7 +479,7 @@ export default function ChatView({view, messages, quorum, members, threads, send
       <Card ref={scrollRef} variant="chat-scroll" id="chatScroll" onScroll={onScroll}>
         <Card variant="chat-column" role="log">
           {loading && nodes.length === 0 ? <Card variant="day-separator">正在加载…</Card> : null}
-          {!loading && nodes.length === 0 ? <Card variant="day-separator">还没有消息。在下面输入内容，开始第一次会诊。</Card> : null}
+          {!loading && nodes.length === 0 ? <Card variant="day-separator">{workspace ? '这个工作区还没有专属消息。可以在这里发一条。' : '还没有消息。在下面输入内容，开始第一次会诊。'}</Card> : null}
           {nodes}
           {busy || awaitingReply ? (
             <Card variant="msg-row" key="thinking">
