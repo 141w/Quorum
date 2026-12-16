@@ -6,6 +6,7 @@ import Sidebar from './Sidebar';
 import Onboarding from './Onboarding';
 import ChatView from './ChatView';
 import StatusBar from './StatusBar';
+import WorkspaceMessageView from './WorkspaceMessageView';
 import NativeView from './NativeView';
 import SettingsView from './SettingsView';
 import PluginMarketView from './PluginMarketView';
@@ -127,6 +128,7 @@ export default function App({skin, setSkin}) {
   }, [notifications]);
   const unreadNotifications = notifications.filter((item) => !item.read).length;
   const [selected, setSelected] = useState(() => readLastView());
+  const [workspacePane, setWorkspacePane] = useState(null);
   // 群聊有新消息、但人正停在 Agent 原生视图或设置页时，提示他切回会诊。
   const [groupUnread, setGroupUnread] = useState(0);
   // effect 里的事件回调需要读到最新值，用 ref 避免闭包捕获旧的 inGroup。
@@ -499,6 +501,21 @@ export default function App({skin, setSkin}) {
     writeLastView('quorum');
   }
 
+  // 项目视图：点工作区先打开消息窗格；只有点「查看 Agent」才吸附到 Agent。
+  async function openWorkspaceMessage(group) {
+    if (native) await closeNativeView();
+    setSettingsOpen(false);
+    setMarketOpen(false);
+    setWorkspacePane(group || null);
+    setSelected('');
+    await omb.openGroup();
+  }
+
+  async function viewWorkspaceAgent(agent) {
+    setWorkspacePane(null);
+    await selectAgent(agent);
+  }
+
   async function openSettings(tab) {
     await closeNativeView();
     setMarketOpen(false);
@@ -558,6 +575,8 @@ export default function App({skin, setSkin}) {
         onSettings={() => void openSettings()}
         onMarket={() => void openMarket()}
         onRefresh={() => void omb.refresh()}
+        onOpenWorkspace={(group) => void openWorkspaceMessage(group)}
+        onViewAgent={(agent) => void viewWorkspaceAgent(agent)}
         onExpandRail={() => { setSize(280); try { window.localStorage.setItem('quorum.omb.sidebarWidth', '280'); } catch { /* ignore */ } }}
         filter={filter}
         setFilter={setFilter}
@@ -587,6 +606,18 @@ export default function App({skin, setSkin}) {
           <PluginMarketView onBack={closeMarket} />
         ) : native ? (
           <NativeView agent={native.agent} route={native.route} onBack={() => void closeNativeView()} />
+        ) : workspacePane ? (
+          <WorkspaceMessageView
+            workspace={workspacePane}
+            messages={omb.messages}
+            threads={omb.threads}
+            onViewAgent={(agent) => void viewWorkspaceAgent(agent)}
+            onSend={omb.send}
+            onRefresh={omb.refresh}
+            onOpenThread={(id) => void omb.openThread(id)}
+            loading={omb.loading}
+            error={omb.error}
+          />
         ) : (
           <ChatView
             view={omb.view}

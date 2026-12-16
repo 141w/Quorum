@@ -3,7 +3,7 @@ import {Card} from '@astryxdesign/core/Card';
 import {Text} from '@astryxdesign/core/Text';
 import {Icon} from '@astryxdesign/core/Icon';
 import {StackItem} from '@astryxdesign/core/Layout';
-import {ChevronDownIcon, ChevronRightIcon, FolderIcon} from '@heroicons/react/24/outline';
+import {ChevronDownIcon, ChevronRightIcon, EyeIcon, FolderIcon} from '@heroicons/react/24/outline';
 
 /** 取工作目录最后两段，作为「项目」名；同一 cwd 的 Agent 归到同一项目下。 */
 function projectOf(cwd) {
@@ -39,7 +39,7 @@ function ageLabel(seconds) {
   return Math.floor(s / 86400) + ' 天前';
 }
 
-function WorkspaceRow({agent, selected, onSelect, depth}) {
+function WorkspaceRow({agent, selected, group, onOpenWorkspace, onViewAgent, depth}) {
   const [label, tone] = stateMeta(agent);
   const name = agent.display_name || agent.id;
   const meta = ageLabel(agent.last_event_age_s);
@@ -52,9 +52,9 @@ function WorkspaceRow({agent, selected, onSelect, depth}) {
       role="button"
       tabIndex={0}
       aria-pressed={selected}
-      title={name + ' · ' + label}
-      onClick={() => onSelect?.(agent)}
-      onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect?.(agent); } }}
+      title={name + ' · ' + label + ' · 查看消息'}
+      onClick={() => onOpenWorkspace?.({...group, focusAgent: agent})}
+      onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpenWorkspace?.({...group, focusAgent: agent}); } }}
     >
       <Card variant={'workspace-status-' + (agent.state || 'idle')} aria-hidden="true" />
       <Card variant="workspace-row-text">
@@ -64,6 +64,9 @@ function WorkspaceRow({agent, selected, onSelect, depth}) {
       <StackItem size="fill" />
       {meta ? <Text type="workspace-meta" color="disabled">{meta}</Text> : null}
       <Text type={'workspace-state-' + tone} color={tone === 'muted' ? 'disabled' : tone}>{label}</Text>
+      <Card variant="workspace-view-agent" role="button" tabIndex={0} aria-label="查看 Agent" title="查看并吸附 Agent" onClick={(event) => { event.stopPropagation(); onViewAgent?.(agent); }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); onViewAgent?.(agent); } }}>
+        <Icon icon={EyeIcon} size="xsm" color="secondary" />
+      </Card>
     </Card>
   );
 }
@@ -72,7 +75,7 @@ function WorkspaceRow({agent, selected, onSelect, depth}) {
  * Orca 风「workspace / worktree 树」：按 Agent 的 cwd 聚成项目，项目下每个 Agent 是一行 worktree。
  * 与 Orca 的 repo→worktree 结构同构，但用的是 Quorum 真实字段（cwd / runtime / state）。
  */
-export default function WorkspaceTree({agents = [], selected, onSelect}) {
+export default function WorkspaceTree({agents = [], selected, onOpenWorkspace, onViewAgent}) {
   const [collapsed, setCollapsed] = useState({});
   const groups = useMemo(() => {
     const map = new Map();
@@ -117,7 +120,9 @@ export default function WorkspaceTree({agents = [], selected, onSelect}) {
                 agent={agent}
                 depth={1}
                 selected={selected === agent.id}
-                onSelect={onSelect}
+                group={group}
+                onOpenWorkspace={onOpenWorkspace}
+                onViewAgent={onViewAgent}
               />
             ))}
           </Card>

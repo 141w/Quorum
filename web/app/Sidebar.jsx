@@ -124,7 +124,7 @@ function NotificationPanel({notifications, onClear, onOpen, onItemClick}) {
   );
 }
 
-export default function Sidebar({quorum, members, selected, onSelect, onQuorum, onSettings, onMarket, onRefresh, onExpandRail, filter, setFilter, size, onResizeStart, doneAgents = {}, groupUnread = 0, notifications = [], unreadNotifications = 0, onNotificationsOpen, onNotificationClear, onNotificationOpen}) {
+export default function Sidebar({quorum, members, selected, onSelect, onQuorum, onSettings, onMarket, onRefresh, onExpandRail, onOpenWorkspace, onViewAgent, filter, setFilter, size, onResizeStart, doneAgents = {}, groupUnread = 0, notifications = [], unreadNotifications = 0, onNotificationsOpen, onNotificationClear, onNotificationOpen}) {
   const q = filter.trim().toLowerCase();
   const visible = members.filter((a) => !q || String(a.display_name || a.id).toLowerCase().includes(q) || String(a.id).toLowerCase().includes(q));
   const rail = size < 168;
@@ -218,7 +218,7 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
         {projectView && !rail && !filter.trim() ? (
           <>
             {rail ? null : (<Card variant="sidebar-section-row"><Text type="sidebar-section-title" color="secondary">工作区</Text></Card>)}
-            <WorkspaceTree agents={treeVisible} selected={selected} onSelect={onSelect} />
+            <WorkspaceTree agents={treeVisible} selected={selected} onOpenWorkspace={onOpenWorkspace} onViewAgent={onViewAgent} />
           </>
         ) : (
           visible.map((agent) => (
