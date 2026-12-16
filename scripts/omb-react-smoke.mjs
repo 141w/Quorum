@@ -200,5 +200,7 @@ check('项目视图复用会诊群 ChatView 设计', read('web/app/App.jsx').inc
 
 check('工作区消息只取该工作区的数据', read('web/app/App.jsx').includes('workspaceMessages') && read('web/app/App.jsx').includes('workspacePane ? workspaceMessages : omb.messages') && read('web/app/ChatView.jsx').includes('这个工作区还没有专属消息'));
 
+check('工作区查看 Agent 按钮可真实点击', read('web/app/ChatView.jsx').includes('variant="ctl-pill" onClick={() => onViewAgent?.(workspace.agents?.[0])}') && read('web/app/ChatView.jsx').includes('view-agent-btn'));
+
 console.log('\nomb-react-smoke: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

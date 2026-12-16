@@ -433,7 +433,7 @@ export default function ChatView({view, messages, quorum, members, threads, send
         </ClickableCard>
         <Card variant="head-controls">
           {workspace ? (
-            <ClickableCard label="查看 Agent" variant="thread-chip" onClick={() => onViewAgent?.(workspace.agents?.[0])} title="查看并吸附该工作区的 Agent" data-testid="view-agent-btn">
+            <ClickableCard label="查看 Agent" variant="ctl-pill" onClick={() => onViewAgent?.(workspace.agents?.[0])} title="查看并吸附该工作区的 Agent" data-testid="view-agent-btn">
               <Card variant="thread-chip-dot" />
               <Text type="inherit">查看 Agent</Text>
             </ClickableCard>
