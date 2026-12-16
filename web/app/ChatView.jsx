@@ -3,6 +3,7 @@ import {Heading} from '@astryxdesign/core/Heading';
 import {Text} from '@astryxdesign/core/Text';
 import {Card} from '@astryxdesign/core/Card';
 import {Button} from '@astryxdesign/core/Button';
+import {Popover} from '@astryxdesign/core/Popover';
 import {TextArea} from '@astryxdesign/core/TextArea';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {brandSrc} from './bridge';
@@ -433,10 +434,42 @@ export default function ChatView({view, messages, quorum, members, threads, send
         </ClickableCard>
         <Card variant="head-controls">
           {workspace ? (
-            <ClickableCard label="查看 Agent" variant="ctl-pill" onClick={() => onViewAgent?.(workspace.agents?.[0])} title="查看并吸附该工作区的 Agent" data-testid="view-agent-btn">
-              <Card variant="thread-chip-dot" />
-              <Text type="inherit">查看 Agent</Text>
-            </ClickableCard>
+            <Popover
+              label="工作区 Agent"
+              placement="below"
+              alignment="end"
+              width={300}
+              padding={0}
+              content={
+                <Card variant="agent-menu" data-testid="agent-menu">
+                  <Card variant="agent-menu-head">
+                    <Text type="agent-menu-title">工作区 Agent</Text>
+                    <Text type="agent-menu-sub">{workspace.agents?.length || 0} 个</Text>
+                  </Card>
+                  {(workspace.agents || []).length ? workspace.agents.map((agent) => (
+                    <ClickableCard
+                      key={agent.id}
+                      label={(agent.display_name || agent.id) + ' · 查看并吸附'}
+                      variant="agent-menu-row"
+                      data-testid="agent-menu-row"
+                      onClick={() => onViewAgent?.(agent)}
+                    >
+                      <Card variant="agent-menu-avatar" aria-hidden="true"><BrandImage kind="member" src={brandSrc(agent.runtime || agent.id)} alt="" /></Card>
+                      <Card variant="agent-menu-info">
+                        <Text type="agent-menu-name" color="row-primary">{agent.display_name || agent.id}</Text>
+                        <Text type="agent-menu-meta" color="secondary">{agent.runtime || agent.id}{agent.last_thread_title ? ' · ' + agent.last_thread_title : ''}</Text>
+                      </Card>
+                      {agent.waiting_on_you ? <Text type="agent-menu-state" color="warning">等你</Text> : agent.state === 'busy' ? <Text type="agent-menu-state" color="success">进行中</Text> : <Text type="agent-menu-state" color="disabled">{agent.state === 'done' ? '完成' : agent.state === 'failed' ? '失败' : '空闲'}</Text>}
+                    </ClickableCard>
+                  )) : <Card variant="agent-menu-empty"><Text type="agent-menu-sub" color="secondary">这个工作区没有已参与的 Agent</Text></Card>}
+                </Card>
+              }
+            >
+              <ClickableCard label="查看 Agent" variant="ctl-pill" title="查看该工作区参与过的 Agent" data-testid="view-agent-btn">
+                <Card variant="agent-btn-icon" aria-hidden="true"><BrandImage kind="member" src={brandSrc(workspace.agents?.[0]?.runtime || workspace.agents?.[0]?.id || 'generic')} alt="" /></Card>
+                <Text type="inherit">查看 Agent</Text>
+              </ClickableCard>
+            </Popover>
           ) : null}
           {thread ? (
             <Card variant="thread-chip">

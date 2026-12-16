@@ -200,7 +200,9 @@ check('项目视图复用会诊群 ChatView 设计', read('web/app/App.jsx').inc
 
 check('工作区消息只取该工作区的数据', read('web/app/App.jsx').includes('workspaceMessages') && read('web/app/App.jsx').includes('workspacePane ? workspaceMessages : omb.messages') && read('web/app/ChatView.jsx').includes('这个工作区还没有专属消息'));
 
-check('工作区查看 Agent 按钮可真实点击', read('web/app/ChatView.jsx').includes('variant="ctl-pill" onClick={() => onViewAgent?.(workspace.agents?.[0])}') && read('web/app/ChatView.jsx').includes('view-agent-btn'));
+check('工作区查看 Agent 按钮可真实点击', read('web/app/ChatView.jsx').includes('variant="ctl-pill" title="查看该工作区参与过的 Agent"') && read('web/app/ChatView.jsx').includes('view-agent-btn') && read('web/app/chat-theme.ts').includes("'variant:ctl-pill': {lineHeight: '18.5718px !important', pointerEvents: 'auto'"));
+
+check('查看 Agent 按钮为图标且可弹出列表', read('web/app/ChatView.jsx').includes('agent-btn-icon') && read('web/app/ChatView.jsx').includes('brandSrc(workspace.agents?.[0]?.runtime') && read('web/app/ChatView.jsx').includes('data-testid=\"agent-menu-row\"') && read('web/app/chat-theme.ts').includes("'variant:agent-menu-row': {pointerEvents: 'auto'"));
 
 console.log('\nomb-react-smoke: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
