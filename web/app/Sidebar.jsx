@@ -124,7 +124,7 @@ function NotificationPanel({notifications, onClear, onOpen, onItemClick}) {
   );
 }
 
-export default function Sidebar({quorum, members, selected, onSelect, onQuorum, onSettings, onMarket, onRefresh, onExpandRail, onOpenWorkspace, onViewAgent, filter, setFilter, size, onResizeStart, doneAgents = {}, groupUnread = 0, notifications = [], unreadNotifications = 0, onNotificationsOpen, onNotificationClear, onNotificationOpen}) {
+export default function Sidebar({quorum, members, selected, onSelect, onQuorum, onSettings, onMarket, onRefresh, onExpandRail, onOpenWorkspace, onViewAgent, onProjectViewChange, filter, setFilter, size, onResizeStart, doneAgents = {}, groupUnread = 0, notifications = [], unreadNotifications = 0, onNotificationsOpen, onNotificationClear, onNotificationOpen}) {
   const q = filter.trim().toLowerCase();
   const visible = members.filter((a) => !q || String(a.display_name || a.id).toLowerCase().includes(q) || String(a.id).toLowerCase().includes(q));
   const rail = size < 168;
@@ -168,23 +168,29 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
       )}
       {rail ? null : (
         <Card variant="sidebar-nav">
-          <Card variant="sidebar-nav-item" role="button" tabIndex={0} aria-label="会话" onClick={() => onQuorum?.()} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onQuorum?.(); } }}>
-            <Icon icon={ChatBubbleLeftEllipsisIcon} size="sm" color="secondary" />
-            <Text type="sidebar-nav-label">会话</Text>
+          <Card variant={projectView ? 'sidebar-nav-item-active' : 'sidebar-nav-item'} role="button" tabIndex={0} aria-label={projectView ? '返回会话' : '切换到项目视图'} aria-expanded={projectView} title={projectView ? '返回会话' : '切换到项目视图'} onClick={() => setProjectView((value) => { const next = !value; onProjectViewChange?.(next); return next; })} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setProjectView((value) => { const next = !value; onProjectViewChange?.(next); return next; }); } }}>
+            <Icon icon={projectView ? FolderIcon : ChatBubbleLeftEllipsisIcon} size="sm" color="secondary" />
+            <Text type="sidebar-nav-label">{projectView ? '项目' : '会话'}</Text>
+            {projectView ? null : <StackItem size="fill" />}
+            {projectView ? null : <Text type="sidebar-nav-count">{members.length}</Text>}
           </Card>
         </Card>
       )}
       <VStack gap={0} isScrollable paddingInline={rail ? 0 : 2}>
-        {rail ? null : (<Card variant="sidebar-section-row"><Text type="sidebar-section-title" color="secondary">会诊</Text></Card>)}
-        <AgentRow
-          agent={quorum || {id: 'quorum', display_name: 'Quorum 会诊群', runtime: 'quorum', state: 'idle'}}
-          selected={selected === 'quorum'}
-          onSelect={() => onQuorum?.()}
-          primary
-          rail={rail}
-          unread={groupUnread}
-          busyCount={busyCount}
-        />
+        {projectView ? null : (
+          <>
+            {rail ? null : (<Card variant="sidebar-section-row"><Text type="sidebar-section-title" color="secondary">会诊</Text></Card>)}
+            <AgentRow
+              agent={quorum || {id: 'quorum', display_name: 'Quorum 会诊群', runtime: 'quorum', state: 'idle'}}
+              selected={selected === 'quorum'}
+              onSelect={() => onQuorum?.()}
+              primary
+              rail={rail}
+              unread={groupUnread}
+              busyCount={busyCount}
+            />
+          </>
+        )}
         {rail ? null : (
           <Card variant="sidebar-section-row">
             <Card
@@ -257,7 +263,6 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
             </Card>
             <Card variant="foot-icon-spacer" />
             <Card variant="footer-icons">
-              <FootIcon id="project-toggle-btn" label={projectView ? '返回本机 Agent' : '切换到项目视图'} icon={FolderIcon} active={projectView} onClick={() => setProjectView((value) => !value)} />
               <FootIcon id="rail-toggle-btn" label="切换侧边栏" icon={ViewColumnsIcon} onClick={() => window.dispatchEvent(new KeyboardEvent('keydown', {key: 'b', metaKey: true, ctrlKey: true, bubbles: true}))} />
             </Card>
           </>

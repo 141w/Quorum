@@ -602,6 +602,14 @@ export default function App({skin, setSkin}) {
     await omb.openGroup();
   }
 
+  // 侧栏「会话 / 项目」切换：进入项目视图时退出工作区消息窗格，回到会诊群默认视图。
+  function handleProjectViewChange(next) {
+    if (!next) return;
+    setWorkspacePane(null);
+    setSelected('quorum');
+    void omb.openGroup();
+  }
+
   async function viewWorkspaceAgent(agent) {
     setWorkspacePane(null);
     await selectAgent(agent);
@@ -668,6 +676,7 @@ export default function App({skin, setSkin}) {
         onRefresh={() => void omb.refresh()}
         onOpenWorkspace={(group) => void openWorkspaceMessage(group)}
         onViewAgent={(agent) => void viewWorkspaceAgent(agent)}
+        onProjectViewChange={handleProjectViewChange}
         onExpandRail={() => { setSize(280); try { window.localStorage.setItem('quorum.omb.sidebarWidth', '280'); } catch { /* ignore */ } }}
         filter={filter}
         setFilter={setFilter}
