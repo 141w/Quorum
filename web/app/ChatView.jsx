@@ -434,6 +434,10 @@ export default function ChatView({view, messages, quorum, members, threads, send
         </ClickableCard>
         <Card variant="head-controls">
           {workspace ? (
+            <Card variant="agent-btn-group">
+            <ClickableCard label="查看 Agent" variant="agent-btn-logo" title="进入 Agent 视图" data-testid="view-agent-btn" onClick={() => onViewAgent?.(workspace.agents?.[0])}>
+              <Card variant="agent-btn-icon" aria-hidden="true"><BrandImage kind="member" src={brandSrc(workspace.agents?.[0]?.runtime || workspace.agents?.[0]?.id || 'generic')} alt="" /></Card>
+            </ClickableCard>
             <Popover
               label="工作区 Agent"
               placement="below"
@@ -465,11 +469,12 @@ export default function ChatView({view, messages, quorum, members, threads, send
                 </Card>
               }
             >
-              <ClickableCard label="查看 Agent" variant="ctl-pill" title="查看该工作区参与过的 Agent" data-testid="view-agent-btn">
-                <Card variant="agent-btn-icon" aria-hidden="true"><BrandImage kind="member" src={brandSrc(workspace.agents?.[0]?.runtime || workspace.agents?.[0]?.id || 'generic')} alt="" /></Card>
+              <ClickableCard label="查看 Agent" variant="agent-btn-text" title="查看该工作区参与过的 Agent" data-testid="view-agent-menu-btn">
                 <Text type="inherit">查看 Agent</Text>
+                {(workspace.agents || []).length > 1 ? <Text type="inherit" aria-hidden="true">▾</Text> : null}
               </ClickableCard>
             </Popover>
+            </Card>
           ) : null}
           {thread ? (
             <Card variant="thread-chip">
