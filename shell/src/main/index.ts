@@ -12,7 +12,9 @@ import { resolveHubHome } from './hub-home';
 
 // macOS + Electron 44 (Node 24) 的已知 undici bug：写 H1 请求时给 socket 调
 // setTypeOfService 抛 EINVAL，未捕获会弹主进程错误框。
-// 这里只精确吞这一条 undici EINVAL；其它异常原样抛出。
+// 只吞这一条；其它异常交给原本的 uncaughtException 监听器（含 Electron 默认弹窗）。
+const previousUncaughtListeners = process.listeners('uncaughtException');
+process.removeAllListeners('uncaughtException');
 process.on('uncaughtException', (error) => {
   const message = error instanceof Error ? error.message : String(error);
   const stack = error instanceof Error ? (error.stack || '') : '';
@@ -21,8 +23,11 @@ process.on('uncaughtException', (error) => {
     console.warn('[main] ignored known undici setTypeOfService EINVAL');
     return;
   }
-  console.error('[main] uncaught exception:', error);
-  throw error;
+  if (!previousUncaughtListeners.length) {
+    console.error('[main] uncaught exception:', error);
+    process.exit(1);
+  }
+  for (const listener of previousUncaughtListeners) listener(error, 'uncaughtException');
 });
 
 

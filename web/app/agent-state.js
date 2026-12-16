@@ -7,7 +7,8 @@ export const AGENT_STATE_META = {
 };
 
 export function stateMeta(agent) {
-  if (agent && agent.waiting_on_you) return ['等你', 'warning'];
+  // waiting_on_you 是“待你回复”的高优先级提醒，不等同于 state === 'waiting'。
+  if (agent && agent.waiting_on_you) return ['待你回复', 'warning'];
   return (agent && AGENT_STATE_META[agent.state]) || AGENT_STATE_META.idle;
 }
 

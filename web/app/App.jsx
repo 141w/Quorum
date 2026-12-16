@@ -131,15 +131,18 @@ export default function App({skin, setSkin}) {
   const [workspaceThreadMessages, setWorkspaceThreadMessages] = useState([]);
   const [workspaceLocalMessages, setWorkspaceLocalMessages] = useState([]);
 
-  // 工作区 Agent 从实时 omb.members 派生，避免打开时快照过期。
+  // 工作区 Agent 从实时 omb.members 派生；cwd 在 snapshot 里（rosterMember 不直接暴露）。
   const workspaceKey = workspacePane ? String(workspacePane.key || workspacePane.cwd || '').replace(/\/+$/, '') : '';
   const workspaceAgents = useMemo(() => {
     if (!workspacePane) return [];
-    const snapshotIds = new Set((workspacePane.agents || []).map((a) => String(a.id)));
-    return (omb.members || []).filter((agent) => {
-      const cwd = String(agent.cwd || '').replace(/\/+$/, '');
+    const snapshot = workspacePane.agents || [];
+    const snapshotIds = new Set(snapshot.map((a) => String(a.id)));
+    const live = (omb.members || []).filter((agent) => {
+      const cwd = String(agent.snapshot?.cwd || agent.cwd || '').replace(/\/+$/, '');
       return (workspaceKey && cwd === workspaceKey) || snapshotIds.has(String(agent.id));
     });
+    // 刷新瞬间 members 可能为空：回退到打开时的快照，避免控件闪没。
+    return live.length ? live : snapshot;
   }, [workspacePane, workspaceKey, omb.members]);
   const workspaceAgentKeys = useMemo(() => {
     const keys = new Set();
@@ -150,16 +153,21 @@ export default function App({skin, setSkin}) {
     return keys;
   }, [workspaceAgents]);
   const workspaceAgentSig = Array.from(workspaceAgentKeys).sort().join('|');
-  const threadKey = (omb.threads || []).map((t) => String(t.id)).join(',');
+  const threadKey = (omb.threads || []).map((t) => [t.id, t.last_thread_title, t.display_name, t.fromAgent, t.toAgent].map((v) => String(v || '')).join(':')).join('|');
 
-  // 线程消息只在 pane 或线程集合变化时加载，并并行拉取；5s 轮询不再重复打请求。
+  // 切换工作区时清掉上一个工作区的本地回显。
+  useEffect(() => { setWorkspaceLocalMessages([]); }, [workspaceKey]);
+
+  // 线程消息只在 pane key / 线程元数据变化时加载，并并行拉取；5s 轮询不再重复打请求。
   useEffect(() => {
-    if (!workspacePane) { setWorkspaceThreadMessages([]); setWorkspaceLocalMessages([]); return undefined; }
+    if (!workspaceKey) { setWorkspaceThreadMessages([]); return undefined; }
     let alive = true;
     const keys = new Set(workspaceAgentSig ? workspaceAgentSig.split('|') : []);
     const threads = (omb.threads || []).filter((t) => {
-      const pair = String(t.last_thread_title || '').split('→').map((part) => part.trim());
-      return pair.some((id) => keys.has(id)) || keys.has(String(t.id)) || keys.has(String(t.display_name || ''));
+      const participants = [t.fromAgent, t.toAgent, ...String(t.last_thread_title || '').split('→')]
+        .map((v) => String(v || '').trim()).filter(Boolean);
+      return participants.some((id) => keys.has(id))
+        || keys.has(String(t.id)) || keys.has(String(t.display_name || '')) || keys.has(String(t.title || ''));
     });
     void (async () => {
       const loaded = await Promise.all(threads.map(async (t) => {
@@ -171,20 +179,13 @@ export default function App({skin, setSkin}) {
       for (const {thread: t, tokens: m} of loaded) {
         if (!m || !m.length) continue;
         threadTokens.push({type: 'day', text: t.display_name || t.id});
-        let keep = false;
-        for (const token of m) {
-          if (token?.type === 'speaker' || token?.type === 'peer-label') {
-            keep = keys.has(String(token.name || ''));
-            if (keep) threadTokens.push(token);
-            continue;
-          }
-          if (keep) threadTokens.push(token);
-        }
+        // 线程已经按参与者选中：保留完整 speaker/bubble，确保上下文与原发言者身份不丢。
+        threadTokens.push(...m);
       }
       setWorkspaceThreadMessages(threadTokens);
     })();
     return () => { alive = false; };
-  }, [workspacePane, workspaceKey, threadKey, workspaceAgentSig]);
+  }, [workspaceKey, threadKey, workspaceAgentSig]);
 
   // 群聊中属于该工作区 Agent 的发言；用户自己的消息由 workspace composer 本地回显。
   const workspaceGroupMessages = useMemo(() => {
@@ -215,6 +216,7 @@ export default function App({skin, setSkin}) {
       {type: 'speaker', name: '你', color: '', meta: '', mark: '●'},
       {type: 'bubble-user', text: value},
     ]);
+    showToast({body: '工作区消息仅本地显示（后端暂无工作区频道）', type: 'info', autoHideDuration: 4000, uniqueID: 'workspace-local-only'});
     return true;
   }
   // 群聊有新消息、但人正停在 Agent 原生视图或设置页时，提示他切回会诊。

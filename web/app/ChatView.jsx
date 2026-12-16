@@ -301,14 +301,14 @@ export default function ChatView({view, messages, quorum, members, threads, send
     const text = draft.trim();
     if (!text || sending) return;
     setSending(true);
-    const quorumEnabled = !workspace && quorum?.snapshot?.hub?.quorum_enabled !== false;
-    if (!quorumEnabled) {
+    const quorumEnabled = quorum?.snapshot?.hub?.quorum_enabled !== false;
+    if (!workspace && !quorumEnabled) {
       onToast?.({body: '群主未启用：消息已记录，但不会自动生成回复。到 设置 → 模型 开启群主。', type: 'info', autoHideDuration: 6000, uniqueID: 'quorum-disabled'});
     }
     const ok = await send(text);
     if (ok) {
       setDraft('');
-      if (quorumEnabled) {
+      if (!workspace && quorumEnabled) {
         replyBaselineRef.current = (messages || []).filter((token) => token && token.type === 'bubble').length;
         setAwaitingReply(true);
       }
@@ -434,9 +434,9 @@ export default function ChatView({view, messages, quorum, members, threads, send
           <Text type="head-chev">›</Text>
         </ClickableCard>
         <Card variant="head-controls">
-          {workspace && (workspace.agents || []).length ? (
+          {workspace ? (
             <Card variant="agent-btn-group">
-            <ClickableCard label="查看 Agent" variant="agent-btn-logo" title="进入 Agent 视图" data-testid="view-agent-btn" onClick={() => onViewAgent?.(workspace.agents?.[0])}>
+            <ClickableCard label="查看 Agent" variant="agent-btn-logo" title="进入 Agent 视图" data-testid="view-agent-btn" onClick={() => { const agent = workspace.agents?.[0]; if (agent) onViewAgent?.(agent); }}>
               <Card variant="agent-btn-icon" aria-hidden="true"><BrandImage kind="member" src={brandSrc(workspace.agents?.[0]?.runtime || workspace.agents?.[0]?.id || 'generic')} alt="" /></Card>
             </ClickableCard>
             <Popover
