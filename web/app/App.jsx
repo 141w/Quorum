@@ -6,7 +6,6 @@ import Sidebar from './Sidebar';
 import Onboarding from './Onboarding';
 import ChatView from './ChatView';
 import StatusBar from './StatusBar';
-import WorkspaceMessageView from './WorkspaceMessageView';
 import NativeView from './NativeView';
 import SettingsView from './SettingsView';
 import PluginMarketView from './PluginMarketView';
@@ -606,18 +605,6 @@ export default function App({skin, setSkin}) {
           <PluginMarketView onBack={closeMarket} />
         ) : native ? (
           <NativeView agent={native.agent} route={native.route} onBack={() => void closeNativeView()} />
-        ) : workspacePane ? (
-          <WorkspaceMessageView
-            workspace={workspacePane}
-            messages={omb.messages}
-            threads={omb.threads}
-            onViewAgent={(agent) => void viewWorkspaceAgent(agent)}
-            onSend={omb.send}
-            onRefresh={omb.refresh}
-            onOpenThread={(id) => void omb.openThread(id)}
-            loading={omb.loading}
-            error={omb.error}
-          />
         ) : (
           <ChatView
             view={omb.view}
@@ -635,6 +622,8 @@ export default function App({skin, setSkin}) {
             loading={omb.loading}
             error={omb.error}
             model={model}
+            workspace={workspacePane || undefined}
+            onViewAgent={(agent) => void viewWorkspaceAgent(agent)}
           />
         )}
       </Card>

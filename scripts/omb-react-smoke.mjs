@@ -196,7 +196,7 @@ check('分组标题仅文字可点且右侧有动作', sidebar.includes('sidebar
 
 check('rail 态用展开按钮替换通知', sidebar.includes('rail-expand-btn') && sidebar.includes('onExpandRail') && app.includes('onExpandRail') && !/rail \? \([\s\S]{0,400}notifications-btn/.test(sidebar));
 
-check('项目视图打开消息窗格而非吸附 Agent', read('web/app/App.jsx').includes('WorkspaceMessageView') && read('web/app/App.jsx').includes('openWorkspaceMessage') && read('web/app/Sidebar.jsx').includes('onOpenWorkspace') && read('web/app/WorkspaceTree.jsx').includes('onViewAgent') && read('web/app/WorkspaceMessageView.jsx').includes('view-agent-btn'));
+check('项目视图复用会诊群 ChatView 设计', read('web/app/App.jsx').includes('workspace={workspacePane || undefined}') && read('web/app/ChatView.jsx').includes('onViewAgent') && read('web/app/ChatView.jsx').includes('view-agent-btn') && read('web/app/Sidebar.jsx').includes('onOpenWorkspace') && read('web/app/WorkspaceTree.jsx').includes('onViewAgent'));
 
 console.log('\nomb-react-smoke: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

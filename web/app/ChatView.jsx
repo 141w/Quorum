@@ -217,7 +217,7 @@ function ModelPickerPill({model, onOpenSettings, onModelSaved}) {
   );
 }
 
-export default function ChatView({view, messages, quorum, members, threads, send, onRefresh, onGroup, onOpenThread, onOpenSettings, onModelSaved, loading, error, model, onToast}) {
+export default function ChatView({view, messages, quorum, members, threads, send, onRefresh, onGroup, onOpenThread, onOpenSettings, onModelSaved, loading, error, model, onToast, workspace, onViewAgent}) {
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [awaitingReply, setAwaitingReply] = useState(false);
@@ -231,7 +231,7 @@ export default function ChatView({view, messages, quorum, members, threads, send
   const scrollRef = useRef(null);
   const inputRef = useRef(null);
   const thread = view.kind === 'thread' ? threads.find((t) => t.id === view.id) : null;
-  const title = thread ? (thread.display_name || thread.id) : 'Quorum 联合会诊';
+  const title = workspace ? (workspace.name || '工作区') : thread ? (thread.display_name || thread.id) : 'Quorum 联合会诊';
   const busy = (members || []).some((a) => a.state === 'busy' || a.state === 'waiting');
 
   const stickRef = useRef(true);
@@ -424,13 +424,20 @@ export default function ChatView({view, messages, quorum, members, threads, send
       <Card variant="glass-top">
         <Card variant="glass-top-mask" aria-hidden="true" />
         <Card variant="stage-head">
-        <ClickableCard label={title} variant="head-pill" onClick={() => { onGroup?.(); onOpenSettings?.('model'); }} title={model ? '当前模型 ' + model + '，点击去设置' : '尚未选择模型，点击去设置'}>
-          <Card variant="quorum-mark"><BrandImage kind="mark" src="./assets/quorum-logo-256.png" alt="" /></Card>
+        <ClickableCard label={title} variant="head-pill" onClick={() => { if (!workspace) { onGroup?.(); onOpenSettings?.('model'); } }} title={workspace ? '工作区消息' : model ? '当前模型 ' + model + '，点击去设置' : '尚未选择模型，点击去设置'}>
+          <Card variant="quorum-mark"><BrandImage kind="mark" src={workspace ? './assets/quorum-logo-256.png' : './assets/quorum-logo-256.png'} alt="" /></Card>
           <Text type="head-title" color="row-primary">{title}</Text>
+          {workspace ? <Text type="head-model" color="row-primary">· {workspace.agents?.length || 0} 个 Agent</Text> : null}
           {model ? <Text type="head-model" color="row-primary">{model}</Text> : null}
           <Text type="head-chev">›</Text>
         </ClickableCard>
         <Card variant="head-controls">
+          {workspace ? (
+            <ClickableCard label="查看 Agent" variant="thread-chip" onClick={() => onViewAgent?.(workspace.agents?.[0])} title="查看并吸附该工作区的 Agent" data-testid="view-agent-btn">
+              <Card variant="thread-chip-dot" />
+              <Text type="inherit">查看 Agent</Text>
+            </ClickableCard>
+          ) : null}
           {thread ? (
             <Card variant="thread-chip">
               <Card variant="thread-chip-dot" />
