@@ -4,7 +4,7 @@ import {Text} from '@astryxdesign/core/Text';
 import {Icon} from '@astryxdesign/core/Icon';
 import {StackItem} from '@astryxdesign/core/Layout';
 import {ChevronDownIcon, ChevronRightIcon, EyeIcon, FolderIcon} from '@heroicons/react/24/outline';
-import {stateMeta, ageLabel} from './agent-state';
+import {stateMeta, ageLabel, needsYouBadge} from './agent-state';
 
 /** 取工作目录最后两段，作为「项目」名；同一 cwd 的 Agent 归到同一项目下。 */
 function projectOf(cwd) {
@@ -43,6 +43,7 @@ function WorkspaceRow({agent, selected, group, onOpenWorkspace, onViewAgent, dep
       </Card>
       <StackItem size="fill" />
       {meta ? <Text type="workspace-meta" color="disabled">{meta}</Text> : null}
+      {needsYouBadge(agent) ? <Text type="workspace-needs-you" color="warning">待你回复</Text> : null}
       <Text type={'workspace-state-' + tone} color={tone === 'muted' ? 'disabled' : tone}>{label}</Text>
       <Card variant="workspace-view-agent" role="button" tabIndex={0} aria-label="查看 Agent" title="查看并吸附 Agent" onClick={(event) => { event.stopPropagation(); onViewAgent?.(agent); }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); onViewAgent?.(agent); } }}>
         <Icon icon={EyeIcon} size="xsm" color="secondary" />

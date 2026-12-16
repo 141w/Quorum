@@ -208,5 +208,6 @@ check('主进程精确 setTypeOfService EINVAL 过滤', read('shell/src/main/ind
 
 check('OCR: 工作区 live agents / 并行线程 / 本地发送', read('web/app/App.jsx').includes('workspaceAgents') && read('web/app/App.jsx').includes('Promise.all(threads.map') && read('web/app/App.jsx').includes('sendWorkspaceMessage') && read('web/app/App.jsx').includes("t.last_thread_title || '').split('→')"));
 check('OCR: Agent 状态一致与 no-drag 按钮', read('web/app/ChatView.jsx').includes('stateMeta(agent)') && read('web/app/chat-theme.ts').includes("WebkitAppRegion: 'no-drag'") && read('web/app/agent-state.js').includes('waiting:'));
+check('OCR 复评：cwd 合并与待你回复独立徽标', read('web/omb-data.js').includes("shellCall(s, 'snapshot', { optional: true })") && read('web/omb-data.js').includes('cwd: agent.cwd ||') && read('web/app/agent-state.js').includes('needsYouBadge') && !read('web/app/agent-state.js').includes("return ['待你回复', 'warning']") && read('web/app/WorkspaceTree.jsx').includes('workspace-needs-you'));
 console.log('\nomb-react-smoke: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

@@ -117,6 +117,7 @@
       open_threads: Number(agent.open_threads) || 0,
       last_thread_title: agent.last_thread_title || agent.display_name || agent.id,
       waiting_on_you: !!agent.waiting_on_you,
+      cwd: agent.cwd || '',
       snapshot: agent,
     };
   }
@@ -158,8 +159,20 @@
     // 有 shell 就说明是真实环境：断连时返回空列表并保留断连状态，
     // 回落假 Agent 会让用户以为本机真的装了 6 个。
     if (!s) return [];
-    const [snap, hosts] = await Promise.all([shellCall(s, 'statusSnapshot'), shellCall(s, 'getHosts', { optional: true })]);
-    const rawAgents = snap && Array.isArray(snap.agents) ? snap.agents : [];
+    const [snap, hosts, hubSnap] = await Promise.all([
+      shellCall(s, 'statusSnapshot'),
+      shellCall(s, 'getHosts', { optional: true }),
+      // statusSnapshot 的 AgentStatus 没有 cwd；工作区视图需要它，从 Hub snapshot 合并。
+      shellCall(s, 'snapshot', { optional: true }),
+    ]);
+    const cwdById = new Map();
+    if (hubSnap && Array.isArray(hubSnap.agents)) {
+      for (const a of hubSnap.agents) {
+        if (a && a.id && a.cwd) cwdById.set(String(a.id), String(a.cwd));
+      }
+    }
+    const rawAgents = (snap && Array.isArray(snap.agents) ? snap.agents : [])
+      .map((a) => (a && a.id && cwdById.has(String(a.id)) ? {...a, cwd: cwdById.get(String(a.id))} : a));
     const probes = hosts && Array.isArray(hosts.agents) ? hosts.agents.filter((p) => p && p.installed === true && p.id) : [];
     if ((!snap || rawAgents.length === 0) && probes.length === 0) return [];
 

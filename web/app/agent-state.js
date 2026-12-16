@@ -6,10 +6,13 @@ export const AGENT_STATE_META = {
   idle: ['空闲', 'muted'],
 };
 
+/** 只映射 state 本身；waiting_on_you 是独立提醒，由调用方渲染成 badge。 */
 export function stateMeta(agent) {
-  // waiting_on_you 是“待你回复”的高优先级提醒，不等同于 state === 'waiting'。
-  if (agent && agent.waiting_on_you) return ['待你回复', 'warning'];
   return (agent && AGENT_STATE_META[agent.state]) || AGENT_STATE_META.idle;
+}
+
+export function needsYouBadge(agent) {
+  return Boolean(agent && agent.waiting_on_you);
 }
 
 export function ageLabel(seconds) {

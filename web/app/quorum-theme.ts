@@ -233,6 +233,7 @@ export const quorumTheme = defineTheme({
       'type:sidebar-project-name': {fontSize: '13px', fontWeight: 600, lineHeight: '18px', color: 'var(--quorum-sidebar-fg)', letterSpacing: 'normal'},
       'type:workspace-title': {display: 'block', fontSize: '12px', fontWeight: 500, lineHeight: '17px', color: 'var(--quorum-sidebar-fg)', letterSpacing: 'normal'},
       'type:workspace-sub': {display: 'block', fontSize: '11px', fontWeight: 400, lineHeight: '15px', color: 'var(--quorum-sidebar-muted)', letterSpacing: 'normal'},
+      'type:workspace-needs-you': {fontSize: '10px', fontWeight: 500, lineHeight: '14px', color: 'var(--color-warning)', letterSpacing: 'normal', flex: 'none'},
       'type:workspace-meta': {fontSize: '10px', fontWeight: 400, lineHeight: '14px', color: 'var(--quorum-sidebar-faint)', letterSpacing: 'normal', flex: 'none'},
       'type:workspace-project-name': {display: 'block', fontSize: '12px', fontWeight: 600, lineHeight: '17px', color: 'var(--quorum-sidebar-fg)', letterSpacing: 'normal'},
       'type:workspace-state-success': {fontSize: '10px', fontWeight: 500, lineHeight: '14px', color: 'var(--color-success)', letterSpacing: 'normal', flex: 'none'},

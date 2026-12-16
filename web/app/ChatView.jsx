@@ -7,7 +7,7 @@ import {Popover} from '@astryxdesign/core/Popover';
 import {TextArea} from '@astryxdesign/core/TextArea';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {brandSrc} from './bridge';
-import {stateMeta} from './agent-state';
+import {stateMeta, needsYouBadge} from './agent-state';
 
 
 const chatImageStyles = {
@@ -464,6 +464,7 @@ export default function ChatView({view, messages, quorum, members, threads, send
                         <Text type="agent-menu-name" color="row-primary">{agent.display_name || agent.id}</Text>
                         <Text type="agent-menu-meta" color="secondary">{agent.runtime || agent.id}{agent.last_thread_title ? ' · ' + agent.last_thread_title : ''}</Text>
                       </Card>
+                      {needsYouBadge(agent) ? <Text type="agent-menu-state" color="warning">待你回复</Text> : null}
                       {(() => { const [label, tone] = stateMeta(agent); return <Text type="agent-menu-state" color={tone === 'muted' ? 'disabled' : tone}>{label}</Text>; })()}
                     </ClickableCard>
                   )) : <Card variant="agent-menu-empty"><Text type="agent-menu-sub" color="secondary">这个工作区没有已参与的 Agent</Text></Card>}
