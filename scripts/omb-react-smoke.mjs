@@ -204,5 +204,7 @@ check('查看 Agent：图标直达 / 文字展开列表', read('web/app/ChatView
 
 check('查看 Agent 按钮为图标且可弹出列表', read('web/app/ChatView.jsx').includes('agent-btn-icon') && read('web/app/ChatView.jsx').includes('brandSrc(workspace.agents?.[0]?.runtime') && read('web/app/ChatView.jsx').includes('data-testid=\"agent-menu-row\"') && read('web/app/chat-theme.ts').includes("'variant:agent-menu-row': {pointerEvents: 'auto'"));
 
+check('主进程 setTypeOfService EINVAL 保护', read('shell/src/main/index.ts').includes('setTypeOfService') && read('shell/src/main/index.ts').includes('EINVAL'));
+
 console.log('\nomb-react-smoke: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

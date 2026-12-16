@@ -9,6 +9,25 @@ import { WebPaneHost } from './web-pane';
 import { DesktopPaneHost } from './desktop-pane';
 import { StatusClient } from './status-client';
 import { resolveHubHome } from './hub-home';
+import { Socket } from 'node:net';
+
+// macOS + Electron 44 (Node 24) 的已知 undici bug：写 H1 请求时给 socket 调
+// setTypeOfService，某些网络环境会抛 EINVAL；未捕获会触发 Electron 的
+// "A JavaScript error occurred in the main process" 弹窗。
+// 只在这个调用返回 EINVAL 时忽略，其它错误继续抛。
+type TosSocket = { setTypeOfService?: (this: Socket, tos: number) => void };
+const socketProto = Socket.prototype as unknown as TosSocket;
+const originalSetTypeOfService = socketProto.setTypeOfService;
+if (typeof originalSetTypeOfService === 'function') {
+  socketProto.setTypeOfService = function (this: Socket, tos: number) {
+    try {
+      originalSetTypeOfService.call(this, tos);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== 'EINVAL') throw err;
+    }
+  };
+}
+
 
 // Finder / Dock 启动不继承 shell 环境：先把 home 解析出来写进进程环境，
 // 后续 HubClient / StatusClient / DesktopPane 都读同一份。
