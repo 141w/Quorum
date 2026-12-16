@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useToast} from '@astryxdesign/core/Toast';
 import {Text} from '@astryxdesign/core/Text';
 import {Card} from '@astryxdesign/core/Card';
@@ -128,44 +128,95 @@ export default function App({skin, setSkin}) {
   const unreadNotifications = notifications.filter((item) => !item.read).length;
   const [selected, setSelected] = useState(() => readLastView());
   const [workspacePane, setWorkspacePane] = useState(null);
-  const [workspaceMessages, setWorkspaceMessages] = useState([]);
+  const [workspaceThreadMessages, setWorkspaceThreadMessages] = useState([]);
+  const [workspaceLocalMessages, setWorkspaceLocalMessages] = useState([]);
 
-  // 工作区自己的消息：只取与该工作区 Agent 相关的线程消息 + 群聊里属于它们的发言/点名。
-  // 不能直接拿 omb.messages（会诊群全量），否则又变成同一个页面。
+  // 工作区 Agent 从实时 omb.members 派生，避免打开时快照过期。
+  const workspaceKey = workspacePane ? String(workspacePane.key || workspacePane.cwd || '').replace(/\/+$/, '') : '';
+  const workspaceAgents = useMemo(() => {
+    if (!workspacePane) return [];
+    const snapshotIds = new Set((workspacePane.agents || []).map((a) => String(a.id)));
+    return (omb.members || []).filter((agent) => {
+      const cwd = String(agent.cwd || '').replace(/\/+$/, '');
+      return (workspaceKey && cwd === workspaceKey) || snapshotIds.has(String(agent.id));
+    });
+  }, [workspacePane, workspaceKey, omb.members]);
+  const workspaceAgentKeys = useMemo(() => {
+    const keys = new Set();
+    for (const agent of workspaceAgents) {
+      if (agent.id) keys.add(String(agent.id));
+      if (agent.display_name) keys.add(String(agent.display_name));
+    }
+    return keys;
+  }, [workspaceAgents]);
+  const workspaceAgentSig = Array.from(workspaceAgentKeys).sort().join('|');
+  const threadKey = (omb.threads || []).map((t) => String(t.id)).join(',');
+
+  // 线程消息只在 pane 或线程集合变化时加载，并并行拉取；5s 轮询不再重复打请求。
   useEffect(() => {
-    if (!workspacePane) { setWorkspaceMessages([]); return undefined; }
+    if (!workspacePane) { setWorkspaceThreadMessages([]); setWorkspaceLocalMessages([]); return undefined; }
     let alive = true;
+    const keys = new Set(workspaceAgentSig ? workspaceAgentSig.split('|') : []);
+    const threads = (omb.threads || []).filter((t) => {
+      const pair = String(t.last_thread_title || '').split('→').map((part) => part.trim());
+      return pair.some((id) => keys.has(id)) || keys.has(String(t.id)) || keys.has(String(t.display_name || ''));
+    });
     void (async () => {
-      const agents = workspacePane.agents || [];
-      const ids = new Set(agents.map((a) => String(a.id)));
-      const names = agents.map((a) => String(a.display_name || a.id)).filter(Boolean);
-      const threads = (omb.threads || []).filter((t) => {
-        const hay = [t.title, t.display_name, t.last_thread_title, t.fromAgent, t.toAgent].map((v) => String(v || '')).join(' ');
-        return names.some((n) => hay.includes(n)) || ids.has(String(t.fromAgent || '')) || ids.has(String(t.toAgent || ''));
-      });
+      const loaded = await Promise.all(threads.map(async (t) => {
+        try { return {thread: t, tokens: await window.__ombData?.loadThreadMessages?.(t.id)}; }
+        catch { return {thread: t, tokens: null}; }
+      }));
+      if (!alive) return;
       const threadTokens = [];
-      for (const t of threads) {
-        try {
-          const m = await window.__ombData?.loadThreadMessages?.(t.id);
-          if (m && m.length) { threadTokens.push({type: 'day', text: t.title || t.display_name || t.id}); threadTokens.push(...m); }
-        } catch { /* ignore */ }
-      }
-      const groupTokens = [];
-      let speaker = '';
-      for (const token of omb.messages || []) {
-        if (!token) continue;
-        if (token.type === 'speaker' || token.type === 'peer-label') { speaker = token.name || ''; continue; }
-        if (token.type === 'bubble' && names.includes(speaker)) {
-          groupTokens.push({type: 'speaker', name: speaker, color: '', meta: '', mark: '•'});
-          groupTokens.push(token);
-        } else if (token.type === 'bubble-user' && names.some((n) => String(token.text || '').includes(n))) {
-          groupTokens.push(token);
+      for (const {thread: t, tokens: m} of loaded) {
+        if (!m || !m.length) continue;
+        threadTokens.push({type: 'day', text: t.display_name || t.id});
+        let keep = false;
+        for (const token of m) {
+          if (token?.type === 'speaker' || token?.type === 'peer-label') {
+            keep = keys.has(String(token.name || ''));
+            if (keep) threadTokens.push(token);
+            continue;
+          }
+          if (keep) threadTokens.push(token);
         }
       }
-      if (alive) setWorkspaceMessages([...groupTokens, ...threadTokens]);
+      setWorkspaceThreadMessages(threadTokens);
     })();
     return () => { alive = false; };
-  }, [workspacePane, omb.threads, omb.messages]);
+  }, [workspacePane, workspaceKey, threadKey, workspaceAgentSig]);
+
+  // 群聊中属于该工作区 Agent 的发言；用户自己的消息由 workspace composer 本地回显。
+  const workspaceGroupMessages = useMemo(() => {
+    const tokens = [];
+    let speaker = '';
+    for (const token of omb.messages || []) {
+      if (!token) continue;
+      if (token.type === 'speaker' || token.type === 'peer-label') { speaker = token.name || ''; continue; }
+      if (token.type === 'bubble' && workspaceAgentKeys.has(speaker)) {
+        tokens.push({type: 'speaker', name: speaker, color: '', meta: '', mark: '•'});
+        tokens.push(token);
+      }
+    }
+    return tokens;
+  }, [omb.messages, workspaceAgentKeys]);
+  const workspaceMessages = useMemo(() => [
+    ...workspaceGroupMessages,
+    ...workspaceThreadMessages,
+    ...workspaceLocalMessages,
+  ], [workspaceGroupMessages, workspaceThreadMessages, workspaceLocalMessages]);
+
+  // workspace 还没有服务端频道：composer 先在工作区内本地回显，不再误发到全局会诊群。
+  async function sendWorkspaceMessage(text) {
+    const value = String(text || '').trim();
+    if (!value) return false;
+    setWorkspaceLocalMessages((prev) => [
+      ...prev,
+      {type: 'speaker', name: '你', color: '', meta: '', mark: '●'},
+      {type: 'bubble-user', text: value},
+    ]);
+    return true;
+  }
   // 群聊有新消息、但人正停在 Agent 原生视图或设置页时，提示他切回会诊。
   const [groupUnread, setGroupUnread] = useState(0);
   // effect 里的事件回调需要读到最新值，用 ref 避免闭包捕获旧的 inGroup。
@@ -513,6 +564,7 @@ export default function App({skin, setSkin}) {
   }
 
   async function selectAgent(agent) {
+    if (!agent) return;
     if (native) await closeNativeView();
     setSelected(agent.id);
     writeLastView(agent.id);
@@ -647,10 +699,10 @@ export default function App({skin, setSkin}) {
           <ChatView
             view={omb.view}
             messages={workspacePane ? workspaceMessages : omb.messages}
+            send={workspacePane ? sendWorkspaceMessage : omb.send}
             quorum={omb.quorum}
             members={omb.members}
             threads={omb.threads}
-            send={omb.send}
             onRefresh={omb.refresh}
             onGroup={omb.openGroup}
             onOpenThread={omb.openThread}
@@ -660,7 +712,7 @@ export default function App({skin, setSkin}) {
             loading={omb.loading}
             error={omb.error}
             model={model}
-            workspace={workspacePane || undefined}
+            workspace={workspacePane ? {...workspacePane, agents: workspaceAgents} : undefined}
             onViewAgent={(agent) => void viewWorkspaceAgent(agent)}
           />
         )}

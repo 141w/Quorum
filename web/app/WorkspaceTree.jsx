@@ -4,6 +4,7 @@ import {Text} from '@astryxdesign/core/Text';
 import {Icon} from '@astryxdesign/core/Icon';
 import {StackItem} from '@astryxdesign/core/Layout';
 import {ChevronDownIcon, ChevronRightIcon, EyeIcon, FolderIcon} from '@heroicons/react/24/outline';
+import {stateMeta, ageLabel} from './agent-state';
 
 /** 取工作目录最后两段，作为「项目」名；同一 cwd 的 Agent 归到同一项目下。 */
 function projectOf(cwd) {
@@ -16,27 +17,6 @@ function projectOf(cwd) {
 
 function projectKey(cwd) {
   return String(cwd || '').replace(/\/+$/, '') || 'unknown';
-}
-
-function stateMeta(agent) {
-  if (agent.waiting_on_you) return ['等你', 'warning'];
-  const map = {
-    busy: ['进行中', 'success'],
-    waiting: ['等你', 'warning'],
-    done: ['完成', 'success'],
-    failed: ['失败', 'error'],
-    idle: ['空闲', 'muted'],
-  };
-  return map[agent.state] || map.idle;
-}
-
-function ageLabel(seconds) {
-  const s = Number(seconds);
-  if (!Number.isFinite(s)) return '';
-  if (s < 60) return s + ' 秒前';
-  if (s < 3600) return Math.floor(s / 60) + ' 分钟前';
-  if (s < 86400) return Math.floor(s / 3600) + ' 小时前';
-  return Math.floor(s / 86400) + ' 天前';
 }
 
 function WorkspaceRow({agent, selected, group, onOpenWorkspace, onViewAgent, depth}) {

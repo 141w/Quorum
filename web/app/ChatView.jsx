@@ -7,6 +7,7 @@ import {Popover} from '@astryxdesign/core/Popover';
 import {TextArea} from '@astryxdesign/core/TextArea';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {brandSrc} from './bridge';
+import {stateMeta} from './agent-state';
 
 
 const chatImageStyles = {
@@ -300,7 +301,7 @@ export default function ChatView({view, messages, quorum, members, threads, send
     const text = draft.trim();
     if (!text || sending) return;
     setSending(true);
-    const quorumEnabled = quorum?.snapshot?.hub?.quorum_enabled !== false;
+    const quorumEnabled = !workspace && quorum?.snapshot?.hub?.quorum_enabled !== false;
     if (!quorumEnabled) {
       onToast?.({body: '群主未启用：消息已记录，但不会自动生成回复。到 设置 → 模型 开启群主。', type: 'info', autoHideDuration: 6000, uniqueID: 'quorum-disabled'});
     }
@@ -433,7 +434,7 @@ export default function ChatView({view, messages, quorum, members, threads, send
           <Text type="head-chev">›</Text>
         </ClickableCard>
         <Card variant="head-controls">
-          {workspace ? (
+          {workspace && (workspace.agents || []).length ? (
             <Card variant="agent-btn-group">
             <ClickableCard label="查看 Agent" variant="agent-btn-logo" title="进入 Agent 视图" data-testid="view-agent-btn" onClick={() => onViewAgent?.(workspace.agents?.[0])}>
               <Card variant="agent-btn-icon" aria-hidden="true"><BrandImage kind="member" src={brandSrc(workspace.agents?.[0]?.runtime || workspace.agents?.[0]?.id || 'generic')} alt="" /></Card>
@@ -463,7 +464,7 @@ export default function ChatView({view, messages, quorum, members, threads, send
                         <Text type="agent-menu-name" color="row-primary">{agent.display_name || agent.id}</Text>
                         <Text type="agent-menu-meta" color="secondary">{agent.runtime || agent.id}{agent.last_thread_title ? ' · ' + agent.last_thread_title : ''}</Text>
                       </Card>
-                      {agent.waiting_on_you ? <Text type="agent-menu-state" color="warning">等你</Text> : agent.state === 'busy' ? <Text type="agent-menu-state" color="success">进行中</Text> : <Text type="agent-menu-state" color="disabled">{agent.state === 'done' ? '完成' : agent.state === 'failed' ? '失败' : '空闲'}</Text>}
+                      {(() => { const [label, tone] = stateMeta(agent); return <Text type="agent-menu-state" color={tone === 'muted' ? 'disabled' : tone}>{label}</Text>; })()}
                     </ClickableCard>
                   )) : <Card variant="agent-menu-empty"><Text type="agent-menu-sub" color="secondary">这个工作区没有已参与的 Agent</Text></Card>}
                 </Card>

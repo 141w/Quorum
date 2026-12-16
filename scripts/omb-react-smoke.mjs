@@ -196,7 +196,7 @@ check('分组标题仅文字可点且右侧有动作', sidebar.includes('sidebar
 
 check('rail 态用展开按钮替换通知', sidebar.includes('rail-expand-btn') && sidebar.includes('onExpandRail') && app.includes('onExpandRail') && !/rail \? \([\s\S]{0,400}notifications-btn/.test(sidebar));
 
-check('项目视图复用会诊群 ChatView 设计', read('web/app/App.jsx').includes('workspace={workspacePane || undefined}') && read('web/app/ChatView.jsx').includes('onViewAgent') && read('web/app/ChatView.jsx').includes('view-agent-btn') && read('web/app/Sidebar.jsx').includes('onOpenWorkspace') && read('web/app/WorkspaceTree.jsx').includes('onViewAgent'));
+check('项目视图复用会诊群 ChatView 设计', read('web/app/App.jsx').includes('workspace={workspacePane ? {...workspacePane, agents: workspaceAgents} : undefined}') && read('web/app/ChatView.jsx').includes('onViewAgent') && read('web/app/ChatView.jsx').includes('view-agent-btn') && read('web/app/Sidebar.jsx').includes('onOpenWorkspace') && read('web/app/WorkspaceTree.jsx').includes('onViewAgent'));
 
 check('工作区消息只取该工作区的数据', read('web/app/App.jsx').includes('workspaceMessages') && read('web/app/App.jsx').includes('workspacePane ? workspaceMessages : omb.messages') && read('web/app/ChatView.jsx').includes('这个工作区还没有专属消息'));
 
@@ -204,7 +204,9 @@ check('查看 Agent：图标直达 / 文字展开列表', read('web/app/ChatView
 
 check('查看 Agent 按钮为图标且可弹出列表', read('web/app/ChatView.jsx').includes('agent-btn-icon') && read('web/app/ChatView.jsx').includes('brandSrc(workspace.agents?.[0]?.runtime') && read('web/app/ChatView.jsx').includes('data-testid=\"agent-menu-row\"') && read('web/app/chat-theme.ts').includes("'variant:agent-menu-row': {pointerEvents: 'auto'"));
 
-check('主进程 setTypeOfService EINVAL 保护', read('shell/src/main/index.ts').includes('setTypeOfService') && read('shell/src/main/index.ts').includes('EINVAL'));
+check('主进程精确 setTypeOfService EINVAL 过滤', read('shell/src/main/index.ts').includes("process.on('uncaughtException'") && read('shell/src/main/index.ts').includes('EINVAL') && !read('shell/src/main/index.ts').includes('Socket.prototype'));
 
+check('OCR: 工作区 live agents / 并行线程 / 本地发送', read('web/app/App.jsx').includes('workspaceAgents') && read('web/app/App.jsx').includes('Promise.all(threads.map') && read('web/app/App.jsx').includes('sendWorkspaceMessage') && read('web/app/App.jsx').includes("t.last_thread_title || '').split('→')"));
+check('OCR: Agent 状态一致与 no-drag 按钮', read('web/app/ChatView.jsx').includes('stateMeta(agent)') && read('web/app/chat-theme.ts').includes("WebkitAppRegion: 'no-drag'") && read('web/app/agent-state.js').includes('waiting:'));
 console.log('\nomb-react-smoke: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
