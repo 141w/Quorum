@@ -211,7 +211,9 @@ check('OCR: Agent 状态一致与 no-drag 按钮', read('web/app/ChatView.jsx').
 check('OCR 复评：cwd 合并与待你回复独立徽标', read('web/omb-data.js').includes("shellCall(s, 'snapshot', { optional: true })") && read('web/omb-data.js').includes('cwd: agent.cwd ||') && read('web/app/agent-state.js').includes('needsYouBadge') && !read('web/app/agent-state.js').includes("return ['待你回复', 'warning']") && read('web/app/WorkspaceTree.jsx').includes('workspace-needs-you'));
 check('项目视图入口移到顶部会话', read('web/app/Sidebar.jsx').includes("aria-label={projectView ? '返回会话' : '切换到项目视图'}") && read('web/app/Sidebar.jsx').includes('sidebar-nav-item-active') && !read('web/app/Sidebar.jsx').includes('project-toggle-btn') && read('web/app/Sidebar.jsx').includes('{projectView ? null : (') && read('web/app/App.jsx').includes('onProjectViewChange={handleProjectViewChange}'));
 
-check('项目视图按文件夹层级展示', read('web/app/WorkspaceTree.jsx').includes('workspace-folder-row') && read('web/app/WorkspaceTree.jsx').includes('pathParts') && read('web/app/WorkspaceTree.jsx').includes("chain.join(' / ')") && read('web/app/Sidebar.jsx').includes('>文件夹<'));
+check('项目视图按文件夹（cwd）分组', read('web/app/WorkspaceTree.jsx').includes('pathParts') && read('web/app/WorkspaceTree.jsx').includes('projectName(parts)') && read('web/app/WorkspaceTree.jsx').includes('data-testid="workspace-project-row"') && read('web/app/Sidebar.jsx').includes('>文件夹<'));
+
+check('项目视图为 Orca 四层结构', read('web/app/WorkspaceTree.jsx').includes('workspace-card-head') && read('web/app/WorkspaceTree.jsx').includes('data-testid=\"workspace-card\"') && read('web/app/WorkspaceTree.jsx').includes('workspace-card-branch') && read('web/app/quorum-theme.ts').includes("'variant:workspace-card': {"));
 
 console.log('\nomb-react-smoke: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
