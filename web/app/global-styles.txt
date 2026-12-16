@@ -3355,3 +3355,33 @@ html[data-skin="midnight"] body {
   flex-wrap: nowrap;
   padding: 6px 0;
 }
+
+
+/* 文件夹层级缩进 */
+[data-testid="workspace-folder-row"][data-depth="1"] { padding-left: 4px !important; }
+[data-testid="workspace-folder-row"][data-depth="2"] { padding-left: 14px !important; }
+[data-testid="workspace-folder-row"][data-depth="3"] { padding-left: 24px !important; }
+[data-testid="workspace-folder-row"][data-depth="4"] { padding-left: 34px !important; }
+[data-testid="workspace-folder-row"][data-depth="5"] { padding-left: 44px !important; }
+[data-testid="workspace-folder-row"][data-depth="6"] { padding-left: 54px !important; }
+[data-testid="workspace-folder-row"][data-depth="7"] { padding-left: 64px !important; }
+[data-testid="workspace-folder-row"][data-depth="8"] { padding-left: 74px !important; }
+[data-testid="workspace-folder-row"][data-depth="9"] { padding-left: 84px !important; }
+[data-testid="workspace-folder-row"][data-depth="10"] { padding-left: 94px !important; }
+[data-testid="workspace-folder-row"][data-depth="11"] { padding-left: 104px !important; }
+[data-testid="workspace-folder-row"][data-depth="12"] { padding-left: 114px !important; }
+[data-testid="workspace-row"][data-depth="1"] { padding-left: 20px !important; }
+[data-testid="workspace-row"][data-depth="2"] { padding-left: 30px !important; }
+[data-testid="workspace-row"][data-depth="3"] { padding-left: 40px !important; }
+[data-testid="workspace-row"][data-depth="4"] { padding-left: 50px !important; }
+[data-testid="workspace-row"][data-depth="5"] { padding-left: 60px !important; }
+[data-testid="workspace-row"][data-depth="6"] { padding-left: 70px !important; }
+[data-testid="workspace-row"][data-depth="7"] { padding-left: 80px !important; }
+[data-testid="workspace-row"][data-depth="8"] { padding-left: 90px !important; }
+[data-testid="workspace-row"][data-depth="9"] { padding-left: 100px !important; }
+[data-testid="workspace-row"][data-depth="10"] { padding-left: 110px !important; }
+[data-testid="workspace-row"][data-depth="11"] { padding-left: 120px !important; }
+[data-testid="workspace-row"][data-depth="12"] { padding-left: 130px !important; }
+[data-testid="workspace-row"][data-depth="13"] { padding-left: 140px !important; }
+[data-testid="workspace-row"][data-depth="14"] { padding-left: 150px !important; }
+[data-variant="sidebar-nav-item-active"]:hover [data-variant="sidebar-section-actions"], [data-variant="sidebar-nav-item-active"]:focus-within [data-variant="sidebar-section-actions"] { opacity: 1; }

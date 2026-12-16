@@ -6,13 +6,11 @@ import {StackItem} from '@astryxdesign/core/Layout';
 import {ChevronDownIcon, ChevronRightIcon, EyeIcon, FolderIcon} from '@heroicons/react/24/outline';
 import {stateMeta, ageLabel, needsYouBadge} from './agent-state';
 
-/** 取工作目录最后两段，作为「项目」名；同一 cwd 的 Agent 归到同一项目下。 */
-function projectOf(cwd) {
+/** cwd → path segments；空 cwd 归为「未指定目录」。 */
+function pathParts(cwd) {
   const raw = String(cwd || '').replace(/\/+$/, '');
-  if (!raw) return '未指定工作目录';
-  const parts = raw.split('/').filter(Boolean);
-  if (!parts.length) return raw;
-  return parts.slice(-1)[0];
+  if (!raw) return ['未指定目录'];
+  return raw.split('/').filter(Boolean);
 }
 
 function projectKey(cwd) {
@@ -52,63 +50,91 @@ function WorkspaceRow({agent, selected, group, onOpenWorkspace, onViewAgent, dep
   );
 }
 
+function countAgents(node) {
+  let n = node.agents.length;
+  for (const child of node.children.values()) n += countAgents(child);
+  return n;
+}
+
+function FolderNode({node, depth, collapsed, toggle, selected, onOpenWorkspace, onViewAgent}) {
+  // 单链目录合并成一行（如 Applications / Quorum.app / Contents / Resources / hub），
+  // 避免 5 层缩进把名字挤到截断；到有分支或叶子 Agent 的节点为止。
+  let view = node;
+  const chain = [node.name];
+  while (view.children.size === 1 && view.agents.length === 0 && !view.group) {
+    view = Array.from(view.children.values())[0];
+    chain.push(view.name);
+  }
+  const isCollapsed = collapsed[view.path] === true;
+  const total = countAgents(view);
+  const hasChildren = view.children.size > 0 || view.agents.length > 0;
+  return (
+    <Card variant="workspace-project" role="treeitem" aria-expanded={!isCollapsed}>
+      <Card
+        data-testid="workspace-folder-row"
+        data-depth={depth}
+        variant="workspace-project-row"
+        role="button"
+        tabIndex={0}
+        aria-label={(isCollapsed ? '展开 ' : '折叠 ') + chain.join(' / ')}
+        title={view.path}
+        onClick={() => hasChildren && toggle(view.path)}
+        onKeyDown={(event) => { if ((event.key === 'Enter' || event.key === ' ') && hasChildren) { event.preventDefault(); toggle(view.path); } }}
+      >
+        <Icon icon={isCollapsed ? ChevronRightIcon : ChevronDownIcon} size="xsm" color="secondary" />
+        <Icon icon={FolderIcon} size="sm" color="secondary" />
+        <Text type="workspace-project-name" color="row-primary" maxLines={1}>{chain.join(' / ')}</Text>
+        <StackItem size="fill" />
+        <Card variant="workspace-project-count">{total}</Card>
+      </Card>
+      {isCollapsed ? null : (
+        <>
+          {Array.from(view.children.values()).sort((a, b) => a.name.localeCompare(b.name)).map((child) => (
+            <FolderNode key={child.path} node={child} depth={depth + 1} collapsed={collapsed} toggle={toggle}
+              selected={selected} onOpenWorkspace={onOpenWorkspace} onViewAgent={onViewAgent} />
+          ))}
+          {view.agents.map((agent) => (
+            <WorkspaceRow key={agent.id} agent={agent} depth={depth + 1} selected={selected === agent.id}
+              group={view.group} onOpenWorkspace={onOpenWorkspace} onViewAgent={onViewAgent} />
+          ))}
+        </>
+      )}
+    </Card>
+  );
+}
+
 /**
- * Orca 风「workspace / worktree 树」：按 Agent 的 cwd 聚成项目，项目下每个 Agent 是一行 worktree。
- * 与 Orca 的 repo→worktree 结构同构，但用的是 Quorum 真实字段（cwd / runtime / state）。
+ * Orca 风项目视图：按 cwd 拆成**文件夹层级树**（Applications → … → hub），
+ * 叶子文件夹下面再挂该目录的 Agent 会话行。目录 = 分类单位，Agent 只是会话。
  */
 export default function WorkspaceTree({agents = [], selected, onOpenWorkspace, onViewAgent}) {
   const [collapsed, setCollapsed] = useState({});
-  const groups = useMemo(() => {
-    const map = new Map();
+  const tree = useMemo(() => {
+    const root = {name: '', path: '', children: new Map(), agents: [], group: null};
     for (const agent of agents) {
-      const key = projectKey(agent.cwd);
-      if (!map.has(key)) map.set(key, {key, name: projectOf(agent.cwd), cwd: agent.cwd || '', agents: []});
-      map.get(key).agents.push(agent);
+      const parts = pathParts(agent.cwd);
+      let node = root;
+      let path = '';
+      for (const part of parts) {
+        path += '/' + part;
+        if (!node.children.has(part)) node.children.set(part, {name: part, path, children: new Map(), agents: [], group: null});
+        node = node.children.get(part);
+      }
+      node.agents.push(agent);
+      if (!node.group) node.group = {key: projectKey(agent.cwd), name: parts[parts.length - 1], cwd: agent.cwd || '', agents: []};
+      node.group.agents.push(agent);
     }
-    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+    return root;
   }, [agents]);
-
-  if (!groups.length) return null;
-
+  if (!agents.length) return null;
+  const toggle = (path) => setCollapsed((prev) => ({...prev, [path]: !prev[path]}));
+  const roots = Array.from(tree.children.values()).sort((a, b) => a.name.localeCompare(b.name));
   return (
-    <Card variant="workspace-tree" role="tree" aria-label="工作区">
-      {groups.map((group) => {
-        const isCollapsed = collapsed[group.key] === true;
-        return (
-          <Card key={group.key} variant="workspace-project" role="treeitem" aria-expanded={!isCollapsed}>
-            <Card
-              variant="workspace-project-row"
-              role="button"
-              tabIndex={0}
-              aria-label={(isCollapsed ? '展开 ' : '折叠 ') + group.name}
-              onClick={() => setCollapsed((prev) => ({...prev, [group.key]: !isCollapsed}))}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                  event.preventDefault();
-                  setCollapsed((prev) => ({...prev, [group.key]: !isCollapsed}));
-                }
-              }}
-            >
-              <Icon icon={isCollapsed ? ChevronRightIcon : ChevronDownIcon} size="xsm" color="secondary" />
-              <Icon icon={FolderIcon} size="sm" color="secondary" />
-              <Text type="workspace-project-name" color="row-primary" maxLines={1}>{group.name}</Text>
-              <StackItem size="fill" />
-              <Card variant="workspace-project-count">{group.agents.length}</Card>
-            </Card>
-            {isCollapsed ? null : group.agents.map((agent) => (
-              <WorkspaceRow
-                key={agent.id}
-                agent={agent}
-                depth={1}
-                selected={selected === agent.id}
-                group={group}
-                onOpenWorkspace={onOpenWorkspace}
-                onViewAgent={onViewAgent}
-              />
-            ))}
-          </Card>
-        );
-      })}
+    <Card variant="workspace-tree" role="tree" aria-label="文件夹">
+      {roots.map((node) => (
+        <FolderNode key={node.path} node={node} depth={1} collapsed={collapsed} toggle={toggle}
+          selected={selected} onOpenWorkspace={onOpenWorkspace} onViewAgent={onViewAgent} />
+      ))}
     </Card>
   );
 }

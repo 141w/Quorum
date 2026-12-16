@@ -192,7 +192,7 @@ check('侧栏毛玻璃与标题避让红绿灯', read('web/app/quorum-theme.ts')
 check('底部按钮为图标行且无重复市场入口', sidebar.includes('FootIcon') && sidebar.includes('footer-icons') && (sidebar.match(/id="market-btn"/g) || []).length === 2 && !sidebar.includes('sidebar-nav-label">插件市场'));
 check('本机 Agent 与项目视图可切换', sidebar.includes('projectView') && sidebar.includes('切换到项目视图') && sidebar.includes('WorkspaceTree'));
 
-check('分组标题仅文字可点且右侧有动作', sidebar.includes('sidebar-section-title-btn') && sidebar.includes('sidebar-section-action') && sidebar.includes('title={projectView'));
+check('顶部项目行自带数量与三个动作', sidebar.includes('sidebar-nav-count') && sidebar.includes('sidebar-section-action') && sidebar.includes('新建会话') && sidebar.includes('新建 Agent') && sidebar.includes('刷新 Agent 列表') && !sidebar.includes('sidebar-section-title-btn'));
 
 check('rail 态用展开按钮替换通知', sidebar.includes('rail-expand-btn') && sidebar.includes('onExpandRail') && app.includes('onExpandRail') && !/rail \? \([\s\S]{0,400}notifications-btn/.test(sidebar));
 
@@ -210,6 +210,8 @@ check('OCR: 工作区 live agents / 并行线程 / 本地发送', read('web/app/
 check('OCR: Agent 状态一致与 no-drag 按钮', read('web/app/ChatView.jsx').includes('stateMeta(agent)') && read('web/app/chat-theme.ts').includes("WebkitAppRegion: 'no-drag'") && read('web/app/agent-state.js').includes('waiting:'));
 check('OCR 复评：cwd 合并与待你回复独立徽标', read('web/omb-data.js').includes("shellCall(s, 'snapshot', { optional: true })") && read('web/omb-data.js').includes('cwd: agent.cwd ||') && read('web/app/agent-state.js').includes('needsYouBadge') && !read('web/app/agent-state.js').includes("return ['待你回复', 'warning']") && read('web/app/WorkspaceTree.jsx').includes('workspace-needs-you'));
 check('项目视图入口移到顶部会话', read('web/app/Sidebar.jsx').includes("aria-label={projectView ? '返回会话' : '切换到项目视图'}") && read('web/app/Sidebar.jsx').includes('sidebar-nav-item-active') && !read('web/app/Sidebar.jsx').includes('project-toggle-btn') && read('web/app/Sidebar.jsx').includes('{projectView ? null : (') && read('web/app/App.jsx').includes('onProjectViewChange={handleProjectViewChange}'));
+
+check('项目视图按文件夹层级展示', read('web/app/WorkspaceTree.jsx').includes('workspace-folder-row') && read('web/app/WorkspaceTree.jsx').includes('pathParts') && read('web/app/WorkspaceTree.jsx').includes("chain.join(' / ')") && read('web/app/Sidebar.jsx').includes('>文件夹<'));
 
 console.log('\nomb-react-smoke: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
