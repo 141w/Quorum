@@ -86,6 +86,8 @@ export interface TranscriptSyncResult {
   sessionId?: string | null;
 }
 
+const HUB_FRAME_RE = /Agent Hub 拉起的|<system-reminder>|^\s*\[Agent Hub/m;
+
 export class TranscriptSyncer {
   private readonly store: any;
   private readonly getConfig: () => any;
@@ -233,6 +235,8 @@ export class TranscriptSyncer {
       const content = role === 'user' ? record.data?.content : record.data?.message?.content;
       const body = extractText(content, role === 'assistant');
       if (!body) continue;
+      // Hub 自己的会诊包装与系统提示也会写进账本；它们不是人类在原生窗口里说的话，回采会污染气泡。
+      if (role === 'user' && HUB_FRAME_RE.test(body)) continue;
       inserted += this.insertOne(thread, role, body, createdAtFrom(record.time, fallbackCreatedAt), 'dsh:' + sessionId + ':seq:' + seq);
     }
     return { inserted, nextCursor: maxSeq > fromSeq ? 'seq:' + maxSeq : null };

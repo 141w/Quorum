@@ -238,8 +238,13 @@ export function registerIpc(
     if (isDshFamily(String(descriptor.runtime || agentId)) && sessionId) writeDshFocus({sessionId, threadId, cwd});
     if (deepLink && isAllowedDesktopDeepLink(deepLink)) { try { await shell.openExternal(deepLink); } catch {} }
     if (handoffText && !sessionId) clipboard.writeText(handoffText);
-    const result = await desktopPane().openDesktopSession(agentId, null, {cwd});
-    return {mode: 'desktop', desktopKey: agentId, route: result, descriptor};
+    try {
+      const result = await desktopPane().openDesktopSession(agentId, null, {cwd});
+      return {mode: 'desktop', desktopKey: agentId, route: result, descriptor};
+    } catch (err) {
+      // 吸附失败（无辅助功能权限 / 窗口未就绪）不应让前端整段失败：返回 desktop 路由并带错误原因。
+      return {mode: 'desktop', desktopKey: agentId, route: {ok: false, error: String(err instanceof Error ? err.message : err)}, descriptor};
+    }
   });
   ipcMain.handle('shell:syncThreadTurn', async (_evt, threadId: unknown) => hub.syncThreadTurn(String(threadId ?? '')));
   ipcMain.handle('shell:workspaces', () => hub.listWorkspaces());
