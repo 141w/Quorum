@@ -1,0 +1,149 @@
+import React, {useEffect, useMemo, useState} from 'react';
+import {Card} from '@astryxdesign/core/Card';
+import {Text} from '@astryxdesign/core/Text';
+import {Icon} from '@astryxdesign/core/Icon';
+import {StackItem} from '@astryxdesign/core/Layout';
+import {TextInput} from '@astryxdesign/core/TextInput';
+import {Dialog, DialogHeader} from '@astryxdesign/core/Dialog';
+import {Button} from '@astryxdesign/core/Button';
+import {FolderOpenIcon, CheckIcon} from '@heroicons/react/24/outline';
+
+/**
+ * 新建工作区表单：参考 Orca 的 New Workspace 对话框——
+ * 名称、目录（可浏览选择）、参与 Agent 多选。替代原来的 window.prompt。
+ */
+export default function NewWorkspaceDialog({isOpen, onOpenChange, agents = [], workspaces = [], defaultCwd = '', onSubmit}) {
+  const [name, setName] = useState('');
+  const [cwd, setCwd] = useState('');
+  const [selected, setSelected] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setName('');
+    setCwd(defaultCwd || '');
+    setSelected(agents.map((a) => String(a.id)));
+    setError('');
+    setBusy(false);
+  }, [isOpen, defaultCwd, agents]);
+
+  // 目录名作为默认工作区名（Orca 同样用目录/仓库名预填）。
+  const suggestedName = useMemo(() => {
+    const raw = String(cwd || '').replace(/\/+$/, '');
+    if (!raw) return '';
+    const parts = raw.split('/').filter(Boolean);
+    return parts[parts.length - 1] || '';
+  }, [cwd]);
+
+  async function browse() {
+    try {
+      const picked = await window.shell?.pickDirectory?.({ defaultPath: cwd || undefined, title: '选择工作区目录' });
+      if (picked) {
+        setCwd(String(picked));
+        if (!name.trim()) setName(String(picked).replace(/\/+$/, '').split('/').filter(Boolean).pop() || '');
+      }
+    } catch (err) {
+      setError('选择目录失败：' + String(err?.message || err));
+    }
+  }
+
+  function toggleAgent(id) {
+    setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  }
+
+  async function submit() {
+    const finalName = (name.trim() || suggestedName).trim();
+    if (!finalName) { setError('请填写工作区名称'); return; }
+    if (!cwd.trim()) { setError('请选择工作目录'); return; }
+    setBusy(true);
+    setError('');
+    try {
+      const created = await onSubmit?.({ name: finalName, cwd: cwd.trim(), agentIds: selected });
+      if (created) onOpenChange?.(false);
+      else setError('创建失败，请重试');
+    } catch (err) {
+      setError('创建失败：' + String(err?.message || err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const duplicate = workspaces.some((w) => String(w.cwd || '').replace(/\/+$/, '') === cwd.replace(/\/+$/, '') && cwd.trim());
+
+  return (
+    <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" width={520}>
+      <DialogHeader title="新建工作区" subtitle="一个目录 + 一组参与的 Agent，对应侧栏里的一张工作区卡片。" />
+      <Card variant="ws-form">
+        <Card variant="ws-form-row">
+          <Text type="ws-form-label" color="row-primary">工作目录</Text>
+          <Card variant="ws-form-dir">
+            <Text type="ws-form-dir-text" color={cwd ? 'row-primary' : 'secondary'} maxLines={1}>{cwd || '尚未选择目录'}</Text>
+            <StackItem size="fill" />
+            <Card variant="ws-form-browse" role="button" tabIndex={0} aria-label="浏览目录" onClick={() => void browse()} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); void browse(); } }}>
+              <Icon icon={FolderOpenIcon} size="xsm" color="secondary" />
+              <Text type="ws-form-browse-text">浏览…</Text>
+            </Card>
+          </Card>
+          {duplicate ? <Text type="ws-form-hint" color="warning">该目录已有工作区，仍可继续创建。</Text> : null}
+        </Card>
+
+        <Card variant="ws-form-row">
+          <Text type="ws-form-label" color="row-primary">名称</Text>
+          <TextInput
+            id="newWorkspaceName"
+            size="sm"
+            type="text"
+            label="工作区名称"
+            isLabelHidden
+            value={name}
+            onChange={setName}
+            placeholder={suggestedName || '例如 checkout-flow'}
+          />
+        </Card>
+
+        <Card variant="ws-form-row">
+          <Card variant="ws-form-row-head">
+            <Text type="ws-form-label" color="row-primary">参与的 Agent</Text>
+            <StackItem size="fill" />
+            <Text type="ws-form-hint" color="secondary">已选 {selected.length} / {agents.length}</Text>
+          </Card>
+          {agents.length ? (
+            <Card variant="ws-form-agents">
+              {agents.map((agent) => {
+                const id = String(agent.id);
+                const on = selected.includes(id);
+                return (
+                  <Card
+                    key={id}
+                    data-testid="ws-form-agent"
+                    variant={on ? 'ws-form-agent-on' : 'ws-form-agent'}
+                    role="checkbox"
+                    tabIndex={0}
+                    aria-checked={on}
+                    aria-label={(agent.display_name || id) + (on ? ' 已选择' : ' 未选择')}
+                    onClick={() => toggleAgent(id)}
+                    onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleAgent(id); } }}
+                  >
+                    <Card variant="ws-form-agent-check" aria-hidden="true">{on ? <Icon icon={CheckIcon} size="xsm" color="secondary" /> : null}</Card>
+                    <Text type="ws-form-agent-name" color="row-primary" maxLines={1}>{agent.display_name || id}</Text>
+                    <Text type="ws-form-agent-runtime" color="secondary" maxLines={1}>{agent.runtime || id}</Text>
+                  </Card>
+                );
+              })}
+            </Card>
+          ) : (
+            <Text type="ws-form-hint" color="secondary">还没有已注册的 Agent。</Text>
+          )}
+        </Card>
+
+        {error ? <Text type="ws-form-hint" color="error">{error}</Text> : null}
+      </Card>
+      <Card variant="ws-form-footer">
+        <StackItem size="fill" />
+        <Button label="取消" variant="secondary" onClick={() => onOpenChange?.(false)} />
+        <Button label={busy ? '创建中…' : '创建工作区'} variant="primary" isDisabled={busy} onClick={() => void submit()} />
+      </Card>
+    </Dialog>
+  );
+}

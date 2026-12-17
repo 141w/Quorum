@@ -6,6 +6,7 @@ import Sidebar from './Sidebar';
 import Onboarding from './Onboarding';
 import ChatView from './ChatView';
 import StatusBar from './StatusBar';
+import NewWorkspaceDialog from './NewWorkspaceDialog';
 import NativeView from './NativeView';
 import SettingsView from './SettingsView';
 import PluginMarketView from './PluginMarketView';
@@ -129,6 +130,7 @@ export default function App({skin, setSkin}) {
   const [selected, setSelected] = useState(() => readLastView());
   const [workspacePane, setWorkspacePane] = useState(null);
   const [workspaces, setWorkspaces] = useState([]);
+  const [workspaceForm, setWorkspaceForm] = useState({open: false, cwd: ''});
 
   // 工作区列表来自 Hub（/v1/workspaces）；轮询刷新即可，不需要事件推送。
   useEffect(() => {
@@ -144,17 +146,22 @@ export default function App({skin, setSkin}) {
     return () => { alive = false; window.clearInterval(timer); };
   }, []);
 
-  async function createWorkspaceFromGroup(group) {
-    const name = window.prompt('工作区名称', group?.name || '新工作区');
-    if (!name) return;
+  // 打开新建工作区表单（Orca 的 New Workspace 对话框等价物）。
+  function openWorkspaceForm(group) {
+    setWorkspaceForm({open: true, cwd: group?.cwd || ''});
+  }
+
+  async function submitWorkspaceForm(input) {
     try {
-      const created = await window.shell?.createWorkspace?.({ name, cwd: group?.cwd || '', agentIds: (group?.agents || []).map((x) => String(x.id)) });
-      if (created) {
-        const list = await window.__ombData?.loadWorkspaces?.();
-        if (Array.isArray(list)) setWorkspaces(list);
-      }
+      const created = await window.shell?.createWorkspace?.({ name: input.name, cwd: input.cwd, agentIds: input.agentIds });
+      if (!created) return false;
+      const list = await window.__ombData?.loadWorkspaces?.();
+      if (Array.isArray(list)) setWorkspaces(list);
+      showToast({ body: '工作区已创建：' + (created.name || input.name), type: 'success', uniqueID: 'workspace-created' });
+      return true;
     } catch (err) {
       showToast({ body: '新建工作区失败：' + String(err?.message || err), type: 'error', uniqueID: 'workspace-create-failed' });
+      return false;
     }
   }
   const [workspaceThreadMessages, setWorkspaceThreadMessages] = useState([]);
@@ -707,7 +714,7 @@ export default function App({skin, setSkin}) {
         onViewAgent={(agent) => void viewWorkspaceAgent(agent)}
         onProjectViewChange={handleProjectViewChange}
         workspaces={workspaces}
-        onCreateWorkspace={(group) => void createWorkspaceFromGroup(group)}
+        onCreateWorkspace={(group) => openWorkspaceForm(group)}
         onExpandRail={() => { setSize(280); try { window.localStorage.setItem('quorum.omb.sidebarWidth', '280'); } catch { /* ignore */ } }}
         filter={filter}
         setFilter={setFilter}
@@ -761,6 +768,14 @@ export default function App({skin, setSkin}) {
       </Card>
       </Card>
       <StatusBar online={omb.online} model={model} snapshot={omb.quorum?.snapshot} onRefresh={() => { void omb.refresh(); void refreshModel(); }} />
+      <NewWorkspaceDialog
+        isOpen={workspaceForm.open}
+        onOpenChange={(open) => setWorkspaceForm((prev) => ({...prev, open}))}
+        agents={omb.members}
+        workspaces={workspaces}
+        defaultCwd={workspaceForm.cwd}
+        onSubmit={submitWorkspaceForm}
+      />
       {!onboarded ? <Onboarding onDone={finishOnboarding} /> : null}
     </Card>
   );

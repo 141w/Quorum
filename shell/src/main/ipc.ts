@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, ipcMain, Notification, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Notification, shell } from 'electron';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
@@ -185,6 +185,18 @@ export function registerIpc(
   });
 
   ipcMain.handle('shell:thread', (_evt, id: unknown) => hub.getThread(String(id ?? '')));
+
+  // 目录选择器：新建工作区要挑一个真实存在的目录（Orca 的 Project 选择器等价物）。
+  ipcMain.handle('shell:pickDirectory', async (_evt, options: unknown) => {
+    const raw = (options ?? {}) as { defaultPath?: unknown; title?: unknown };
+    const result = await dialog.showOpenDialog({
+      title: typeof raw.title === 'string' && raw.title ? raw.title : '选择工作区目录',
+      defaultPath: typeof raw.defaultPath === 'string' && raw.defaultPath ? raw.defaultPath : undefined,
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (result.canceled || !result.filePaths.length) return '';
+    return result.filePaths[0];
+  });
 
   // 工作区（目录 + 参与 Agent）：Orca worktree 卡片层的等价物。
   ipcMain.handle('shell:workspaces', () => hub.listWorkspaces());
