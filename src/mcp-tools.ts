@@ -5,7 +5,8 @@
  */
 import { HUB_VERSION, resolveCapabilities } from './config.js';
 import { isQuorumRole } from './types.js';
-import type { Agent, HubConfig } from './types.js';
+import { buildHandoff } from './handoff.js';
+import type { Agent, HubConfig, Thread } from './types.js';
 import type { Store } from './store.js';
 import type { Orchestrator } from './orchestration.js';
 import type { Router } from './router.js';
@@ -34,6 +35,49 @@ export interface ToolOutcome {
 const obj = (props: Record<string, unknown>, required: string[] = []): Record<string, unknown> => ({
   type: 'object', properties: props, required, additionalProperties: false,
 });
+
+const PROVIDER_SESSION_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
+
+/** 会话桥接工具共用：定位线程并校验调用方是否是该线程参与方（或 human/quorum 角色）。 */
+function resolveSessionThread(
+  ctx: McpContext,
+  args: Record<string, unknown>,
+  str: (v: unknown, dflt?: string) => string,
+): Thread {
+  const explicitId = str(args.thread_id);
+  const workspaceId = str(args.workspace_id) || undefined;
+  let thread = explicitId
+    ? ctx.store.getThread(explicitId)
+    : ctx.store.getActiveAttachedThread(ctx.agent.id);
+  if (!explicitId && workspaceId && thread && thread.workspaceId && thread.workspaceId !== workspaceId) thread = null;
+  if (!thread) thread = ctx.store.findLatestThreadForAgent(ctx.agent.id, workspaceId);
+  if (!thread) {
+    throw new Error(explicitId
+      ? '线程不存在: ' + explicitId
+      : '未找到当前吸附线程；请传 thread_id 或 workspace_id');
+  }
+  if (workspaceId && thread.workspaceId && thread.workspaceId !== workspaceId) {
+    throw new Error('线程不属于工作区: ' + workspaceId);
+  }
+  const privileged = ctx.agent.role === 'human' || isQuorumRole(ctx.agent.role);
+  if (!privileged && thread.toAgent !== ctx.agent.id && thread.fromAgent !== ctx.agent.id) {
+    throw new Error('无权访问线程: ' + thread.id);
+  }
+  return thread;
+}
+
+/** 原生会话 ID 必须过安全正则才允许写回 thread.sessionId。 */
+function validatedProviderSessionId(
+  args: Record<string, unknown>,
+  str: (v: unknown, dflt?: string) => string,
+): string | null {
+  const raw = str(args.provider_session_id);
+  if (!raw) return null;
+  if (!PROVIDER_SESSION_ID_RE.test(raw)) {
+    throw new Error('provider_session_id 不合法：只允许以字母或数字开头，随后最多 127 位字母、数字、点、下划线、冒号或连字符');
+  }
+  return raw;
+}
 
 export const MCP_TOOLS: ToolDef[] = [
   // ---- 兼容旧工具面（ask_agent 体系） ----
@@ -179,6 +223,31 @@ export const MCP_TOOLS: ToolDef[] = [
     inputSchema: obj({ thread_id: { type: 'string' }, budget: { type: 'number' } }, ['thread_id']),
     cap: 'read',
   },
+  {
+    name: 'session_bind',
+    description:
+      '【桌面端/原生会话桥接】拉取当前用户在 Quorum 中点击「查看 Agent」所吸附线程的上下文与工作目录，' +
+      '并可将当前客户端的 provider_session_id 关联到该线程。不传 thread_id 时自动匹配当前吸附线程。',
+    inputSchema: obj({
+      thread_id: { type: 'string', description: '可选；缺省时自动取当前吸附给本 Agent 的活跃线程' },
+      workspace_id: { type: 'string', description: '可选；按工作区筛选最近线程' },
+      provider_session_id: { type: 'string', description: '可选；当前客户端的原生会话 ID' },
+    }),
+    cap: 'write',
+  },
+  {
+    name: 'session_sync_turn',
+    description:
+      '【桌面端/原生会话桥接】当本客户端无共享本地账本时，将在原生窗口中继续对话的用户追问与本轮回答同步回 Quorum 线程（幂等去重）。',
+    inputSchema: obj({
+      thread_id: { type: 'string', description: '可选；缺省取当前吸附给本 Agent 的活跃线程' },
+      user_message: { type: 'string', description: '可选；用户在原生窗口中新输入的追问原文' },
+      assistant_message: { type: 'string', description: '本轮 Agent 的最终回复正文' },
+      turn_id: { type: 'string', description: '可选幂等键' },
+      provider_session_id: { type: 'string', description: '可选；顺带更新原生会话 ID' },
+    }, ['assistant_message']),
+    cap: 'submit',
+  },
 ];
 
 export function toolByName(name: string): ToolDef | undefined {
@@ -322,6 +391,81 @@ export async function callMcpTool(ctx: McpContext, name: string, args: Record<st
           typeof args.budget === 'number' ? args.budget : undefined,
         );
         return { text: JSON.stringify(packet, null, 2) };
+      }
+      case 'session_bind': {
+        const thread = resolveSessionThread(ctx, args, str);
+        const providerSessionId = validatedProviderSessionId(args, str);
+        if (providerSessionId && thread.sessionId !== providerSessionId) {
+          ctx.store.updateThread(thread.id, { sessionId: providerSessionId });
+          thread.sessionId = providerSessionId;
+        }
+        const packet = buildHandoff(ctx.store, thread.id, 12000);
+        return {
+          text: JSON.stringify({
+            thread_id: thread.id,
+            workspace_id: thread.workspaceId ?? null,
+            cwd: thread.cwd ?? null,
+            sessionId: thread.sessionId ?? null,
+            context: packet,
+            handoff: packet,
+          }, null, 2),
+        };
+      }
+      case 'session_sync_turn': {
+        const thread = resolveSessionThread(ctx, args, str);
+        const providerSessionId = validatedProviderSessionId(args, str);
+        if (providerSessionId && thread.sessionId !== providerSessionId) {
+          ctx.store.updateThread(thread.id, { sessionId: providerSessionId });
+          thread.sessionId = providerSessionId;
+        }
+        const assistantMessage = str(args.assistant_message);
+        if (!assistantMessage.trim()) return { text: 'assistant_message 不能为空', isError: true };
+        const userMessage = str(args.user_message);
+        const baseId = str(args.turn_id)
+          || Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+        const createdAt = new Date().toISOString();
+        let userInserted = false;
+        if (userMessage.trim()) {
+          userInserted = ctx.store.insertSyncedMessage({
+            id: 'mcp_' + baseId + '_user',
+            threadId: thread.id,
+            from: 'human',
+            to: [agent.id],
+            type: 'question',
+            text: userMessage,
+            context: null,
+            hop: 1,
+            status: 'delivered',
+            createdAt,
+            externalId: 'mcp:' + baseId + ':user',
+            source: 'mcp-sync',
+          });
+        }
+        const assistantInserted = ctx.store.insertSyncedMessage({
+          id: 'mcp_' + baseId + '_assistant',
+          threadId: thread.id,
+          from: agent.id,
+          to: ['human'],
+          type: 'answer',
+          text: assistantMessage,
+          context: null,
+          hop: 1,
+          status: 'answered',
+          createdAt: new Date(Date.now() + 1).toISOString(),
+          externalId: 'mcp:' + baseId + ':assistant',
+          source: 'mcp-sync',
+        });
+        ctx.store.updateThread(thread.id, { status: 'completed', updatedAt: new Date().toISOString() });
+        return {
+          text: JSON.stringify({
+            thread_id: thread.id,
+            turn_id: baseId,
+            user_inserted: userInserted,
+            assistant_inserted: assistantInserted,
+            status: 'completed',
+            sessionId: thread.sessionId ?? null,
+          }, null, 2),
+        };
       }
       default:
         return { text: '未知工具: ' + name, isError: true };

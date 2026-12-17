@@ -144,7 +144,7 @@ export class Waker {
     }
   }
 
-  async run(agent: Agent, prompt: string, timeoutS: number, threadId: string, opts?: { keepStdinOpen?: boolean; tempToken?: string; mcpUrl?: string; host?: HostSpec; worktreePath?: string | null; persistent?: boolean; taskId?: string | null; pty?: boolean }): Promise<ConsultResult> {
+  async run(agent: Agent, prompt: string, timeoutS: number, threadId: string, opts?: { keepStdinOpen?: boolean; tempToken?: string; mcpUrl?: string; host?: HostSpec; worktreePath?: string | null; persistent?: boolean; taskId?: string | null; pty?: boolean; cwdOverride?: string }): Promise<ConsultResult> {
     const spec: WakeSpec = agent.wake;
     if (!spec.command) {
       return { ok: false, text: 'Agent ' + agent.id + ' 未配置 wake.command', timedOut: false, exitCode: null, elapsedMs: 0, stderrTail: '', tokensEstimated: 0 };
@@ -159,7 +159,7 @@ export class Waker {
 
     const remote = isRemote(opts?.host);
     // 远端宿主：cwd 由 ssh 的 cd 前缀承担，本地不做存在性检查（本机看不到远端路径）。
-    const cwd = remote ? process.cwd() : (agent.cwd || process.cwd());
+    const cwd = remote ? process.cwd() : (opts?.cwdOverride || agent.cwd || process.cwd());
     if (!remote && !existsSync(cwd)) {
       if (opts?.tempToken) revokeSession(opts.tempToken);
       return {
@@ -368,9 +368,22 @@ export function parseOutput(spec: WakeSpec, stdout: string): string {
     const last: string[] = [];
     for (const line of trimmed.split('\n')) {
       try {
-        const obj = JSON.parse(line) as { type?: string; text?: string; result?: string };
+        const obj = JSON.parse(line) as Record<string, unknown>;
+        const type = typeof obj.type === 'string' ? obj.type : '';
         if (typeof obj.result === 'string') last.push(obj.result);
         else if (typeof obj.text === 'string') last.push(obj.text);
+        else if (type === 'assistant/message' && obj.data && typeof obj.data === 'object') {
+          const data = obj.data as { message?: { content?: unknown[] } };
+          const blocks = data.message?.content ?? [];
+          if (Array.isArray(blocks) && !blocks.some((b) => b && typeof b === 'object' && (b as {type?: string}).type === 'tool-call')) {
+            for (const b of blocks) if (b && typeof b === 'object' && (b as {type?: string}).type === 'text') { const text = (b as {text?: string}).text; if (typeof text === 'string') last.push(text); }
+          }
+        } else if ((type === 'response_item' || type === 'assistant') && obj.payload && typeof obj.payload === 'object') {
+          const payload = obj.payload as { role?: string; content?: unknown[] };
+          if (payload.role === 'assistant' && Array.isArray(payload.content)) {
+            for (const b of payload.content) if (b && typeof b === 'object' && (b as {type?: string}).type === 'output_text') { const text = (b as {text?: string}).text; if (typeof text === 'string') last.push(text); }
+          }
+        }
       } catch { /* 忽略非 JSON 行 */ }
     }
     if (last.length) return last.join('\n');

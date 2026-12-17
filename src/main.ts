@@ -22,6 +22,7 @@ import { decisionCommandId, threadMessageEvent } from './event-kernel.js';
 import { enqueueMessageReply, flushOutbound } from './connector-outbound.js';
 import { startEffectWorker } from './effect-worker.js';
 import { rebuildProjections } from './projection.js';
+import { TranscriptSyncer } from './transcript-sync.js';
 
 async function main(): Promise<number> {
   const argv = process.argv.slice(2);
@@ -68,6 +69,8 @@ async function main(): Promise<number> {
     const decisionSink = new DecisionSink(store);
     const orchestrator = new Orchestrator({ home, getConfig: () => services.cfg, store, router, waker, emit: broadcast, decisionSink, sessions });
     const services: HubServices = { cfg, store, router, waker, orchestrator, quorum: undefined as unknown as Quorum, sessions };
+    const transcriptSyncer = new TranscriptSyncer(store, () => services.cfg, () => services.cfg.port);
+    services.transcriptSyncer = transcriptSyncer;
     // 消息落库后写 thread.message 事件：幂等键用消息 id，重放不会重复。
     // 必须放在 services 声明之后：hook 内引用 services，提前会命中 TDZ 并被 catch 吞掉。
     store.onMessageInserted = (m) => {
@@ -116,6 +119,12 @@ async function main(): Promise<number> {
       void flushOutbound(store, services.cfg.connectors ?? []).catch(() => { /* 单批失败不影响下一轮 */ });
     }, 3000);
     replyTimer.unref?.();
+    // 账本轮询：只扫已经吸附过或已有同步游标的线程，避免全库扫描。
+    const syncTimer = setInterval(() => {
+      const active = store.listThreads(200).filter((t) => t.syncCursor || t.attachedAt);
+      for (const t of active) { try { transcriptSyncer.syncThreadNow(t.id); } catch { /* 单线程失败留给下轮 */ } }
+    }, 2500);
+    syncTimer.unref?.();
     const { server } = createHttpServer(services, broadcast, sseClients);
 
     // listen 的 error 是事件，不挂监听会变成未捕获异常直接抛 stack；
@@ -156,6 +165,7 @@ async function main(): Promise<number> {
       stopAuditSync();
       effectWorker.stop();
       clearInterval(replyTimer);
+      clearInterval(syncTimer);
       quorum?.stop();
       // 正常退出不杀持久会话，留给下个 Hub 接管；急停走 /v1/stop（stopAll 默认杀）。
       waker.stopAll({ keepPersistent: true });

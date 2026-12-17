@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { BEGIN_MARK, agentMcpKey, dshPluginId, shimPath, type InstallTransport } from './installers.js';
+import { canonicalRuntime } from './desktop-runtime.js';
 
 export type McpTarget = 'dsh' | 'claude' | 'codex' | 'opencode' | 'pi';
 
@@ -19,7 +20,7 @@ export interface McpInfo {
 }
 
 export function mcpTargetForRuntime(runtime: string): McpTarget | null {
-  switch (runtime) {
+  switch (canonicalRuntime(runtime)) {
     case 'claude': return 'claude';
     case 'codex': return 'codex';
     case 'dsh': return 'dsh';

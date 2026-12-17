@@ -120,10 +120,10 @@ const DESKTOP_CANDIDATES: Array<{
   {
     id: 'qoder',
     name: 'Qoder',
-    apps: ['Qoder.app'],
-    bundleIds: ['com.qoder.desktop', 'com.alibaba.qoder'],
+    apps: ['Qoder.app', 'Qoder CN.app'],
+    bundleIds: ['com.qoder.desktop', 'com.alibaba.qoder', 'com.qodercn.app'],
     processNames: ['Qoder'],
-    configDirs: ['.qoder'],
+    configDirs: ['.qoder', '.qoder-cn'],
   },
   {
     id: 'dsh-desktop',

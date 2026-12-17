@@ -528,6 +528,8 @@
   d.loadWorkspaces = loadWorkspaces;
   d.loadThreads = loadThreads;
   d.loadThreadMessages = loadThreadMessages;
+  d.attachAgentSession = async (input) => window.shell?.attachAgentSession?.(input) ?? {mode: 'detail', reason: 'shell 不支持会话接力'};
+  d.syncThreadTurn = async (threadId) => window.shell?.syncThreadTurn?.(threadId) ?? {ok: false, inserted: 0};
   d.openAgentNative = openAgentNative;
   d.closeNative = closeNative;
   d.vendorMeta = vendorMeta;

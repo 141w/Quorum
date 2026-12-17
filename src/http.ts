@@ -8,10 +8,15 @@ import { join, dirname, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { HubConfig, Agent, Runtime } from './types.js';
 import { isQuorumRole } from './types.js';
+import { resolveBundledDesktopCli } from './desktop-runtime.js';
 import type { Store } from './store.js';
 import type { Router, EventSink } from './router.js';
 import type { Waker } from './waker.js';
 import type { Quorum } from './quorum.js';
+import type { TranscriptSyncer } from './transcript-sync.js';
+import { buildDesktopDeepLink, canonicalRuntime, hasLocalLedgerSupport, isSafeProviderSessionId } from './desktop-runtime.js';
+import { buildInteractiveResumeSpec } from './session-extract.js';
+import { buildHandoff } from './handoff.js';
 import { HUB_VERSION, loadConfig, saveConfig, makeAgent, resolveAgent, defaultConfig, defaultQuorumConfig, defaultWakeSpec } from './config.js';
 import { applyQuorumConfig, deleteQuorumProvider, listQuorumProviders, PI_HUB_PROVIDER, PI_PROVIDERS, readQuorumModelSetup, syncBrowseOff, writeQuorumModelSetup } from './quorum.js';
 import { HubError } from './router.js';
@@ -69,6 +74,8 @@ export interface HubServices {
   quorum: Quorum;
   /** 持久会话（输出回放用） */
   sessions?: import('./session-daemon.js').SessionDaemon;
+  /** 桌面端共享账本增量同步器。 */
+  transcriptSyncer?: TranscriptSyncer;
 }
 
 export function createHttpServer(
@@ -918,6 +925,8 @@ async function handle(
       workspaceId: id,
       wait: body.wait !== false,
       timeoutS: typeof body.timeout_s === 'number' ? body.timeout_s : undefined,
+      cwd: workspace.cwd || undefined,
+      threadId: body.new_thread === true ? undefined : (svc.store.findLatestThreadForAgent(target.id, id)?.id ?? undefined),
     });
     sendJson(res, 200, { ...result, workspace_id: id });
     return;
@@ -1016,6 +1025,69 @@ async function handle(
     const body = await readJson(req);
     const r = svc.router.reply(agent, String(body.thread_id ?? ''), String(body.text ?? ''));
     sendJson(res, 200, { ...r, message_id: r.messageId });
+    return;
+  }
+
+  // ---- 会话吸附 descriptor：前端点「查看 Agent」时，Hub 决定桌面/终端/网页路径与同步策略。 ----
+  if (path.startsWith('/v1/threads/') && path.endsWith('/attach') && req.method === 'GET') {
+    requireCap(auth, 'read');
+    const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/attach'.length));
+    const thread = svc.store.getThread(id);
+    if (!thread) { sendJson(res, 404, { error: '线程不存在', code: 'thread_not_found' }); return; }
+    const target = svc.cfg.agents.find((a) => a.id === thread.toAgent);
+    if (!target) { sendJson(res, 404, { error: '目标 Agent 不存在', code: 'agent_not_found' }); return; }
+    const workspace = thread.workspaceId ? svc.store.getWorkspace(thread.workspaceId) : null;
+    const cwd = String(thread.cwd || workspace?.cwd || target.cwd || '');
+    svc.store.setActiveAttachedThread(target.id, thread.id);
+    if (svc.transcriptSyncer) { try { svc.transcriptSyncer.syncThreadNow(thread.id); } catch { /* 同步失败不阻塞吸附 */ } }
+    const family = canonicalRuntime(target.runtime || target.id);
+    const mcpInstalled = mcpInfoForAgent(target, svc.cfg.port)?.installed === true;
+    const ledgerSupported = hasLocalLedgerSupport(target.runtime || target.id);
+    const syncStrategy = ledgerSupported ? 'ledger-auto' : mcpInstalled ? 'mcp-assisted' : 'clipboard-manual';
+    const surface = url.searchParams.get('surface') || (ledgerSupported || mcpInstalled ? 'desktop' : 'terminal');
+    const mode = surface === 'web' ? 'web-session' : surface === 'terminal' ? 'cli-resume' : ledgerSupported || mcpInstalled ? 'desktop-hybrid' : 'desktop-manual';
+    const cli = thread.sessionId ? buildInteractiveResumeSpec(target, thread.sessionId, cwd) : null;
+    const descriptor = {
+      ok: true, mode, syncStrategy, threadId: thread.id, workspaceId: thread.workspaceId ?? null,
+      agentId: target.id, displayName: target.displayName, runtime: target.runtime, cwd,
+      sessionId: thread.sessionId ?? null, mcpInstalled,
+      ...(surface === 'desktop' || surface === 'default' ? {desktop: {desktopKey: target.id, deepLink: buildDesktopDeepLink(target.runtime || target.id, thread.sessionId ?? null) ?? undefined, openCwd: Boolean(cwd)}} : {}),
+      ...(cli ? {cli} : {}),
+      handoffText: JSON.stringify(buildHandoff(svc.store, thread.id, 12000)),
+      warnings: ['原生会话的工具权限与预算可能不受 Hub 无头闸门约束'],
+    };
+    sendJson(res, 200, descriptor);
+    return;
+  }
+
+  if (path.startsWith('/v1/threads/') && path.endsWith('/sync-turn') && req.method === 'POST') {
+    requireCap(auth, 'write');
+    const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/sync-turn'.length));
+    const thread = svc.store.getThread(id);
+    if (!thread) { sendJson(res, 404, { error: '线程不存在', code: 'thread_not_found' }); return; }
+    const body = await readJson(req);
+    if (body.action === 'pull') {
+      if (!svc.transcriptSyncer) { sendJson(res, 200, { ok: true, inserted: 0, sessionId: thread.sessionId ?? null }); return; }
+      const r = svc.transcriptSyncer.syncThreadNow(thread.id);
+      sendJson(res, 200, { ok: true, inserted: r.inserted, sessionId: r.sessionId ?? thread.sessionId ?? null });
+      return;
+    }
+    sendJson(res, 400, { error: '仅支持 action=pull；手动回帖请用 MCP session_sync_turn', code: 'unsupported_action' });
+    return;
+  }
+
+  if (path.startsWith('/v1/threads/') && path.endsWith('/external-url') && req.method === 'PATCH') {
+    requireCap(auth, 'write');
+    const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/external-url'.length));
+    const thread = svc.store.getThread(id);
+    if (!thread) { sendJson(res, 404, { error: '线程不存在', code: 'thread_not_found' }); return; }
+    const body = await readJson(req);
+    const raw = String(body.url ?? '').trim();
+    let ok = false;
+    try { const u = new URL(raw); ok = u.protocol === 'https:' && !/^(localhost|127\.0\.0\.1|::1|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(u.hostname); } catch { ok = false; }
+    if (!ok) { sendJson(res, 400, { error: '仅允许公网 HTTPS URL', code: 'invalid_url' }); return; }
+    svc.store.updateThread(id, { externalUrl: raw });
+    sendJson(res, 200, { ok: true, external_url: raw });
     return;
   }
 
@@ -1124,7 +1196,8 @@ async function handle(
     const wakeCfg = (body.wake as Agent['wake'] | undefined)
       ?? pluginWakeFor(svc.cfg.home, runtime)
       ?? defaultWakeSpec(runtime);
-    const hasWakableCommand = Boolean(String(wakeCfg?.command ?? '').trim());
+    const bundledDshCLI = Boolean(resolveBundledDesktopCli(runtime) || resolveBundledDesktopCli(id));
+    const hasWakableCommand = Boolean(String(wakeCfg?.command ?? '').trim()) || bundledDshCLI;
     const requestedManual = body.wake_mode === 'manual';
     const wakeMode: Agent['wakeMode'] = requestedManual || !hasWakableCommand ? 'manual' : 'consult';
     const a = makeAgent({

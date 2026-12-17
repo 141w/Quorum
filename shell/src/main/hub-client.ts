@@ -260,6 +260,16 @@ export class HubClient {
 
 
   /** 工作区（目录 + 参与 Agent）：Orca worktree 卡片层在 Quorum 的等价物。 */
+  /** 会话接力 descriptor：Hub 决定桌面/终端/网页路径与同步策略。 */
+  async getThreadAttachDescriptor(threadId: string, surface?: 'desktop' | 'terminal' | 'web'): Promise<Record<string, unknown>> {
+    const q = surface ? '?surface=' + encodeURIComponent(surface) : '';
+    return this.request('/v1/threads/' + encodeURIComponent(threadId) + '/attach' + q);
+  }
+
+  async syncThreadTurn(threadId: string): Promise<{ok: boolean; inserted: number; sessionId?: string | null}> {
+    return this.request('/v1/threads/' + encodeURIComponent(threadId) + '/sync-turn', {method: 'POST', body: JSON.stringify({action: 'pull'})});
+  }
+
   async listWorkspaces(): Promise<HubWorkspace[]> {
     const r = await this.request<{ workspaces: HubWorkspace[] }>('/v1/workspaces');
     return r.workspaces ?? [];

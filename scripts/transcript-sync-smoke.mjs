@@ -1,0 +1,138 @@
+#!/usr/bin/env node
+/**
+ * 本机 ledger 同步冒烟：临时 home 造 DSH zstd 与 Claude jsonl，验证增量游标与落库字段。
+ * 运行：node scripts/transcript-sync-smoke.mjs（先 npm run build）
+ */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { zstdCompressSync } from 'node:zlib';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
+let failures = 0;
+function check(name, cond, extra) {
+  console.log((cond ? '  PASS ' : '  FAIL ') + name);
+  if (!cond) { failures++; if (extra !== undefined) console.log('        -> ' + JSON.stringify(extra).slice(0, 400)); }
+}
+
+class FakeStore {
+  constructor(threads) {
+    this.threads = new Map(threads.map((t) => [t.id, { ...t }]));
+    this.messages = [];
+  }
+  getThread(id) { return this.threads.get(id) ?? null; }
+  updateThread(id, patch) {
+    const thread = this.threads.get(id);
+    if (!thread) return;
+    Object.assign(thread, patch);
+    if (patch.updatedAt === undefined) thread.updatedAt = new Date().toISOString();
+  }
+  insertSyncedMessage(message) {
+    if (this.messages.some((m) => m.externalId === message.externalId)) throw new Error('UNIQUE constraint failed');
+    this.messages.push(message);
+    return true;
+  }
+}
+
+function dshRecord(type, seq, time, content, assistant = false) {
+  return assistant
+    ? JSON.stringify({ type, seq, time, data: { message: { role: 'assistant', content } } })
+    : JSON.stringify({ type, seq, time, data: { content } });
+}
+
+function jsonl(records) { return records.map((r) => JSON.stringify(r)).join('\n') + '\n'; }
+
+async function main() {
+  const HOME = mkdtempSync(join(tmpdir(), 'transcript-sync-smoke-'));
+  try {
+    const { TranscriptSyncer, encodeDshCwd } = await import(join(ROOT, 'dist', 'transcript-sync.js'));
+    const dshHome = join(HOME, '.dsh');
+    const claudeHome = join(HOME, '.claude');
+    const workspace = join(HOME, 'workspace');
+    mkdirSync(workspace, { recursive: true });
+
+    console.log('1) 造 DSH zstd fixture（session-<id> 与裸 id 两种目录）');
+    const t1 = Date.parse('2026-01-01T00:00:01.000Z');
+    const dshDir = join(dshHome, 'sessions', encodeDshCwd(workspace), 'session-session-dsh-1');
+    mkdirSync(dshDir, { recursive: true });
+    const dshLines = [
+      JSON.stringify({ type: 'session', id: 'session-dsh-1', cwd: workspace, createdAt: new Date(t1).toISOString() }),
+      dshRecord('user/message', 1, t1, [{ type: 'text', text: 'hello dsh' }]),
+      dshRecord('assistant/message', 2, t1 + 1, [{ type: 'reasoning', text: 'internal' }, { type: 'tool-call', id: 'c1', name: 'Read' }], true),
+      dshRecord('assistant/message', 3, t1 + 2, [{ type: 'text', text: 'answer dsh' }], true),
+    ].join('\n') + '\n';
+    writeFileSync(join(dshDir, 'session.v4.jsonl.zstd'), zstdCompressSync(Buffer.from(dshLines, 'utf8')));
+
+    const bareDir = join(dshHome, 'sessions', encodeDshCwd(workspace), 'bare-dsh');
+    mkdirSync(bareDir, { recursive: true });
+    const bareLines = [
+      JSON.stringify({ type: 'session', id: 'bare-dsh', cwd: workspace, createdAt: new Date(t1).toISOString() }),
+      dshRecord('user/message', 1, t1, [{ type: 'text', text: 'hello bare' }]),
+      dshRecord('assistant/message', 2, t1 + 1, [{ type: 'text', text: 'answer bare' }], true),
+    ].join('\n') + '\n';
+    writeFileSync(join(bareDir, 'session.v4.jsonl.zstd'), zstdCompressSync(Buffer.from(bareLines, 'utf8')));
+
+    console.log('2) 造 Claude jsonl fixture（过滤 meta / tool_result / tool_use）');
+    const claudeDir = '-' + workspace.replace(/^\/+|\/+$/g, '').replace(/[\s/]+/g, '-');
+    const claudeSession = join(claudeHome, 'projects', claudeDir, 'session-claude-1.jsonl');
+    mkdirSync(join(claudeHome, 'projects', claudeDir), { recursive: true });
+    const stamp = '2026-01-02T00:00:01.000Z';
+    writeFileSync(claudeSession, jsonl([
+      { type: 'queue-operation', operation: 'enqueue', timestamp: stamp },
+      { type: 'user', uuid: 'u1', timestamp: stamp, message: { role: 'user', content: 'hello claude' } },
+      { type: 'assistant', uuid: 'a1', timestamp: stamp, message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'hidden' }, { type: 'tool_use', id: 'c2', name: 'Bash', input: {} }] } },
+      { type: 'assistant', uuid: 'a2', timestamp: stamp, message: { role: 'assistant', content: [{ type: 'text', text: 'answer claude' }] } },
+      { type: 'user', uuid: 'u2', timestamp: stamp, isMeta: true, message: { role: 'user', content: 'meta skip' } },
+      { type: 'user', uuid: 'u3', timestamp: stamp, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'c2', content: 'tool noise' }] } },
+    ]));
+
+    console.log('3) 三个线程跑增量同步');
+    const base = { status: 'working', hop: 1, tokensUsed: 0, resolution: '', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' };
+    const store = new FakeStore([
+      { ...base, id: 'thr_dsh', fromAgent: 'human', toAgent: 'dsh-agent', title: 'dsh', sessionId: 'session-dsh-1' },
+      { ...base, id: 'thr_dsh_bare', fromAgent: 'human', toAgent: 'dsh-agent', title: 'bare', sessionId: 'bare-dsh' },
+      { ...base, id: 'thr_claude', fromAgent: 'human', toAgent: 'claude-agent', title: 'claude', sessionId: 'session-claude-1' },
+    ]);
+    const cfg = {
+      home: HOME,
+      agents: [
+        { id: 'dsh-agent', runtime: 'dsh', cwd: workspace },
+        { id: 'claude-agent', runtime: 'claude', cwd: workspace },
+      ],
+    };
+    const syncer = new TranscriptSyncer(store, () => cfg, () => 7676, { dshHome, claudeHome });
+
+    const r1 = syncer.syncThreadNow('thr_dsh');
+    check('DSH 首轮插入 2 条', r1.inserted === 2, r1);
+    check('DSH cursor 落在 seq:3', store.getThread('thr_dsh').syncCursor === 'seq:3', store.getThread('thr_dsh').syncCursor);
+    check('DSH 第二轮不重复', syncer.syncThreadNow('thr_dsh').inserted === 0);
+
+    const r2 = syncer.syncThreadNow('thr_dsh_bare');
+    check('裸 id 目录也能同步', r2.inserted === 2 && store.getThread('thr_dsh_bare').syncCursor === 'seq:2', r2);
+
+    const r3 = syncer.syncThreadNow('thr_claude');
+    const claudeCursor = store.getThread('thr_claude').syncCursor;
+    check('Claude 首轮插入 2 条', r3.inserted === 2, r3);
+    check('Claude cursor 是 offset:', typeof claudeCursor === 'string' && claudeCursor.startsWith('offset:'), claudeCursor);
+    check('Claude 第二轮不重复', syncer.syncThreadNow('thr_claude').inserted === 0);
+
+    console.log('4) 校验落库字段');
+    const dshMsgs = store.messages.filter((m) => m.threadId === 'thr_dsh');
+    const claudeMsgs = store.messages.filter((m) => m.threadId === 'thr_claude');
+    check('DSH externalId 带 sessionId + seq', dshMsgs.map((m) => m.externalId).join(',') === 'dsh:session-dsh-1:seq:1,dsh:session-dsh-1:seq:3', dshMsgs.map((m) => m.externalId));
+    check('裸 id 会话 externalId 不串号', store.messages.some((m) => m.externalId === 'dsh:bare-dsh:seq:1'), store.messages.map((m) => m.externalId));
+    check('Claude externalId 带 sessionId + offset', claudeMsgs.every((m) => m.externalId.startsWith('claude:session-claude-1:offset:')), claudeMsgs.map((m) => m.externalId));
+    check('source 统一为 ledger-sync', store.messages.every((m) => m.source === 'ledger-sync'));
+    check('用户/助手映射正确', store.messages.every((m) => m.type === 'question' ? (m.from === 'human' && Array.isArray(m.to) && m.to[0] !== 'human') : (m.from !== 'human' && m.to.join() === 'human')), store.messages.map((m) => ({ from: m.from, to: m.to, type: m.type })));
+    check('status 分别 delivered/answered', store.messages.every((m) => m.status === (m.type === 'question' ? 'delivered' : 'answered')));
+    check('不引入 tool 噪声', !store.messages.some((m) => /internal|hidden|tool noise|Bash|Read/.test(m.text)), store.messages.map((m) => m.text));
+    check('共 6 条外部消息', store.messages.length === 6, store.messages.length);
+  } finally {
+    rmSync(HOME, { recursive: true, force: true });
+  }
+  console.log(failures === 0 ? '\ntranscript-sync-smoke: 全部通过' : '\ntranscript-sync-smoke: ' + failures + ' 项失败');
+  process.exit(failures === 0 ? 0 : 1);
+}
+
+main().catch((err) => { console.error(err); process.exit(1); });

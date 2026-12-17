@@ -221,5 +221,7 @@ check('新建工作区表单：目录选择 + Agent 多选', read('web/app/NewWo
 
 check('工作区会话：线程关联 workspace + 真实消息接口', read('src/types.ts').includes('workspaceId?: string') && read('src/store.ts').includes("ensureColumn('threads', 'workspace_id'") && read('src/store.ts').includes('t.workspaceId ?? null') && read('src/http.ts').includes("path.endsWith('/messages')") && read('shell/src/main/hub-client.ts').includes('postWorkspaceMessage') && read('web/app/App.jsx').includes('postWorkspaceMessage') && read('web/app/WorkspaceTree.jsx').includes('workspace.managed ?'));
 
+check('混合桌面端会话接力：attach 编排 + 账本同步 + MCP 工具', read('src/desktop-runtime.ts').includes('buildDesktopDeepLink') && read('src/session-extract.ts').includes('extractProviderSessionId') && read('src/transcript-sync.ts').includes('class TranscriptSyncer') && read('shell/src/main/dsh-focus-bridge.ts').includes('writeDshFocus') && read('shell/src/main/terminal-session-launcher.ts').includes('writeLauncherScript') && read('shell/src/preload/index.ts').includes('attachAgentSession') && read('web/app/NativeView.jsx').includes('syncStrategy') && read('src/mcp-tools.ts').includes('session_sync_turn'));
+
 console.log('\nomb-react-smoke: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

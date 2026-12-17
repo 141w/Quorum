@@ -1,5 +1,6 @@
 import React, {useState} from 'react';
 import {Text} from '@astryxdesign/core/Text';
+import {Badge} from '@astryxdesign/core/Badge';
 import {Card} from '@astryxdesign/core/Card';
 
 const BADGE = {cli: 'CLI', web: '网页', desktop: '桌面', terminal: '终端', detail: '详情'};
@@ -23,9 +24,12 @@ function ClickableCard({label, title, variant, hoverVariant, onClick, children})
   );
 }
 
-export default function NativeView({agent, route, onBack}) {
+export default function NativeView({agent, route, onBack, onSync}) {
   const mode = route?.mode || 'detail';
   const label = agent?.display_name || agent?.name || agent?.id || 'Agent';
+  const descriptor = route?.descriptor || null;
+  const syncStrategy = descriptor?.syncStrategy || 'clipboard-manual';
+  const syncLabel = syncStrategy === 'ledger-auto' ? '账本自动同步' : syncStrategy === 'mcp-assisted' ? 'MCP 协同同步' : '手动同步';
   const meta = mode === 'terminal'
     ? '默认终端 · ' + (route?.terminalId || 'warp')
     : mode === 'detail'
@@ -39,6 +43,9 @@ export default function NativeView({agent, route, onBack}) {
         <Text type="native-badge" color="secondary">{BADGE[mode] || '详情'}</Text>
         <Text type="native-title" color="row-primary">{label}</Text>
         <Text type="native-meta" color="disabled">{meta}</Text>
+        <Badge tone={syncStrategy === 'ledger-auto' ? 'success' : syncStrategy === 'mcp-assisted' ? 'info' : 'muted'}>{syncLabel}</Badge>
+        {descriptor?.mcpInstalled ? <Badge tone="success">MCP 已连接</Badge> : null}
+        <ClickableCard label="刷新同步" title="立即从共享账本回采" variant="native-icon-btn" onClick={() => onSync?.()}>⟳</ClickableCard>
         <Card variant="native-spacer" />
         <ClickableCard label="关闭原生视图" title="关闭原生视图" variant="native-icon-btn" hoverVariant="native-icon-btn-hover" onClick={onBack}>✕</ClickableCard>
       </Card>

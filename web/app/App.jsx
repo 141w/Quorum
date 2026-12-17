@@ -11,7 +11,7 @@ import NativeView from './NativeView';
 import SettingsView from './SettingsView';
 import PluginMarketView from './PluginMarketView';
 import {useOmb} from './useOmb';
-import {closeNative, openNative} from './bridge';
+import {attachAgentSession, closeNative, openNative, syncThreadTurn} from './bridge';
 
 const LAST_SEEN_KEY = 'quorum.omb.groupLastSeen';
 const NOTIFICATIONS_KEY = 'quorum.omb.notifications';
@@ -642,14 +642,6 @@ export default function App({skin, setSkin}) {
   }
   selectAgentRef.current = selectAgent;
 
-  async function closeNativeView() {
-    await closeNative();
-    setNative(null);
-    // 关闭原生视图要同步把选中态切回群聊：否则侧栏仍高亮那个 Agent，
-    // 而主区域显示的是会诊页，两者对不上。
-    setSelected('quorum');
-    writeLastView('quorum');
-  }
 
   // 项目视图：点工作区先打开消息窗格；只有点「查看 Agent」才吸附到 Agent。
   async function openWorkspaceMessage(group) {
@@ -669,9 +661,25 @@ export default function App({skin, setSkin}) {
     void omb.openGroup();
   }
 
+  // 项目视图：点 Agent 时直接接力当前 workspace 线程，不再只打开一个泛化 Agent 视图。
   async function viewWorkspaceAgent(agent) {
+    const threads = workspaceServerThreads || [];
+    const hit = threads.find((t) => t.toAgent === agent.id) || threads.find((t) => t.fromAgent === agent.id) || threads[0];
+    if (!hit?.id) { await selectAgent(agent); return; }
+    const route = await attachAgentSession({threadId: hit.id, agentId: agent.id});
+    if (!route || route.mode === 'detail') { await selectAgent(agent); return; }
     setWorkspacePane(null);
-    await selectAgent(agent);
+    setSelected(agent.id);
+    setNative({agent, route: {...route, descriptor: route.descriptor || null}});
+  }
+
+  async function closeNativeView() {
+    const threadId = native?.route?.descriptor?.threadId;
+    if (threadId) { try { await syncThreadTurn(threadId); } catch { /* 忽略：下次轮询 */ } }
+    await closeNative();
+    setNative(null);
+    if (workspacePane) { setSelected(''); return; }
+    setSelected('quorum'); writeLastView('quorum');
   }
 
   async function openSettings(tab) {
@@ -766,7 +774,7 @@ export default function App({skin, setSkin}) {
         ) : marketOpen ? (
           <PluginMarketView onBack={closeMarket} />
         ) : native ? (
-          <NativeView agent={native.agent} route={native.route} onBack={() => void closeNativeView()} />
+          <NativeView agent={native.agent} route={native.route} onBack={() => void closeNativeView()} onSync={() => { const id = native.route?.descriptor?.threadId; if (id) void syncThreadTurn(id).then(() => void omb.refresh()); }} />
         ) : (
           <ChatView
             view={omb.view}

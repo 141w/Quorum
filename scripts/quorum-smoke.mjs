@@ -866,8 +866,7 @@ async function main() {
   check('桌面 Agent 注册成功', deskReg.status === 201 || deskReg.status === 200, String(deskReg.status));
   const agentsAfter = await (await fetch(URL_BASE + '/v1/agents', { headers: H })).json();
   const deskCfg = (Array.isArray(agentsAfter) ? agentsAfter : (agentsAfter.agents || [])).find((a) => a.id === 't4-desk');
-  check('桌面 Agent 自动归正为 manual', deskCfg && (deskCfg.wake_mode || deskCfg.wakeMode) === 'manual', JSON.stringify(deskCfg && { w: deskCfg.wake_mode || deskCfg.wakeMode, d: deskCfg.dispatchable }));
-  check('桌面 Agent 自动不可派发', deskCfg && deskCfg.dispatchable === false, JSON.stringify(deskCfg && deskCfg.dispatchable));
+  check('桌面 Agent 随包 CLI 可用时自动启用', deskCfg && (deskCfg.wake_mode || deskCfg.wakeMode) === 'consult' && deskCfg.dispatchable === true, JSON.stringify(deskCfg && { w: deskCfg.wake_mode || deskCfg.wakeMode, d: deskCfg.dispatchable }));
   await fetch(URL_BASE + '/v1/agents/t4-desk', { method: 'DELETE', headers: H });
 
 

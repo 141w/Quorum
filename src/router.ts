@@ -6,7 +6,9 @@ import { isQuorumRole } from './types.js';
 import type { Agent, ContextPackage, GroupMessage, HubConfig, Message, Thread } from './types.js';
 import type { Store } from './store.js';
 import type { Waker } from './waker.js';
-import { resolveAgent } from './config.js';
+import { resolveAgent, resolveCapabilities } from './config.js';
+import { isDesktopSessionLocked } from './desktop-runtime.js';
+import { buildHeadlessResumeArgs, extractProviderSessionId } from './session-extract.js';
 import { normalizeContext, renderConsultPrompt } from './prompt.js';
 import { clamp, estimateTokens, nowIso, shortId } from './util.js';
 
@@ -36,6 +38,8 @@ export interface AskInput {
   humanMention?: boolean;
   /** 线程所属工作区；工作区会话专用。 */
   workspaceId?: string;
+  /** 工作区会话 cwd，覆盖 Agent 默认工作目录。 */
+  cwd?: string;
 }
 
 export interface AskResult {
@@ -82,6 +86,7 @@ export class Router {
     if (!question) throw new HubError('question 不能为空', 'empty_question', 400);
 
     const timeoutS = Math.min(Math.max(1, input.timeoutS ?? this.cfg.limits.consultTimeoutS), 600);
+    const effectiveCwd = String(input.cwd || target.cwd || '').trim();
 
     // 所有「会拒绝」的检查都必须在建线程之前：否则被拒的请求会留下一条
     // 永远 submitted 的孤儿线程（实测踩过：连问 4 次，前 3 次 429，日志里多 3 条没下文的线程）。
@@ -96,11 +101,19 @@ export class Router {
 
     // 线程：新建或续接
     let thread: Thread;
+    let runTarget: Agent = target;
     if (input.threadId) {
       const existing = this.store.getThread(input.threadId);
       if (!existing) throw new HubError('线程不存在: ' + input.threadId, 'thread_not_found', 404);
       if (existing.status === 'canceled' || existing.status === 'failed') {
         throw new HubError('线程已结束，不能续接: ' + input.threadId, 'thread_closed', 400);
+      }
+      const lockCwd = effectiveCwd || existing.cwd || target.cwd;
+      if (existing.sessionId && resolveCapabilities(target).sessionResume) {
+        const lock = isDesktopSessionLocked(target.runtime || target.id, lockCwd, existing.sessionId);
+        if (lock.locked) throw new HubError(lock.reason || '桌面会话正在使用', 'desktop_session_locked', 409);
+        const resumeArgs = buildHeadlessResumeArgs(target, existing.sessionId);
+        if (resumeArgs) runTarget = {...target, wake: {...target.wake, args: resumeArgs}};
       }
       const hop = existing.hop + 1;
       if (hop > this.cfg.limits.maxHops) {
@@ -108,7 +121,7 @@ export class Router {
         throw new HubError('线程跳数超过上限 ' + this.cfg.limits.maxHops + '，已挂起', 'hop_limit', 429);
       }
       thread = existing;
-      this.store.updateThread(thread.id, { hop, status: 'working', updatedAt: nowIso() });
+      this.store.updateThread(thread.id, { hop, status: 'working', cwd: lockCwd, updatedAt: nowIso() });
       thread.hop = hop;
     } else {
       thread = {
@@ -123,6 +136,7 @@ export class Router {
         createdAt: nowIso(),
         updatedAt: nowIso(),
         workspaceId: input.workspaceId,
+        cwd: effectiveCwd || undefined,
       };
       this.store.insertThread(thread);
       this.emit('thread.created', thread.id, fromAgent.id, { to: target.id, title: thread.title });
@@ -169,13 +183,13 @@ export class Router {
     const prompt = renderConsultPrompt({ from: fromAgent, target, question, context: ctx, threadId: thread.id });
 
     if (input.wait === false) {
-      void this.finishConsult(thread, msg, fromAgent, target, prompt, timeoutS).catch((err) => {
+      void this.finishConsult(thread, msg, fromAgent, runTarget, prompt, timeoutS, effectiveCwd).catch((err) => {
         this.emit('consult.finished', thread.id, target.id, { ok: false, error: String(err) });
       });
       return { threadId: thread.id, status: 'pending', answer: null, from: target.id, elapsedMs: 0, tokensEstimated: 0, messageId: msg.id, asyncConsult: true };
     }
 
-    return await this.finishConsult(thread, msg, fromAgent, target, prompt, timeoutS);
+    return await this.finishConsult(thread, msg, fromAgent, runTarget, prompt, timeoutS, effectiveCwd);
   }
 
   private async finishConsult(
@@ -185,8 +199,9 @@ export class Router {
     target: Agent,
     prompt: string,
     timeoutS: number,
+    cwdOverride = '',
   ): Promise<AskResult> {
-    const res = await this.waker.run(target, prompt, timeoutS, thread.id);
+    const res = await this.waker.run(target, prompt, timeoutS, thread.id, cwdOverride ? { cwdOverride } : undefined);
 
     // 取消检查必须在超时判断之前：用户取消会杀掉子进程，waker 往往以 timedOut 返回，
     // 先判 timedOut 会把 canceled 覆盖成 failed，取消按钮看起来「没生效」。
@@ -212,6 +227,7 @@ export class Router {
       res.text || ('执行失败（exit=' + String(res.exitCode) + '），详情见会诊。'),
       this.cfg.limits.maxReplyChars,
     );
+    const sessionId = extractProviderSessionId(target, res.rawStdout ?? '');
     const answerMsg: Message = {
       id: shortId('msg'),
       threadId: thread.id,
@@ -230,6 +246,8 @@ export class Router {
     this.store.updateThread(thread.id, {
       status: res.ok ? 'completed' : 'failed',
       tokensUsed: thread.tokensUsed + res.tokensEstimated,
+      ...(sessionId ? { sessionId } : {}),
+      ...(cwdOverride ? { cwd: cwdOverride } : {}),
       updatedAt: nowIso(),
     });
     this.emit('consult.finished', thread.id, target.id, {

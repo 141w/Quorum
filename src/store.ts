@@ -3,10 +3,11 @@
  * 库文件：<home>/hub.db
  */
 import { DatabaseSync } from 'node:sqlite';
-import type { Delegation, GroupMessage, HubEvent, Message, Thread, Workspace } from './types.js';
+import type { Delegation, GroupMessage, HubEvent, Message, MessageSource, Thread, Workspace } from './types.js';
 
 export class Store {
   readonly db: DatabaseSync;
+  private activeAttached = new Map<string, string>();
 
   constructor(path: string) {
     this.db = new DatabaseSync(path);
@@ -101,6 +102,7 @@ export class Store {
       }
     }
     if (schemaErr) throw schemaErr;
+    this.ensureSyncSchema();
   }
 
   // ---- threads ----
@@ -112,23 +114,39 @@ export class Store {
     }
   }
 
+  /** 会话接力新增列与全局幂等索引；所有入口都经过构造函数，重复执行安全。 */
+  private ensureSyncSchema(): void {
+    this.ensureColumn('threads', 'cwd', 'TEXT');
+    this.ensureColumn('threads', 'sync_cursor', 'TEXT');
+    this.ensureColumn('threads', 'external_url', 'TEXT');
+    this.ensureColumn('threads', 'attached_at', 'TEXT');
+    this.ensureColumn('messages', 'external_id', 'TEXT');
+    this.ensureColumn('messages', 'source', 'TEXT');
+    this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_external ON messages(thread_id, external_id) WHERE external_id IS NOT NULL');
+  }
+
   insertThread(t: Thread): void {
     this.ensureColumn('threads', 'session_id', 'TEXT');
     this.ensureColumn('threads', 'parent_thread_id', 'TEXT');
     this.ensureColumn('threads', 'workspace_id', 'TEXT');
     this.db.prepare('INSERT INTO threads ' +
-      '(id, from_agent, to_agent, title, status, hop, tokens_used, resolution, created_at, updated_at, session_id, parent_thread_id, workspace_id) ' +
-      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+      '(id, from_agent, to_agent, title, status, hop, tokens_used, resolution, created_at, updated_at, session_id, parent_thread_id, workspace_id, cwd, sync_cursor, external_url, attached_at) ' +
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
       t.id, t.fromAgent, t.toAgent, t.title, t.status, t.hop, t.tokensUsed, t.resolution, t.createdAt, t.updatedAt,
-      t.sessionId ?? null, t.parentThreadId ?? null, t.workspaceId ?? null);
+      t.sessionId ?? null, t.parentThreadId ?? null, t.workspaceId ?? null,
+      t.cwd ?? null, t.syncCursor ?? null, t.externalUrl ?? null, t.attachedAt ?? null);
   }
 
-  updateThread(id: string, patch: Partial<Pick<Thread, 'status' | 'hop' | 'tokensUsed' | 'resolution' | 'updatedAt' | 'sessionId' | 'parentThreadId' | 'workspaceId'>>): void {
+  updateThread(id: string, patch: Partial<Pick<Thread, 'status' | 'hop' | 'tokensUsed' | 'resolution' | 'updatedAt' | 'sessionId' | 'parentThreadId' | 'workspaceId' | 'cwd' | 'syncCursor' | 'externalUrl' | 'attachedAt'>>): void {
     const sets: string[] = [];
     const vals: unknown[] = [];
     if (patch.sessionId !== undefined) { sets.push('session_id = ?'); vals.push(patch.sessionId); }
     if (patch.parentThreadId !== undefined) { sets.push('parent_thread_id = ?'); vals.push(patch.parentThreadId); }
     if (patch.workspaceId !== undefined) { sets.push('workspace_id = ?'); vals.push(patch.workspaceId); }
+    if (patch.cwd !== undefined) { sets.push('cwd = ?'); vals.push(patch.cwd); }
+    if (patch.syncCursor !== undefined) { sets.push('sync_cursor = ?'); vals.push(patch.syncCursor); }
+    if (patch.externalUrl !== undefined) { sets.push('external_url = ?'); vals.push(patch.externalUrl); }
+    if (patch.attachedAt !== undefined) { sets.push('attached_at = ?'); vals.push(patch.attachedAt); }
     if (patch.status !== undefined) { sets.push('status = ?'); vals.push(patch.status); }
     if (patch.hop !== undefined) { sets.push('hop = ?'); vals.push(patch.hop); }
     if (patch.tokensUsed !== undefined) { sets.push('tokens_used = ?'); vals.push(patch.tokensUsed); }
@@ -146,6 +164,30 @@ export class Store {
   listThreads(limit = 50): Thread[] {
     const rows = this.db.prepare('SELECT * FROM threads ORDER BY created_at DESC LIMIT ?').all(limit) as Record<string, unknown>[];
     return rows.map(rowToThread);
+  }
+
+  setActiveAttachedThread(agentId: string, threadId: string): void {
+    this.ensureSyncSchema();
+    const at = new Date().toISOString();
+    this.activeAttached.set(agentId, threadId);
+    this.updateThread(threadId, { attachedAt: at, updatedAt: at });
+  }
+
+  getActiveAttachedThread(agentId: string): Thread | null {
+    this.ensureSyncSchema();
+    const memId = this.activeAttached.get(agentId);
+    if (memId) { const hit = this.getThread(memId); if (hit) return hit; }
+    const row = this.db.prepare('SELECT * FROM threads WHERE to_agent = ? AND attached_at IS NOT NULL ORDER BY attached_at DESC LIMIT 1').get(agentId) as Record<string, unknown> | undefined;
+    return row ? rowToThread(row) : null;
+  }
+
+  findLatestThreadForAgent(agentId: string, workspaceId?: string): Thread | null {
+    const sql = workspaceId
+      ? 'SELECT * FROM threads WHERE to_agent = ? AND workspace_id = ? AND status NOT IN (?, ?) ORDER BY updated_at DESC LIMIT 1'
+      : 'SELECT * FROM threads WHERE to_agent = ? AND status NOT IN (?, ?) ORDER BY updated_at DESC LIMIT 1';
+    const args = workspaceId ? [agentId, workspaceId, 'canceled', 'failed'] : [agentId, 'canceled', 'failed'];
+    const row = this.db.prepare(sql).get(...args) as Record<string, unknown> | undefined;
+    return row ? rowToThread(row) : null;
   }
 
   /** 删除线程及其消息、相关事件（不可恢复）。返回是否真的删掉了线程行。 */
@@ -170,6 +212,27 @@ export class Store {
       m.id, m.threadId, m.from, JSON.stringify(m.to), m.type, m.text,
       m.context ? JSON.stringify(m.context) : null, m.hop, m.status, m.createdAt);
     try { this.onMessageInserted?.(m); } catch { /* 事件写入失败不影响消息落库 */ }
+  }
+
+  /**
+   * 同步通道幂等入库：external_id 唯一键 + 近邻同角色同类型文本指纹。
+   * 返回 false 表示这条已经被 Hub / 另一通道写入，避免双气泡。
+   */
+  insertSyncedMessage(m: Message & {externalId: string; source: Exclude<MessageSource, 'hub'>}): boolean {
+    this.ensureSyncSchema();
+    const norm = (s: string) => s.replace(/\s+/g, ' ').trim();
+    const targetNorm = norm(m.text);
+    if (!targetNorm) return false;
+    const recent = this.db.prepare('SELECT sender, type, text FROM messages WHERE thread_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 6').all(m.threadId) as Array<{sender: string; type: string; text: string}>;
+    if (recent.some((r) => r.sender === m.from && r.type === m.type && norm(r.text) === targetNorm)) return false;
+    const info = this.db.prepare('INSERT OR IGNORE INTO messages ' +
+      '(id, thread_id, sender, recipients, type, text, context_json, hop, status, created_at, external_id, source) ' +
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+      m.id, m.threadId, m.from, JSON.stringify(m.to), m.type, m.text,
+      m.context ? JSON.stringify(m.context) : null, m.hop, m.status, m.createdAt, m.externalId, m.source);
+    const inserted = Number(info.changes) > 0;
+    if (inserted) { try { this.onMessageInserted?.(m); } catch { /* ignore */ } }
+    return inserted;
   }
 
   updateMessageStatus(id: string, status: Message['status']): void {
@@ -347,6 +410,10 @@ function rowToThread(r: Record<string, unknown>): Thread {
     sessionId: r.session_id == null ? undefined : String(r.session_id),
     parentThreadId: r.parent_thread_id == null ? undefined : String(r.parent_thread_id),
     workspaceId: r.workspace_id == null ? undefined : String(r.workspace_id),
+    cwd: r.cwd == null ? undefined : String(r.cwd),
+    syncCursor: r.sync_cursor == null ? undefined : String(r.sync_cursor),
+    externalUrl: r.external_url == null ? undefined : String(r.external_url),
+    attachedAt: r.attached_at == null ? undefined : String(r.attached_at),
   };
 }
 
@@ -358,6 +425,8 @@ function rowToMessage(r: Record<string, unknown>): Message {
     context: r.context_json ? JSON.parse(String(r.context_json)) as Message['context'] : null,
     hop: Number(r.hop), status: String(r.status) as Message['status'],
     createdAt: String(r.created_at),
+    externalId: r.external_id == null ? undefined : String(r.external_id),
+    source: r.source == null ? undefined : String(r.source) as Message['source'],
   };
 }
 

@@ -78,6 +78,9 @@ export interface Agent {
 export type ThreadStatus = 'submitted' | 'working' | 'completed' | 'failed' | 'canceled';
 export type MessageType = 'question' | 'answer' | 'note' | 'system';
 export type MessageStatus = 'pending' | 'delivered' | 'answered' | 'expired' | 'blocked';
+export type MessageSource = 'hub' | 'ledger-sync' | 'mcp-sync' | 'clipboard-sync';
+export type SyncStrategy = 'ledger-auto' | 'mcp-assisted' | 'clipboard-manual';
+export type AttachMode = 'desktop-hybrid' | 'cli-resume' | 'web-session' | 'desktop-manual' | 'detail';
 
 /** 结构化上下文包（方案 4.3） */
 export interface ContextPackage {
@@ -105,6 +108,34 @@ export interface Thread {
   parentThreadId?: string;
   /** 该线程所属工作区（项目视图的工作区会话）。 */
   workspaceId?: string;
+  /** 线程真实工作目录；同步/还原原生会话时使用。 */
+  cwd?: string;
+  /** 账本增量游标，如 seq:12 / offset:4096。 */
+  syncCursor?: string;
+  /** 网页会话 URL。 */
+  externalUrl?: string;
+  /** 最近一次「查看 Agent」吸附时间。 */
+  attachedAt?: string;
+}
+
+export interface AttachDescriptor {
+  ok: boolean;
+  mode: AttachMode;
+  syncStrategy: SyncStrategy;
+  threadId: string;
+  workspaceId: string | null;
+  agentId: string;
+  displayName: string;
+  runtime: string;
+  cwd: string;
+  sessionId: string | null;
+  mcpInstalled: boolean;
+  desktop?: {desktopKey: string; deepLink?: string; openCwd?: boolean};
+  cli?: {command: string; args: string[]; sessionId?: string};
+  webUrl?: string;
+  handoffText?: string;
+  warnings: string[];
+  reason?: string;
 }
 
 /**
@@ -177,6 +208,10 @@ export interface Message {
   hop: number;
   status: MessageStatus;
   createdAt: string;
+  /** 上游账本/MCP 幂等键。 */
+  externalId?: string;
+  /** 消息来源，Hub 自身或同步通道。 */
+  source?: MessageSource;
 }
 
 /** 群聊频道消息（不属于任何线程，群主公告/人类发言） */

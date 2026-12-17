@@ -10,6 +10,7 @@ import { newToken, nowIso } from './util.js';
 import type { Agent, AgentCapabilities, AgentRole, HostSpec, HubConfig, QuorumBrowseConfig, QuorumConfig, Runtime, WakeSpec } from './types.js';
 import { isTerminalId, type TerminalId } from './host-discovery.js';
 import { findCatalogEntry } from './agent-catalog.js';
+import { canonicalRuntime, resolveBundledDesktopCli } from './desktop-runtime.js';
 
 export const HUB_VERSION = '0.3.1-beta.2';
 
@@ -144,13 +145,13 @@ export function defaultWakeSpec(runtime: Runtime): WakeSpec {
         parse: 'claude-json',
       };
     case 'dsh':
-      // dsh headless profile：任务文本经 stdin（-）送入，最终答案打到 stdout，诊断走 stderr。
-      // 注意：需要该 profile 已配置可用模型凭据（见 README 待确认项）。
+      // dsh headless profile：任务文本经 stdin（-）送入，JSONL 事件/最终答案走 stdout，诊断走 stderr。
+      // 优先使用 DeepSeek Harness 随包 CLI，避免依赖用户 PATH；找不到时回退 PATH 里的 dsh。
       return {
-        command: 'dsh',
-        args: ['headless', '-'],
+        command: resolveBundledDesktopCli('dsh') ?? 'dsh',
+        args: ['--profile', 'headless', '--json', '-'],
         stdinPrompt: true,
-        parse: 'raw',
+        parse: 'jsonl',
       };
     case 'codex':
       return { command: 'codex', args: ['exec', '--full-auto'], stdinPrompt: true, parse: 'raw' };
@@ -219,12 +220,24 @@ function hardenConsultWake(wake: WakeSpec): WakeSpec {
 }
 
 export function makeAgent(partial: Partial<Agent> & { id: string; runtime: Runtime }): Agent {
-  const wakeMode = partial.wakeMode ?? 'consult';
+  // 桌面 Agent 老配置里常见 wakeMode=manual + wake.command=''：本机一旦探测到随包
+  // DSH CLI，就把这些条目迁移成可无头唤醒的成员。显式非空 wake.command 永远优先。
+  const bundledDsh = resolveBundledDesktopCli('dsh');
+  const hasExplicitCommand = typeof partial.wake?.command === 'string' && partial.wake.command.trim().length > 0;
+  const dshIdentity = ['dsh-desktop', 'dsh-main', 'manual'].some((key) => key === partial.runtime || key === partial.id);
+  const dshFamilyManual = partial.wakeMode === 'manual'
+    && (canonicalRuntime(partial.runtime) === 'dsh' || canonicalRuntime(partial.id) === 'dsh');
+  const useBundledDshWake = !!bundledDsh && !hasExplicitCommand && (dshIdentity || dshFamilyManual);
+  const wakeMode = useBundledDshWake ? 'consult' : (partial.wakeMode ?? 'consult');
   // 旧配置里的 role: 'steward' 在这里归一成 'quorum'（读时迁移，写回即新名）
   const role: AgentRole = normalizeRole(partial.role)
     ?? (partial.runtime === 'human' || partial.id === 'human' ? 'human'
       : partial.id === 'steward' || partial.id === 'quorum' ? 'quorum' : 'member');
-  const wake = hardenConsultWake(partial.wake ?? (wakeMode === 'consult' ? defaultWakeSpec(partial.runtime) : { command: '', args: [], stdinPrompt: true, parse: 'raw' }));
+  const wake = hardenConsultWake(
+    useBundledDshWake
+      ? defaultWakeSpec('dsh')
+      : partial.wake ?? (wakeMode === 'consult' ? defaultWakeSpec(partial.runtime) : { command: '', args: [], stdinPrompt: true, parse: 'raw' }),
+  );
   return {
     id: partial.id,
     runtime: partial.runtime,
@@ -234,7 +247,7 @@ export function makeAgent(partial: Partial<Agent> & { id: string; runtime: Runti
     wakeMode,
     wake,
     role,
-    dispatchable: partial.dispatchable ?? (role === 'member'),
+    dispatchable: partial.dispatchable ?? (useBundledDshWake ? true : role === 'member'),
     capabilities: partial.capabilities,
     token: partial.token ?? newToken(),
     createdAt: partial.createdAt ?? nowIso(),

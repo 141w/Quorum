@@ -30,6 +30,16 @@ export async function replyThread(id, text) {
   } catch { return false; }
 }
 
+export async function attachAgentSession(input) {
+  try { return await data()?.attachAgentSession?.(input) ?? {mode: 'detail', reason: 'shell 不支持会话接力'}; }
+  catch (err) { return {mode: 'detail', reason: String(err?.message || err)}; }
+}
+
+export async function syncThreadTurn(threadId) {
+  try { return await data()?.syncThreadTurn?.(threadId) ?? {ok: false, inserted: 0}; }
+  catch { return {ok: false, inserted: 0}; }
+}
+
 export async function openNative(agent) {
   try { return await data()?.openAgentNative(agent); } catch (err) { return {mode:'detail', reason:String(err?.message || err)}; }
 }

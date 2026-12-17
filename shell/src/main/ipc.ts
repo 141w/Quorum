@@ -1,6 +1,10 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Notification, shell } from 'electron';
+import { writeDshFocus } from './dsh-focus-bridge.js';
+import { isAllowedDesktopDeepLink, writeLauncherScript } from './terminal-session-launcher.js';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+const SAFE_SESSION_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
+const isDshFamily = (runtime: string) => /^dsh($|-)/i.test(runtime);
 import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import type { HubClient } from './hub-client';
@@ -208,6 +212,36 @@ export function registerIpc(
       ...(typeof raw.wait === 'boolean' ? { wait: raw.wait } : {}),
     });
   });
+  // 会话接力：Hub 仲裁 → DSH focus / 桌面深链 / CLI launcher → 原生视图。
+  ipcMain.handle('shell:attachAgentSession', async (_evt, input: unknown) => {
+    const raw = (input ?? {}) as {threadId?: unknown; agentId?: unknown; surface?: unknown};
+    const threadId = String(raw.threadId ?? ''); const agentId = String(raw.agentId ?? '');
+    if (!threadId || !agentId) return {mode: 'detail', reason: '缺少 threadId / agentId'};
+    const surface = raw.surface === 'terminal' || raw.surface === 'web' ? raw.surface : undefined;
+    const descriptor = await hub.getThreadAttachDescriptor(threadId, surface) as Record<string, any>;
+    const sessionId = typeof descriptor.sessionId === 'string' ? descriptor.sessionId : '';
+    const cwd = typeof descriptor.cwd === 'string' ? descriptor.cwd : '';
+    const handoffText = typeof descriptor.handoffText === 'string' ? descriptor.handoffText : '';
+    if (descriptor.mode === 'web-session' && typeof descriptor.webUrl === 'string') {
+      await webPane().open(agentId, descriptor.webUrl);
+      return {mode: 'web', url: descriptor.webUrl, descriptor};
+    }
+    if (descriptor.mode === 'cli-resume') {
+      const cli = descriptor.cli as {command?: string; args?: string[]} | undefined;
+      if (!cli?.command) return {mode: 'detail', reason: '不支持该运行时的 CLI 接力', descriptor};
+      const launcher = writeLauncherScript(app.getPath('userData'), threadId, {cwd, command: cli.command, args: cli.args || [], title: String(descriptor.displayName || agentId)});
+      await shell.openPath(launcher);
+      if (handoffText && !sessionId) clipboard.writeText(handoffText);
+      return {mode: 'terminal', launcher, descriptor};
+    }
+    const deepLink = descriptor.desktop?.deepLink as string | undefined;
+    if (isDshFamily(String(descriptor.runtime || agentId)) && sessionId) writeDshFocus({sessionId, threadId, cwd});
+    if (deepLink && isAllowedDesktopDeepLink(deepLink)) { try { await shell.openExternal(deepLink); } catch {} }
+    if (handoffText && !sessionId) clipboard.writeText(handoffText);
+    const result = await desktopPane().openDesktopSession(agentId, null, {cwd});
+    return {mode: 'desktop', desktopKey: agentId, route: result, descriptor};
+  });
+  ipcMain.handle('shell:syncThreadTurn', async (_evt, threadId: unknown) => hub.syncThreadTurn(String(threadId ?? '')));
   ipcMain.handle('shell:workspaces', () => hub.listWorkspaces());
   ipcMain.handle('shell:createWorkspace', (_evt, input: unknown) => {
     const raw = (input ?? {}) as { name?: unknown; cwd?: unknown; agentIds?: unknown };

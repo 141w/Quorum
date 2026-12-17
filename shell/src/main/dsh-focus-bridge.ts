@@ -1,0 +1,107 @@
+/**
+ * DSH Cordis focus bridge：向 DeepSeek Harness desktop profile 写一个轻量插件，
+ * 让 Quorum 可以依照 sessionId 精确切换桌面端会话。纯文件生成，不改 app.asar。
+ */
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+const SAFE_SESSION_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
+
+const PLUGIN_ID = 'dsh-quorum-focus';
+
+function profileRoot(): string { return join(homedir(), '.dsh', 'profiles', 'desktop'); }
+function focusDir(): string { return join(homedir(), '.dsh', 'quorum-focus'); }
+function pluginDir(): string { return join(profileRoot(), 'node_modules', PLUGIN_ID); }
+
+function writeFile(path: string, content: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, content, 'utf8');
+}
+
+/** 幂等安装/更新 bridge 插件文件；不自动重启 DSH，profile 热加载失败时由用户重启。 */
+export function ensureDshFocusBridge(): { ok: boolean; pluginDir: string; reason?: string } {
+  const dir = pluginDir();
+  try {
+    mkdirSync(dir, { recursive: true });
+    writeFile(join(dir, 'package.json'), JSON.stringify({
+      name: PLUGIN_ID, version: '0.1.0', private: true, type: 'module',
+      main: 'host.js', exports: {'.': './host.js', './client': './client.js', './cordis.patch.yml': './cordis.patch.yml'},
+      'dsh.client': { platform: 'web', inject: ['uiWorkspace', 'sessions'] },
+    }, null, 2) + '\n');
+    writeFile(join(dir, 'cordis.patch.yml'), "- insert:\n    - id: dsh-quorum-focus\n      name: 'dsh-quorum-focus'\n");
+    writeFile(join(dir, 'host.js'), [
+      "import { watchFile, readFileSync } from 'node:fs';",
+      "import { homedir } from 'node:os';",
+      "import { join } from 'node:path';",
+      "export const name = 'dsh-quorum-focus';",
+      "export const inject = ['webServer', 'sessions'];",
+      "export function apply(ctx) {",
+      "  const file = join(homedir(), '.dsh', 'quorum-focus', 'focus.json');",
+      "  let last = 0; const queue = [];",
+      "  ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: '/quorum-focus', auth: 'anonymous', handler: async (req, res) => {",
+      "    const u = new URL(req.url || '/', 'http://localhost');",
+      "    if (u.pathname.endsWith('/next')) { const after = Number(u.searchParams.get('after') || 0) || 0; res.writeHead(200, {'content-type':'application/json'}); res.end(JSON.stringify(queue.filter(x => x.seq > after).slice(-20))); return; }",
+      "    if (u.pathname.endsWith('/ack')) { const id = u.searchParams.get('requestId'); const i = queue.findIndex(x => x.requestId === id); if (i >= 0) queue.splice(i, 1); res.writeHead(200); res.end('{}'); return; }",
+      "    res.writeHead(404); res.end('{}');",
+      "  }}), 'quorum-focus: route');",
+      "  const read = () => { try { const o = JSON.parse(readFileSync(file, 'utf8')); if (o && o.version === 1 && Number(o.seq) > last && typeof o.sessionId === 'string') { last = Number(o.seq); queue.push(o); if (queue.length > 128) queue.shift(); } } catch {} };",
+      "  read();",
+      "  ctx.effect(() => { watchFile(file, { interval: 500 }, read); return () => {}; }, 'quorum-focus: watcher');",
+      "}",
+    ].join('\n') + '\n');
+    writeFile(join(dir, 'client.js'), [
+      "window.__dshLoadedIds = window.__dshLoadedIds || new Set();",
+      "if (!window.__dshLoadedIds.has('dsh-quorum-focus')) {",
+      "  window.__dshLoadedIds.add('dsh-quorum-focus');",
+      "  window.__ModuleLoader__.load({ id: 'dsh-quorum-focus', factory: (require) => {",
+      "    const module = { exports: {} }; const exports = module.exports;",
+      "    exports.isPlugin = true;",
+      "    exports.inject = ['uiWorkspace', 'sessions'];",
+      "    exports.apply = (ctx) => { let last = 0; const timer = setInterval(async () => {",
+      "      try { const r = await fetch('/quorum-focus/next?after=' + last, { cache: 'no-store' }); if (!r.ok) return; const items = await r.json();",
+      "        for (const item of items) { last = Math.max(last, item.seq || 0); const ids = (ctx.sessions?.list?.getSnapshot?.().ids) || []; if (!ids.includes(item.sessionId)) continue;",
+      "          try { ctx.uiWorkspace.openSession(item.sessionId); fetch('/quorum-focus/ack?requestId=' + encodeURIComponent(item.requestId), { method: 'POST' }); } catch {} }",
+      "      } catch {} }, 1000); ctx.on?.('dispose', () => clearInterval(timer)); };",
+      "    return module.exports;",
+      "  }});",
+      "}",
+    ].join('\n') + '\n');
+
+    const patch = join(profileRoot(), 'cordis.patch.yml');
+    if (existsSync(patch)) {
+      const text = readFileSync(patch, 'utf8');
+      if (!text.includes(PLUGIN_ID)) {
+        const block = "\n# --- Quorum session focus bridge ---\n- insert:\n    - id: dsh-quorum-focus\n      name: 'dsh-quorum-focus'\n";
+        writeFileSync(patch, text.replace(/\s*$/, '') + block + '\n', 'utf8');
+      }
+    }
+    return { ok: true, pluginDir: dir };
+  } catch (err) {
+    return { ok: false, pluginDir: dir, reason: String(err instanceof Error ? err.message : err) };
+  }
+}
+
+/** 原子写一个 focus 请求；sessionId 必须安全，seq 用毫秒时间戳避免手工状态。 */
+export function writeDshFocus(input: {sessionId: string; threadId?: string; cwd?: string}): {ok: boolean; reason?: string} {
+  if (!SAFE_SESSION_RE.test(input.sessionId)) return {ok: false, reason: '非法 sessionId'};
+  const installed = ensureDshFocusBridge();
+  if (!installed.ok) return installed;
+  const dir = focusDir();
+  const target = join(dir, 'focus.json');
+  const tmp = join(dir, 'focus.json.tmp.' + randomUUID());
+  const payload = {
+    version: 1,
+    seq: Date.now(),
+    requestId: randomUUID(),
+    sessionId: input.sessionId,
+    threadId: input.threadId || '',
+    cwd: input.cwd || '',
+    createdAt: new Date().toISOString(),
+    source: 'quorum',
+  };
+  mkdirSync(dir, { recursive: true });
+  writeFile(tmp, JSON.stringify(payload, null, 2) + '\n');
+  renameSync(tmp, target);
+  return {ok: true};
+}
