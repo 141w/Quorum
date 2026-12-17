@@ -103,6 +103,8 @@ export interface Thread {
   sessionId?: string;
   /** 委派链上的父线程（delegate_task 子线程指向发起线程） */
   parentThreadId?: string;
+  /** 该线程所属工作区（项目视图的工作区会话）。 */
+  workspaceId?: string;
 }
 
 /**

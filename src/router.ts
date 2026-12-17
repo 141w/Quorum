@@ -34,6 +34,8 @@ export interface AskInput {
   onThreadCreated?: (threadId: string) => void;
   /** 人类在群聊里显式 @ 成员：放宽每分钟限流 */
   humanMention?: boolean;
+  /** 线程所属工作区；工作区会话专用。 */
+  workspaceId?: string;
 }
 
 export interface AskResult {
@@ -120,6 +122,7 @@ export class Router {
         resolution: '',
         createdAt: nowIso(),
         updatedAt: nowIso(),
+        workspaceId: input.workspaceId,
       };
       this.store.insertThread(thread);
       this.emit('thread.created', thread.id, fromAgent.id, { to: target.id, title: thread.title });

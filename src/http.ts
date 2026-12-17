@@ -7,6 +7,7 @@ import { statSync, existsSync, readFileSync, writeFileSync, appendFileSync, chmo
 import { join, dirname, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { HubConfig, Agent, Runtime } from './types.js';
+import { isQuorumRole } from './types.js';
 import type { Store } from './store.js';
 import type { Router, EventSink } from './router.js';
 import type { Waker } from './waker.js';
@@ -887,6 +888,41 @@ async function handle(
   }
 
   // ---- 群聊频道 ----
+  // 工作区会话：POST 发消息 → router.ask 真实 Agent；GET 取该工作区的线程与消息。
+  if (path.startsWith('/v1/workspaces/') && path.endsWith('/messages') && (req.method === 'GET' || req.method === 'POST')) {
+    requireCap(auth, 'read');
+    const id = decodeURIComponent(path.slice('/v1/workspaces/'.length, -'/messages'.length));
+    const workspace = svc.store.getWorkspace(id);
+    if (!workspace) { sendJson(res, 404, { error: 'workspace 不存在', code: 'not_found' }); return; }
+    if (req.method === 'GET') {
+      const all = svc.store.listThreads(500);
+      const threads = all.filter((t) => t.workspaceId === id);
+      sendJson(res, 200, { threads });
+      return;
+    }
+    requireCap(auth, 'orchestrate');
+    const body = await readJson(req);
+    const text = String(body.text ?? '').trim();
+    if (!text) { sendJson(res, 400, { error: 'text 不能为空', code: 'empty_text' }); return; }
+    const members = workspace.agentIds
+      .map((memberId) => svc.cfg.agents.find((a) => a.id === memberId))
+      .filter((a): a is Agent => !!a && !isQuorumRole(a.role));
+    const requested = typeof body.to === 'string' && body.to ? body.to : '';
+    const target = requested
+      ? members.find((a) => a.id === requested || a.runtime === requested)
+      : members.find((a) => a.dispatchable) || members[0];
+    if (!target) { sendJson(res, 400, { error: '工作区里没有可参与的 Agent', code: 'no_workspace_agent' }); return; }
+    const result = await svc.router.ask(agent, {
+      to: target.id,
+      question: text,
+      workspaceId: id,
+      wait: body.wait !== false,
+      timeoutS: typeof body.timeout_s === 'number' ? body.timeout_s : undefined,
+    });
+    sendJson(res, 200, { ...result, workspace_id: id });
+    return;
+  }
+
   // ---- workspaces：目录 + 参与 Agent 的工作区（Orca 的 worktree 卡片层） ----
   if (path === '/v1/workspaces' && req.method === 'GET') {
     requireCap(auth, 'read');

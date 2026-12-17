@@ -265,6 +265,18 @@ export class HubClient {
     return r.workspaces ?? [];
   }
 
+  /** 工作区会话：线程列表与真实发消息。 */
+  async listWorkspaceThreads(id: string): Promise<HubThread[]> {
+    const r = await this.request<{ threads: HubThread[] }>('/v1/workspaces/' + encodeURIComponent(id) + '/messages');
+    return r.threads ?? [];
+  }
+
+  async postWorkspaceMessage(id: string, input: { text: string; to?: string; wait?: boolean }): Promise<Record<string, unknown> & { threadId?: string }> {
+    const body: Record<string, unknown> = { text: input.text, wait: input.wait !== false };
+    if (input.to) body.to = input.to;
+    return this.request('/v1/workspaces/' + encodeURIComponent(id) + '/messages', { method: 'POST', body: JSON.stringify(body) });
+  }
+
   async createWorkspace(input: { name: string; cwd?: string; agentIds?: string[] }): Promise<HubWorkspace> {
     const r = await this.request<{ workspace: HubWorkspace }>('/v1/workspaces', {
       method: 'POST',

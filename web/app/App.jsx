@@ -164,11 +164,10 @@ export default function App({skin, setSkin}) {
       return false;
     }
   }
-  const [workspaceThreadMessages, setWorkspaceThreadMessages] = useState([]);
-  const [workspaceLocalMessages, setWorkspaceLocalMessages] = useState([]);
 
   // 工作区 Agent 从实时 omb.members 派生；cwd 在 snapshot 里（rosterMember 不直接暴露）。
   const workspaceKey = workspacePane ? String(workspacePane.key || workspacePane.cwd || '').replace(/\/+$/, '') : '';
+  const workspaceDetail = workspacePane?.workspace || null;
   const workspaceAgents = useMemo(() => {
     if (!workspacePane) return [];
     const snapshot = workspacePane.agents || [];
@@ -189,40 +188,61 @@ export default function App({skin, setSkin}) {
     return keys;
   }, [workspaceAgents]);
   const workspaceAgentSig = Array.from(workspaceAgentKeys).sort().join('|');
-  const threadKey = (omb.threads || []).map((t) => [t.id, t.last_thread_title, t.display_name, t.fromAgent, t.toAgent].map((v) => String(v || '')).join(':')).join('|');
+  const [workspaceServerThreads, setWorkspaceServerThreads] = useState([]);
+  const workspaceId = workspaceDetail?.id ? String(workspaceDetail.id) : '';
 
-  // 切换工作区时清掉上一个工作区的本地回显。
-  useEffect(() => { setWorkspaceLocalMessages([]); }, [workspaceKey]);
-
-  // 线程消息只在 pane key / 线程元数据变化时加载，并并行拉取；5s 轮询不再重复打请求。
+  // 工作区会话线程来自 Hub：threads.workspace_id === 当前工作区。
   useEffect(() => {
-    if (!workspaceKey) { setWorkspaceThreadMessages([]); return undefined; }
+    if (!workspaceId || !window.shell?.workspaceThreads) { setWorkspaceServerThreads([]); return undefined; }
     let alive = true;
-    const keys = new Set(workspaceAgentSig ? workspaceAgentSig.split('|') : []);
-    const threads = (omb.threads || []).filter((t) => {
-      const participants = [t.fromAgent, t.toAgent, ...String(t.last_thread_title || '').split('→')]
-        .map((v) => String(v || '').trim()).filter(Boolean);
-      return participants.some((id) => keys.has(id))
-        || keys.has(String(t.id)) || keys.has(String(t.display_name || '')) || keys.has(String(t.title || ''));
-    });
+    const load = async () => {
+      try {
+        const list = await window.shell.workspaceThreads(workspaceId);
+        if (alive && Array.isArray(list)) setWorkspaceServerThreads(list);
+      } catch { /* 下次轮询重试 */ }
+    };
+    void load();
+    const timer = window.setInterval(() => { void load(); }, 3000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [workspaceId]);
+
+  // 把工作区线程渲染成消息 token；新线程会随 3s 轮询出现。
+  const workspaceThreadMessages = useMemo(() => {
+    const tokens = [];
+    for (const t of workspaceServerThreads) {
+      const id = String(t.id || '');
+      if (!id) continue;
+      tokens.push({type: 'day', text: t.title || t.display_name || id});
+      // 消息由下方 effect 异步补充
+    }
+    return tokens;
+  }, [workspaceServerThreads]);
+
+  const [workspaceThreadMessageMap, setWorkspaceThreadMessageMap] = useState({});
+  const workspaceThreadSig = workspaceServerThreads.map((t) => [t.id, t.status, t.updatedAt].join(':')).join('|');
+  useEffect(() => {
+    if (!workspaceServerThreads.length) { setWorkspaceThreadMessageMap({}); return undefined; }
+    let alive = true;
     void (async () => {
-      const loaded = await Promise.all(threads.map(async (t) => {
-        try { return {thread: t, tokens: await window.__ombData?.loadThreadMessages?.(t.id)}; }
-        catch { return {thread: t, tokens: null}; }
+      const entries = await Promise.all(workspaceServerThreads.map(async (t) => {
+        try { return [t.id, await window.__ombData?.loadThreadMessages?.(t.id)]; }
+        catch { return [t.id, null]; }
       }));
-      if (!alive) return;
-      const threadTokens = [];
-      for (const {thread: t, tokens: m} of loaded) {
-        if (!m || !m.length) continue;
-        threadTokens.push({type: 'day', text: t.display_name || t.id});
-        // 线程已经按参与者选中：保留完整 speaker/bubble，确保上下文与原发言者身份不丢。
-        threadTokens.push(...m);
-      }
-      setWorkspaceThreadMessages(threadTokens);
+      if (alive) setWorkspaceThreadMessageMap(Object.fromEntries(entries));
     })();
     return () => { alive = false; };
-  }, [workspaceKey, threadKey, workspaceAgentSig]);
+  }, [workspaceThreadSig]);
 
+  const workspaceThreadTokens = useMemo(() => {
+    const tokens = [];
+    for (const t of workspaceServerThreads) {
+      const m = workspaceThreadMessageMap[t.id];
+      if (!m || !m.length) continue;
+      tokens.push({type: 'day', text: t.title || t.display_name || t.id});
+      tokens.push(...m);
+    }
+    return tokens;
+  }, [workspaceServerThreads, workspaceThreadMessageMap]);
   // 群聊中属于该工作区 Agent 的发言；用户自己的消息由 workspace composer 本地回显。
   const workspaceGroupMessages = useMemo(() => {
     const tokens = [];
@@ -239,21 +259,24 @@ export default function App({skin, setSkin}) {
   }, [omb.messages, workspaceAgentKeys]);
   const workspaceMessages = useMemo(() => [
     ...workspaceGroupMessages,
-    ...workspaceThreadMessages,
-    ...workspaceLocalMessages,
-  ], [workspaceGroupMessages, workspaceThreadMessages, workspaceLocalMessages]);
+    ...workspaceThreadTokens,
+  ], [workspaceGroupMessages, workspaceThreadTokens]);
 
-  // workspace 还没有服务端频道：composer 先在工作区内本地回显，不再误发到全局会诊群。
+  // 工作区会话：发消息走 Hub → router.ask → 真实 Agent，不是本地回显。
   async function sendWorkspaceMessage(text) {
     const value = String(text || '').trim();
-    if (!value) return false;
-    setWorkspaceLocalMessages((prev) => [
-      ...prev,
-      {type: 'speaker', name: '你', color: '', meta: '', mark: '●'},
-      {type: 'bubble-user', text: value},
-    ]);
-    showToast({body: '工作区消息仅本地显示（后端暂无工作区频道）', type: 'info', autoHideDuration: 4000, uniqueID: 'workspace-local-only'});
-    return true;
+    if (!value || !workspaceId) return false;
+    try {
+      const result = await window.shell?.postWorkspaceMessage?.(workspaceId, { text: value, wait: false });
+      if (!result?.threadId) throw new Error(result?.error || '无线程返回');
+      // 立刻刷新工作区线程，随后 3s 轮询会带回 Agent 的回答。
+      const list = await window.shell?.workspaceThreads?.(workspaceId);
+      if (Array.isArray(list)) setWorkspaceServerThreads(list);
+      return true;
+    } catch (err) {
+      showToast({ body: '工作区发消息失败：' + String(err?.message || err), type: 'error', uniqueID: 'workspace-send-failed' });
+      return false;
+    }
   }
   // 群聊有新消息、但人正停在 Agent 原生视图或设置页时，提示他切回会诊。
   const [groupUnread, setGroupUnread] = useState(0);

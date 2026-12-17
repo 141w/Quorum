@@ -206,7 +206,7 @@ check('查看 Agent 按钮为图标且可弹出列表', read('web/app/ChatView.j
 
 check('主进程精确 setTypeOfService EINVAL 过滤', read('shell/src/main/index.ts').includes("process.on('uncaughtException'") && read('shell/src/main/index.ts').includes('EINVAL') && !read('shell/src/main/index.ts').includes('Socket.prototype'));
 
-check('OCR: 工作区 live agents / 并行线程 / 本地发送', read('web/app/App.jsx').includes('workspaceAgents') && read('web/app/App.jsx').includes('Promise.all(threads.map') && read('web/app/App.jsx').includes('sendWorkspaceMessage') && read('web/app/App.jsx').includes("t.last_thread_title || '').split('→')"));
+check('OCR: 工作区 live agents / 服务端线程 / 真实发送', read('web/app/App.jsx').includes('workspaceAgents') && read('web/app/App.jsx').includes('workspaceThreads') && read('web/app/App.jsx').includes('sendWorkspaceMessage') && read('web/app/App.jsx').includes('postWorkspaceMessage') && !read('web/app/App.jsx').includes('工作区消息仅本地显示'));
 check('OCR: Agent 状态一致与 no-drag 按钮', read('web/app/ChatView.jsx').includes('stateMeta(agent)') && read('web/app/chat-theme.ts').includes("WebkitAppRegion: 'no-drag'") && read('web/app/agent-state.js').includes('waiting:'));
 check('OCR 复评：cwd 合并与待你回复独立徽标', read('web/omb-data.js').includes("shellCall(s, 'snapshot', { optional: true })") && read('web/omb-data.js').includes('cwd: agent.cwd ||') && read('web/app/agent-state.js').includes('needsYouBadge') && !read('web/app/agent-state.js').includes("return ['待你回复', 'warning']") && read('web/app/WorkspaceTree.jsx').includes('workspace-needs-you'));
 check('项目视图入口移到顶部会话', read('web/app/Sidebar.jsx').includes("aria-label={projectView ? '返回会话' : '切换到项目视图'}") && read('web/app/Sidebar.jsx').includes('sidebar-nav-item-active') && !read('web/app/Sidebar.jsx').includes('project-toggle-btn') && read('web/app/Sidebar.jsx').includes('{projectView ? null : (') && read('web/app/App.jsx').includes('onProjectViewChange={handleProjectViewChange}'));
@@ -218,6 +218,8 @@ check('项目视图为 Orca 四层结构', read('web/app/WorkspaceTree.jsx').inc
 check('工作区模型：后端表 + 路由 + 客户端 + UI', read('src/store.ts').includes('CREATE TABLE IF NOT EXISTS workspaces') && read('src/store.ts').includes('listWorkspaces') && read('src/http.ts').includes("'/v1/workspaces'") && read('shell/src/main/hub-client.ts').includes('createWorkspace') && read('shell/src/preload/index.ts').includes('workspaces:') && read('web/omb-data.js').includes('loadWorkspaces') && read('web/app/WorkspaceTree.jsx').includes('workspace.managed'));
 
 check('新建工作区表单：目录选择 + Agent 多选', read('web/app/NewWorkspaceDialog.jsx').includes('pickDirectory') && read('web/app/NewWorkspaceDialog.jsx').includes('ws-form-agent') && read('shell/src/main/ipc.ts').includes("'shell:pickDirectory'") && read('shell/src/preload/index.ts').includes('pickDirectory:') && read('web/app/App.jsx').includes('NewWorkspaceDialog') && !read('web/app/App.jsx').includes('window.prompt'));
+
+check('工作区会话：线程关联 workspace + 真实消息接口', read('src/types.ts').includes('workspaceId?: string') && read('src/store.ts').includes("ensureColumn('threads', 'workspace_id'") && read('src/http.ts').includes("path.endsWith('/messages')") && read('shell/src/main/hub-client.ts').includes('postWorkspaceMessage') && read('web/app/App.jsx').includes('postWorkspaceMessage') && read('web/app/WorkspaceTree.jsx').includes('workspace.managed ?'));
 
 console.log('\nomb-react-smoke: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

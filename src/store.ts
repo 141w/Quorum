@@ -115,18 +115,20 @@ export class Store {
   insertThread(t: Thread): void {
     this.ensureColumn('threads', 'session_id', 'TEXT');
     this.ensureColumn('threads', 'parent_thread_id', 'TEXT');
+    this.ensureColumn('threads', 'workspace_id', 'TEXT');
     this.db.prepare('INSERT INTO threads ' +
-      '(id, from_agent, to_agent, title, status, hop, tokens_used, resolution, created_at, updated_at, session_id, parent_thread_id) ' +
-      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+      '(id, from_agent, to_agent, title, status, hop, tokens_used, resolution, created_at, updated_at, session_id, parent_thread_id, workspace_id) ' +
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
       t.id, t.fromAgent, t.toAgent, t.title, t.status, t.hop, t.tokensUsed, t.resolution, t.createdAt, t.updatedAt,
       t.sessionId ?? null, t.parentThreadId ?? null);
   }
 
-  updateThread(id: string, patch: Partial<Pick<Thread, 'status' | 'hop' | 'tokensUsed' | 'resolution' | 'updatedAt' | 'sessionId' | 'parentThreadId'>>): void {
+  updateThread(id: string, patch: Partial<Pick<Thread, 'status' | 'hop' | 'tokensUsed' | 'resolution' | 'updatedAt' | 'sessionId' | 'parentThreadId' | 'workspaceId'>>): void {
     const sets: string[] = [];
     const vals: unknown[] = [];
     if (patch.sessionId !== undefined) { sets.push('session_id = ?'); vals.push(patch.sessionId); }
     if (patch.parentThreadId !== undefined) { sets.push('parent_thread_id = ?'); vals.push(patch.parentThreadId); }
+    if (patch.workspaceId !== undefined) { sets.push('workspace_id = ?'); vals.push(patch.workspaceId); }
     if (patch.status !== undefined) { sets.push('status = ?'); vals.push(patch.status); }
     if (patch.hop !== undefined) { sets.push('hop = ?'); vals.push(patch.hop); }
     if (patch.tokensUsed !== undefined) { sets.push('tokens_used = ?'); vals.push(patch.tokensUsed); }
@@ -344,6 +346,7 @@ function rowToThread(r: Record<string, unknown>): Thread {
     createdAt: String(r.created_at), updatedAt: String(r.updated_at),
     sessionId: r.session_id == null ? undefined : String(r.session_id),
     parentThreadId: r.parent_thread_id == null ? undefined : String(r.parent_thread_id),
+    workspaceId: r.workspace_id == null ? undefined : String(r.workspace_id),
   };
 }
 

@@ -173,7 +173,7 @@ export default function WorkspaceTree({agents = [], workspaces = [], selected, o
                     <AgentRow
                       key={agent.id}
                       agent={agent}
-                      group={{key: project.key, name: project.name, cwd: project.cwd, agents: project.agents}}
+                      group={{key: project.key, name: project.name, cwd: project.cwd, agents: project.agents, workspace: workspace.managed ? {id: workspace.id, name: workspace.name, cwd: workspace.cwd, agentIds: workspace.agents.map((a) => String(a.id))} : null}}
                       selected={selected === agent.id}
                       onOpenWorkspace={onOpenWorkspace}
                       onViewAgent={onViewAgent}

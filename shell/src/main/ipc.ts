@@ -199,6 +199,15 @@ export function registerIpc(
   });
 
   // 工作区（目录 + 参与 Agent）：Orca worktree 卡片层的等价物。
+  ipcMain.handle('shell:workspaceThreads', (_evt, id: unknown) => hub.listWorkspaceThreads(String(id ?? '')));
+  ipcMain.handle('shell:postWorkspaceMessage', async (_evt, id: unknown, input: unknown) => {
+    const raw = (input ?? {}) as { text?: unknown; to?: unknown; wait?: unknown };
+    return hub.postWorkspaceMessage(String(id ?? ''), {
+      text: String(raw.text ?? ''),
+      ...(typeof raw.to === 'string' ? { to: raw.to } : {}),
+      ...(typeof raw.wait === 'boolean' ? { wait: raw.wait } : {}),
+    });
+  });
   ipcMain.handle('shell:workspaces', () => hub.listWorkspaces());
   ipcMain.handle('shell:createWorkspace', (_evt, input: unknown) => {
     const raw = (input ?? {}) as { name?: unknown; cwd?: unknown; agentIds?: unknown };

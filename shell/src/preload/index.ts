@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld('shell', {
   snapshot: () => ipcRenderer.invoke('shell:snapshot'),
   getThread: (id: string) => ipcRenderer.invoke('shell:thread', id),
   pickDirectory: (options?: { defaultPath?: string; title?: string }) => ipcRenderer.invoke('shell:pickDirectory', options ?? {}),
+  workspaceThreads: (id: string) => ipcRenderer.invoke('shell:workspaceThreads', id),
+  postWorkspaceMessage: (id: string, input: { text: string; to?: string; wait?: boolean }) => ipcRenderer.invoke('shell:postWorkspaceMessage', id, input),
   workspaces: () => ipcRenderer.invoke('shell:workspaces'),
   createWorkspace: (input: { name: string; cwd?: string; agentIds?: string[] }) =>
     ipcRenderer.invoke('shell:createWorkspace', input),
