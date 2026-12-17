@@ -664,7 +664,10 @@ export default function App({skin, setSkin}) {
   // 项目视图：点 Agent 时直接接力当前 workspace 线程，不再只打开一个泛化 Agent 视图。
   async function viewWorkspaceAgent(agent) {
     const threads = workspaceServerThreads || [];
-    const hit = threads.find((t) => t.toAgent === agent.id) || threads.find((t) => t.fromAgent === agent.id) || threads[0];
+    // attach descriptor 是按 toAgent 解析的：只匹配该 Agent 作为接手方的线程，且取最新。
+    const hit = threads
+      .filter((t) => t.toAgent === agent.id)
+      .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')))[0];
     if (!hit?.id) { await selectAgent(agent); return; }
     const route = await attachAgentSession({threadId: hit.id, agentId: agent.id});
     if (!route || route.mode === 'detail') { await selectAgent(agent); return; }

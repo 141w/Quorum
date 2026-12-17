@@ -219,15 +219,16 @@ function hardenConsultWake(wake: WakeSpec): WakeSpec {
   return { ...wake, args };
 }
 
-export function makeAgent(partial: Partial<Agent> & { id: string; runtime: Runtime }): Agent {
+export function makeAgent(partial: Partial<Agent> & { id: string; runtime: Runtime }, opts: {legacyDshMigration?: boolean} = {}): Agent {
   // 桌面 Agent 老配置里常见 wakeMode=manual + wake.command=''：本机一旦探测到随包
   // DSH CLI，就把这些条目迁移成可无头唤醒的成员。显式非空 wake.command 永远优先。
   const bundledDsh = resolveBundledDesktopCli('dsh');
   const hasExplicitCommand = typeof partial.wake?.command === 'string' && partial.wake.command.trim().length > 0;
-  const dshIdentity = ['dsh-desktop', 'dsh-main', 'manual'].some((key) => key === partial.runtime || key === partial.id);
+  const dshIdentity = ['dsh-desktop', 'dsh-main'].some((key) => key === partial.runtime || key === partial.id);
   const dshFamilyManual = partial.wakeMode === 'manual'
     && (canonicalRuntime(partial.runtime) === 'dsh' || canonicalRuntime(partial.id) === 'dsh');
-  const useBundledDshWake = !!bundledDsh && !hasExplicitCommand && (dshIdentity || dshFamilyManual);
+  // 只做 loadConfig 的老配置迁移：POST /v1/agents 的显式 wake_mode 不能被悄悄改写。
+  const useBundledDshWake = opts.legacyDshMigration === true && !!bundledDsh && !hasExplicitCommand && (dshIdentity || dshFamilyManual);
   const wakeMode = useBundledDshWake ? 'consult' : (partial.wakeMode ?? 'consult');
   // 旧配置里的 role: 'steward' 在这里归一成 'quorum'（读时迁移，写回即新名）
   const role: AgentRole = normalizeRole(partial.role)
@@ -379,7 +380,7 @@ export function loadConfig(home: string): HubConfig {
   const quorumRaw = raw.quorum ?? raw.steward;
   cfg.quorum = { ...defaultQuorumConfig(home), ...(quorumRaw ?? {}), enabled: quorumRaw?.enabled === true };
   cfg.quorum.browse = normalizeBrowse(defaultQuorumConfig(home).browse!, quorumRaw?.browse);
-  cfg.agents = (raw.agents ?? []).map((a) => makeAgent(a as Agent));
+  cfg.agents = (raw.agents ?? []).map((a) => makeAgent(a as Agent, {legacyDshMigration: true}));
   try { cfg.__mtime = statSync(p).mtimeMs; } catch { /* 忽略 */ }
   return withBaseline(cfg);
 }

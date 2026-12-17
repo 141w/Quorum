@@ -115,8 +115,11 @@ export class Router {
         const resumeArgs = buildHeadlessResumeArgs(target, existing.sessionId);
         if (resumeArgs) runTarget = {...target, wake: {...target.wake, args: resumeArgs}};
       }
-      const hop = existing.hop + 1;
-      if (hop > this.cfg.limits.maxHops) {
+      // 人类在工作区会话里连续追问不走「Agent 跳数」预算：hop 是给 Agent 委派链的。
+      // 若把人类追问也累加，同一工作区会话四问后就 hop_limit 429 并 blockThread。
+      const humanFollowUp = fromAgent.role === 'human' || fromAgent.id === 'human';
+      const hop = humanFollowUp ? existing.hop : existing.hop + 1;
+      if (!humanFollowUp && hop > this.cfg.limits.maxHops) {
         this.blockThread(existing, '跳数超限（>' + this.cfg.limits.maxHops + '），自动挂起并通知人');
         throw new HubError('线程跳数超过上限 ' + this.cfg.limits.maxHops + '，已挂起', 'hop_limit', 429);
       }

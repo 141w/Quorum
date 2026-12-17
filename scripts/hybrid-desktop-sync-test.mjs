@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import {existsSync} from 'node:fs';
+import {existsSync, mkdtempSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {canonicalRuntime, buildDesktopDeepLink, encodeDshCwdDir, isDesktopSessionLocked, isSafeProviderSessionId} from '../dist/desktop-runtime.js';
 import {extractProviderSessionId, buildHeadlessResumeArgs} from '../dist/session-extract.js';
 
@@ -17,3 +19,35 @@ assert.equal(extractProviderSessionId(dsh, stdout), 'session-09542ec3-d0e0-44e1-
 assert.deepEqual(buildHeadlessResumeArgs(dsh, 'session-abc'), ['--profile','headless','--json','--session-id','session-abc','-']);
 assert.equal(isDesktopSessionLocked('dsh-desktop', '/Users/demo/project', 'session-abc').locked, false);
 console.log('hybrid-desktop-sync-test: all passed');
+// HIGH fix regressions
+{
+  const {Store} = await import('../dist/store.js');
+  const {defaultConfig, makeAgent} = await import('../dist/config.js');
+  const {Router} = await import('../dist/router.js');
+  const home = mkdtempSync(join(tmpdir(), 'quorum-high-fix-'));
+  try {
+    const store = new Store(join(home, 'hub.db'));
+    const now = new Date().toISOString();
+    store.insertThread({id:'thr_ws_a1',fromAgent:'human',toAgent:'a',title:'a',status:'completed',hop:1,tokensUsed:0,resolution:'',createdAt:now,updatedAt:now,workspaceId:'ws_a'});
+    store.insertThread({id:'thr_ws_b1',fromAgent:'human',toAgent:'b',title:'b',status:'completed',hop:1,tokensUsed:0,resolution:'',createdAt:now,updatedAt:now,workspaceId:'ws_b'});
+    assert.deepEqual(store.listWorkspaceThreads('ws_a').map(t=>t.id), ['thr_ws_a1']);
+    const manual = makeAgent({id:'dsh-desktop',runtime:'dsh-desktop',wakeMode:'manual'});
+    assert.equal(manual.wakeMode, 'manual');
+    const legacy = makeAgent({id:'dsh-desktop',runtime:'dsh-desktop',wakeMode:'manual'}, {legacyDshMigration:true});
+    const cli = existsSync('/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh');
+    assert.equal(legacy.wakeMode, cli ? 'consult' : 'manual');
+    const cfg = defaultConfig(home);
+    cfg.limits = {...cfg.limits, maxHops: 1, ratePerMin: 100};
+    const human = makeAgent({id:'human',runtime:'human',wakeMode:'manual',role:'human'});
+    const worker = makeAgent({id:'hop-worker',runtime:'generic',wakeMode:'consult',wake:{command:'node',args:[],stdinPrompt:true,parse:'raw'}});
+    cfg.agents = [human, worker];
+    store.insertThread({id:'thr_hop',fromAgent:'human',toAgent:'hop-worker',title:'hop',status:'working',hop:1,tokensUsed:0,resolution:'',createdAt:now,updatedAt:now,workspaceId:'ws_hop',cwd:home});
+    const fakeWaker = {activeCount:()=>0, run: async ()=>({ok:true,text:'ok',timedOut:false,exitCode:0,elapsedMs:1,stderrTail:'',tokensEstimated:1})};
+    const router = new Router(cfg, store, fakeWaker, ()=>{});
+    await router.ask(human, {to:'hop-worker', question:'again', threadId:'thr_hop', wait:true});
+    assert.equal(store.getThread('thr_hop').hop, 1);
+    assert.equal(store.getThread('thr_hop').status, 'completed');
+    store.close();
+  } finally { rmSync(home, {recursive:true, force:true}); }
+}
+console.log('hybrid-desktop-sync-test: HIGH fix regressions passed');

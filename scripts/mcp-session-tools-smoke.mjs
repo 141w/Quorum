@@ -106,6 +106,12 @@ try {
   });
   check('仅助手消息也成功', sync2.isError === undefined && store.listMessages('thr_mcp_desk').length === 4, sync2.text);
   check('sessionId 已更新', store.getThread('thr_mcp_desk')?.sessionId === 'desk-sess-888');
+  console.log('6) 显式不存在 thread_id 不回退');
+  const missingBind = await callMcpTool(ctx, 'session_bind', { thread_id: 'thr_missing_xyz' });
+  check('session_bind 显式 thread_id 不存在时报错', missingBind.isError === true && String(missingBind.text).includes('线程不存在'), missingBind.text);
+  const missingSync = await callMcpTool(ctx, 'session_sync_turn', { thread_id: 'thr_missing_xyz', assistant_message: 'x' });
+  check('session_sync_turn 显式 thread_id 不存在时报错', missingSync.isError === true && String(missingSync.text).includes('线程不存在'), missingSync.text);
+  check('显式不存在不会误写其它线程', store.listMessages('thr_mcp_desk').length === 4);
 } finally {
   store.close();
 }

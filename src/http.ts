@@ -902,8 +902,7 @@ async function handle(
     const workspace = svc.store.getWorkspace(id);
     if (!workspace) { sendJson(res, 404, { error: 'workspace 不存在', code: 'not_found' }); return; }
     if (req.method === 'GET') {
-      const all = svc.store.listThreads(500);
-      const threads = all.filter((t) => t.workspaceId === id);
+      const threads = svc.store.listWorkspaceThreads(id, 500);
       sendJson(res, 200, { threads });
       return;
     }
@@ -1193,10 +1192,11 @@ async function handle(
     // 显式 wake > 已信任插件模板 > 内置 runtime 的默认模板。
     // 少了最后一级，claude/codex/opencode/pi/dsh 这些内置 runtime 注册时
     // 会被误判为「没有可执行 wake」而被强制归正成 manual。
+    const bundledDshCLI = Boolean(resolveBundledDesktopCli(runtime) || resolveBundledDesktopCli(id));
+    const defaultRuntime = canonicalRuntime(runtime);
     const wakeCfg = (body.wake as Agent['wake'] | undefined)
       ?? pluginWakeFor(svc.cfg.home, runtime)
-      ?? defaultWakeSpec(runtime);
-    const bundledDshCLI = Boolean(resolveBundledDesktopCli(runtime) || resolveBundledDesktopCli(id));
+      ?? (bundledDshCLI && defaultRuntime === 'dsh' ? defaultWakeSpec('dsh') : defaultWakeSpec(runtime));
     const hasWakableCommand = Boolean(String(wakeCfg?.command ?? '').trim()) || bundledDshCLI;
     const requestedManual = body.wake_mode === 'manual';
     const wakeMode: Agent['wakeMode'] = requestedManual || !hasWakableCommand ? 'manual' : 'consult';

@@ -116,6 +116,7 @@ export class Store {
 
   /** 会话接力新增列与全局幂等索引；所有入口都经过构造函数，重复执行安全。 */
   private ensureSyncSchema(): void {
+    this.ensureColumn('threads', 'workspace_id', 'TEXT');
     this.ensureColumn('threads', 'cwd', 'TEXT');
     this.ensureColumn('threads', 'sync_cursor', 'TEXT');
     this.ensureColumn('threads', 'external_url', 'TEXT');
@@ -123,6 +124,7 @@ export class Store {
     this.ensureColumn('messages', 'external_id', 'TEXT');
     this.ensureColumn('messages', 'source', 'TEXT');
     this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_external ON messages(thread_id, external_id) WHERE external_id IS NOT NULL');
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_threads_workspace ON threads(workspace_id, created_at)');
   }
 
   insertThread(t: Thread): void {
@@ -163,6 +165,12 @@ export class Store {
 
   listThreads(limit = 50): Thread[] {
     const rows = this.db.prepare('SELECT * FROM threads ORDER BY created_at DESC LIMIT ?').all(limit) as Record<string, unknown>[];
+    return rows.map(rowToThread);
+  }
+
+  /** 工作区线程直接 SQL 过滤：不要先 listThreads(500) 再在内存过滤（>500 会静默丢历史）。 */
+  listWorkspaceThreads(workspaceId: string, limit = 500): Thread[] {
+    const rows = this.db.prepare('SELECT * FROM threads WHERE workspace_id = ? ORDER BY created_at DESC LIMIT ?').all(workspaceId, limit) as Record<string, unknown>[];
     return rows.map(rowToThread);
   }
 

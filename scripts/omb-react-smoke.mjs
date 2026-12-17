@@ -223,5 +223,6 @@ check('工作区会话：线程关联 workspace + 真实消息接口', read('src
 
 check('混合桌面端会话接力：attach 编排 + 账本同步 + MCP 工具', read('src/desktop-runtime.ts').includes('buildDesktopDeepLink') && read('src/session-extract.ts').includes('extractProviderSessionId') && read('src/transcript-sync.ts').includes('class TranscriptSyncer') && read('shell/src/main/dsh-focus-bridge.ts').includes('writeDshFocus') && read('shell/src/main/terminal-session-launcher.ts').includes('writeLauncherScript') && read('shell/src/preload/index.ts').includes('attachAgentSession') && read('web/app/NativeView.jsx').includes('syncStrategy') && read('src/mcp-tools.ts').includes('session_sync_turn'));
 
+check('HIGH 修复: 新建工作区 effect 不依赖 agents 且 App 线程只按 toAgent 匹配', read('web/app/NewWorkspaceDialog.jsx').includes('}, [isOpen, defaultCwd]);') && !read('web/app/NewWorkspaceDialog.jsx').includes('}, [isOpen, defaultCwd, agents]);') && read('web/app/App.jsx').includes('.filter((t) => t.toAgent === agent.id)') && !read('web/app/App.jsx').includes("threads.find((t) => t.fromAgent === agent.id)"));
 console.log('\nomb-react-smoke: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

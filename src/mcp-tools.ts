@@ -50,7 +50,8 @@ function resolveSessionThread(
     ? ctx.store.getThread(explicitId)
     : ctx.store.getActiveAttachedThread(ctx.agent.id);
   if (!explicitId && workspaceId && thread && thread.workspaceId && thread.workspaceId !== workspaceId) thread = null;
-  if (!thread) thread = ctx.store.findLatestThreadForAgent(ctx.agent.id, workspaceId);
+  // 显式 thread_id 不存在时不能静默回退到别的线程：调用方会写进无关线程。
+  if (!thread && !explicitId) thread = ctx.store.findLatestThreadForAgent(ctx.agent.id, workspaceId);
   if (!thread) {
     throw new Error(explicitId
       ? '线程不存在: ' + explicitId

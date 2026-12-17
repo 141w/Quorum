@@ -19,6 +19,8 @@ export default function NewWorkspaceDialog({isOpen, onOpenChange, agents = [], w
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  // 只在打开时初始化：omb.members 每 5s 轮询都会是新数组，不能放进依赖，
+  // 否则会每 5 秒清掉用户正在填写的名称/目录/Agent 选择。
   useEffect(() => {
     if (!isOpen) return;
     setName('');
@@ -26,7 +28,8 @@ export default function NewWorkspaceDialog({isOpen, onOpenChange, agents = [], w
     setSelected(agents.map((a) => String(a.id)));
     setError('');
     setBusy(false);
-  }, [isOpen, defaultCwd, agents]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, defaultCwd]);
 
   // 目录名作为默认工作区名（Orca 同样用目录/仓库名预填）。
   const suggestedName = useMemo(() => {

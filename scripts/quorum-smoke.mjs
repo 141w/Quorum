@@ -6,7 +6,7 @@
  * 不消耗任何模型额度。
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -857,8 +857,7 @@ async function main() {
   // - scripts/merkle-test.mjs 直接 import 编译产物，覆盖 1/2/3/5/7/9 等长度；
   // - 取消竞态需要真实并发才能复现，静态 GET 200 证明不了任何东西，故选自删。
 
-  // 桌面 Agent 无 wake.command 时必须自动归正为 manual + 不可派发。
-  // 用测试 HOME 注册一个新的桌面 Agent 来验证服务端校验逻辑。
+  // 桌面 Agent 的 wake 由随包 DSH CLI 是否存在决定；期望用同一文件探测派生，避免跨机误报。
   const deskReg = await fetch(URL_BASE + '/v1/agents', {
     method: 'POST', headers: H,
     body: JSON.stringify({ id: 't4-desk', runtime: 'dsh-desktop', display_name: 'T4 Desk', wake_mode: 'consult' }),
@@ -866,7 +865,10 @@ async function main() {
   check('桌面 Agent 注册成功', deskReg.status === 201 || deskReg.status === 200, String(deskReg.status));
   const agentsAfter = await (await fetch(URL_BASE + '/v1/agents', { headers: H })).json();
   const deskCfg = (Array.isArray(agentsAfter) ? agentsAfter : (agentsAfter.agents || [])).find((a) => a.id === 't4-desk');
-  check('桌面 Agent 随包 CLI 可用时自动启用', deskCfg && (deskCfg.wake_mode || deskCfg.wakeMode) === 'consult' && deskCfg.dispatchable === true, JSON.stringify(deskCfg && { w: deskCfg.wake_mode || deskCfg.wakeMode, d: deskCfg.dispatchable }));
+  const deskDshCli = ['/Applications', join(HOME, 'fake-home', 'Applications')]
+    .map((root) => join(root, 'DeepSeek Harness.app', 'Contents', 'Resources', 'runtime', 'cli', 'bin', 'dsh'))
+    .some((p) => existsSync(p));
+  check('桌面 Agent 随包 CLI 可用性决定是否可唤醒', deskCfg && (deskCfg.wake_mode || deskCfg.wakeMode) === (deskDshCli ? 'consult' : 'manual') && deskCfg.dispatchable === deskDshCli, JSON.stringify(deskCfg && { w: deskCfg.wake_mode || deskCfg.wakeMode, d: deskCfg.dispatchable }));
   await fetch(URL_BASE + '/v1/agents/t4-desk', { method: 'DELETE', headers: H });
 
 
