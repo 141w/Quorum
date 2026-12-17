@@ -228,5 +228,6 @@ check('原生会话接力：Hub 提供 resume descriptor 且命令由服务端�
 check('原生会话接力：shell IPC/preload 暴露且不接收 renderer 命令', read('shell/src/main/ipc.ts').includes("shell:openAgentSession") && read('shell/src/main/ipc.ts').includes('hub.getThreadResumeDescriptor(threadId)') && !read('shell/src/main/ipc.ts').includes('raw.command') && read('shell/src/preload/index.ts').includes('openAgentSession') && read('shell/src/preload/index.ts').includes('threadResume'));
 check('原生会话接力：UI 入口与禁用原因', read('web/app/ChatView.jsx').includes('在 Agent 中继续此会话') && read('web/app/ChatView.jsx').includes('continue-in-agent-btn') && read('web/app/ChatView.jsx').includes('resumeByAgent') && read('web/app/App.jsx').includes('openAgentSession') && read('web/omb-data.js').includes('d.threadResume'));
 check('原生会话接力：接管状态可见', read('web/app/NativeView.jsx').includes('原生会话已接管') && read('web/app/ChatView.jsx').includes('已移交'));
+check('原生会话接力：执行前确认 + 持久化接管标记', read('web/app/App.jsx').includes('resumeConfirm') && read('web/app/App.jsx').includes('AlertDialog') && read('web/app/App.jsx').includes('runResumeConfirmed') && read('src/store.ts').includes('handoff_at') && read('src/http.ts').includes('handoffAt') && read('web/app/App.jsx').includes('t.handoffAt'));
 console.log('\nomb-react-smoke: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

@@ -1067,6 +1067,8 @@ async function handle(
     if (!existsSync(cwd)) { deny('工作目录不存在或不可访问: ' + cwd, 'cwd_missing'); return; }
     const spec = buildInteractiveResumeSpec(target, thread.sessionId, cwd);
     if (!spec) { deny('无法为该运行时生成 resume 命令', 'no_command'); return; }
+    // 标记为原生接管：Hub 不再假装同步原生回复（方案 §6 简单交接）。
+    svc.store.updateThread(thread.id, {handoffAt: new Date().toISOString()});
     sendJson(res, 200, {
       supported: true,
       reason: '',
@@ -1079,6 +1081,7 @@ async function handle(
       command: [spec.command, ...spec.args].join(' '),
       argv: [spec.command, ...spec.args],
       newTab: true,
+      handoffAt: new Date().toISOString(),
       warnings: ['进入原生会话后将不受 Quorum 的工具限制与预算约束'],
     });
     return;

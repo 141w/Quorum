@@ -121,6 +121,7 @@ export class Store {
     this.ensureColumn('threads', 'sync_cursor', 'TEXT');
     this.ensureColumn('threads', 'external_url', 'TEXT');
     this.ensureColumn('threads', 'attached_at', 'TEXT');
+    this.ensureColumn('threads', 'handoff_at', 'TEXT');
     this.ensureColumn('messages', 'external_id', 'TEXT');
     this.ensureColumn('messages', 'source', 'TEXT');
     this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_external ON messages(thread_id, external_id) WHERE external_id IS NOT NULL');
@@ -139,7 +140,7 @@ export class Store {
       t.cwd ?? null, t.syncCursor ?? null, t.externalUrl ?? null, t.attachedAt ?? null);
   }
 
-  updateThread(id: string, patch: Partial<Pick<Thread, 'status' | 'hop' | 'tokensUsed' | 'resolution' | 'updatedAt' | 'sessionId' | 'parentThreadId' | 'workspaceId' | 'cwd' | 'syncCursor' | 'externalUrl' | 'attachedAt'>>): void {
+  updateThread(id: string, patch: Partial<Pick<Thread, 'status' | 'hop' | 'tokensUsed' | 'resolution' | 'updatedAt' | 'sessionId' | 'parentThreadId' | 'workspaceId' | 'cwd' | 'syncCursor' | 'externalUrl' | 'attachedAt' | 'handoffAt'>>): void {
     const sets: string[] = [];
     const vals: unknown[] = [];
     if (patch.sessionId !== undefined) { sets.push('session_id = ?'); vals.push(patch.sessionId); }
@@ -149,6 +150,7 @@ export class Store {
     if (patch.syncCursor !== undefined) { sets.push('sync_cursor = ?'); vals.push(patch.syncCursor); }
     if (patch.externalUrl !== undefined) { sets.push('external_url = ?'); vals.push(patch.externalUrl); }
     if (patch.attachedAt !== undefined) { sets.push('attached_at = ?'); vals.push(patch.attachedAt); }
+    if (patch.handoffAt !== undefined) { sets.push('handoff_at = ?'); vals.push(patch.handoffAt); }
     if (patch.status !== undefined) { sets.push('status = ?'); vals.push(patch.status); }
     if (patch.hop !== undefined) { sets.push('hop = ?'); vals.push(patch.hop); }
     if (patch.tokensUsed !== undefined) { sets.push('tokens_used = ?'); vals.push(patch.tokensUsed); }
@@ -432,6 +434,7 @@ function rowToThread(r: Record<string, unknown>): Thread {
     syncCursor: r.sync_cursor == null ? undefined : String(r.sync_cursor),
     externalUrl: r.external_url == null ? undefined : String(r.external_url),
     attachedAt: r.attached_at == null ? undefined : String(r.attached_at),
+    handoffAt: r.handoff_at == null ? undefined : String(r.handoff_at),
   };
 }
 

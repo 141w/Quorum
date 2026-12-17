@@ -7,6 +7,7 @@ import Onboarding from './Onboarding';
 import ChatView from './ChatView';
 import StatusBar from './StatusBar';
 import NewWorkspaceDialog from './NewWorkspaceDialog';
+import {AlertDialog} from '@astryxdesign/core/AlertDialog';
 import NativeView from './NativeView';
 import SettingsView from './SettingsView';
 import PluginMarketView from './PluginMarketView';
@@ -230,6 +231,9 @@ export default function App({skin, setSkin}) {
     return () => { alive = false; };
   }, [resumeAgentSig, workspaceThreadSig]);
 
+  // 执行前确认：命令与 cwd 由 Hub 生成，这里只展示并要求确认（方案 §5 路径 B）。
+  const [resumeConfirm, setResumeConfirm] = useState(null);
+
   // 在 Agent 原生会话中继续：命令由 Hub 生成，这里只传 threadId。
   async function continueInAgent(agent, group) {
     const clickedWs = group?.workspace?.id ? String(group.workspace.id) : '';
@@ -242,9 +246,22 @@ export default function App({skin, setSkin}) {
       .filter((t) => t.toAgent === agent.id)
       .sort((x, y) => String(y.updatedAt || '').localeCompare(String(x.updatedAt || '')))[0];
     if (!hit?.id) { showToast({body: '该 Agent 还没有可接力的线程', type: 'info', uniqueID: 'resume-no-thread'}); return; }
-    const out = await window.__ombData?.openAgentSession?.({threadId: hit.id});
+    const descriptor = await window.__ombData?.threadResume?.(hit.id);
+    if (!descriptor?.supported) { showToast({body: descriptor?.reason || '该线程不支持原生会话接力', type: 'info', uniqueID: 'resume-unsupported'}); return; }
+    setResumeConfirm({threadId: hit.id, agent, descriptor});
+  }
+
+  async function runResumeConfirmed() {
+    const pending = resumeConfirm;
+    if (!pending) return;
+    setResumeConfirm(null);
+    const out = await window.__ombData?.openAgentSession?.({threadId: pending.threadId});
     if (!out?.ok) { showToast({body: '原生会话接力失败：' + String(out?.reason || '未知原因'), type: 'error', uniqueID: 'resume-failed'}); return; }
     showToast({body: out.mode === 'terminal-tab' ? '已在 ' + (out.terminal || '终端') + ' 新标签页继续此会话' : '已生成启动脚本并复制命令', type: 'success', uniqueID: 'resume-ok'});
+    // 刷新工作区线程，拿到持久化的接管标记。
+    if (workspaceId && window.shell?.workspaceThreads) {
+      try { const list = await window.shell.workspaceThreads(workspaceId); if (Array.isArray(list)) setWorkspaceServerThreads(list); } catch { /* 下次轮询 */ }
+    }
   }
 
   // 把工作区线程渲染成消息 token；新线程会随 3s 轮询出现。
@@ -869,7 +886,7 @@ export default function App({skin, setSkin}) {
             loading={omb.loading}
             error={omb.error}
             model={model}
-            workspace={workspacePane ? {...workspacePane, agents: workspaceAgents, handedOffAgent: native ? (native.agent?.display_name || native.agent?.id || '') : ''} : undefined}
+            workspace={workspacePane ? {...workspacePane, agents: workspaceAgents, handedOffAgent: (native ? (native.agent?.display_name || native.agent?.id || '') : '') || (() => { const hit = (workspaceServerThreads || []).find((t) => t.handoffAt); return hit ? (workspaceAgents.find((x) => String(x.id) === String(hit.toAgent))?.display_name || hit.toAgent) : ''; })()} : undefined}
             onViewAgent={(agent, group) => void viewWorkspaceAgent(agent, group)}
             onContinueInAgent={(agent, group) => void continueInAgent(agent, group)}
             resumeByAgent={resumeByAgent}
@@ -878,6 +895,15 @@ export default function App({skin, setSkin}) {
       </Card>
       </Card>
       <StatusBar online={omb.online} model={model} snapshot={omb.quorum?.snapshot} onRefresh={() => { void omb.refresh(); void refreshModel(); }} />
+      <AlertDialog
+        isOpen={!!resumeConfirm}
+        onOpenChange={(open) => { if (!open) setResumeConfirm(null); }}
+        title="在 Agent 原生会话中继续此会话？"
+        description={(resumeConfirm ? ['目录：' + (resumeConfirm.descriptor.cwd || ''), '命令：' + (resumeConfirm.descriptor.command || ''), '（执行后原生回复不会回写 Hub）'].join('\n') : '')}
+        cancelLabel="取消"
+        actionLabel="打开原生会话"
+        onAction={() => void runResumeConfirmed()}
+      />
       <NewWorkspaceDialog
         isOpen={workspaceForm.open}
         onOpenChange={(open) => setWorkspaceForm((prev) => ({...prev, open}))}

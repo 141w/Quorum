@@ -116,6 +116,8 @@ export interface Thread {
   externalUrl?: string;
   /** 最近一次「查看 Agent」吸附时间。 */
   attachedAt?: string;
+  /** 原生会话接力的接管时间：非空表示已移交原生窗口，Hub 不再假装同步。 */
+  handoffAt?: string;
 }
 
 export interface AttachDescriptor {
