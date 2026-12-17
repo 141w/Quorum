@@ -14,6 +14,7 @@ import type { Quorum } from './quorum.js';
 import { HUB_VERSION, loadConfig, saveConfig, makeAgent, resolveAgent, defaultConfig, defaultQuorumConfig, defaultWakeSpec } from './config.js';
 import { applyQuorumConfig, deleteQuorumProvider, listQuorumProviders, PI_HUB_PROVIDER, PI_PROVIDERS, readQuorumModelSetup, syncBrowseOff, writeQuorumModelSetup } from './quorum.js';
 import { HubError } from './router.js';
+import { shortId } from './util.js';
 import { mcpInfoForAgent, mcpTargetForRuntime, isMcpInstalled, mcpEntryUrlConflict } from './mcp-info.js';
 import { installMcp, uninstallMcp, agentMcpKey } from './installers.js';
 import { isTerminalId, scanHosts, scanHostsBase, type AgentCandidate } from './host-discovery.js';
@@ -886,6 +887,61 @@ async function handle(
   }
 
   // ---- 群聊频道 ----
+  // ---- workspaces：目录 + 参与 Agent 的工作区（Orca 的 worktree 卡片层） ----
+  if (path === '/v1/workspaces' && req.method === 'GET') {
+    requireCap(auth, 'read');
+    sendJson(res, 200, { workspaces: svc.store.listWorkspaces() });
+    return;
+  }
+
+  if (path === '/v1/workspaces' && req.method === 'POST') {
+    requireCap(auth, 'write');
+    const body = await readJson(req);
+    const name = String(body.name ?? '').trim();
+    if (!name) {
+      sendJson(res, 400, { error: 'name 不能为空', code: 'invalid_name' });
+      return;
+    }
+    const now = new Date().toISOString();
+    const agentIds = Array.isArray(body.agent_ids) ? (body.agent_ids as unknown[]).map(String) : [];
+    const workspace = {
+      id: shortId('ws'),
+      name,
+      cwd: String(body.cwd ?? ''),
+      agentIds,
+      createdAt: now,
+      updatedAt: now,
+    };
+    svc.store.insertWorkspace(workspace);
+    sendJson(res, 201, { workspace });
+    return;
+  }
+
+  if (path.startsWith('/v1/workspaces/') && (req.method === 'PATCH' || req.method === 'DELETE')) {
+    const id = decodeURIComponent(path.slice('/v1/workspaces/'.length));
+    const existing = svc.store.getWorkspace(id);
+    if (!existing) {
+      sendJson(res, 404, { error: 'workspace 不存在', code: 'not_found' });
+      return;
+    }
+    requireCap(auth, 'write');
+    if (req.method === 'DELETE') {
+      svc.store.deleteWorkspace(id);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    const body = await readJson(req);
+    const patch: { name?: string; cwd?: string; agentIds?: string[]; updatedAt: string } = {
+      updatedAt: new Date().toISOString(),
+    };
+    if (typeof body.name === 'string' && body.name.trim()) patch.name = body.name.trim();
+    if (typeof body.cwd === 'string') patch.cwd = body.cwd;
+    if (Array.isArray(body.agent_ids)) patch.agentIds = (body.agent_ids as unknown[]).map(String);
+    svc.store.updateWorkspace(id, patch);
+    sendJson(res, 200, { workspace: svc.store.getWorkspace(id) });
+    return;
+  }
+
   if (req.method === 'GET' && path === '/v1/group/messages') {
     requireCap(auth, 'read');
     const limit = Math.max(1, Math.min(500, Number(url.searchParams.get('limit') ?? 100)));

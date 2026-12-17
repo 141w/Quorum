@@ -12,6 +12,12 @@ contextBridge.exposeInMainWorld('shell', {
   version: '0.3.0',
   snapshot: () => ipcRenderer.invoke('shell:snapshot'),
   getThread: (id: string) => ipcRenderer.invoke('shell:thread', id),
+  workspaces: () => ipcRenderer.invoke('shell:workspaces'),
+  createWorkspace: (input: { name: string; cwd?: string; agentIds?: string[] }) =>
+    ipcRenderer.invoke('shell:createWorkspace', input),
+  updateWorkspace: (id: string, patch: { name?: string; cwd?: string; agentIds?: string[] }) =>
+    ipcRenderer.invoke('shell:updateWorkspace', id, patch),
+  deleteWorkspace: (id: string) => ipcRenderer.invoke('shell:deleteWorkspace', id),
   threads: () => ipcRenderer.invoke('shell:threads'),
   cancelThread: (id: string) => ipcRenderer.invoke('shell:cancelThread', id),
   sendGroupMessage: (text: string) => ipcRenderer.invoke('shell:sendGroupMessage', text),

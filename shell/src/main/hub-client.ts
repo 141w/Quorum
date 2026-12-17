@@ -83,9 +83,19 @@ export interface HubStatus {
   error: string | null;
 }
 
+export interface HubWorkspace {
+  id: string;
+  name: string;
+  cwd: string;
+  agentIds: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Snapshot {
   hub: HubStatus;
   agents: HubAgent[];
+  workspaces: HubWorkspace[];
   threads: HubThread[];
   groupMessages: HubGroupMessage[];
   quorum: Record<string, unknown> | null;
@@ -217,16 +227,18 @@ export class HubClient {
   async snapshot(): Promise<Snapshot> {
     try {
       this.refreshConfig();
-      const [agents, threads, group, quorum] = await Promise.all([
+      const [agents, threads, group, quorum, workspaces] = await Promise.all([
         this.request<{ agents: HubAgent[] }>('/v1/agents'),
         this.request<{ threads: HubThread[] }>('/v1/threads?limit=100'),
         this.request<{ group_messages: HubGroupMessage[] }>('/v1/group/messages?limit=200'),
         this.request<Record<string, unknown>>('/v1/quorum/status'),
+        this.request<{ workspaces: HubWorkspace[] }>('/v1/workspaces').catch(() => ({ workspaces: [] })),
       ]);
       this.setStatus({ online: true, reconnecting: false, error: null });
       return {
         hub: this.getStatus(),
         agents: agents.agents ?? [],
+        workspaces: workspaces.workspaces ?? [],
         threads: threads.threads ?? [],
         groupMessages: group.group_messages ?? [],
         quorum,
@@ -237,12 +249,44 @@ export class HubClient {
       return {
         hub: this.getStatus(),
         agents: [],
+        workspaces: [],
         threads: [],
         groupMessages: [],
         quorum: null,
         events: this.recentEvents.slice(),
       };
     }
+  }
+
+
+  /** 工作区（目录 + 参与 Agent）：Orca worktree 卡片层在 Quorum 的等价物。 */
+  async listWorkspaces(): Promise<HubWorkspace[]> {
+    const r = await this.request<{ workspaces: HubWorkspace[] }>('/v1/workspaces');
+    return r.workspaces ?? [];
+  }
+
+  async createWorkspace(input: { name: string; cwd?: string; agentIds?: string[] }): Promise<HubWorkspace> {
+    const r = await this.request<{ workspace: HubWorkspace }>('/v1/workspaces', {
+      method: 'POST',
+      body: JSON.stringify({ name: input.name, cwd: input.cwd ?? '', agent_ids: input.agentIds ?? [] }),
+    });
+    return r.workspace;
+  }
+
+  async updateWorkspace(id: string, patch: { name?: string; cwd?: string; agentIds?: string[] }): Promise<HubWorkspace | null> {
+    const body: Record<string, unknown> = {};
+    if (patch.name !== undefined) body.name = patch.name;
+    if (patch.cwd !== undefined) body.cwd = patch.cwd;
+    if (patch.agentIds !== undefined) body.agent_ids = patch.agentIds;
+    const r = await this.request<{ workspace: HubWorkspace | null }>('/v1/workspaces/' + encodeURIComponent(id), {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    });
+    return r.workspace ?? null;
+  }
+
+  async deleteWorkspace(id: string): Promise<void> {
+    await this.request('/v1/workspaces/' + encodeURIComponent(id), { method: 'DELETE' });
   }
 
   async getThread(id: string): Promise<{ thread: HubThread; messages: HubMessage[] }> {

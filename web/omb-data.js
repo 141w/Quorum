@@ -351,6 +351,16 @@
   }
 
   /** 最近会诊线程 → 侧栏行形状。 */
+  /** 工作区（目录 + 参与 Agent）：Orca worktree 卡片层在 Quorum 的等价物。 */
+  async function loadWorkspaces() {
+    const s = window.shell;
+    if (!s || typeof s.workspaces !== 'function') return [];
+    try {
+      const list = await s.workspaces();
+      return Array.isArray(list) ? list : [];
+    } catch (err) { console.error('[omb] loadWorkspaces 失败:', err); return []; }
+  }
+
   async function loadThreads() {
     const s = window.shell;
     if (!s || typeof s.threads !== 'function') return [];
@@ -515,6 +525,7 @@
   }
 
   d.reloadPlugins = async () => window.__quorumPluginMeta?.reload?.() ?? [];
+  d.loadWorkspaces = loadWorkspaces;
   d.loadThreads = loadThreads;
   d.loadThreadMessages = loadThreadMessages;
   d.openAgentNative = openAgentNative;

@@ -128,6 +128,35 @@ export default function App({skin, setSkin}) {
   const unreadNotifications = notifications.filter((item) => !item.read).length;
   const [selected, setSelected] = useState(() => readLastView());
   const [workspacePane, setWorkspacePane] = useState(null);
+  const [workspaces, setWorkspaces] = useState([]);
+
+  // 工作区列表来自 Hub（/v1/workspaces）；轮询刷新即可，不需要事件推送。
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      try {
+        const list = await window.__ombData?.loadWorkspaces?.();
+        if (alive && Array.isArray(list)) setWorkspaces(list);
+      } catch { /* 忽略：下次轮询重试 */ }
+    };
+    void load();
+    const timer = window.setInterval(() => { void load(); }, 5000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, []);
+
+  async function createWorkspaceFromGroup(group) {
+    const name = window.prompt('工作区名称', group?.name || '新工作区');
+    if (!name) return;
+    try {
+      const created = await window.shell?.createWorkspace?.({ name, cwd: group?.cwd || '', agentIds: (group?.agents || []).map((x) => String(x.id)) });
+      if (created) {
+        const list = await window.__ombData?.loadWorkspaces?.();
+        if (Array.isArray(list)) setWorkspaces(list);
+      }
+    } catch (err) {
+      showToast({ body: '新建工作区失败：' + String(err?.message || err), type: 'error', uniqueID: 'workspace-create-failed' });
+    }
+  }
   const [workspaceThreadMessages, setWorkspaceThreadMessages] = useState([]);
   const [workspaceLocalMessages, setWorkspaceLocalMessages] = useState([]);
 
@@ -677,6 +706,8 @@ export default function App({skin, setSkin}) {
         onOpenWorkspace={(group) => void openWorkspaceMessage(group)}
         onViewAgent={(agent) => void viewWorkspaceAgent(agent)}
         onProjectViewChange={handleProjectViewChange}
+        workspaces={workspaces}
+        onCreateWorkspace={(group) => void createWorkspaceFromGroup(group)}
         onExpandRail={() => { setSize(280); try { window.localStorage.setItem('quorum.omb.sidebarWidth', '280'); } catch { /* ignore */ } }}
         filter={filter}
         setFilter={setFilter}

@@ -105,6 +105,22 @@ export interface Thread {
   parentThreadId?: string;
 }
 
+/**
+ * 工作区：一个目录 + 一组参与 Agent。
+ * 对应 Orca 侧栏里的 worktree 卡片层——Orca 用 git worktree 隔离任务，
+ * Quorum 没有 git 概念，用「目录 + Agent 集合」表达同一件事。
+ */
+export interface Workspace {
+  id: string;
+  name: string;
+  /** 工作目录（绝对路径）；空串表示未指定。 */
+  cwd: string;
+  /** 参与该工作区的 Agent id 列表。 */
+  agentIds: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 /** delegate_task 的角色（T3 Code 同款六种）。 */
 export type DelegationRole = 'implementation' | 'research' | 'review' | 'design' | 'test' | 'general';
 

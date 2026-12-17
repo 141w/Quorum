@@ -215,5 +215,7 @@ check('项目视图按文件夹（cwd）分组', read('web/app/WorkspaceTree.jsx
 
 check('项目视图为 Orca 四层结构', read('web/app/WorkspaceTree.jsx').includes('workspace-card-head') && read('web/app/WorkspaceTree.jsx').includes('data-testid=\"workspace-card\"') && read('web/app/WorkspaceTree.jsx').includes('workspace-card-branch') && read('web/app/quorum-theme.ts').includes("'variant:workspace-card': {"));
 
+check('工作区模型：后端表 + 路由 + 客户端 + UI', read('src/store.ts').includes('CREATE TABLE IF NOT EXISTS workspaces') && read('src/store.ts').includes('listWorkspaces') && read('src/http.ts').includes("'/v1/workspaces'") && read('shell/src/main/hub-client.ts').includes('createWorkspace') && read('shell/src/preload/index.ts').includes('workspaces:') && read('web/omb-data.js').includes('loadWorkspaces') && read('web/app/WorkspaceTree.jsx').includes('workspace.managed'));
+
 console.log('\nomb-react-smoke: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

@@ -61,29 +61,62 @@ function AgentRow({agent, group, selected, onOpenWorkspace, onViewAgent}) {
  *   4. Agent 行（状态点 + 任务 + 模型 + 时间）
  * Quorum 没有 git worktree，卡片层用「运行时（runtime）」聚合，代表同一目录下的一个工作区。
  */
-export default function WorkspaceTree({agents = [], selected, onOpenWorkspace, onViewAgent}) {
+export default function WorkspaceTree({agents = [], workspaces = [], selected, onOpenWorkspace, onViewAgent}) {
   const [collapsed, setCollapsed] = useState({});
   const projects = useMemo(() => {
     const map = new Map();
+    const byId = new Map(agents.map((a) => [String(a.id), a]));
     for (const agent of agents) {
       const parts = pathParts(agent.cwd);
       const key = projectKey(agent.cwd);
-      if (!map.has(key)) map.set(key, {key, cwd: agent.cwd || '', name: projectName(parts), agents: []});
+      if (!map.has(key)) map.set(key, {key, cwd: agent.cwd || '', name: projectName(parts), agents: [], workspaces: []});
       map.get(key).agents.push(agent);
     }
-    return Array.from(map.values())
-      .sort((a, b) => a.name.localeCompare(b.name))
-      .map((project) => {
-        const workspaces = new Map();
-        for (const agent of project.agents) {
-          const runtime = String(agent.runtime || agent.id || 'agent');
-          if (!workspaces.has(runtime)) workspaces.set(runtime, {key: runtime, runtime, agents: [], project});
-          workspaces.get(runtime).agents.push(agent);
-        }
-        return {...project, workspaces: Array.from(workspaces.values())};
+    // 真实 workspace 优先；没有对应 workspace 的目录按 runtime 回退，保证任何 Agent 都可见。
+    for (const project of map.values()) {
+      const matched = (workspaces || []).filter((ws) => {
+        const wsCwd = String(ws.cwd || '').replace(/\/+$/, '');
+        if (wsCwd) return wsCwd === project.key;
+        return (ws.agentIds || []).some((id) => project.agents.some((a) => String(a.id) === String(id)));
       });
-  }, [agents]);
-
+      const covered = new Set();
+      for (const ws of matched) {
+        const members = (ws.agentIds || []).map((id) => byId.get(String(id))).filter(Boolean);
+        for (const m of members) covered.add(String(m.id));
+        project.workspaces.push({
+          key: ws.id,
+          id: ws.id,
+          name: ws.name || '未命名工作区',
+          cwd: ws.cwd || project.cwd,
+          agents: members,
+          managed: true,
+        });
+      }
+      const rest = project.agents.filter((a) => !covered.has(String(a.id)));
+      const fallback = new Map();
+      for (const agent of rest) {
+        const runtime = String(agent.runtime || agent.id || 'agent');
+        if (!fallback.has(runtime)) fallback.set(runtime, {key: 'rt:' + runtime, id: '', name: runtime, cwd: project.cwd, agents: [], managed: false});
+        fallback.get(runtime).agents.push(agent);
+      }
+      project.workspaces.push(...fallback.values());
+    }
+    // 没有 Agent 的 workspace 也要显示（Orca 里空 worktree 同样在列表里）。
+    const projectKeys = new Set(Array.from(map.keys()));
+    for (const ws of workspaces || []) {
+      const wsCwd = String(ws.cwd || '').replace(/\/+$/, '');
+      if (wsCwd && projectKeys.has(wsCwd)) continue;
+      const parts = pathParts(wsCwd || '');
+      const key = wsCwd || ('ws:' + ws.id);
+      if (!map.has(key)) map.set(key, {key, cwd: wsCwd, name: projectName(parts), agents: [], workspaces: []});
+      const project = map.get(key);
+      if (!project.workspaces.some((w) => w.id === ws.id)) {
+        const members = (ws.agentIds || []).map((id) => byId.get(String(id))).filter(Boolean);
+        project.workspaces.push({key: ws.id, id: ws.id, name: ws.name || '未命名工作区', cwd: ws.cwd || wsCwd, agents: members, managed: true});
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [agents, workspaces]);
   if (!projects.length) return null;
   const toggle = (key) => setCollapsed((prev) => ({...prev, [key]: !prev[key]}));
 
@@ -111,8 +144,8 @@ export default function WorkspaceTree({agents = [], selected, onOpenWorkspace, o
             </Card>
             {projectCollapsed ? null : project.workspaces.map((workspace) => {
               const wsCollapsed = collapsed['w:' + project.key + ':' + workspace.key] === true;
-              const primary = workspace.agents[0];
-              const wsName = workspace.runtime;
+              const primary = workspace.agents[0] || {state: 'idle'};
+              const wsName = workspace.name;
               return (
                 <Card
                   key={workspace.key}
@@ -132,9 +165,10 @@ export default function WorkspaceTree({agents = [], selected, onOpenWorkspace, o
                     <Card variant={'workspace-agent-dot-' + (primary.state || 'idle')} aria-hidden="true" />
                     <Text type="workspace-card-title" color="row-primary" maxLines={1}>{wsName}</Text>
                     <StackItem size="fill" />
+                    {workspace.managed ? null : <Text type="workspace-card-tag" color="disabled">未建工作区</Text>}
                     <Text type="workspace-card-meta" color="secondary" maxLines={1}>{workspace.agents.length} 个 Agent</Text>
                   </Card>
-                  <Text type="workspace-card-branch" color="secondary" maxLines={1}>{project.cwd || '未指定目录'}</Text>
+                  <Text type="workspace-card-branch" color="secondary" maxLines={1}>{workspace.cwd || project.cwd || '未指定目录'}</Text>
                   {wsCollapsed ? null : workspace.agents.map((agent) => (
                     <AgentRow
                       key={agent.id}

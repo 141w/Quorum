@@ -3,7 +3,7 @@
  * 库文件：<home>/hub.db
  */
 import { DatabaseSync } from 'node:sqlite';
-import type { Delegation, GroupMessage, HubEvent, Message, Thread } from './types.js';
+import type { Delegation, GroupMessage, HubEvent, Message, Thread, Workspace } from './types.js';
 
 export class Store {
   readonly db: DatabaseSync;
@@ -82,6 +82,15 @@ export class Store {
         thread_id TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_group_messages_created ON group_messages(created_at);
+      CREATE TABLE IF NOT EXISTS workspaces (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        cwd TEXT NOT NULL DEFAULT '',
+        agent_ids TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_workspaces_cwd ON workspaces(cwd);
         `);
         schemaErr = null;
         break;
@@ -284,9 +293,49 @@ export class Store {
     return rows.map(rowToEvent).reverse();
   }
 
+  // ---- workspaces ----
+  listWorkspaces(): Workspace[] {
+    const rows = this.db.prepare('SELECT * FROM workspaces ORDER BY created_at ASC').all() as Record<string, unknown>[];
+    return rows.map(rowToWorkspace);
+  }
+
+  getWorkspace(id: string): Workspace | null {
+    const row = this.db.prepare('SELECT * FROM workspaces WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+    return row ? rowToWorkspace(row) : null;
+  }
+
+  insertWorkspace(w: Workspace): void {
+    this.db.prepare('INSERT INTO workspaces (id, name, cwd, agent_ids, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)').run(
+      w.id, w.name, w.cwd, JSON.stringify(w.agentIds), w.createdAt, w.updatedAt);
+  }
+
+  updateWorkspace(id: string, patch: Partial<Pick<Workspace, 'name' | 'cwd' | 'agentIds' | 'updatedAt'>>): void {
+    const sets: string[] = [];
+    const vals: unknown[] = [];
+    if (patch.name !== undefined) { sets.push('name = ?'); vals.push(patch.name); }
+    if (patch.cwd !== undefined) { sets.push('cwd = ?'); vals.push(patch.cwd); }
+    if (patch.agentIds !== undefined) { sets.push('agent_ids = ?'); vals.push(JSON.stringify(patch.agentIds)); }
+    if (patch.updatedAt !== undefined) { sets.push('updated_at = ?'); vals.push(patch.updatedAt); }
+    if (!sets.length) return;
+    vals.push(id);
+    this.db.prepare('UPDATE workspaces SET ' + sets.join(', ') + ' WHERE id = ?').run(...(vals as Array<string | number>));
+  }
+
+  deleteWorkspace(id: string): void {
+    this.db.prepare('DELETE FROM workspaces WHERE id = ?').run(id);
+  }
   close(): void { this.db.close(); }
 }
 
+function rowToWorkspace(r: Record<string, unknown>): Workspace {
+  let agentIds: string[] = [];
+  try { agentIds = JSON.parse(String(r.agent_ids ?? '[]')) as string[]; } catch { agentIds = []; }
+  return {
+    id: String(r.id), name: String(r.name), cwd: String(r.cwd ?? ''),
+    agentIds: Array.isArray(agentIds) ? agentIds.map(String) : [],
+    createdAt: String(r.created_at), updatedAt: String(r.updated_at),
+  };
+}
 function rowToThread(r: Record<string, unknown>): Thread {
   return {
     id: String(r.id), fromAgent: String(r.from_agent), toAgent: String(r.to_agent),

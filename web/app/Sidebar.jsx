@@ -124,7 +124,7 @@ function NotificationPanel({notifications, onClear, onOpen, onItemClick}) {
   );
 }
 
-export default function Sidebar({quorum, members, selected, onSelect, onQuorum, onSettings, onMarket, onRefresh, onExpandRail, onOpenWorkspace, onViewAgent, onProjectViewChange, filter, setFilter, size, onResizeStart, doneAgents = {}, groupUnread = 0, notifications = [], unreadNotifications = 0, onNotificationsOpen, onNotificationClear, onNotificationOpen}) {
+export default function Sidebar({quorum, members, selected, onSelect, onQuorum, onSettings, onMarket, onRefresh, onExpandRail, onOpenWorkspace, onViewAgent, onProjectViewChange, workspaces = [], onCreateWorkspace, filter, setFilter, size, onResizeStart, doneAgents = {}, groupUnread = 0, notifications = [], unreadNotifications = 0, onNotificationsOpen, onNotificationClear, onNotificationOpen}) {
   const q = filter.trim().toLowerCase();
   const visible = members.filter((a) => !q || String(a.display_name || a.id).toLowerCase().includes(q) || String(a.id).toLowerCase().includes(q));
   const rail = size < 168;
@@ -175,7 +175,7 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
             <Text type="sidebar-nav-count">{members.length}</Text>
             {projectView ? (
               <Card variant="sidebar-section-actions">
-                <Card variant="sidebar-section-action" role="button" tabIndex={0} title="新建会话" aria-label="新建会话" onClick={(event) => { event.stopPropagation(); onQuorum?.(); }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); onQuorum?.(); } }}>
+                <Card variant="sidebar-section-action" role="button" tabIndex={0} title={projectView ? '新建工作区' : '新建会话'} aria-label={projectView ? '新建工作区' : '新建会话'} onClick={(event) => { event.stopPropagation(); if (projectView) onCreateWorkspace?.({name: '新工作区', cwd: '', agents: []}); else onQuorum?.(); }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); onQuorum?.(); } }}>
                   <Icon icon={PlusIcon} size="xsm" color="secondary" />
                 </Card>
                 <Card variant="sidebar-section-action" role="button" tabIndex={0} title="新建 Agent" aria-label="新建 Agent" onClick={(event) => { event.stopPropagation(); onSettings?.('agents'); }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); onSettings?.('agents'); } }}>
@@ -210,7 +210,7 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
         {projectView && !rail && !filter.trim() ? (
           <>
             {rail ? null : (<Card variant="sidebar-section-row"><Text type="sidebar-section-title" color="secondary">文件夹</Text></Card>)}
-            <WorkspaceTree agents={treeVisible} selected={selected} onOpenWorkspace={onOpenWorkspace} onViewAgent={onViewAgent} />
+            <WorkspaceTree agents={treeVisible} workspaces={workspaces} selected={selected} onOpenWorkspace={onOpenWorkspace} onViewAgent={onViewAgent} onCreateWorkspace={onCreateWorkspace} />
           </>
         ) : (
           visible.map((agent) => (

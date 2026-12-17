@@ -186,6 +186,25 @@ export function registerIpc(
 
   ipcMain.handle('shell:thread', (_evt, id: unknown) => hub.getThread(String(id ?? '')));
 
+  // 工作区（目录 + 参与 Agent）：Orca worktree 卡片层的等价物。
+  ipcMain.handle('shell:workspaces', () => hub.listWorkspaces());
+  ipcMain.handle('shell:createWorkspace', (_evt, input: unknown) => {
+    const raw = (input ?? {}) as { name?: unknown; cwd?: unknown; agentIds?: unknown };
+    return hub.createWorkspace({
+      name: String(raw.name ?? ''),
+      cwd: typeof raw.cwd === 'string' ? raw.cwd : '',
+      agentIds: Array.isArray(raw.agentIds) ? raw.agentIds.map(String) : [],
+    });
+  });
+  ipcMain.handle('shell:updateWorkspace', (_evt, id: unknown, patch: unknown) => {
+    const raw = (patch ?? {}) as { name?: unknown; cwd?: unknown; agentIds?: unknown };
+    return hub.updateWorkspace(String(id ?? ''), {
+      ...(typeof raw.name === 'string' ? { name: raw.name } : {}),
+      ...(typeof raw.cwd === 'string' ? { cwd: raw.cwd } : {}),
+      ...(Array.isArray(raw.agentIds) ? { agentIds: raw.agentIds.map(String) } : {}),
+    });
+  });
+  ipcMain.handle('shell:deleteWorkspace', (_evt, id: unknown) => hub.deleteWorkspace(String(id ?? '')));
   ipcMain.handle('shell:threads', () => hub.getThreads());
 
   ipcMain.handle('shell:sendGroupMessage', (_evt, text: unknown) =>
