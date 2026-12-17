@@ -53,6 +53,22 @@ export interface HubThread {
   updatedAt: string;
 }
 
+export interface ThreadResumeDescriptor {
+  supported: boolean;
+  reason?: string;
+  code?: string;
+  threadId?: string;
+  agentId?: string;
+  runtime?: string;
+  workspaceId?: string | null;
+  cwd?: string;
+  sessionId?: string;
+  command?: string;
+  argv?: string[];
+  newTab?: boolean;
+  warnings?: string[];
+}
+
 export interface ThreadAttachDescriptor {
   ok: boolean;
   mode: string;
@@ -285,6 +301,10 @@ export class HubClient {
   async getThreadAttachDescriptor(threadId: string, surface?: 'desktop' | 'terminal' | 'web'): Promise<ThreadAttachDescriptor> {
     const q = surface ? '?surface=' + encodeURIComponent(surface) : '';
     return this.request('/v1/threads/' + encodeURIComponent(threadId) + '/attach' + q);
+  }
+
+  async getThreadResumeDescriptor(threadId: string): Promise<ThreadResumeDescriptor> {
+    return this.request('/v1/threads/' + encodeURIComponent(threadId) + '/resume');
   }
 
   async syncThreadTurn(threadId: string): Promise<{ok: boolean; inserted: number; sessionId?: string | null}> {

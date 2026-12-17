@@ -209,6 +209,44 @@ export default function App({skin, setSkin}) {
     return () => { alive = false; window.clearInterval(timer); };
   }, [workspaceId]);
 
+  // 每个工作区 Agent 的原生会话接力可用性：按该 Agent 最近一条线程查 resume descriptor。
+  const [resumeByAgent, setResumeByAgent] = useState({});
+  const resumeAgentSig = workspaceAgents.map((ag) => String(ag.id)).sort().join('|');
+  useEffect(() => {
+    const ids = resumeAgentSig ? resumeAgentSig.split('|') : [];
+    if (!ids.length) { setResumeByAgent({}); return undefined; }
+    let alive = true;
+    void (async () => {
+      const entries = await Promise.all(ids.map(async (agentId) => {
+        const hit = (workspaceServerThreads || [])
+          .filter((t) => t.toAgent === agentId)
+          .sort((x, y) => String(y.updatedAt || '').localeCompare(String(x.updatedAt || '')))[0];
+        if (!hit?.id) return [agentId, {supported: false, reason: '该 Agent 在这个工作区还没有线程'}];
+        try { return [agentId, await window.__ombData?.threadResume?.(hit.id)]; }
+        catch { return [agentId, {supported: false, reason: '查询原生会话失败'}]; }
+      }));
+      if (alive) setResumeByAgent(Object.fromEntries(entries));
+    })();
+    return () => { alive = false; };
+  }, [resumeAgentSig, workspaceThreadSig]);
+
+  // 在 Agent 原生会话中继续：命令由 Hub 生成，这里只传 threadId。
+  async function continueInAgent(agent, group) {
+    const clickedWs = group?.workspace?.id ? String(group.workspace.id) : '';
+    const targetWorkspaceId = (clickedWs || workspaceId).trim();
+    let threads = targetWorkspaceId === workspaceId ? (workspaceServerThreads || []) : [];
+    if (targetWorkspaceId && !threads.length && window.shell?.workspaceThreads) {
+      try { const list = await window.shell.workspaceThreads(targetWorkspaceId); if (Array.isArray(list)) threads = list; } catch { /* ignore */ }
+    }
+    const hit = threads
+      .filter((t) => t.toAgent === agent.id)
+      .sort((x, y) => String(y.updatedAt || '').localeCompare(String(x.updatedAt || '')))[0];
+    if (!hit?.id) { showToast({body: '该 Agent 还没有可接力的线程', type: 'info', uniqueID: 'resume-no-thread'}); return; }
+    const out = await window.__ombData?.openAgentSession?.({threadId: hit.id});
+    if (!out?.ok) { showToast({body: '原生会话接力失败：' + String(out?.reason || '未知原因'), type: 'error', uniqueID: 'resume-failed'}); return; }
+    showToast({body: out.mode === 'terminal-tab' ? '已在 ' + (out.terminal || '终端') + ' 新标签页继续此会话' : '已生成启动脚本并复制命令', type: 'success', uniqueID: 'resume-ok'});
+  }
+
   // 把工作区线程渲染成消息 token；新线程会随 3s 轮询出现。
   const workspaceThreadMessages = useMemo(() => {
     const tokens = [];
@@ -831,8 +869,10 @@ export default function App({skin, setSkin}) {
             loading={omb.loading}
             error={omb.error}
             model={model}
-            workspace={workspacePane ? {...workspacePane, agents: workspaceAgents} : undefined}
+            workspace={workspacePane ? {...workspacePane, agents: workspaceAgents, handedOffAgent: native ? (native.agent?.display_name || native.agent?.id || '') : ''} : undefined}
             onViewAgent={(agent, group) => void viewWorkspaceAgent(agent, group)}
+            onContinueInAgent={(agent, group) => void continueInAgent(agent, group)}
+            resumeByAgent={resumeByAgent}
           />
         )}
       </Card>

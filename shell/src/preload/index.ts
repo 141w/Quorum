@@ -17,6 +17,8 @@ contextBridge.exposeInMainWorld('shell', {
   postWorkspaceMessage: (id: string, input: { text: string; to?: string; wait?: boolean }) => ipcRenderer.invoke('shell:postWorkspaceMessage', id, input),
   attachAgentSession: (input: {threadId: string; agentId: string; surface?: 'desktop' | 'terminal' | 'web'}) => ipcRenderer.invoke('shell:attachAgentSession', input),
   syncThreadTurn: (threadId: string) => ipcRenderer.invoke('shell:syncThreadTurn', threadId),
+  threadResume: (threadId: string) => ipcRenderer.invoke('shell:threadResume', threadId),
+  openAgentSession: (input: {threadId: string; terminalId?: string}) => ipcRenderer.invoke('shell:openAgentSession', input),
   workspaces: () => ipcRenderer.invoke('shell:workspaces'),
   createWorkspace: (input: { name: string; cwd?: string; agentIds?: string[] }) =>
     ipcRenderer.invoke('shell:createWorkspace', input),

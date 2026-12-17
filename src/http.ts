@@ -18,7 +18,7 @@ import type { TranscriptSyncer } from './transcript-sync.js';
 import { buildDesktopDeepLink, canonicalRuntime, hasLocalLedgerSupport, isSafeProviderSessionId } from './desktop-runtime.js';
 import { buildInteractiveResumeSpec } from './session-extract.js';
 import { buildHandoff } from './handoff.js';
-import { HUB_VERSION, loadConfig, saveConfig, makeAgent, resolveAgent, defaultConfig, defaultQuorumConfig, defaultWakeSpec } from './config.js';
+import { HUB_VERSION, loadConfig, saveConfig, makeAgent, resolveAgent, resolveCapabilities, defaultConfig, defaultQuorumConfig, defaultWakeSpec } from './config.js';
 import { applyQuorumConfig, deleteQuorumProvider, listQuorumProviders, PI_HUB_PROVIDER, PI_PROVIDERS, readQuorumModelSetup, syncBrowseOff, writeQuorumModelSetup } from './quorum.js';
 import { HubError } from './router.js';
 import { shortId } from './util.js';
@@ -1049,6 +1049,41 @@ async function handle(
   }
 
   // ---- 会话吸附 descriptor：前端点「查看 Agent」时，Hub 决定桌面/终端/网页路径与同步策略。 ----
+  // ---- 原生会话接力 descriptor：命令只由服务端生成，renderer 不传 shell 字符串。 ----
+  if (req.method === 'GET' && path.startsWith('/v1/threads/') && path.endsWith('/resume')) {
+    requireCap(auth, 'read');
+    const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/resume'.length));
+    const thread = svc.store.getThread(id);
+    if (!thread) { sendJson(res, 404, {supported: false, reason: '线程不存在', code: 'thread_not_found'}); return; }
+    const target = svc.cfg.agents.find((a) => a.id === thread.toAgent);
+    if (!target) { sendJson(res, 404, {supported: false, reason: '目标 Agent 不存在', code: 'agent_not_found'}); return; }
+    const workspace = thread.workspaceId ? svc.store.getWorkspace(thread.workspaceId) : null;
+    const cwd = String(thread.cwd || workspace?.cwd || target.cwd || '');
+    const deny = (reason: string, code: string): void => { sendJson(res, 200, {supported: false, reason, code}); };
+    if (!thread.sessionId) { deny('该线程还没有 sessionId（先让 Agent 完成一轮）', 'no_session_id'); return; }
+    if (!resolveCapabilities(target).sessionResume) { deny('该运行时暂不支持原生会话续接', 'runtime_unsupported'); return; }
+    if (target.dispatchable === false) { deny('该 Agent 是 manual/不可派发，无法自动接力', 'not_dispatchable'); return; }
+    if (!cwd) { deny('线程没有可用工作目录', 'no_cwd'); return; }
+    if (!existsSync(cwd)) { deny('工作目录不存在或不可访问: ' + cwd, 'cwd_missing'); return; }
+    const spec = buildInteractiveResumeSpec(target, thread.sessionId, cwd);
+    if (!spec) { deny('无法为该运行时生成 resume 命令', 'no_command'); return; }
+    sendJson(res, 200, {
+      supported: true,
+      reason: '',
+      threadId: thread.id,
+      agentId: target.id,
+      runtime: target.runtime,
+      workspaceId: thread.workspaceId ?? null,
+      cwd,
+      sessionId: thread.sessionId,
+      command: [spec.command, ...spec.args].join(' '),
+      argv: [spec.command, ...spec.args],
+      newTab: true,
+      warnings: ['进入原生会话后将不受 Quorum 的工具限制与预算约束'],
+    });
+    return;
+  }
+
   if (path.startsWith('/v1/threads/') && path.endsWith('/attach') && req.method === 'GET') {
     // GET 但会写 attached_at/同步消息：按 write 能力收口。
     requireCap(auth, 'write');

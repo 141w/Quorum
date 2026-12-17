@@ -196,7 +196,7 @@ check('顶部项目行自带数量与三个动作', sidebar.includes('sidebar-na
 
 check('rail 态用展开按钮替换通知', sidebar.includes('rail-expand-btn') && sidebar.includes('onExpandRail') && app.includes('onExpandRail') && !/rail \? \([\s\S]{0,400}notifications-btn/.test(sidebar));
 
-check('项目视图复用会诊群 ChatView 设计', read('web/app/App.jsx').includes('workspace={workspacePane ? {...workspacePane, agents: workspaceAgents} : undefined}') && read('web/app/ChatView.jsx').includes('onViewAgent') && read('web/app/ChatView.jsx').includes('view-agent-btn') && read('web/app/Sidebar.jsx').includes('onOpenWorkspace') && read('web/app/WorkspaceTree.jsx').includes('onViewAgent'));
+check('项目视图复用会诊群 ChatView 设计', read('web/app/App.jsx').includes('workspace={workspacePane ? {...workspacePane, agents: workspaceAgents,') && read('web/app/ChatView.jsx').includes('onViewAgent') && read('web/app/ChatView.jsx').includes('view-agent-btn') && read('web/app/Sidebar.jsx').includes('onOpenWorkspace') && read('web/app/WorkspaceTree.jsx').includes('onViewAgent'));
 
 check('工作区消息只取该工作区的数据', read('web/app/App.jsx').includes('workspaceMessages') && read('web/app/App.jsx').includes('workspacePane ? workspaceMessages : omb.messages') && read('web/app/ChatView.jsx').includes('这个工作区还没有专属消息'));
 
@@ -224,5 +224,9 @@ check('工作区会话：线程关联 workspace + 真实消息接口', read('src
 check('混合桌面端会话接力：attach 编排 + 账本同步 + MCP 工具', read('src/desktop-runtime.ts').includes('buildDesktopDeepLink') && read('src/session-extract.ts').includes('extractProviderSessionId') && read('src/transcript-sync.ts').includes('class TranscriptSyncer') && read('shell/src/main/dsh-focus-bridge.ts').includes('writeDshFocus') && read('shell/src/main/terminal-session-launcher.ts').includes('writeLauncherScript') && read('shell/src/preload/index.ts').includes('attachAgentSession') && read('web/app/NativeView.jsx').includes('syncStrategy') && read('src/mcp-tools.ts').includes('session_sync_turn'));
 
 check('HIGH 修复: 新建工作区 effect 不依赖 agents 且 App 线程只按 toAgent 匹配', read('web/app/NewWorkspaceDialog.jsx').includes('}, [isOpen, defaultCwd]);') && !read('web/app/NewWorkspaceDialog.jsx').includes('}, [isOpen, defaultCwd, agents]);') && read('web/app/App.jsx').includes('.filter((t) => t.toAgent === agent.id)') && !read('web/app/App.jsx').includes("threads.find((t) => t.fromAgent === agent.id)"));
+check('原生会话接力：Hub 提供 resume descriptor 且命令由服务端生成', read('src/http.ts').includes("path.endsWith('/resume')") && read('src/http.ts').includes('buildInteractiveResumeSpec(target, thread.sessionId, cwd)') && read('src/http.ts').includes('runtime_unsupported') && read('src/http.ts').includes('not_dispatchable'));
+check('原生会话接力：shell IPC/preload 暴露且不接收 renderer 命令', read('shell/src/main/ipc.ts').includes("shell:openAgentSession") && read('shell/src/main/ipc.ts').includes('hub.getThreadResumeDescriptor(threadId)') && !read('shell/src/main/ipc.ts').includes('raw.command') && read('shell/src/preload/index.ts').includes('openAgentSession') && read('shell/src/preload/index.ts').includes('threadResume'));
+check('原生会话接力：UI 入口与禁用原因', read('web/app/ChatView.jsx').includes('在 Agent 中继续此会话') && read('web/app/ChatView.jsx').includes('continue-in-agent-btn') && read('web/app/ChatView.jsx').includes('resumeByAgent') && read('web/app/App.jsx').includes('openAgentSession') && read('web/omb-data.js').includes('d.threadResume'));
+check('原生会话接力：接管状态可见', read('web/app/NativeView.jsx').includes('原生会话已接管') && read('web/app/ChatView.jsx').includes('已移交'));
 console.log('\nomb-react-smoke: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

@@ -219,7 +219,7 @@ function ModelPickerPill({model, onOpenSettings, onModelSaved}) {
   );
 }
 
-export default function ChatView({view, messages, quorum, members, threads, send, onRefresh, onGroup, onOpenThread, onOpenSettings, onModelSaved, loading, error, model, onToast, workspace, onViewAgent}) {
+export default function ChatView({view, messages, quorum, members, threads, send, onRefresh, onGroup, onOpenThread, onOpenSettings, onModelSaved, loading, error, model, onToast, workspace, onViewAgent, onContinueInAgent, resumeByAgent = {}}) {
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [awaitingReply, setAwaitingReply] = useState(false);
@@ -467,6 +467,23 @@ export default function ChatView({view, messages, quorum, members, threads, send
                       {needsYouBadge(agent)
                         ? <Text type="agent-menu-state" color="warning">待你回复</Text>
                         : (() => { const [label, tone] = stateMeta(agent); return <Text type="agent-menu-state" color={tone === 'muted' ? 'disabled' : tone}>{label}</Text>; })()}
+                      {(() => {
+                        const resume = resumeByAgent[String(agent.id)] || null;
+                        const disabled = !resume || resume.supported !== true;
+                        const reason = !resume ? '正在检查原生会话…' : (resume.reason || '该 Agent 暂不支持原生会话接力');
+                        return (
+                          <ClickableCard
+                            label={(agent.display_name || agent.id) + ' · 在 Agent 中继续此会话'}
+                            title={disabled ? reason : '在该 Agent 的原生会话里继续这条线程'}
+                            variant="agent-menu-action"
+                            data-testid="continue-in-agent-btn"
+                            aria-disabled={disabled || undefined}
+                            onClick={(event) => { event.stopPropagation(); if (disabled) { onToast?.({body: reason, type: 'info', uniqueID: 'resume-unsupported'}); return; } onContinueInAgent?.(agent, workspace); }}
+                          >
+                            <Text type="inherit">继续此会话</Text>
+                          </ClickableCard>
+                        );
+                      })()}
                     </ClickableCard>
                   )) : <Card variant="agent-menu-empty"><Text type="agent-menu-sub" color="secondary">这个工作区没有已参与的 Agent</Text></Card>}
                 </Card>
@@ -569,6 +586,11 @@ export default function ChatView({view, messages, quorum, members, threads, send
                   <Text type="mention-id">{member.id}</Text>
                 </ClickableCard>
               ))}
+            </Card>
+          ) : null}
+          {workspace?.handedOffAgent ? (
+            <Card variant="composer-handoff-hint" data-tone="info" role="status">
+              <Text type="composer-hint" color="secondary">此会话已移交 {workspace.handedOffAgent} 的原生窗口；在这里继续会创建新的 Hub 线程。</Text>
             </Card>
           ) : null}
           <TextArea

@@ -535,6 +535,8 @@
   d.loadThreadMessages = loadThreadMessages;
   d.attachAgentSession = async (input) => window.shell?.attachAgentSession?.(input) ?? {mode: 'detail', reason: 'shell 不支持会话接力'};
   d.syncThreadTurn = async (threadId) => window.shell?.syncThreadTurn?.(threadId) ?? {ok: false, inserted: 0};
+  d.threadResume = async (threadId) => window.shell?.threadResume?.(threadId) ?? {supported: false, reason: 'shell 不支持原生会话接力'};
+  d.openAgentSession = async (input) => window.shell?.openAgentSession?.(input) ?? {ok: false, reason: 'shell 不支持原生会话接力'};
   d.openAgentNative = openAgentNative;
   d.closeNative = closeNative;
   d.vendorMeta = vendorMeta;

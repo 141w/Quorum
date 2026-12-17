@@ -1,6 +1,6 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Notification, shell } from 'electron';
 import { writeDshFocus } from './dsh-focus-bridge.js';
-import { isAllowedDesktopDeepLink, writeLauncherScript } from './terminal-session-launcher.js';
+import { isAllowedDesktopDeepLink, openInTerminalTab, writeLauncherScript } from './terminal-session-launcher.js';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
@@ -254,6 +254,29 @@ export function registerIpc(
     } catch (err) {
       // 吸附失败（无辅助功能权限 / 窗口未就绪）不应让前端整段失败：返回 desktop 路由并带错误原因。
       return {mode: 'desktop', desktopKey: agentId, route: {ok: false, error: String(err instanceof Error ? err.message : err)}, descriptor};
+    }
+  });
+  // 原生会话接力：descriptor 查询与打开都只走 Hub 生成的命令，renderer 不传 shell 字符串。
+  ipcMain.handle('shell:threadResume', async (_evt, threadId: unknown) => hub.getThreadResumeDescriptor(String(threadId ?? '')));
+  ipcMain.handle('shell:openAgentSession', async (_evt, input: unknown) => {
+    const raw = (input ?? {}) as {threadId?: unknown; terminalId?: unknown};
+    const threadId = String(raw.threadId ?? '');
+    if (!threadId) return {ok: false, reason: '缺少 threadId'};
+    const descriptor = await hub.getThreadResumeDescriptor(threadId);
+    if (!descriptor.supported || !descriptor.argv?.length || !descriptor.cwd) {
+      return {ok: false, reason: descriptor.reason || '该线程不支持原生会话接力', descriptor};
+    }
+    const launchSpec = {cwd: descriptor.cwd, command: descriptor.argv[0], args: descriptor.argv.slice(1), title: 'Quorum · ' + (descriptor.agentId || threadId)};
+    try {
+      // 优先在终端 App 新建 tab 执行；失败回退：写 launcher 脚本并复制命令到剪贴板。
+      const opened = await openInTerminalTab(launchSpec, typeof raw.terminalId === 'string' ? raw.terminalId : undefined);
+      if (opened.ok) return {ok: true, mode: 'terminal-tab', terminal: opened.terminal, descriptor};
+      const launcher = writeLauncherScript(app.getPath('userData'), threadId, launchSpec);
+      await shell.openPath(launcher);
+      clipboard.writeText([descriptor.command || '', ''].join('\n'));
+      return {ok: true, mode: 'launcher', launcher, fallbackReason: opened.reason, descriptor};
+    } catch (err) {
+      return {ok: false, reason: String(err instanceof Error ? err.message : err), descriptor};
     }
   });
   ipcMain.handle('shell:syncThreadTurn', async (_evt, threadId: unknown) => hub.syncThreadTurn(String(threadId ?? '')));
