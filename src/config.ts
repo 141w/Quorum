@@ -247,7 +247,7 @@ export function makeAgent(partial: Partial<Agent> & { id: string; runtime: Runti
     wakeMode,
     wake,
     role,
-    dispatchable: partial.dispatchable ?? (useBundledDshWake ? true : role === 'member'),
+    dispatchable: useBundledDshWake ? true : (partial.dispatchable ?? role === 'member'),
     capabilities: partial.capabilities,
     token: partial.token ?? newToken(),
     createdAt: partial.createdAt ?? nowIso(),
