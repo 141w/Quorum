@@ -58,8 +58,9 @@ export function buildInteractiveResumeSpec(
 ): { command: string; args: string[]; cwd: string } | null {
   if (!isSafeProviderSessionId(sessionId)) return null;
   const family = canonicalRuntime(agent.runtime);
-  if (family === 'claude') return { command: 'claude', args: ['--resume', sessionId], cwd };
-  if (family === 'dsh') return { command: 'dsh', args: ['--profile', 'tui', '--resume', sessionId], cwd };
-  if (family === 'codex') return { command: 'codex', args: ['resume', sessionId], cwd };
+  const wakeCommand = typeof agent.wake?.command === 'string' && agent.wake.command.trim() ? agent.wake.command.trim() : '';
+  if (family === 'claude') return { command: wakeCommand || 'claude', args: ['--resume', sessionId], cwd };
+  if (family === 'dsh') return { command: wakeCommand || 'dsh', args: ['--profile', 'tui', '--resume', sessionId], cwd };
+  if (family === 'codex') return { command: wakeCommand || 'codex', args: ['resume', sessionId], cwd };
   return null;
 }

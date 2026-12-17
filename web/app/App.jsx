@@ -265,7 +265,11 @@ export default function App({skin, setSkin}) {
   // 工作区会话：发消息走 Hub → router.ask → 真实 Agent，不是本地回显。
   async function sendWorkspaceMessage(text) {
     const value = String(text || '').trim();
-    if (!value || !workspaceId) return false;
+    if (!value) return false;
+    if (!workspaceId) {
+      showToast({ body: '该工作区尚未创建，先点 + 新建工作区', type: 'info', uniqueID: 'workspace-not-created' });
+      return false;
+    }
     try {
       const result = await window.shell?.postWorkspaceMessage?.(workspaceId, { text: value, wait: false });
       if (!result?.threadId) throw new Error(result?.error || '无线程返回');
@@ -654,8 +658,9 @@ export default function App({skin, setSkin}) {
   }
 
   // 侧栏「会话 / 项目」切换：进入项目视图时退出工作区消息窗格，回到会诊群默认视图。
-  function handleProjectViewChange(next) {
+  async function handleProjectViewChange(next) {
     // 进入/离开项目视图都清掉工作区窗格：否则返回会话后主区仍显示 workspaceMessages。
+    if (native) await closeNativeView();
     setWorkspacePane(null);
     setSelected('quorum');
     writeLastView('quorum');
@@ -663,8 +668,12 @@ export default function App({skin, setSkin}) {
   }
 
   // 项目视图：点 Agent 时直接接力当前 workspace 线程，不再只打开一个泛化 Agent 视图。
-  async function viewWorkspaceAgent(agent) {
-    const threads = workspaceServerThreads || [];
+  async function viewWorkspaceAgent(agent, group) {
+    const targetWorkspaceId = String(workspaceId || group?.workspace?.id || group?.id || '').trim();
+    let threads = workspaceServerThreads || [];
+    if (targetWorkspaceId && threads.length === 0 && window.shell?.workspaceThreads) {
+      try { const list = await window.shell.workspaceThreads(targetWorkspaceId); if (Array.isArray(list)) { threads = list; setWorkspaceServerThreads(list); } } catch { /* 回退 selectAgent */ }
+    }
     // attach descriptor 是按 toAgent 解析的：只匹配该 Agent 作为接手方的线程，且取最新。
     const hit = threads
       .filter((t) => t.toAgent === agent.id)
@@ -756,7 +765,7 @@ export default function App({skin, setSkin}) {
         onMarket={() => void openMarket()}
         onRefresh={() => void omb.refresh()}
         onOpenWorkspace={(group) => void openWorkspaceMessage(group)}
-        onViewAgent={(agent) => void viewWorkspaceAgent(agent)}
+        onViewAgent={(agent, group) => void viewWorkspaceAgent(agent, group)}
         onProjectViewChange={handleProjectViewChange}
         workspaces={workspaces}
         onCreateWorkspace={(group) => openWorkspaceForm(group)}
@@ -807,7 +816,7 @@ export default function App({skin, setSkin}) {
             error={omb.error}
             model={model}
             workspace={workspacePane ? {...workspacePane, agents: workspaceAgents} : undefined}
-            onViewAgent={(agent) => void viewWorkspaceAgent(agent)}
+            onViewAgent={(agent, group) => void viewWorkspaceAgent(agent, group)}
           />
         )}
       </Card>

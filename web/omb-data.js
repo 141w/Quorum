@@ -170,7 +170,7 @@
       // statusSnapshot 的 AgentStatus 没有 cwd；工作区视图需要它，从 Hub snapshot 合并（15s TTL）。
       needCwd ? shellCall(s, 'snapshot', { optional: true }) : Promise.resolve(null),
     ]);
-    if (hubSnap && Array.isArray(hubSnap.agents)) {
+    if (hubSnap && Array.isArray(hubSnap.agents) && hubSnap.hub?.online !== false) {
       const next = new Map();
       for (const a of hubSnap.agents) { if (a && a.id && a.cwd) next.set(String(a.id), String(a.cwd)); }
       cwdByIdCache = next; cwdCacheAt = Date.now();

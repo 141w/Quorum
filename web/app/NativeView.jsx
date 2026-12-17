@@ -50,7 +50,9 @@ export default function NativeView({agent, route, onBack, onSync}) {
         <Text type="native-meta" color="disabled">{meta}</Text>
         <Badge variant={syncBadge.variant} label={syncBadge.label} />
         {descriptor?.mcpInstalled ? <Badge variant="success" label="MCP 已连接" /> : null}
-        <ClickableCard label="刷新同步" title="立即从共享账本回采" variant="native-icon-btn" onClick={() => onSync?.()}>⟳</ClickableCard>
+        {descriptor ? (
+          <ClickableCard label="刷新同步" title="立即从共享账本回采" variant="native-icon-btn" hoverVariant="native-icon-btn-hover" onClick={() => onSync?.()}>⟳</ClickableCard>
+        ) : null}
         <Card variant="native-spacer" />
         <ClickableCard label="关闭原生视图" title="关闭原生视图" variant="native-icon-btn" hoverVariant="native-icon-btn-hover" onClick={onBack}>✕</ClickableCard>
       </Card>

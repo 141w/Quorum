@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { loadTrustedPlugins, pluginDesktopApps } from './plugin-meta';
 import { resolveHubHome } from './hub-home';
+import { isAllowedDesktopDeepLink } from './terminal-session-launcher';
 
 const execFileAsync = promisify(execFile);
 
@@ -284,7 +285,7 @@ export class DesktopPaneHost {
   async openDesktopSession(agentId: string, rect: Rectangle | null, nav?: {deepLink?: string; cwd?: string}): Promise<DesktopPaneState & { ok: boolean }> {
     const spec = this.getApps()[agentId];
     if (!spec) return this.fail('没有为 ' + agentId + ' 配置桌面应用');
-    if (nav?.deepLink && /^(codex:\/\/threads\/[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}|dsh:\/\/open)$/.test(nav.deepLink)) {
+    if (nav?.deepLink && isAllowedDesktopDeepLink(nav.deepLink)) {
       await execFileAsync('/usr/bin/open', [nav.deepLink], { timeout: 8000 }).catch(() => {});
     } else if (nav?.cwd && existsSync(nav.cwd) && /qoder/i.test(spec.appName)) {
       await execFileAsync('/usr/bin/open', ['-b', spec.bundleId, nav.cwd], { timeout: 8000 }).catch(() => {});

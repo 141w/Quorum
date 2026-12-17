@@ -46,7 +46,7 @@ function AgentRow({agent, group, selected, onOpenWorkspace, onViewAgent}) {
       <StackItem size="fill" />
       {needsYouBadge(agent) ? <Text type="workspace-needs-you" color="warning">待你回复</Text> : null}
       <Text type="workspace-agent-time" color="secondary" maxLines={1}>{meta || task}</Text>
-      <Card variant="workspace-view-agent" role="button" tabIndex={0} aria-label="查看 Agent" title={label + ' · 查看并吸附 Agent'} onClick={(event) => { event.stopPropagation(); onViewAgent?.(agent); }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); onViewAgent?.(agent); } }}>
+      <Card variant="workspace-view-agent" role="button" tabIndex={0} aria-label="查看 Agent" title={label + ' · 查看并吸附 Agent'} onClick={(event) => { event.stopPropagation(); onViewAgent?.(agent, group); }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); onViewAgent?.(agent, group); } }}>
         <Icon icon={EyeIcon} size="xsm" color="secondary" />
       </Card>
     </Card>

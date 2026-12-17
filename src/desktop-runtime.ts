@@ -33,24 +33,26 @@ export function encodeDshCwdDir(cwd: string): string {
   return out + '--';
 }
 
-/** 探测随包 CLI；本机 DeepSeek Harness 有内置 dsh，不依赖全局 PATH。 */
-export function resolveBundledDesktopCli(runtimeOrId: string): string | null {
+/** 随包 CLI 的候选路径（生产探测与测试共用，避免路径字面量漂移）。 */
+export function bundledDesktopCliCandidates(runtimeOrId: string): string[] {
   const family = canonicalRuntime(runtimeOrId);
-  const roots = ['/Applications', join(homedir(), 'Applications')];
   if (family === 'dsh') {
-    for (const root of roots) {
-      const p = join(root, 'DeepSeek Harness.app', 'Contents', 'Resources', 'runtime', 'cli', 'bin', 'dsh');
-      if (existsSync(p)) return p;
-    }
+    return ['/Applications', join(homedir(), 'Applications')]
+      .map((root) => join(root, 'DeepSeek Harness.app', 'Contents', 'Resources', 'runtime', 'cli', 'bin', 'dsh'));
   }
   if (family === 'qoder') {
+    const out: string[] = [];
     for (const bin of ['qoderclicn', 'qodercli']) {
-      for (const dir of [join(homedir(), '.qoder-cn', 'bin'), join(homedir(), '.qoder', 'bin'), '/usr/local/bin', '/opt/homebrew/bin']) {
-        const p = join(dir, bin);
-        if (existsSync(p)) return p;
-      }
+      for (const dir of [join(homedir(), '.qoder-cn', 'bin'), join(homedir(), '.qoder', 'bin'), '/usr/local/bin', '/opt/homebrew/bin']) out.push(join(dir, bin));
     }
+    return out;
   }
+  return [];
+}
+
+/** 探测随包 CLI；本机 DeepSeek Harness 有内置 dsh，不依赖全局 PATH。 */
+export function resolveBundledDesktopCli(runtimeOrId: string): string | null {
+  for (const p of bundledDesktopCliCandidates(runtimeOrId)) if (existsSync(p)) return p;
   return null;
 }
 

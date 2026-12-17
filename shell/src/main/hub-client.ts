@@ -53,6 +53,27 @@ export interface HubThread {
   updatedAt: string;
 }
 
+export interface ThreadAttachDescriptor {
+  ok: boolean;
+  mode: string;
+  syncStrategy?: string;
+  threadId?: string;
+  workspaceId?: string | null;
+  agentId?: string;
+  displayName?: string;
+  runtime?: string;
+  cwd?: string;
+  sessionId?: string | null;
+  mcpInstalled?: boolean;
+  desktop?: { desktopKey?: string; deepLink?: string; openCwd?: boolean };
+  cli?: { command?: string; args?: string[] } | null;
+  handoffText?: string;
+  warnings?: string[];
+  reason?: string;
+  error?: string;
+  [key: string]: unknown;
+}
+
 export interface HubMessage {
   id: string;
   threadId: string;
@@ -261,7 +282,7 @@ export class HubClient {
 
   /** 工作区（目录 + 参与 Agent）：Orca worktree 卡片层在 Quorum 的等价物。 */
   /** 会话接力 descriptor：Hub 决定桌面/终端/网页路径与同步策略。 */
-  async getThreadAttachDescriptor(threadId: string, surface?: 'desktop' | 'terminal' | 'web'): Promise<Record<string, unknown>> {
+  async getThreadAttachDescriptor(threadId: string, surface?: 'desktop' | 'terminal' | 'web'): Promise<ThreadAttachDescriptor> {
     const q = surface ? '?surface=' + encodeURIComponent(surface) : '';
     return this.request('/v1/threads/' + encodeURIComponent(threadId) + '/attach' + q);
   }

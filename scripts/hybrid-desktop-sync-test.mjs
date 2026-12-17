@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {existsSync, mkdtempSync, rmSync, mkdirSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {canonicalRuntime, buildDesktopDeepLink, encodeDshCwdDir, isDesktopSessionLocked, isSafeProviderSessionId} from '../dist/desktop-runtime.js';
+import {canonicalRuntime, buildDesktopDeepLink, encodeDshCwdDir, isDesktopSessionLocked, isSafeProviderSessionId, resolveBundledDesktopCli} from '../dist/desktop-runtime.js';
 import {extractProviderSessionId, buildHeadlessResumeArgs} from '../dist/session-extract.js';
 
 assert.equal(canonicalRuntime('dsh-desktop'), 'dsh');
@@ -34,7 +34,7 @@ console.log('hybrid-desktop-sync-test: all passed');
     const manual = makeAgent({id:'dsh-desktop',runtime:'dsh-desktop',wakeMode:'manual'});
     assert.equal(manual.wakeMode, 'manual');
     const legacy = makeAgent({id:'dsh-desktop',runtime:'dsh-desktop',wakeMode:'manual'}, {legacyDshMigration:true});
-    const cli = existsSync('/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh');
+    const cli = resolveBundledDesktopCli('dsh');
     assert.equal(legacy.wakeMode, cli ? 'consult' : 'manual');
     const cfg = defaultConfig(home);
     cfg.limits = {...cfg.limits, maxHops: 1, ratePerMin: 100};

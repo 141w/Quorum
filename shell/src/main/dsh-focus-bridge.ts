@@ -90,9 +90,11 @@ export function writeDshFocus(input: {sessionId: string; threadId?: string; cwd?
   const dir = focusDir();
   const target = join(dir, 'focus.json');
   const tmp = join(dir, 'focus.json.tmp.' + randomUUID());
+  let prevSeq = 0;
+  try { const old = JSON.parse(readFileSync(target, 'utf8')) as {seq?: unknown}; if (Number.isFinite(Number(old?.seq))) prevSeq = Number(old.seq); } catch { /* 无旧 focus */ }
   const payload = {
     version: 1,
-    seq: Date.now(),
+    seq: Math.max(Date.now(), prevSeq + 1),
     requestId: randomUUID(),
     sessionId: input.sessionId,
     threadId: input.threadId || '',

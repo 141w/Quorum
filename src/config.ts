@@ -228,7 +228,8 @@ export function makeAgent(partial: Partial<Agent> & { id: string; runtime: Runti
   const dshFamilyManual = partial.wakeMode === 'manual'
     && (canonicalRuntime(partial.runtime) === 'dsh' || canonicalRuntime(partial.id) === 'dsh');
   // 只做 loadConfig 的老配置迁移：POST /v1/agents 的显式 wake_mode 不能被悄悄改写。
-  const useBundledDshWake = opts.legacyDshMigration === true && !!bundledDsh && !hasExplicitCommand && (dshIdentity || dshFamilyManual);
+  const useBundledDshWake = opts.legacyDshMigration === true && !!bundledDsh && !hasExplicitCommand && partial.dispatchable !== false && (dshIdentity || dshFamilyManual);
+  if (useBundledDshWake) console.warn('[agent-hub] legacy 配置迁移: ' + partial.id + ' 使用随包 DSH CLI 迁移为 consult');
   const wakeMode = useBundledDshWake ? 'consult' : (partial.wakeMode ?? 'consult');
   // 旧配置里的 role: 'steward' 在这里归一成 'quorum'（读时迁移，写回即新名）
   const role: AgentRole = normalizeRole(partial.role)
@@ -248,7 +249,7 @@ export function makeAgent(partial: Partial<Agent> & { id: string; runtime: Runti
     wakeMode,
     wake,
     role,
-    dispatchable: useBundledDshWake ? true : (partial.dispatchable ?? role === 'member'),
+    dispatchable: partial.dispatchable ?? (useBundledDshWake ? true : role === 'member'),
     capabilities: partial.capabilities,
     token: partial.token ?? newToken(),
     createdAt: partial.createdAt ?? nowIso(),

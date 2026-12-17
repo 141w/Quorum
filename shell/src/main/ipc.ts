@@ -3,8 +3,6 @@ import { writeDshFocus } from './dsh-focus-bridge.js';
 import { isAllowedDesktopDeepLink, writeLauncherScript } from './terminal-session-launcher.js';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-const SAFE_SESSION_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
-const isDshFamily = (runtime: string) => /^dsh($|-)/i.test(runtime);
 import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import type { HubClient } from './hub-client';
@@ -14,6 +12,8 @@ import type { DesktopPaneHost } from './desktop-pane';
 import type { StatusClient } from './status-client';
 import { resolveHubHome } from './hub-home';
 import { loadTrustedPlugins } from './plugin-meta';
+
+const isDshFamily = (runtime: string) => /^dsh($|-)/i.test(runtime);
 
 /** IPC 白名单：renderer 只能调用这里显式列出的能力。 */
 function pruneScreenshotCache(dir: string): void {
@@ -218,7 +218,7 @@ export function registerIpc(
     const threadId = String(raw.threadId ?? ''); const agentId = String(raw.agentId ?? '');
     if (!threadId || !agentId) return {mode: 'detail', reason: '缺少 threadId / agentId'};
     const surface = raw.surface === 'terminal' || raw.surface === 'web' ? raw.surface : undefined;
-    const descriptor = await hub.getThreadAttachDescriptor(threadId, surface) as Record<string, any>;
+    const descriptor = await hub.getThreadAttachDescriptor(threadId, surface);
     const sessionId = typeof descriptor.sessionId === 'string' ? descriptor.sessionId : '';
     const cwd = typeof descriptor.cwd === 'string' ? descriptor.cwd : '';
     const handoffText = typeof descriptor.handoffText === 'string' ? descriptor.handoffText : '';
@@ -227,19 +227,24 @@ export function registerIpc(
       return {mode: 'web', url: descriptor.webUrl, descriptor};
     }
     if (descriptor.mode === 'cli-resume') {
-      const cli = descriptor.cli as {command?: string; args?: string[]} | undefined;
+      const cli = descriptor.cli ?? undefined;
       if (!cli?.command) return {mode: 'detail', reason: '不支持该运行时的 CLI 接力', descriptor};
       const launcher = writeLauncherScript(app.getPath('userData'), threadId, {cwd, command: cli.command, args: cli.args || [], title: String(descriptor.displayName || agentId)});
       await shell.openPath(launcher);
       if (handoffText && !sessionId) clipboard.writeText(handoffText);
       return {mode: 'terminal', launcher, descriptor};
     }
-    const deepLink = descriptor.desktop?.deepLink as string | undefined;
-    if (isDshFamily(String(descriptor.runtime || agentId)) && sessionId) writeDshFocus({sessionId, threadId, cwd});
-    if (deepLink && isAllowedDesktopDeepLink(deepLink)) { try { await shell.openExternal(deepLink); } catch {} }
+    const deepLink = descriptor.desktop?.deepLink;
+    if (isDshFamily(String(descriptor.runtime || agentId)) && sessionId) {
+      const focused = writeDshFocus({sessionId, threadId, cwd});
+      if (!focused.ok) {
+        if (handoffText) clipboard.writeText(handoffText);
+        return {mode: 'desktop', desktopKey: agentId, route: {ok: false, error: 'DSH focus bridge 失败: ' + (focused.reason || '未知')}, descriptor};
+      }
+    }
     if (handoffText && !sessionId) clipboard.writeText(handoffText);
     try {
-      const result = await desktopPane().openDesktopSession(agentId, null, {cwd});
+      const result = await desktopPane().openDesktopSession(agentId, null, {cwd, deepLink: deepLink && isAllowedDesktopDeepLink(deepLink) ? deepLink : undefined});
       return {mode: 'desktop', desktopKey: agentId, route: result, descriptor};
     } catch (err) {
       // 吸附失败（无辅助功能权限 / 窗口未就绪）不应让前端整段失败：返回 desktop 路由并带错误原因。

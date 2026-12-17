@@ -436,7 +436,7 @@ export default function ChatView({view, messages, quorum, members, threads, send
         <Card variant="head-controls">
           {workspace ? (
             <Card variant="agent-btn-group">
-            <ClickableCard label="查看 Agent" variant="agent-btn-logo" title="进入 Agent 视图" data-testid="view-agent-btn" onClick={() => { const agent = workspace.agents?.[0]; if (agent) onViewAgent?.(agent); }}>
+            <ClickableCard label="查看 Agent" variant="agent-btn-logo" title="进入 Agent 视图" data-testid="view-agent-btn" onClick={() => { const agent = workspace.agents?.[0]; if (agent) onViewAgent?.(agent, workspace); }}>
               <Card variant="agent-btn-icon" aria-hidden="true"><BrandImage kind="member" src={brandSrc(workspace.agents?.[0]?.runtime || workspace.agents?.[0]?.id || 'generic')} alt="" /></Card>
             </ClickableCard>
             <Popover
@@ -457,7 +457,7 @@ export default function ChatView({view, messages, quorum, members, threads, send
                       label={(agent.display_name || agent.id) + ' · 查看并吸附'}
                       variant="agent-menu-row"
                       data-testid="agent-menu-row"
-                      onClick={() => onViewAgent?.(agent)}
+                      onClick={() => onViewAgent?.(agent, workspace)}
                     >
                       <Card variant="agent-menu-avatar" aria-hidden="true"><BrandImage kind="member" src={brandSrc(agent.runtime || agent.id)} alt="" /></Card>
                       <Card variant="agent-menu-info">

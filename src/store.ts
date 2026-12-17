@@ -231,8 +231,9 @@ export class Store {
     const norm = (s: string) => s.replace(/\s+/g, ' ').trim();
     const targetNorm = norm(m.text);
     if (!targetNorm) return false;
-    const recent = this.db.prepare('SELECT sender, type, text FROM messages WHERE thread_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 6').all(m.threadId) as Array<{sender: string; type: string; text: string}>;
-    if (recent.some((r) => r.sender === m.from && r.type === m.type && norm(r.text) === targetNorm)) return false;
+    const recent = this.db.prepare('SELECT sender, type, text, source FROM messages WHERE thread_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 6').all(m.threadId) as Array<{sender: string; type: string; text: string; source: string | null}>;
+    // 只对 Hub 自己写的消息（source null / hub）做跨通道指纹去重；真实重复的 ledger 消息不能被吞。
+    if (recent.some((r) => (!r.source || r.source === 'hub') && r.sender === m.from && r.type === m.type && norm(r.text) === targetNorm)) return false;
     const info = this.db.prepare('INSERT OR IGNORE INTO messages ' +
       '(id, thread_id, sender, recipients, type, text, context_json, hop, status, created_at, external_id, source) ' +
       'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(

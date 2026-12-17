@@ -375,7 +375,7 @@ export function parseOutput(spec: WakeSpec, stdout: string): string {
         else if (type === 'assistant/message' && obj.data && typeof obj.data === 'object') {
           const data = obj.data as { message?: { content?: unknown[] } };
           const blocks = data.message?.content ?? [];
-          if (Array.isArray(blocks) && !blocks.some((b) => b && typeof b === 'object' && (b as {type?: string}).type === 'tool-call')) {
+          if (Array.isArray(blocks)) {
             for (const b of blocks) if (b && typeof b === 'object' && (b as {type?: string}).type === 'text') { const text = (b as {text?: string}).text; if (typeof text === 'string') last.push(text); }
           }
         } else if ((type === 'response_item' || type === 'assistant') && obj.payload && typeof obj.payload === 'object') {
@@ -387,6 +387,8 @@ export function parseOutput(spec: WakeSpec, stdout: string): string {
       } catch { /* 忽略非 JSON 行 */ }
     }
     if (last.length) return last.join('\n');
+    // 未识别到 assistant 文本时不要整段 JSONL 当答案返回。
+    return '';
   }
   return trimmed;
 }

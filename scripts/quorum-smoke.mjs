@@ -8,6 +8,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { bundledDesktopCliCandidates } from '../dist/desktop-runtime.js';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
@@ -865,9 +866,7 @@ async function main() {
   check('桌面 Agent 注册成功', deskReg.status === 201 || deskReg.status === 200, String(deskReg.status));
   const agentsAfter = await (await fetch(URL_BASE + '/v1/agents', { headers: H })).json();
   const deskCfg = (Array.isArray(agentsAfter) ? agentsAfter : (agentsAfter.agents || [])).find((a) => a.id === 't4-desk');
-  const deskDshCli = ['/Applications', join(HOME, 'fake-home', 'Applications')]
-    .map((root) => join(root, 'DeepSeek Harness.app', 'Contents', 'Resources', 'runtime', 'cli', 'bin', 'dsh'))
-    .some((p) => existsSync(p));
+  const deskDshCli = bundledDesktopCliCandidates('dsh').some((p) => existsSync(p));
   check('桌面 Agent 随包 CLI 可用性决定是否可唤醒', deskCfg && (deskCfg.wake_mode || deskCfg.wakeMode) === (deskDshCli ? 'consult' : 'manual') && deskCfg.dispatchable === deskDshCli, JSON.stringify(deskCfg && { w: deskCfg.wake_mode || deskCfg.wakeMode, d: deskCfg.dispatchable }));
   await fetch(URL_BASE + '/v1/agents/t4-desk', { method: 'DELETE', headers: H });
 

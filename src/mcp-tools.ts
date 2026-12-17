@@ -43,13 +43,14 @@ function resolveSessionThread(
   ctx: McpContext,
   args: Record<string, unknown>,
   str: (v: unknown, dflt?: string) => string,
+  opts: {requireToAgent?: boolean} = {},
 ): Thread {
   const explicitId = str(args.thread_id);
   const workspaceId = str(args.workspace_id) || undefined;
   let thread = explicitId
     ? ctx.store.getThread(explicitId)
     : ctx.store.getActiveAttachedThread(ctx.agent.id);
-  if (!explicitId && workspaceId && thread && thread.workspaceId && thread.workspaceId !== workspaceId) thread = null;
+  if (!explicitId && workspaceId && thread && thread.workspaceId !== workspaceId) thread = null;
   // 显式 thread_id 不存在时不能静默回退到别的线程：调用方会写进无关线程。
   if (!thread && !explicitId) thread = ctx.store.findLatestThreadForAgent(ctx.agent.id, workspaceId);
   if (!thread) {
@@ -57,11 +58,12 @@ function resolveSessionThread(
       ? '线程不存在: ' + explicitId
       : '未找到当前吸附线程；请传 thread_id 或 workspace_id');
   }
-  if (workspaceId && thread.workspaceId && thread.workspaceId !== workspaceId) {
+  if (workspaceId && thread.workspaceId !== workspaceId) {
     throw new Error('线程不属于工作区: ' + workspaceId);
   }
   const privileged = ctx.agent.role === 'human' || isQuorumRole(ctx.agent.role);
-  if (!privileged && thread.toAgent !== ctx.agent.id && thread.fromAgent !== ctx.agent.id) {
+  const allowed = privileged || thread.toAgent === ctx.agent.id || (!opts.requireToAgent && thread.fromAgent === ctx.agent.id);
+  if (!allowed) {
     throw new Error('无权访问线程: ' + thread.id);
   }
   return thread;
@@ -413,7 +415,7 @@ export async function callMcpTool(ctx: McpContext, name: string, args: Record<st
         };
       }
       case 'session_sync_turn': {
-        const thread = resolveSessionThread(ctx, args, str);
+        const thread = resolveSessionThread(ctx, args, str, {requireToAgent: true});
         const providerSessionId = validatedProviderSessionId(args, str);
         if (providerSessionId && thread.sessionId !== providerSessionId) {
           ctx.store.updateThread(thread.id, { sessionId: providerSessionId });

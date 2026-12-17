@@ -6,25 +6,18 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import * as zlib from 'node:zlib';
+import type { Store } from './store.js';
+import type { HubConfig, Message, Thread } from './types.js';
+import { encodeDshCwdDir } from './desktop-runtime.js';
 
-type Runtime = 'dsh' | 'claude';
+type LedgerRuntime = 'dsh' | 'claude';
+type LedgerRecord = {seq?: unknown; type?: unknown; isMeta?: boolean; time?: unknown; timestamp?: unknown; message?: {content?: unknown}; data?: {content?: unknown; message?: {content?: unknown}}; [key: string]: unknown};
 type Cursor = { kind: 'seq' | 'offset'; value: number };
 type Role = 'user' | 'assistant';
 
 const TOOL_BLOCK_TYPES = new Set(['tool-call', 'tool_call', 'tool-use', 'tool_use', 'tool-result', 'tool_result']);
 
-/** DSH 的目录名规则：去掉首尾 /，其余 / -> -，非 [A-Za-z0-9._~-] 编码为 ~XXXX，两端再包 --。 */
-export function encodeDshCwd(cwd: string): string {
-  const core = cwd.replace(/^\/+|\/+$/g, '');
-  let out = '--';
-  for (let i = 0; i < core.length; i++) {
-    const ch = core[i];
-    if (ch === '/') out += '-';
-    else if (/[A-Za-z0-9._~-]/.test(ch)) out += ch;
-    else out += '~' + core.charCodeAt(i).toString(16).toUpperCase().padStart(4, '0');
-  }
-  return out + '--';
-}
+export const encodeDshCwd = encodeDshCwdDir;
 
 /** Claude 的目录名规则：/ 与空白都折叠成 -，两端各补一个 -。 */
 export function encodeClaudeCwd(cwd: string): string {
@@ -84,13 +77,15 @@ function isDuplicateError(err: unknown): boolean {
 export interface TranscriptSyncResult {
   inserted: number;
   sessionId?: string | null;
+  /** 是否找到了对应 ledger 文件。false 供调用方做未解析退避。 */
+  matched?: boolean;
 }
 
 const HUB_FRAME_RE = /Agent Hub 拉起的|<system-reminder>|^\s*\[Agent Hub/m;
 
 export class TranscriptSyncer {
-  private readonly store: any;
-  private readonly getConfig: () => any;
+  private readonly store: Store;
+  private readonly getConfig: () => HubConfig;
   private readonly getPort: () => number;
   private readonly dshHome: string;
   private readonly claudeHome: string;
@@ -98,8 +93,8 @@ export class TranscriptSyncer {
   private statCache = new Map<string, string>();
 
   constructor(
-    store: any,
-    getConfig: () => any,
+    store: Store,
+    getConfig: () => HubConfig,
     getPort: () => number,
     overrides?: { dshHome?: string; claudeHome?: string },
   ) {
@@ -117,35 +112,35 @@ export class TranscriptSyncer {
       throw new Error('等待主代理提供 Store.insertSyncedMessage / Store.updateThread(syncCursor)');
     }
     const thread = this.store.getThread(threadId);
-    if (!thread) return { inserted: 0, sessionId: null };
+    if (!thread) return { inserted: 0, sessionId: null, matched: false };
 
     const cursor = parseCursor(thread.syncCursor);
     const fallbackCreatedAt = thread.updatedAt || new Date().toISOString();
     const cwds = this.cwdCandidates(thread);
     const ids = [thread.sessionId, thread.id].filter((id: unknown): id is string => typeof id === 'string' && !!id);
-    if (!ids.length) return { inserted: 0, sessionId: thread.sessionId ?? null };
+    if (!ids.length) return { inserted: 0, sessionId: thread.sessionId ?? null, matched: false };
 
-    const order: Runtime[] = this.runtimeHint(thread) === 'claude' ? ['claude', 'dsh'] : ['dsh', 'claude'];
+    const order: LedgerRuntime[] = this.runtimeHint(thread) === 'claude' ? ['claude', 'dsh'] : ['dsh', 'claude'];
     for (const runtime of order) {
       const found = runtime === 'dsh' ? this.findDsh(ids, cwds) : this.findClaude(ids, cwds);
       if (!found) continue;
       let mt = 0; let sz = 0;
       try { const st = statSync(found.path); mt = st.mtimeMs; sz = st.size; } catch { continue; }
       const sig = found.path + ':' + mt + ':' + sz + ':' + String(thread.syncCursor ?? '');
-      if (this.statCache.get(threadId) === sig) return { inserted: 0, sessionId: found.sessionId ?? thread.sessionId ?? null };
+      if (this.statCache.get(threadId) === sig) return { inserted: 0, sessionId: found.sessionId ?? thread.sessionId ?? null, matched: true };
       const result = runtime === 'dsh'
         ? this.syncDsh(thread, found.path, found.sessionId, cursor, fallbackCreatedAt)
         : this.syncClaude(thread, found.path, found.sessionId, cursor, fallbackCreatedAt);
       if (result.nextCursor) this.updateCursor(threadId, result.nextCursor);
       this.statCache.set(threadId, found.path + ':' + mt + ':' + sz + ':' + String(result.nextCursor ?? thread.syncCursor ?? ''));
-      return { inserted: result.inserted, sessionId: found.sessionId ?? thread.sessionId ?? null };
+      return { inserted: result.inserted, sessionId: found.sessionId ?? thread.sessionId ?? null, matched: true };
     }
-    return { inserted: 0, sessionId: thread.sessionId ?? null };
+    return { inserted: 0, sessionId: thread.sessionId ?? null, matched: false };
   }
 
-  private cwdCandidates(thread: any): string[] {
-    const cfg = this.getConfig?.() ?? {};
-    const agents: any[] = Array.isArray(cfg.agents) ? cfg.agents : [];
+  private cwdCandidates(thread: Thread): string[] {
+    const cfg = this.getConfig?.() ?? {} as HubConfig;
+    const agents = Array.isArray(cfg.agents) ? cfg.agents : [];
     const ids = [thread.toAgent, thread.fromAgent].filter((id: unknown) => typeof id === 'string' && !!id);
     const out: string[] = [];
     for (const id of ids) {
@@ -157,12 +152,12 @@ export class TranscriptSyncer {
     return Array.from(new Set(out));
   }
 
-  private runtimeHint(thread: any): Runtime | null {
-    const cfg = this.getConfig?.() ?? {};
-    const agents: any[] = Array.isArray(cfg.agents) ? cfg.agents : [];
+  private runtimeHint(thread: Thread): LedgerRuntime | null {
+    const cfg = this.getConfig?.() ?? {} as HubConfig;
+    const agents = Array.isArray(cfg.agents) ? cfg.agents : [];
     for (const id of [thread.toAgent, thread.fromAgent]) {
       const agent = agents.find((a) => a && a.id === id);
-      if (agent?.runtime === 'dsh' || agent?.runtime === 'claude') return agent.runtime as Runtime;
+      if (agent?.runtime === 'dsh' || agent?.runtime === 'claude') return agent.runtime as LedgerRuntime;
     }
     return null;
   }
@@ -217,7 +212,7 @@ export class TranscriptSyncer {
   }
 
   private syncDsh(
-    thread: any,
+    thread: Thread,
     path: string,
     sessionId: string,
     cursor: Cursor | null,
@@ -229,7 +224,7 @@ export class TranscriptSyncer {
     let inserted = 0;
     for (const line of text.split('\n')) {
       if (!line.trim()) continue;
-      let record: any;
+      let record: LedgerRecord;
       try { record = JSON.parse(line); } catch { continue; }
       if (!record || typeof record !== 'object') continue;
       const seq = Number(record.seq);
@@ -250,7 +245,7 @@ export class TranscriptSyncer {
   }
 
   private syncClaude(
-    thread: any,
+    thread: Thread,
     path: string,
     sessionId: string,
     cursor: Cursor | null,
@@ -271,7 +266,7 @@ export class TranscriptSyncer {
       const line = buf.subarray(pos, nl).toString('utf8');
       pos = nl + 1;
       if (!line.trim()) continue;
-      let record: any;
+      let record: LedgerRecord;
       try { record = JSON.parse(line); } catch { continue; }
       if (!record || typeof record !== 'object' || record.isMeta === true) continue;
       const role: Role | null = record.type === 'user' ? 'user' : record.type === 'assistant' ? 'assistant' : null;
@@ -283,9 +278,9 @@ export class TranscriptSyncer {
     return { inserted, nextCursor: pos > fromOffset ? 'offset:' + pos : null };
   }
 
-  private insertOne(thread: any, role: Role, text: string, createdAt: string, externalId: string): number {
+  private insertOne(thread: Thread, role: Role, text: string, createdAt: string, externalId: string): number {
     const toAgent = typeof thread.toAgent === 'string' && thread.toAgent ? thread.toAgent : 'unknown';
-    const message = {
+    const message: Message & {externalId: string; source: 'ledger-sync'} = {
       id: 'sync:' + thread.id + ':' + externalId,
       threadId: thread.id,
       from: role === 'user' ? 'human' : toAgent,
