@@ -26,8 +26,8 @@ export function ensureDshFocusBridge(): { ok: boolean; pluginDir: string; reason
     mkdirSync(dir, { recursive: true });
     writeFile(join(dir, 'package.json'), JSON.stringify({
       name: PLUGIN_ID, version: '0.1.0', private: true, type: 'module',
-      main: 'host.js', exports: {'.': './host.js', './client': './client.js', './cordis.patch.yml': './cordis.patch.yml'},
-      'dsh.client': { platform: 'web', inject: ['uiWorkspace', 'sessions'] },
+      main: 'host.js', exports: {'.': './host.js', './client': './client.js', './cordis.patch.yml': './cordis.patch.yml', './package.json': './package.json'},
+      dsh: { bundle: { patch: './cordis.patch.yml' }, client: { platform: 'web', immediately: true, inject: ['uiWorkspace', 'sessions'] } },
     }, null, 2) + '\n');
     writeFile(join(dir, 'cordis.patch.yml'), "- insert:\n    - id: dsh-quorum-focus\n      name: 'dsh-quorum-focus'\n");
     writeFile(join(dir, 'host.js'), [

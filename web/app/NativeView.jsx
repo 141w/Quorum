@@ -43,8 +43,8 @@ export default function NativeView({agent, route, onBack, onSync}) {
         <Text type="native-badge" color="secondary">{BADGE[mode] || '详情'}</Text>
         <Text type="native-title" color="row-primary">{label}</Text>
         <Text type="native-meta" color="disabled">{meta}</Text>
-        <Badge tone={syncStrategy === 'ledger-auto' ? 'success' : syncStrategy === 'mcp-assisted' ? 'info' : 'muted'}>{syncLabel}</Badge>
-        {descriptor?.mcpInstalled ? <Badge tone="success">MCP 已连接</Badge> : null}
+        <Badge variant={syncStrategy === 'ledger-auto' ? 'success' : syncStrategy === 'mcp-assisted' ? 'info' : 'neutral'} label={syncLabel} />
+        {descriptor?.mcpInstalled ? <Badge variant="success" label="MCP 已连接" /> : null}
         <ClickableCard label="刷新同步" title="立即从共享账本回采" variant="native-icon-btn" onClick={() => onSync?.()}>⟳</ClickableCard>
         <Card variant="native-spacer" />
         <ClickableCard label="关闭原生视图" title="关闭原生视图" variant="native-icon-btn" hoverVariant="native-icon-btn-hover" onClick={onBack}>✕</ClickableCard>
