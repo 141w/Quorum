@@ -120,7 +120,7 @@ export class Store {
       '(id, from_agent, to_agent, title, status, hop, tokens_used, resolution, created_at, updated_at, session_id, parent_thread_id, workspace_id) ' +
       'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
       t.id, t.fromAgent, t.toAgent, t.title, t.status, t.hop, t.tokensUsed, t.resolution, t.createdAt, t.updatedAt,
-      t.sessionId ?? null, t.parentThreadId ?? null);
+      t.sessionId ?? null, t.parentThreadId ?? null, t.workspaceId ?? null);
   }
 
   updateThread(id: string, patch: Partial<Pick<Thread, 'status' | 'hop' | 'tokensUsed' | 'resolution' | 'updatedAt' | 'sessionId' | 'parentThreadId' | 'workspaceId'>>): void {

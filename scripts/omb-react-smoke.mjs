@@ -219,7 +219,7 @@ check('工作区模型：后端表 + 路由 + 客户端 + UI', read('src/store.t
 
 check('新建工作区表单：目录选择 + Agent 多选', read('web/app/NewWorkspaceDialog.jsx').includes('pickDirectory') && read('web/app/NewWorkspaceDialog.jsx').includes('ws-form-agent') && read('shell/src/main/ipc.ts').includes("'shell:pickDirectory'") && read('shell/src/preload/index.ts').includes('pickDirectory:') && read('web/app/App.jsx').includes('NewWorkspaceDialog') && !read('web/app/App.jsx').includes('window.prompt'));
 
-check('工作区会话：线程关联 workspace + 真实消息接口', read('src/types.ts').includes('workspaceId?: string') && read('src/store.ts').includes("ensureColumn('threads', 'workspace_id'") && read('src/http.ts').includes("path.endsWith('/messages')") && read('shell/src/main/hub-client.ts').includes('postWorkspaceMessage') && read('web/app/App.jsx').includes('postWorkspaceMessage') && read('web/app/WorkspaceTree.jsx').includes('workspace.managed ?'));
+check('工作区会话：线程关联 workspace + 真实消息接口', read('src/types.ts').includes('workspaceId?: string') && read('src/store.ts').includes("ensureColumn('threads', 'workspace_id'") && read('src/store.ts').includes('t.workspaceId ?? null') && read('src/http.ts').includes("path.endsWith('/messages')") && read('shell/src/main/hub-client.ts').includes('postWorkspaceMessage') && read('web/app/App.jsx').includes('postWorkspaceMessage') && read('web/app/WorkspaceTree.jsx').includes('workspace.managed ?'));
 
 console.log('\nomb-react-smoke: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
