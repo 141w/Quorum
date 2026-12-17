@@ -150,7 +150,7 @@ export class Store {
     if (patch.syncCursor !== undefined) { sets.push('sync_cursor = ?'); vals.push(patch.syncCursor); }
     if (patch.externalUrl !== undefined) { sets.push('external_url = ?'); vals.push(patch.externalUrl); }
     if (patch.attachedAt !== undefined) { sets.push('attached_at = ?'); vals.push(patch.attachedAt); }
-    if (patch.handoffAt !== undefined) { sets.push('handoff_at = ?'); vals.push(patch.handoffAt); }
+    if (patch.handoffAt !== undefined) { this.ensureColumn('threads', 'handoff_at', 'TEXT'); sets.push('handoff_at = ?'); vals.push(patch.handoffAt); }
     if (patch.status !== undefined) { sets.push('status = ?'); vals.push(patch.status); }
     if (patch.hop !== undefined) { sets.push('hop = ?'); vals.push(patch.hop); }
     if (patch.tokensUsed !== undefined) { sets.push('tokens_used = ?'); vals.push(patch.tokensUsed); }
