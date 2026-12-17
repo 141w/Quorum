@@ -34,6 +34,10 @@
   /** 插件元数据：壳内由 shell.plugins() 提供；浏览器回落空表。 */
   let PLUGIN_META = [];
   let pluginReady = null;
+  // statusSnapshot 的 AgentStatus 没有 cwd；用 15s TTL 缓存 Hub snapshot 的 cwd 映射，避免每 5s 轮询重复拉 5 连快照。
+  let cwdByIdCache = new Map();
+  let cwdCacheAt = 0;
+  const CWD_CACHE_TTL_MS = 15000;
   const PLUGIN_TERMINAL = new Set();
 
   function loadPluginMeta() {
@@ -159,18 +163,19 @@
     // 有 shell 就说明是真实环境：断连时返回空列表并保留断连状态，
     // 回落假 Agent 会让用户以为本机真的装了 6 个。
     if (!s) return [];
+    const needCwd = Date.now() - cwdCacheAt > CWD_CACHE_TTL_MS;
     const [snap, hosts, hubSnap] = await Promise.all([
       shellCall(s, 'statusSnapshot'),
       shellCall(s, 'getHosts', { optional: true }),
-      // statusSnapshot 的 AgentStatus 没有 cwd；工作区视图需要它，从 Hub snapshot 合并。
-      shellCall(s, 'snapshot', { optional: true }),
+      // statusSnapshot 的 AgentStatus 没有 cwd；工作区视图需要它，从 Hub snapshot 合并（15s TTL）。
+      needCwd ? shellCall(s, 'snapshot', { optional: true }) : Promise.resolve(null),
     ]);
-    const cwdById = new Map();
     if (hubSnap && Array.isArray(hubSnap.agents)) {
-      for (const a of hubSnap.agents) {
-        if (a && a.id && a.cwd) cwdById.set(String(a.id), String(a.cwd));
-      }
+      const next = new Map();
+      for (const a of hubSnap.agents) { if (a && a.id && a.cwd) next.set(String(a.id), String(a.cwd)); }
+      cwdByIdCache = next; cwdCacheAt = Date.now();
     }
+    const cwdById = cwdByIdCache;
     const rawAgents = (snap && Array.isArray(snap.agents) ? snap.agents : [])
       .map((a) => (a && a.id && cwdById.has(String(a.id)) ? {...a, cwd: cwdById.get(String(a.id))} : a));
     const probes = hosts && Array.isArray(hosts.agents) ? hosts.agents.filter((p) => p && p.installed === true && p.id) : [];

@@ -655,10 +655,11 @@ export default function App({skin, setSkin}) {
 
   // 侧栏「会话 / 项目」切换：进入项目视图时退出工作区消息窗格，回到会诊群默认视图。
   function handleProjectViewChange(next) {
-    if (!next) return;
+    // 进入/离开项目视图都清掉工作区窗格：否则返回会话后主区仍显示 workspaceMessages。
     setWorkspacePane(null);
     setSelected('quorum');
-    void omb.openGroup();
+    writeLastView('quorum');
+    if (next) void omb.openGroup();
   }
 
   // 项目视图：点 Agent 时直接接力当前 workspace 线程，不再只打开一个泛化 Agent 视图。
@@ -671,16 +672,23 @@ export default function App({skin, setSkin}) {
     if (!hit?.id) { await selectAgent(agent); return; }
     const route = await attachAgentSession({threadId: hit.id, agentId: agent.id});
     if (!route || route.mode === 'detail') { await selectAgent(agent); return; }
-    setWorkspacePane(null);
+    // 保留 workspacePane：NativeView 关闭后凭它回到离开前的工作区消息窗格。
     setSelected(agent.id);
-    setNative({agent, route: {...route, descriptor: route.descriptor || null}});
+    const nestedError = route?.route && route.route.ok === false ? (route.route.error || '原生面板打开失败') : '';
+    setNative({agent, route: {...route, ...(nestedError ? {error: nestedError} : {}), descriptor: route.descriptor || null}});
   }
 
+  // 只负责关 native（不碰选中态）；选中态由调用方决定。
   async function closeNativeView() {
     const threadId = native?.route?.descriptor?.threadId;
-    if (threadId) { try { await syncThreadTurn(threadId); } catch { /* 忽略：下次轮询 */ } }
+    // 同步回采不阻塞关闭：hub 离线时让它后台失败即可（bridge.syncThreadTurn 自身已 catch）。
+    if (threadId) void syncThreadTurn(threadId);
     await closeNative();
     setNative(null);
+  }
+
+  async function backFromNative() {
+    await closeNativeView();
     if (workspacePane) { setSelected(''); return; }
     setSelected('quorum'); writeLastView('quorum');
   }
@@ -706,6 +714,7 @@ export default function App({skin, setSkin}) {
   async function selectQuorum() {
     setSelected('quorum');
     writeLastView('quorum');
+    setWorkspacePane(null);
     setSettingsOpen(false);
     setMarketOpen(false);
     await closeNativeView();
@@ -777,7 +786,7 @@ export default function App({skin, setSkin}) {
         ) : marketOpen ? (
           <PluginMarketView onBack={closeMarket} />
         ) : native ? (
-          <NativeView agent={native.agent} route={native.route} onBack={() => void closeNativeView()} onSync={() => { const id = native.route?.descriptor?.threadId; if (id) void syncThreadTurn(id).then(() => void omb.refresh()); }} />
+          <NativeView agent={native.agent} route={native.route} onBack={() => void backFromNative()} onSync={() => { const id = native.route?.descriptor?.threadId; if (id) void syncThreadTurn(id).then(() => void omb.refresh()); }} />
         ) : (
           <ChatView
             view={omb.view}

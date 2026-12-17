@@ -3,6 +3,7 @@
  * 这是 Hub 与外界（MCP 垫片、CLI、将来的 Web UI）的唯一通道。
  */
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
+import { BlockList, isIP } from 'node:net';
 import { statSync, existsSync, readFileSync, writeFileSync, appendFileSync, chmodSync } from 'node:fs';
 import { join, dirname, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -76,6 +77,25 @@ export interface HubServices {
   sessions?: import('./session-daemon.js').SessionDaemon;
   /** 桌面端共享账本增量同步器。 */
   transcriptSyncer?: TranscriptSyncer;
+}
+
+const PRIVATE_URL_NETS = new BlockList();
+for (const [addr, prefix] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16], ['224.0.0.0', 4], ['240.0.0.0', 4]] as Array<[string, number]>) PRIVATE_URL_NETS.addSubnet(addr, prefix, 'ipv4');
+for (const [addr, prefix] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]] as Array<[string, number]>) PRIVATE_URL_NETS.addSubnet(addr, prefix, 'ipv6');
+
+function isPublicHttpsUrl(raw: string): boolean {
+  if (!raw || raw.length > 2048) return false;
+  let u: URL;
+  try { u = new URL(raw); } catch { return false; }
+  if (u.protocol !== 'https:' || u.username || u.password) return false;
+  const host = u.hostname.toLowerCase().replace(/\.$/, '');
+  if (!host) return false;
+  if (host === 'localhost' || host.endsWith('.localhost')) return false;
+  const h = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
+  const fam = isIP(h);
+  if (fam === 4) return !PRIVATE_URL_NETS.check(h, 'ipv4');
+  if (fam === 6) return !h.startsWith('::ffff:') && !PRIVATE_URL_NETS.check(h, 'ipv6');
+  return true;
 }
 
 export function createHttpServer(
@@ -897,7 +917,9 @@ async function handle(
   // ---- 群聊频道 ----
   // 工作区会话：POST 发消息 → router.ask 真实 Agent；GET 取该工作区的线程与消息。
   if (path.startsWith('/v1/workspaces/') && path.endsWith('/messages') && (req.method === 'GET' || req.method === 'POST')) {
-    requireCap(auth, 'read');
+    // 能力检查必须在 getWorkspace 之前：否则弱 token 可用 404/403 差异探测 workspace 存在。
+    if (req.method === 'POST') requireCap(auth, 'orchestrate');
+    else requireCap(auth, 'read');
     const id = decodeURIComponent(path.slice('/v1/workspaces/'.length, -'/messages'.length));
     const workspace = svc.store.getWorkspace(id);
     if (!workspace) { sendJson(res, 404, { error: 'workspace 不存在', code: 'not_found' }); return; }
@@ -906,7 +928,6 @@ async function handle(
       sendJson(res, 200, { threads });
       return;
     }
-    requireCap(auth, 'orchestrate');
     const body = await readJson(req);
     const text = String(body.text ?? '').trim();
     if (!text) { sendJson(res, 400, { error: 'text 不能为空', code: 'empty_text' }); return; }
@@ -962,13 +983,13 @@ async function handle(
   }
 
   if (path.startsWith('/v1/workspaces/') && (req.method === 'PATCH' || req.method === 'DELETE')) {
+    requireCap(auth, 'write');
     const id = decodeURIComponent(path.slice('/v1/workspaces/'.length));
     const existing = svc.store.getWorkspace(id);
     if (!existing) {
       sendJson(res, 404, { error: 'workspace 不存在', code: 'not_found' });
       return;
     }
-    requireCap(auth, 'write');
     if (req.method === 'DELETE') {
       svc.store.deleteWorkspace(id);
       sendJson(res, 200, { ok: true });
@@ -1029,7 +1050,8 @@ async function handle(
 
   // ---- 会话吸附 descriptor：前端点「查看 Agent」时，Hub 决定桌面/终端/网页路径与同步策略。 ----
   if (path.startsWith('/v1/threads/') && path.endsWith('/attach') && req.method === 'GET') {
-    requireCap(auth, 'read');
+    // GET 但会写 attached_at/同步消息：按 write 能力收口。
+    requireCap(auth, 'write');
     const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/attach'.length));
     const thread = svc.store.getThread(id);
     if (!thread) { sendJson(res, 404, { error: '线程不存在', code: 'thread_not_found' }); return; }
@@ -1082,9 +1104,7 @@ async function handle(
     if (!thread) { sendJson(res, 404, { error: '线程不存在', code: 'thread_not_found' }); return; }
     const body = await readJson(req);
     const raw = String(body.url ?? '').trim();
-    let ok = false;
-    try { const u = new URL(raw); ok = u.protocol === 'https:' && !/^(localhost|127\.0\.0\.1|::1|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(u.hostname); } catch { ok = false; }
-    if (!ok) { sendJson(res, 400, { error: '仅允许公网 HTTPS URL', code: 'invalid_url' }); return; }
+    if (!isPublicHttpsUrl(raw)) { sendJson(res, 400, { error: '仅允许公网 HTTPS URL', code: 'invalid_url' }); return; }
     svc.store.updateThread(id, { externalUrl: raw });
     sendJson(res, 200, { ok: true, external_url: raw });
     return;

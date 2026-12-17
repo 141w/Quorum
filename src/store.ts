@@ -395,6 +395,8 @@ export class Store {
   }
 
   deleteWorkspace(id: string): void {
+    this.ensureColumn('threads', 'workspace_id', 'TEXT');
+    this.db.prepare('UPDATE threads SET workspace_id = NULL WHERE workspace_id = ?').run(id);
     this.db.prepare('DELETE FROM workspaces WHERE id = ?').run(id);
   }
   close(): void { this.db.close(); }

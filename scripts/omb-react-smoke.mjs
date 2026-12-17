@@ -192,7 +192,7 @@ check('侧栏毛玻璃与标题避让红绿灯', read('web/app/quorum-theme.ts')
 check('底部按钮为图标行且无重复市场入口', sidebar.includes('FootIcon') && sidebar.includes('footer-icons') && (sidebar.match(/id="market-btn"/g) || []).length === 2 && !sidebar.includes('sidebar-nav-label">插件市场'));
 check('本机 Agent 与项目视图可切换', sidebar.includes('projectView') && sidebar.includes('切换到项目视图') && sidebar.includes('WorkspaceTree'));
 
-check('顶部项目行自带数量与三个动作', sidebar.includes('sidebar-nav-count') && sidebar.includes('sidebar-section-action') && sidebar.includes('新建会话') && sidebar.includes('新建 Agent') && sidebar.includes('刷新 Agent 列表') && !sidebar.includes('sidebar-section-title-btn'));
+check('顶部项目行自带数量与三个动作', sidebar.includes('sidebar-nav-count') && sidebar.includes('sidebar-section-action') && sidebar.includes('新建工作区') && sidebar.includes('新建 Agent') && sidebar.includes('刷新 Agent 列表') && !sidebar.includes('sidebar-section-title-btn'));
 
 check('rail 态用展开按钮替换通知', sidebar.includes('rail-expand-btn') && sidebar.includes('onExpandRail') && app.includes('onExpandRail') && !/rail \? \([\s\S]{0,400}notifications-btn/.test(sidebar));
 

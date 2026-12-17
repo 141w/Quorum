@@ -122,7 +122,9 @@ async function main(): Promise<number> {
     // 账本轮询：只扫已经吸附过或已有同步游标的线程，避免全库扫描。
     const syncTimer = setInterval(() => {
       const active = store.listThreads(200).filter((t) => t.syncCursor || t.attachedAt);
-      for (const t of active) { try { transcriptSyncer.syncThreadNow(t.id); } catch { /* 单线程失败留给下轮 */ } }
+      for (const t of active) {
+        try { transcriptSyncer.syncThreadNow(t.id); } catch (err) { console.warn('[agent-hub] 账本同步失败 thread=' + t.id + ': ' + String(err instanceof Error ? err.message : err)); }
+      }
     }, 2500);
     syncTimer.unref?.();
     const { server } = createHttpServer(services, broadcast, sseClients);

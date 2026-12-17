@@ -142,6 +142,12 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [projectView, setProjectView] = useState(false);
   const busyCount = members.filter((a) => a.state === 'busy' || a.state === 'waiting').length;
+  function toggleProjectView() {
+    const next = !projectView;
+    setProjectView(next);
+    onProjectViewChange?.(next);
+  }
+  function newWorkspace() { onCreateWorkspace?.({name: '新工作区', cwd: '', agents: []}); }
   return (
     <Card data-testid="sidebar" variant="sidebar" data-state={rail ? 'rail' : 'expanded'} width={rail ? 64 : size} height="100%">
       {rail ? <HStack height={46} paddingInlineStart={72} /> : (
@@ -168,14 +174,14 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
       )}
       {rail ? null : (
         <Card variant="sidebar-nav">
-          <Card variant={projectView ? 'sidebar-nav-item-active' : 'sidebar-nav-item'} role="button" tabIndex={0} aria-label={projectView ? '返回会话' : '切换到项目视图'} aria-expanded={projectView} title={projectView ? '返回会话' : '切换到项目视图'} onClick={() => setProjectView((value) => { const next = !value; onProjectViewChange?.(next); return next; })} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setProjectView((value) => { const next = !value; onProjectViewChange?.(next); return next; }); } }}>
+          <Card variant={projectView ? 'sidebar-nav-item-active' : 'sidebar-nav-item'} role="button" tabIndex={0} aria-label={projectView ? '返回会话' : '切换到项目视图'} aria-expanded={projectView} title={projectView ? '返回会话' : '切换到项目视图'} onClick={toggleProjectView} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleProjectView(); } }}>
             <Icon icon={projectView ? FolderIcon : ChatBubbleLeftEllipsisIcon} size="sm" color="secondary" />
             <Text type="sidebar-nav-label">{projectView ? '项目' : '会话'}</Text>
             <StackItem size="fill" />
             <Text type="sidebar-nav-count">{members.length}</Text>
             {projectView ? (
               <Card variant="sidebar-section-actions">
-                <Card variant="sidebar-section-action" role="button" tabIndex={0} title={projectView ? '新建工作区' : '新建会话'} aria-label={projectView ? '新建工作区' : '新建会话'} onClick={(event) => { event.stopPropagation(); if (projectView) onCreateWorkspace?.({name: '新工作区', cwd: '', agents: []}); else onQuorum?.(); }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); onQuorum?.(); } }}>
+                <Card variant="sidebar-section-action" role="button" tabIndex={0} title="新建工作区" aria-label="新建工作区" onClick={(event) => { event.stopPropagation(); newWorkspace(); }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); newWorkspace(); } }}>
                   <Icon icon={PlusIcon} size="xsm" color="secondary" />
                 </Card>
                 <Card variant="sidebar-section-action" role="button" tabIndex={0} title="新建 Agent" aria-label="新建 Agent" onClick={(event) => { event.stopPropagation(); onSettings?.('agents'); }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); onSettings?.('agents'); } }}>

@@ -4,6 +4,11 @@ import {Badge} from '@astryxdesign/core/Badge';
 import {Card} from '@astryxdesign/core/Card';
 
 const BADGE = {cli: 'CLI', web: '网页', desktop: '桌面', terminal: '终端', detail: '详情'};
+const SYNC_BADGE = {
+  'ledger-auto': {label: '账本自动同步', variant: 'success'},
+  'mcp-assisted': {label: 'MCP 协同同步', variant: 'info'},
+  'clipboard-manual': {label: '手动同步', variant: 'neutral'},
+};
 
 function ClickableCard({label, title, variant, hoverVariant, onClick, children}) {
   const [hovered, setHovered] = useState(false);
@@ -29,7 +34,7 @@ export default function NativeView({agent, route, onBack, onSync}) {
   const label = agent?.display_name || agent?.name || agent?.id || 'Agent';
   const descriptor = route?.descriptor || null;
   const syncStrategy = descriptor?.syncStrategy || 'clipboard-manual';
-  const syncLabel = syncStrategy === 'ledger-auto' ? '账本自动同步' : syncStrategy === 'mcp-assisted' ? 'MCP 协同同步' : '手动同步';
+  const syncBadge = SYNC_BADGE[syncStrategy] || SYNC_BADGE['clipboard-manual'];
   const meta = mode === 'terminal'
     ? '默认终端 · ' + (route?.terminalId || 'warp')
     : mode === 'detail'
@@ -43,7 +48,7 @@ export default function NativeView({agent, route, onBack, onSync}) {
         <Text type="native-badge" color="secondary">{BADGE[mode] || '详情'}</Text>
         <Text type="native-title" color="row-primary">{label}</Text>
         <Text type="native-meta" color="disabled">{meta}</Text>
-        <Badge variant={syncStrategy === 'ledger-auto' ? 'success' : syncStrategy === 'mcp-assisted' ? 'info' : 'neutral'} label={syncLabel} />
+        <Badge variant={syncBadge.variant} label={syncBadge.label} />
         {descriptor?.mcpInstalled ? <Badge variant="success" label="MCP 已连接" /> : null}
         <ClickableCard label="刷新同步" title="立即从共享账本回采" variant="native-icon-btn" onClick={() => onSync?.()}>⟳</ClickableCard>
         <Card variant="native-spacer" />

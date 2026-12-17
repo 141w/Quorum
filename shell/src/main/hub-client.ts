@@ -282,9 +282,10 @@ export class HubClient {
   }
 
   async postWorkspaceMessage(id: string, input: { text: string; to?: string; wait?: boolean }): Promise<Record<string, unknown> & { threadId?: string }> {
-    const body: Record<string, unknown> = { text: input.text, wait: input.wait !== false };
+    const wait = input.wait === true; // default non-blocking: request()默认8s，wait:true可阻塞到120s
+    const body: Record<string, unknown> = { text: input.text, wait };
     if (input.to) body.to = input.to;
-    return this.request('/v1/workspaces/' + encodeURIComponent(id) + '/messages', { method: 'POST', body: JSON.stringify(body) });
+    return this.request('/v1/workspaces/' + encodeURIComponent(id) + '/messages', { method: 'POST', body: JSON.stringify(body) }, wait ? 180000 : 8000);
   }
 
   async createWorkspace(input: { name: string; cwd?: string; agentIds?: string[] }): Promise<HubWorkspace> {

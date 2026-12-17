@@ -2,7 +2,7 @@
  * 本机 ledger 会话接力：把 DSH / Claude 的本地 transcript 增量同步进 Hub 线程。
  * 第一阶段只认两种文件：session.v4.jsonl.zstd 与 projects/*.jsonl。
  */
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import * as zlib from 'node:zlib';
@@ -94,6 +94,8 @@ export class TranscriptSyncer {
   private readonly getPort: () => number;
   private readonly dshHome: string;
   private readonly claudeHome: string;
+  /** 文件 mtime:size:cursor 未变则不做 read/decompress。/每线程一条。 */
+  private statCache = new Map<string, string>();
 
   constructor(
     store: any,
@@ -127,10 +129,15 @@ export class TranscriptSyncer {
     for (const runtime of order) {
       const found = runtime === 'dsh' ? this.findDsh(ids, cwds) : this.findClaude(ids, cwds);
       if (!found) continue;
+      let mt = 0; let sz = 0;
+      try { const st = statSync(found.path); mt = st.mtimeMs; sz = st.size; } catch { continue; }
+      const sig = found.path + ':' + mt + ':' + sz + ':' + String(thread.syncCursor ?? '');
+      if (this.statCache.get(threadId) === sig) return { inserted: 0, sessionId: found.sessionId ?? thread.sessionId ?? null };
       const result = runtime === 'dsh'
         ? this.syncDsh(thread, found.path, found.sessionId, cursor, fallbackCreatedAt)
         : this.syncClaude(thread, found.path, found.sessionId, cursor, fallbackCreatedAt);
       if (result.nextCursor) this.updateCursor(threadId, result.nextCursor);
+      this.statCache.set(threadId, found.path + ':' + mt + ':' + sz + ':' + String(result.nextCursor ?? thread.syncCursor ?? ''));
       return { inserted: result.inserted, sessionId: found.sessionId ?? thread.sessionId ?? null };
     }
     return { inserted: 0, sessionId: thread.sessionId ?? null };

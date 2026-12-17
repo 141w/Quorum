@@ -73,6 +73,7 @@ export default function WorkspaceTree({agents = [], workspaces = [], selected, o
       map.get(key).agents.push(agent);
     }
     // 真实 workspace 优先；没有对应 workspace 的目录按 runtime 回退，保证任何 Agent 都可见。
+    const placedWorkspaceIds = new Set();
     for (const project of map.values()) {
       const matched = (workspaces || []).filter((ws) => {
         const wsCwd = String(ws.cwd || '').replace(/\/+$/, '');
@@ -81,6 +82,7 @@ export default function WorkspaceTree({agents = [], workspaces = [], selected, o
       });
       const covered = new Set();
       for (const ws of matched) {
+        placedWorkspaceIds.add(String(ws.id));
         const members = (ws.agentIds || []).map((id) => byId.get(String(id))).filter(Boolean);
         for (const m of members) covered.add(String(m.id));
         project.workspaces.push({
@@ -104,6 +106,7 @@ export default function WorkspaceTree({agents = [], workspaces = [], selected, o
     // 没有 Agent 的 workspace 也要显示（Orca 里空 worktree 同样在列表里）。
     const projectKeys = new Set(Array.from(map.keys()));
     for (const ws of workspaces || []) {
+      if (placedWorkspaceIds.has(String(ws.id))) continue;
       const wsCwd = String(ws.cwd || '').replace(/\/+$/, '');
       if (wsCwd && projectKeys.has(wsCwd)) continue;
       const parts = pathParts(wsCwd || '');
