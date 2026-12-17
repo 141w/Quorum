@@ -168,6 +168,13 @@ export class Store {
     return rows.map(rowToThread);
   }
 
+  /** 需要账本同步的线程：只取已吸附或有游标的，避免先 LIMIT 再内存过滤丢旧线程。 */
+  listSyncableThreads(limit = 200): Thread[] {
+    this.ensureSyncSchema();
+    const rows = this.db.prepare('SELECT * FROM threads WHERE sync_cursor IS NOT NULL OR attached_at IS NOT NULL ORDER BY created_at DESC LIMIT ?').all(limit) as Record<string, unknown>[];
+    return rows.map(rowToThread);
+  }
+
   /** 工作区线程直接 SQL 过滤：不要先 listThreads(500) 再在内存过滤（>500 会静默丢历史）。 */
   listWorkspaceThreads(workspaceId: string, limit = 500): Thread[] {
     const rows = this.db.prepare('SELECT * FROM threads WHERE workspace_id = ? ORDER BY created_at DESC LIMIT ?').all(workspaceId, limit) as Record<string, unknown>[];

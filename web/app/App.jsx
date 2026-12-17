@@ -193,7 +193,10 @@ export default function App({skin, setSkin}) {
 
   // 工作区会话线程来自 Hub：threads.workspace_id === 当前工作区。
   useEffect(() => {
-    if (!workspaceId || !window.shell?.workspaceThreads) { setWorkspaceServerThreads([]); return undefined; }
+    // 切换工作区时先清空：否则 B 的窗格会短暂显示 A 的线程/消息。
+    setWorkspaceServerThreads([]);
+    setWorkspaceThreadMessageMap({});
+    if (!workspaceId || !window.shell?.workspaceThreads) return undefined;
     let alive = true;
     const load = async () => {
       try {
@@ -219,16 +222,22 @@ export default function App({skin, setSkin}) {
   }, [workspaceServerThreads]);
 
   const [workspaceThreadMessageMap, setWorkspaceThreadMessageMap] = useState({});
-  const workspaceThreadSig = workspaceServerThreads.map((t) => [t.id, t.status, t.updatedAt].join(':')).join('|');
+  // 只按 (id, updatedAt) 变化增量拉取：一条线程更新不该重取整个工作区的消息。
+  const workspaceThreadSig = workspaceServerThreads.map((t) => [t.id, t.updatedAt].join(':')).join('|');
+  const loadedSigRef = useRef(new Map());
   useEffect(() => {
-    if (!workspaceServerThreads.length) { setWorkspaceThreadMessageMap({}); return undefined; }
+    if (!workspaceServerThreads.length) { loadedSigRef.current = new Map(); setWorkspaceThreadMessageMap({}); return undefined; }
     let alive = true;
+    const stale = workspaceServerThreads.filter((t) => loadedSigRef.current.get(String(t.id)) !== String(t.updatedAt ?? ''));
+    if (!stale.length) return undefined;
     void (async () => {
-      const entries = await Promise.all(workspaceServerThreads.map(async (t) => {
+      const entries = await Promise.all(stale.map(async (t) => {
         try { return [t.id, await window.__ombData?.loadThreadMessages?.(t.id)]; }
         catch { return [t.id, null]; }
       }));
-      if (alive) setWorkspaceThreadMessageMap(Object.fromEntries(entries));
+      if (!alive) return;
+      for (const t of stale) loadedSigRef.current.set(String(t.id), String(t.updatedAt ?? ''));
+      setWorkspaceThreadMessageMap((prev) => ({...prev, ...Object.fromEntries(entries)}));
     })();
     return () => { alive = false; };
   }, [workspaceThreadSig]);
@@ -669,10 +678,17 @@ export default function App({skin, setSkin}) {
 
   // 项目视图：点 Agent 时直接接力当前 workspace 线程，不再只打开一个泛化 Agent 视图。
   async function viewWorkspaceAgent(agent, group) {
-    const targetWorkspaceId = String(workspaceId || group?.workspace?.id || group?.id || '').trim();
-    let threads = workspaceServerThreads || [];
+    // 点击的工作区优先于当前打开的工作区窗格：否则会去查错工作区的线程。
+    const clickedWs = group?.workspace?.id ? String(group.workspace.id) : '';
+    const targetWorkspaceId = (clickedWs || workspaceId).trim();
+    const sameAsOpen = !!targetWorkspaceId && targetWorkspaceId === workspaceId;
+    let threads = sameAsOpen ? (workspaceServerThreads || []) : [];
     if (targetWorkspaceId && threads.length === 0 && window.shell?.workspaceThreads) {
-      try { const list = await window.shell.workspaceThreads(targetWorkspaceId); if (Array.isArray(list)) { threads = list; setWorkspaceServerThreads(list); } } catch { /* 回退 selectAgent */ }
+      try {
+        const list = await window.shell.workspaceThreads(targetWorkspaceId);
+        // 只在就是当前打开的工作区时写回 state，别把别的工作区线程塞进当前窗格。
+        if (Array.isArray(list)) { threads = list; if (sameAsOpen) setWorkspaceServerThreads(list); }
+      } catch { /* 回退 selectAgent */ }
     }
     // attach descriptor 是按 toAgent 解析的：只匹配该 Agent 作为接手方的线程，且取最新。
     const hit = threads

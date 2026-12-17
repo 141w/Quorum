@@ -122,16 +122,29 @@ async function main(): Promise<number> {
     // 账本轮询：只扫已经吸附过或已有同步游标的线程，避免全库扫描。
     // 找不到 ledger 的线程 30s 内不再重试（否则每 2.5s readdir 两个目录卡事件循环）。
     const unresolvedUntil = new Map<string, number>();
+    let syncRunning = false;
     const syncTimer = setInterval(() => {
-      const active = store.listThreads(200).filter((t) => t.syncCursor || t.attachedAt);
+      if (syncRunning) return; // 上一轮还没跑完就跳过，避免 setImmediate 队列堆积
+      syncRunning = true;
+      const active = store.listSyncableThreads(200);
+      // 清掉已不存在线程的退避记录，避免 Map 随历史线程 id 无限增长。
+      if (unresolvedUntil.size > 0) { const alive = new Set(active.map((t) => t.id)); for (const id of unresolvedUntil.keys()) if (!alive.has(id)) unresolvedUntil.delete(id); }
       const now = Date.now();
-      for (const t of active) {
-        if ((unresolvedUntil.get(t.id) ?? 0) > now) continue;
+      const pending = active.filter((t) => (unresolvedUntil.get(t.id) ?? 0) <= now);
+      // 逐个 setImmediate 分片：syncThreadNow 是同步 fs/decompress，一次跑完会卡住 HTTP/SSE。
+      const step = (i: number): void => {
+        if (i >= pending.length) { syncRunning = false; return; }
+        const t = pending[i];
         try {
           const r = transcriptSyncer.syncThreadNow(t.id);
           if (r.matched === false) unresolvedUntil.set(t.id, Date.now() + 30_000); else unresolvedUntil.delete(t.id);
-        } catch (err) { console.warn('[agent-hub] 账本同步失败 thread=' + t.id + ': ' + String(err instanceof Error ? err.message : err)); unresolvedUntil.set(t.id, Date.now() + 30_000); }
-      }
+        } catch (err) {
+          console.warn('[agent-hub] 账本同步失败 thread=' + t.id + ': ' + String(err instanceof Error ? err.message : err));
+          unresolvedUntil.set(t.id, Date.now() + 30_000);
+        }
+        setImmediate(() => step(i + 1));
+      };
+      setImmediate(() => step(0));
     }, 2500);
     syncTimer.unref?.();
     const { server } = createHttpServer(services, broadcast, sseClients);

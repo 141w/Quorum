@@ -20,6 +20,8 @@ export interface DesktopAppSpec {
   appName: string;
   processName: string;
   bundleId: string;
+  /** 支持 `open -b <bundle> <cwd>` 以目录打开（如 Qoder）。来自插件 manifest 或 shell-apps.json。 */
+  supportsOpenCwd?: boolean;
 }
 
 export interface DesktopPaneState {
@@ -246,7 +248,7 @@ export class DesktopPaneHost {
         if (!/^[a-zA-Z0-9._-]+$/.test(agentId)) continue;
         const v = value as Partial<DesktopAppSpec>;
         if (typeof v.appName !== 'string' || typeof v.processName !== 'string' || typeof v.bundleId !== 'string') continue;
-        apps[agentId] = { appName: v.appName, processName: v.processName, bundleId: v.bundleId };
+        apps[agentId] = { appName: v.appName, processName: v.processName, bundleId: v.bundleId, ...(v.supportsOpenCwd === true ? {supportsOpenCwd: true} : {}) };
       }
     } catch {
       // 没有配置文件是正常情况
@@ -285,15 +287,29 @@ export class DesktopPaneHost {
   async openDesktopSession(agentId: string, rect: Rectangle | null, nav?: {deepLink?: string; cwd?: string}): Promise<DesktopPaneState & { ok: boolean }> {
     const spec = this.getApps()[agentId];
     if (!spec) return this.fail('没有为 ' + agentId + ' 配置桌面应用');
+    const supportsOpenCwd = spec.supportsOpenCwd === true || /qoder/i.test(spec.appName);
+    let launched = false;
     if (nav?.deepLink && isAllowedDesktopDeepLink(nav.deepLink)) {
-      await execFileAsync('/usr/bin/open', [nav.deepLink], { timeout: 8000 }).catch(() => {});
-    } else if (nav?.cwd && existsSync(nav.cwd) && /qoder/i.test(spec.appName)) {
-      await execFileAsync('/usr/bin/open', ['-b', spec.bundleId, nav.cwd], { timeout: 8000 }).catch(() => {});
+      try { await execFileAsync('/usr/bin/open', [nav.deepLink], { timeout: 8000 }); launched = true; }
+      catch (err) { return this.fail('深链打开失败: ' + messageOf(err)); }
+    } else if (nav?.cwd && existsSync(nav.cwd) && supportsOpenCwd) {
+      try { await execFileAsync('/usr/bin/open', ['-b', spec.bundleId, nav.cwd], { timeout: 8000 }); launched = true; }
+      catch (err) { return this.fail('按目录打开失败: ' + messageOf(err)); }
     }
     if (!rect) {
-      await execFileAsync('/usr/bin/open', ['-b', spec.bundleId], { timeout: 8000 }).catch(async () => {
-        await execFileAsync('/usr/bin/open', ['-a', spec.appName], { timeout: 8000 });
-      });
+      this.target = { ...spec, agentId };
+      this.relative = null;
+      this.error = null;
+      if (!launched) {
+        try {
+          await execFileAsync('/usr/bin/open', ['-b', spec.bundleId], { timeout: 8000 });
+        } catch {
+          try { await execFileAsync('/usr/bin/open', ['-a', spec.appName], { timeout: 8000 }); }
+          catch (err) { return this.fail('启动桌面应用失败: ' + messageOf(err)); }
+        }
+      }
+      this.active = true;
+      this.emitState();
       return { ok: true, ...this.getState() };
     }
     return this.openWithSpec(agentId, spec, rect);

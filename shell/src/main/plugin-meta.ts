@@ -16,6 +16,7 @@ export interface PluginDesktopSpec {
   appName: string;
   processName: string;
   bundleId: string;
+  supportsOpenCwd?: boolean;
 }
 
 export interface PluginWebSpec {
@@ -70,7 +71,7 @@ interface ManifestShape {
     defaultTerminal?: string;
   };
   native?: {
-    desktop?: { appName?: string; processName?: string; bundleId?: string };
+    desktop?: { appName?: string; processName?: string; bundleId?: string; supportsOpenCwd?: boolean };
     terminal?: { command?: string };
     web?: { url?: string };
   };
@@ -182,6 +183,7 @@ export function loadTrustedPlugins(home: string): PluginMeta[] {
             appName: manifest.native.desktop.appName,
             processName: manifest.native.desktop.processName,
             bundleId: manifest.native.desktop.bundleId,
+            ...(manifest.native.desktop.supportsOpenCwd === true ? {supportsOpenCwd: true} : {}),
           }
         : null,
       terminal: manifest.native?.terminal?.command ?? null,

@@ -223,8 +223,13 @@ export function registerIpc(
     const cwd = typeof descriptor.cwd === 'string' ? descriptor.cwd : '';
     const handoffText = typeof descriptor.handoffText === 'string' ? descriptor.handoffText : '';
     if (descriptor.mode === 'web-session' && typeof descriptor.webUrl === 'string') {
-      await webPane().open(agentId, descriptor.webUrl);
-      return {mode: 'web', url: descriptor.webUrl, descriptor};
+      try {
+        await webPane().open(agentId, descriptor.webUrl);
+        return {mode: 'web', url: descriptor.webUrl, descriptor};
+      } catch (err) {
+        // 网页窗未就绪 / URL 未过白名单：回退 detail，不要整段 reject。
+        return {mode: 'detail', reason: '网页会话打开失败: ' + String(err instanceof Error ? err.message : err), descriptor};
+      }
     }
     if (descriptor.mode === 'cli-resume') {
       const cli = descriptor.cli ?? undefined;

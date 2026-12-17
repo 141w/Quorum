@@ -1068,10 +1068,20 @@ async function handle(
     const surface = url.searchParams.get('surface') || (ledgerSupported || mcpInstalled ? 'desktop' : 'terminal');
     const mode = surface === 'web' ? 'web-session' : surface === 'terminal' ? 'cli-resume' : ledgerSupported || mcpInstalled ? 'desktop-hybrid' : 'desktop-manual';
     const cli = thread.sessionId ? buildInteractiveResumeSpec(target, thread.sessionId, cwd) : null;
+    // web 接力需要真实 URL：优先线程已记录的 externalUrl，其次插件 native.web.url。
+    const pluginWebUrl = (() => {
+      try {
+        const row = loadTrustedPlugins(svc.cfg.home).find((p) => p.manifest.runtime === target.runtime || p.lock.id === target.runtime);
+        const url = row?.lock.webUrl ?? '';
+        return /^https:\/\//i.test(url) ? url : '';
+      } catch { return ''; }
+    })();
+    const webUrl = surface === 'web' ? (String(thread.externalUrl || '') || pluginWebUrl) : undefined;
+    if (surface === 'web' && !webUrl) { sendJson(res, 409, { error: '该 Agent 没有可用的网页会话地址', code: 'no_web_session' }); return; }
     const descriptor = {
       ok: true, mode, syncStrategy, threadId: thread.id, workspaceId: thread.workspaceId ?? null,
       agentId: target.id, displayName: target.displayName, runtime: target.runtime, cwd,
-      sessionId: thread.sessionId ?? null, mcpInstalled,
+      sessionId: thread.sessionId ?? null, mcpInstalled, ...(webUrl ? {webUrl} : {}),
       ...(surface === 'desktop' || surface === 'default' ? {desktop: {desktopKey: target.id, deepLink: buildDesktopDeepLink(target.runtime || target.id, thread.sessionId ?? null) ?? undefined, openCwd: Boolean(cwd)}} : {}),
       ...(cli ? {cli} : {}),
       handoffText: JSON.stringify(buildHandoff(svc.store, thread.id, 12000)),

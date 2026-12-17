@@ -416,15 +416,21 @@ export async function callMcpTool(ctx: McpContext, name: string, args: Record<st
       }
       case 'session_sync_turn': {
         const thread = resolveSessionThread(ctx, args, str, {requireToAgent: true});
+        // 先校验、后变更：assistant_message 为空时不能已经改写 sessionId。
+        const assistantMessage = str(args.assistant_message);
+        if (!assistantMessage.trim()) return { text: 'assistant_message 不能为空', isError: true };
+        const rawTurnId = str(args.turn_id);
+        if (rawTurnId && !PROVIDER_SESSION_ID_RE.test(rawTurnId)) {
+          return { text: 'turn_id 不合法：只允许以字母或数字开头，随后最多 127 位字母、数字、点、下划线、冒号或连字符', isError: true };
+        }
         const providerSessionId = validatedProviderSessionId(args, str);
-        if (providerSessionId && thread.sessionId !== providerSessionId) {
+        // thread.sessionId 是 toAgent 的原生会话 id：只有接手方才能写回。
+        if (providerSessionId && thread.toAgent === agent.id && thread.sessionId !== providerSessionId) {
           ctx.store.updateThread(thread.id, { sessionId: providerSessionId });
           thread.sessionId = providerSessionId;
         }
-        const assistantMessage = str(args.assistant_message);
-        if (!assistantMessage.trim()) return { text: 'assistant_message 不能为空', isError: true };
         const userMessage = str(args.user_message);
-        const baseId = str(args.turn_id)
+        const baseId = rawTurnId
           || Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
         const createdAt = new Date().toISOString();
         let userInserted = false;
@@ -458,14 +464,22 @@ export async function callMcpTool(ctx: McpContext, name: string, args: Record<st
           externalId: 'mcp:' + baseId + ':assistant',
           source: 'mcp-sync',
         });
-        ctx.store.updateThread(thread.id, { status: 'completed', updatedAt: new Date().toISOString() });
+        // 只在确有新消息且线程仍在途时推进终态；幂等重放不动 updatedAt，避免把线程顶到列表最前。
+        const wroteNew = userInserted || assistantInserted;
+        if (wroteNew) {
+          const latest = ctx.store.getThread(thread.id);
+          if (latest && (latest.status === 'submitted' || latest.status === 'working')) {
+            ctx.store.updateThread(thread.id, { status: 'completed', updatedAt: new Date().toISOString() });
+            thread.status = 'completed';
+          }
+        }
         return {
           text: JSON.stringify({
             thread_id: thread.id,
             turn_id: baseId,
             user_inserted: userInserted,
             assistant_inserted: assistantInserted,
-            status: 'completed',
+            status: ctx.store.getThread(thread.id)?.status ?? thread.status,
             sessionId: thread.sessionId ?? null,
           }, null, 2),
         };

@@ -223,7 +223,13 @@ export function makeAgent(partial: Partial<Agent> & { id: string; runtime: Runti
   // 桌面 Agent 老配置里常见 wakeMode=manual + wake.command=''：本机一旦探测到随包
   // DSH CLI，就把这些条目迁移成可无头唤醒的成员。显式非空 wake.command 永远优先。
   const bundledDsh = resolveBundledDesktopCli('dsh');
-  const hasExplicitCommand = typeof partial.wake?.command === 'string' && partial.wake.command.trim().length > 0;
+  const wakeCommand = typeof partial.wake?.command === 'string' ? partial.wake.command.trim() : '';
+  const wakeArgs = Array.isArray(partial.wake?.args) ? partial.wake.args.map(String) : [];
+  // 上一版本落盘的 dsh 默认 wake（command 'dsh' + headless/- + parse raw）也算「未配置」，需要迁移。
+  const isLegacyDshDefaultWake = wakeCommand === 'dsh'
+    && partial.wake?.parse === 'raw'
+    && wakeArgs.length === 2 && wakeArgs[0] === 'headless' && wakeArgs[1] === '-';
+  const hasExplicitCommand = wakeCommand.length > 0 && !isLegacyDshDefaultWake;
   const dshIdentity = ['dsh-desktop', 'dsh-main'].some((key) => key === partial.runtime || key === partial.id);
   const dshFamilyManual = partial.wakeMode === 'manual'
     && (canonicalRuntime(partial.runtime) === 'dsh' || canonicalRuntime(partial.id) === 'dsh');
@@ -237,7 +243,7 @@ export function makeAgent(partial: Partial<Agent> & { id: string; runtime: Runti
       : partial.id === 'steward' || partial.id === 'quorum' ? 'quorum' : 'member');
   const wake = hardenConsultWake(
     useBundledDshWake
-      ? defaultWakeSpec('dsh')
+      ? {...(partial.wake ?? {}), ...defaultWakeSpec('dsh')}
       : partial.wake ?? (wakeMode === 'consult' ? defaultWakeSpec(partial.runtime) : { command: '', args: [], stdinPrompt: true, parse: 'raw' }),
   );
   return {

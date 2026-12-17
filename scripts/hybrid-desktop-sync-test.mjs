@@ -17,7 +17,7 @@ const dsh = {runtime:'dsh', wake:{command:'dsh', args:['--profile','headless','-
 const stdout = '{"type":"session","id":"session-09542ec3-d0e0-44e1-a6f9-122915138a55"}\n{"type":"assistant/message","seq":5,"data":{"message":{"content":[{"type":"text","text":"ok"}]}}}';
 assert.equal(extractProviderSessionId(dsh, stdout), 'session-09542ec3-d0e0-44e1-a6f9-122915138a55');
 assert.deepEqual(buildHeadlessResumeArgs(dsh, 'session-abc'), ['--profile','headless','--json','--session-id','session-abc','-']);
-assert.equal(isDesktopSessionLocked('dsh-desktop', '/Users/demo/project', 'session-abc').locked, false);
+assert.equal(isDesktopSessionLocked('dsh-desktop', '/Users/demo/project', 'session-abc', {dshHome: join(tmpdir(), 'quorum-no-such-dsh-home')}).locked, false);
 console.log('hybrid-desktop-sync-test: all passed');
 // HIGH fix regressions
 {
@@ -34,8 +34,13 @@ console.log('hybrid-desktop-sync-test: all passed');
     const manual = makeAgent({id:'dsh-desktop',runtime:'dsh-desktop',wakeMode:'manual'});
     assert.equal(manual.wakeMode, 'manual');
     const legacy = makeAgent({id:'dsh-desktop',runtime:'dsh-desktop',wakeMode:'manual'}, {legacyDshMigration:true});
-    const cli = resolveBundledDesktopCli('dsh');
-    assert.equal(legacy.wakeMode, cli ? 'consult' : 'manual');
+    // 两个分支都确定性覆盖：不依赖本机是否装了 DeepSeek Harness.app。
+    process.env.QUORUM_DESKTOP_CLI_PROBE = '0';
+    assert.equal(makeAgent({id:'dsh-desktop',runtime:'dsh-desktop',wakeMode:'manual'}, {legacyDshMigration:true}).wakeMode, 'manual');
+    process.env.QUORUM_DESKTOP_CLI_PROBE = '1';
+    assert.equal(makeAgent({id:'dsh-desktop',runtime:'dsh-desktop',wakeMode:'manual'}, {legacyDshMigration:true}).wakeMode, 'consult');
+    delete process.env.QUORUM_DESKTOP_CLI_PROBE;
+    assert.equal(legacy.wakeMode, resolveBundledDesktopCli('dsh') ? 'consult' : 'manual');
     const cfg = defaultConfig(home);
     cfg.limits = {...cfg.limits, maxHops: 1, ratePerMin: 100};
     const human = makeAgent({id:'human',runtime:'human',wakeMode:'manual',role:'human'});

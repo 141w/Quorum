@@ -33,11 +33,18 @@ export function encodeDshCwdDir(cwd: string): string {
   return out + '--';
 }
 
+/** DSH 会话根目录：DSH_HOME 优先，其次 ~/.dsh。锁检测与账本同步必须共用。 */
+export function resolveDshHome(): string {
+  const env = String(process.env.DSH_HOME || '').trim();
+  return env || join(homedir(), '.dsh');
+}
+
 /** 随包 CLI 的候选路径（生产探测与测试共用，避免路径字面量漂移）。 */
-export function bundledDesktopCliCandidates(runtimeOrId: string): string[] {
+export function bundledDesktopCliCandidates(runtimeOrId: string, homeOverride?: string): string[] {
   const family = canonicalRuntime(runtimeOrId);
+  const home = homeOverride ?? homedir();
   if (family === 'dsh') {
-    return ['/Applications', join(homedir(), 'Applications')]
+    return ['/Applications', join(home, 'Applications')]
       .map((root) => join(root, 'DeepSeek Harness.app', 'Contents', 'Resources', 'runtime', 'cli', 'bin', 'dsh'));
   }
   if (family === 'qoder') {
@@ -51,8 +58,12 @@ export function bundledDesktopCliCandidates(runtimeOrId: string): string[] {
 }
 
 /** 探测随包 CLI；本机 DeepSeek Harness 有内置 dsh，不依赖全局 PATH。 */
-export function resolveBundledDesktopCli(runtimeOrId: string): string | null {
-  for (const p of bundledDesktopCliCandidates(runtimeOrId)) if (existsSync(p)) return p;
+export function resolveBundledDesktopCli(runtimeOrId: string, homeOverride?: string): string | null {
+  // QUORUM_DESKTOP_CLI_PROBE=0/1 让测试确定性地覆盖「无/有随包 CLI」两个分支。
+  const probe = String(process.env.QUORUM_DESKTOP_CLI_PROBE ?? '').trim();
+  if (probe === '0') return null;
+  if (probe === '1') return bundledDesktopCliCandidates(runtimeOrId, homeOverride)[0] ?? null;
+  for (const p of bundledDesktopCliCandidates(runtimeOrId, homeOverride)) if (existsSync(p)) return p;
   return null;
 }
 
@@ -79,7 +90,7 @@ export function isDesktopSessionLocked(
   if (!isSafeProviderSessionId(sessionId)) return { locked: false };
   const family = canonicalRuntime(runtimeOrId);
   if (family === 'dsh') {
-    const dshHome = overrides?.dshHome || process.env.DSH_HOME || join(homedir(), '.dsh');
+    const dshHome = overrides?.dshHome || resolveDshHome();
     const base = sessionId.replace(/^session-/, '');
     for (const dir of Array.from(new Set(['session-' + base, base]))) {
       const lock = join(dshHome, 'sessions', encodeDshCwdDir(cwd), dir, 'session.lock');

@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import * as zlib from 'node:zlib';
 import type { Store } from './store.js';
 import type { HubConfig, Message, Thread } from './types.js';
-import { encodeDshCwdDir } from './desktop-runtime.js';
+import { encodeDshCwdDir, resolveDshHome } from './desktop-runtime.js';
 
 type LedgerRuntime = 'dsh' | 'claude';
 type LedgerRecord = {seq?: unknown; type?: unknown; isMeta?: boolean; time?: unknown; timestamp?: unknown; message?: {content?: unknown}; data?: {content?: unknown; message?: {content?: unknown}}; [key: string]: unknown};
@@ -101,7 +101,7 @@ export class TranscriptSyncer {
     this.store = store;
     this.getConfig = getConfig;
     this.getPort = getPort;
-    this.dshHome = overrides?.dshHome ?? join(homedir(), '.dsh');
+    this.dshHome = overrides?.dshHome ?? resolveDshHome();
     this.claudeHome = overrides?.claudeHome ?? join(homedir(), '.claude');
   }
 
