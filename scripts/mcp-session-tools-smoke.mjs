@@ -112,6 +112,11 @@ try {
   const missingSync = await callMcpTool(ctx, 'session_sync_turn', { thread_id: 'thr_missing_xyz', assistant_message: 'x' });
   check('session_sync_turn 显式 thread_id 不存在时报错', missingSync.isError === true && String(missingSync.text).includes('线程不存在'), missingSync.text);
   check('显式不存在不会误写其它线程', store.listMessages('thr_mcp_desk').length === 4);
+  console.log('7) 同 turn_id 跨线程不撞主键');
+  store.insertThread({id:'thr_mcp_desk2', fromAgent:'human', toAgent:'dsh-desktop', title:'second', status:'working', hop:1, tokensUsed:0, resolution:'', createdAt:now, updatedAt:now, workspaceId:'ws_demo', cwd:'/tmp/ws-demo'});
+  const sameTurn = await callMcpTool(ctx, 'session_sync_turn', { thread_id:'thr_mcp_desk2', user_message:'hi2', assistant_message:'yo2', turn_id:'turn_01' });
+  const sameJson = JSON.parse(sameTurn.text);
+  check('同 turn_id 跨线程不撞主键', sameTurn.isError === undefined && sameJson.user_inserted === true && sameJson.assistant_inserted === true && store.listMessages('thr_mcp_desk2').length === 2, sameTurn.text);
 } finally {
   store.close();
 }

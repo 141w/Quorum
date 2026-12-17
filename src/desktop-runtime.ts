@@ -20,10 +20,17 @@ export function isSafeProviderSessionId(value: unknown): value is string {
   return typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(value);
 }
 
-/** DSH 会话目录名规则：/Users/foo/bar -> --Users-foo-bar--。 */
+/** DSH 会话目录名规则（与 transcript-sync.encodeDshCwd 一致）：/ 与 [A-Za-z0-9._~-] 之外字符转 ~XXXX。 */
 export function encodeDshCwdDir(cwd: string): string {
-  const trimmed = String(cwd || '').replace(/\/+$/, '');
-  return '--' + trimmed.replace(/^\/+/, '').replace(/\//g, '-') + '--';
+  const core = String(cwd || '').replace(/^\/+|\/+$/g, '');
+  let out = '--';
+  for (let i = 0; i < core.length; i++) {
+    const ch = core[i];
+    if (ch === '/') out += '-';
+    else if (/[A-Za-z0-9._~-]/.test(ch)) out += ch;
+    else out += '~' + core.charCodeAt(i).toString(16).toUpperCase().padStart(4, '0');
+  }
+  return out + '--';
 }
 
 /** 探测随包 CLI；本机 DeepSeek Harness 有内置 dsh，不依赖全局 PATH。 */
@@ -71,9 +78,11 @@ export function isDesktopSessionLocked(
   const family = canonicalRuntime(runtimeOrId);
   if (family === 'dsh') {
     const dshHome = overrides?.dshHome || process.env.DSH_HOME || join(homedir(), '.dsh');
-    const dir = sessionId.startsWith('session-') ? sessionId : 'session-' + sessionId;
-    const lock = join(dshHome, 'sessions', encodeDshCwdDir(cwd), dir, 'session.lock');
-    if (existsSync(lock)) return { locked: true, reason: '该会话已在 DeepSeek Harness 桌面端打开并占用，请直接在吸附窗口继续输入' };
+    const base = sessionId.replace(/^session-/, '');
+    for (const dir of Array.from(new Set(['session-' + base, base]))) {
+      const lock = join(dshHome, 'sessions', encodeDshCwdDir(cwd), dir, 'session.lock');
+      if (existsSync(lock)) return { locked: true, reason: '该会话已在 DeepSeek Harness 桌面端打开并占用，请直接在吸附窗口继续输入' };
+    }
   }
   if (family === 'codex') {
     const codexHome = overrides?.codexHome || process.env.CODEX_HOME || join(homedir(), '.codex');

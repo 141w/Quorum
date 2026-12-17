@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {existsSync, mkdtempSync, rmSync} from 'node:fs';
+import {existsSync, mkdtempSync, rmSync, mkdirSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {canonicalRuntime, buildDesktopDeepLink, encodeDshCwdDir, isDesktopSessionLocked, isSafeProviderSessionId} from '../dist/desktop-runtime.js';
@@ -47,6 +47,12 @@ console.log('hybrid-desktop-sync-test: all passed');
     await router.ask(human, {to:'hop-worker', question:'again', threadId:'thr_hop', wait:true});
     assert.equal(store.getThread('thr_hop').hop, 1);
     assert.equal(store.getThread('thr_hop').status, 'completed');
+    assert.equal(store.getThread('thr_hop').cwd, home);
+    assert.equal(encodeDshCwdDir('/Users/demo/My Project'), '--Users-demo-My~0020Project--');
+    const lockHome = join(home, 'dsh-home');
+    mkdirSync(join(lockHome, 'sessions', '--Users-demo-My~0020Project--', 'session-abc'), {recursive:true});
+    writeFileSync(join(lockHome, 'sessions', '--Users-demo-My~0020Project--', 'session-abc', 'session.lock'), '');
+    assert.equal(isDesktopSessionLocked('dsh', '/Users/demo/My Project', 'session-abc', {dshHome: lockHome}).locked, true);
     store.close();
   } finally { rmSync(home, {recursive:true, force:true}); }
 }

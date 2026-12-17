@@ -249,7 +249,7 @@ async function handle(
         // 会话令牌绑定了线程：跨线程调 thread_send / delegate_task 必须拒绝，
         // 否则一个子任务的令牌能操作别人的线程。
         const boundThread = auth.sessionClaims?.thread ?? null;
-        if (boundThread && (name === 'thread_send' || name === 'delegate_task')) {
+        if (boundThread && (name === 'thread_send' || name === 'delegate_task' || name === 'session_bind' || name === 'session_sync_turn')) {
           const scopeKey = name === 'delegate_task' ? 'parentThreadId' : 'thread_id';
           const argsAny = args as Record<string, unknown>;
           const rawTarget = argsAny[scopeKey];

@@ -428,7 +428,7 @@ export async function callMcpTool(ctx: McpContext, name: string, args: Record<st
         let userInserted = false;
         if (userMessage.trim()) {
           userInserted = ctx.store.insertSyncedMessage({
-            id: 'mcp_' + baseId + '_user',
+            id: 'mcp_' + thread.id + '_' + baseId + '_user',
             threadId: thread.id,
             from: 'human',
             to: [agent.id],
@@ -443,7 +443,7 @@ export async function callMcpTool(ctx: McpContext, name: string, args: Record<st
           });
         }
         const assistantInserted = ctx.store.insertSyncedMessage({
-          id: 'mcp_' + baseId + '_assistant',
+          id: 'mcp_' + thread.id + '_' + baseId + '_assistant',
           threadId: thread.id,
           from: agent.id,
           to: ['human'],

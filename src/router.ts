@@ -86,7 +86,7 @@ export class Router {
     if (!question) throw new HubError('question 不能为空', 'empty_question', 400);
 
     const timeoutS = Math.min(Math.max(1, input.timeoutS ?? this.cfg.limits.consultTimeoutS), 600);
-    const effectiveCwd = String(input.cwd || target.cwd || '').trim();
+    let effectiveCwd = String(input.cwd || target.cwd || '').trim();
 
     // 所有「会拒绝」的检查都必须在建线程之前：否则被拒的请求会留下一条
     // 永远 submitted 的孤儿线程（实测踩过：连问 4 次，前 3 次 429，日志里多 3 条没下文的线程）。
@@ -108,7 +108,9 @@ export class Router {
       if (existing.status === 'canceled' || existing.status === 'failed') {
         throw new HubError('线程已结束，不能续接: ' + input.threadId, 'thread_closed', 400);
       }
-      const lockCwd = effectiveCwd || existing.cwd || target.cwd;
+      // 续接时 existing.cwd 优先于 target.cwd：否则不传 cwd 的续接会把工作区目录覆盖成 Agent 默认目录。
+      effectiveCwd = String(input.cwd || existing.cwd || target.cwd || '').trim();
+      const lockCwd = effectiveCwd;
       if (existing.sessionId && resolveCapabilities(target).sessionResume) {
         const lock = isDesktopSessionLocked(target.runtime || target.id, lockCwd, existing.sessionId);
         if (lock.locked) throw new HubError(lock.reason || '桌面会话正在使用', 'desktop_session_locked', 409);

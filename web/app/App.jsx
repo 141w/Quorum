@@ -685,6 +685,8 @@ export default function App({skin, setSkin}) {
     if (threadId) void syncThreadTurn(threadId);
     await closeNative();
     setNative(null);
+    // openSettings/openMarket 关 native 后不会再改选中态：补回会诊页回落，避免侧栏高亮 agent 但主区是 ChatView。
+    if (!workspacePane && selected !== 'quorum') { setSelected('quorum'); writeLastView('quorum'); }
   }
 
   async function backFromNative() {
