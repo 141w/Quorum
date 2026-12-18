@@ -90,9 +90,9 @@ export function ensureDshFocusBridge(): { ok: boolean; pluginDir: string; reason
     ].join('\n').replaceAll('__TOKEN__', token) + '\n', 0o600) || changed;
 
     const patch = join(profileRoot(), 'cordis.patch.yml');
-    if (!existsSync(patch)) writeFileSync(patch, '[]\n', 'utf8');
+    if (!existsSync(patch)) writeFileSync(patch, '', 'utf8');
     const text = readFileSync(patch, 'utf8');
-    const topLevelSeq = /^\s*-\s/m.test(text) || /^\s*\[\s*\]/.test(text);
+    const topLevelSeq = /^\s*-\s/m.test(text) || /^\s*$/.test(text);
     if (topLevelSeq && !text.includes(PLUGIN_ID)) {
       const backup = patch + '.bak.' + Date.now();
       try { copyFileSync(patch, backup); } catch { /* 备份失败不阻塞 */ }

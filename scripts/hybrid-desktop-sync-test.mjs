@@ -18,7 +18,7 @@ assert.equal(encodeDshCwdDir('/Users/demo/project'), '--Users-demo-project--');
 const dsh = {runtime:'dsh', wake:{command:'dsh', args:['--profile','headless','--json','-'], stdinPrompt:true, parse:'jsonl'}};
 const stdout = '{"type":"session","id":"session-09542ec3-d0e0-44e1-a6f9-122915138a55"}\n{"type":"assistant/message","seq":5,"data":{"message":{"content":[{"type":"text","text":"ok"}]}}}';
 assert.equal(extractProviderSessionId(dsh, stdout), 'session-09542ec3-d0e0-44e1-a6f9-122915138a55');
-assert.deepEqual(buildHeadlessResumeArgs(dsh, 'session-abc'), ['--profile','headless','--json','--session-id','session-abc','-']);
+assert.deepEqual(buildHeadlessResumeArgs(dsh, 'session-abc'), ['--profile','headless','--json','--session-id','session-abc']);
 assert.equal(isDesktopSessionLocked('dsh-desktop', '/Users/demo/project', 'session-abc', {dshHome: join(tmpdir(), 'quorum-no-such-dsh-home')}).locked, false);
 console.log('hybrid-desktop-sync-test: all passed');
 // HIGH fix regressions

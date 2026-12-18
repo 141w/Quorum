@@ -926,7 +926,7 @@ export default function App({skin, setSkin}) {
         isOpen={!!resumeConfirm}
         onOpenChange={(open) => { if (!open) setResumeConfirm(null); }}
         title="在 Agent 原生会话中继续此会话？"
-        description={(resumeConfirm ? ['目录：' + (resumeConfirm.descriptor.cwd || ''), '命令：' + (resumeConfirm.descriptor.command || ''), '（执行后原生回复不会回写 Hub）'].join('\n') : '')}
+        description={(resumeConfirm ? ['目录：' + (resumeConfirm.descriptor.cwd || ''), '命令：' + ((resumeConfirm.descriptor.argv || []).join(' ') || ''), '（执行后原生回复不会回写 Hub）'].join('\n') : '')}
         cancelLabel="取消"
         actionLabel="打开原生会话"
         onAction={() => void runResumeConfirmed()}

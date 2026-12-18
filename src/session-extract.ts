@@ -38,12 +38,9 @@ export function buildHeadlessResumeArgs(agent: Pick<Agent, 'runtime' | 'wake'>, 
   const rawArgs = Array.isArray(agent.wake?.args) ? agent.wake.args : [];
   if (family === 'dsh') {
     const args: string[] = [];
-    const raw = rawArgs;
-    for (let i = 0; i < raw.length; i++) { if (raw[i] === '--session-id') { i++; continue; } args.push(raw[i]); }
-    const dash = args.lastIndexOf('-');
-    const insertAt = dash >= 0 ? dash : args.length;
-    args.splice(insertAt, 0, '--session-id', sessionId);
-    return args;
+    for (let i = 0; i < rawArgs.length; i++) { if (rawArgs[i] === '--session-id') { i++; continue; } args.push(rawArgs[i]); }
+    // Headless continuation no longer uses '-' stdin marker; prompt is injected by Waker/stdinPrompt flow.
+    return [...args.filter((a) => a !== '-'), '--session-id', sessionId];
   }
   if (family === 'claude') {
     const args: string[] = [];

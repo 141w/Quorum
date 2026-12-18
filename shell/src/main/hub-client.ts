@@ -63,7 +63,6 @@ export interface ThreadResumeDescriptor {
   workspaceId?: string | null;
   cwd?: string;
   sessionId?: string;
-  command?: string;
   argv?: string[];
   newTab?: boolean;
   warnings?: string[];
@@ -83,6 +82,7 @@ export interface ThreadAttachDescriptor {
   mcpInstalled?: boolean;
   desktop?: { desktopKey?: string; deepLink?: string; openCwd?: boolean };
   cli?: { command?: string; args?: string[] } | null;
+  webUrl?: string;
   handoffText?: string;
   warnings?: string[];
   reason?: string;
@@ -334,10 +334,11 @@ export class HubClient {
     } catch { return 120000; }
   }
 
-  async postWorkspaceMessage(id: string, input: { text: string; to?: string; wait?: boolean }): Promise<Record<string, unknown> & { threadId?: string }> {
+  async postWorkspaceMessage(id: string, input: { text: string; to?: string; wait?: boolean; new_thread?: boolean }): Promise<Record<string, unknown> & { threadId?: string }> {
     const wait = input.wait === true; // default non-blocking: request()默认8s，wait:true 由 hub.json limits.consultTimeoutS 决定
     const body: Record<string, unknown> = { text: input.text, wait };
     if (input.to) body.to = input.to;
+    if (input.new_thread === true) body.new_thread = true;
     return this.request('/v1/workspaces/' + encodeURIComponent(id) + '/messages', { method: 'POST', body: JSON.stringify(body) }, wait ? this.consultTimeoutMs() : 8000);
   }
 

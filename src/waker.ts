@@ -375,8 +375,7 @@ export function parseOutput(spec: WakeSpec, stdout: string): string {
       try {
         const obj = JSON.parse(line) as Record<string, unknown>;
         const type = typeof obj.type === 'string' ? obj.type : '';
-        if (typeof obj.result === 'string') last.push(obj.result);
-        else if (typeof obj.text === 'string') last.push(obj.text);
+        if ((type === 'result' || type === 'final') && typeof obj.result === 'string') last.push(obj.result);
         else if (type === 'assistant/message' && obj.data && typeof obj.data === 'object') {
           const data = obj.data as { message?: { content?: unknown[] } };
           const blocks = data.message?.content ?? [];

@@ -118,15 +118,23 @@ export class TranscriptSyncer {
     const thread = this.store.getThread(threadId);
     if (!thread) return { inserted: 0, sessionId: null, matched: false };
 
-    const cursor = parseCursor(thread.syncCursor);
+    let cursor = parseCursor(thread.syncCursor);
     const fallbackCreatedAt = thread.updatedAt || new Date().toISOString();
     const cwds = this.cwdCandidates(thread);
+    const hint = this.runtimeHint(thread);
     const safeSessionId = typeof thread.sessionId === 'string' && isSafeProviderSessionId(thread.sessionId) ? thread.sessionId : null;
     const safeThreadId = isSafeProviderSessionId(thread.id) ? thread.id : null;
-    const ids = [safeSessionId, safeThreadId].filter((id: unknown): id is string => typeof id === 'string' && !!id);
-    if (!ids.length) return { inserted: 0, sessionId: thread.sessionId ?? null, matched: false };
-
-    const hint = this.runtimeHint(thread);
+    let ids = [safeSessionId, safeThreadId].filter((id: unknown): id is string => typeof id === 'string' && !!id);
+    if (!ids.length) {
+      // 设计中的后置认领：attachedAt 之后新出现的 provider session 文件自动回填 sessionId。
+      const discovered = this.discoverSession(thread, hint);
+      if (!discovered) return { inserted: 0, sessionId: null, matched: false };
+      this.store.updateThread(thread.id, { sessionId: discovered.sessionId, syncCursor: 'seq:0' });
+      thread.sessionId = discovered.sessionId;
+      thread.syncCursor = 'seq:0';
+      cursor = parseCursor(thread.syncCursor);
+      ids = [discovered.sessionId, safeThreadId].filter((id: unknown): id is string => typeof id === 'string' && !!id);
+    }
     const order: LedgerRuntime[] = hint === 'dsh' ? ['dsh', 'claude', 'qoder']
       : hint === 'claude' ? ['claude', 'qoder', 'dsh']
       : hint === 'qoder' ? ['qoder', 'claude', 'dsh']
@@ -146,6 +154,43 @@ export class TranscriptSyncer {
       return { inserted: result.inserted, sessionId: found.sessionId ?? thread.sessionId ?? null, matched: true };
     }
     return { inserted: 0, sessionId: thread.sessionId ?? null, matched: false };
+  }
+
+  private claimedSessionIds(): Set<string> {
+    const out = new Set<string>();
+    try { for (const t of this.store.listThreads(500)) { if (t.sessionId) out.add(t.sessionId); } } catch { /* 读失败不阻塞认领 */ }
+    return out;
+  }
+
+  private discoverSession(thread: Thread, hint: LedgerRuntime | null): { sessionId: string } | null {
+    if (thread.sessionId || !thread.attachedAt || !thread.cwd) return null;
+    const attachedAt = Date.parse(thread.attachedAt);
+    if (!Number.isFinite(attachedAt)) return null;
+    const cutoff = attachedAt - 2000;
+    const claimed = this.claimedSessionIds();
+    const cwd = String(thread.cwd || '');
+    const candidates: Array<{ sessionId: string; path: string; mtimeMs: number }> = [];
+    const dshRoot = join(this.dshHome, 'sessions', encodeDshCwdDir(cwd));
+    if (existsSync(dshRoot)) {
+      for (const entry of readdirSync(dshRoot, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const p = join(dshRoot, entry.name, 'session.v4.jsonl.zstd');
+        if (!existsSync(p)) continue;
+        try { const st = statSync(p); if (st.mtimeMs < cutoff) continue; const sessionId = entry.name.startsWith('session-') ? entry.name.slice('session-'.length) : entry.name; if (!isSafeProviderSessionId(sessionId) || claimed.has(sessionId)) continue; candidates.push({ sessionId, path: p, mtimeMs: st.mtimeMs }); } catch { /* continue */ }
+      }
+    }
+    const encoded = encodeClaudeCwd(cwd);
+    const roots = [join(this.claudeHome, 'projects'), join(homedir(), '.qoder', 'projects'), join(homedir(), '.qoder-cn', 'projects')];
+    for (const root of roots) {
+      const dir = join(root, encoded);
+      if (!existsSync(dir)) continue;
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (!entry.isFile() || !entry.name.endsWith('.jsonl')) continue;
+        const p = join(dir, entry.name);
+        try { const st = statSync(p); if (st.mtimeMs < cutoff) continue; const sessionId = entry.name.slice(0, -'.jsonl'.length); if (!isSafeProviderSessionId(sessionId) || claimed.has(sessionId)) continue; candidates.push({ sessionId, path: p, mtimeMs: st.mtimeMs }); } catch { /* continue */ }
+      }
+    }
+    return candidates.sort((a, b) => b.mtimeMs - a.mtimeMs)[0] ?? null;
   }
 
   private cwdCandidates(thread: Thread): string[] {

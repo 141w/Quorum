@@ -83,6 +83,12 @@ const PRIVATE_URL_NETS = new BlockList();
 for (const [addr, prefix] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16], ['224.0.0.0', 4], ['240.0.0.0', 4]] as Array<[string, number]>) PRIVATE_URL_NETS.addSubnet(addr, prefix, 'ipv4');
 for (const [addr, prefix] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]] as Array<[string, number]>) PRIVATE_URL_NETS.addSubnet(addr, prefix, 'ipv6');
 
+function threadBindingError(auth: { sessionClaims?: { thread: string | null } | null }, id: string): string | null {
+  const bound = auth.sessionClaims?.thread ?? null;
+  if (!bound) return null;
+  return id === bound ? null : '会话令牌绑定线程 ' + bound + '，不能操作 ' + id;
+}
+
 function validWorkspaceCwd(raw: string): boolean {
   const cwd = String(raw || '').trim();
   if (!cwd || !isAbsolute(cwd) || !existsSync(cwd)) return false;
@@ -1072,6 +1078,7 @@ async function handle(
   if (req.method === 'GET' && path.startsWith('/v1/threads/') && path.endsWith('/resume')) {
     requireCap(auth, 'write');
     const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/resume'.length));
+    const binding = threadBindingError(auth, id); if (binding) { sendJson(res, 403, {error: binding, code: 'thread_bound'}); return; }
     const thread = svc.store.getThread(id);
     if (!thread) { sendJson(res, 404, {supported: false, reason: '线程不存在', code: 'thread_not_found'}); return; }
     const target = svc.cfg.agents.find((a) => a.id === thread.toAgent);
@@ -1095,7 +1102,6 @@ async function handle(
       workspaceId: thread.workspaceId ?? null,
       cwd,
       sessionId: thread.sessionId,
-      command: [spec.command, ...spec.args].join(' '),
       argv: [spec.command, ...spec.args],
       newTab: true,
       handoffAt: thread.handoffAt ?? null,
@@ -1108,6 +1114,7 @@ async function handle(
   if (req.method === 'POST' && path.startsWith('/v1/threads/') && path.endsWith('/handoff-confirm')) {
     requireCap(auth, 'write');
     const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/handoff-confirm'.length));
+    const binding = threadBindingError(auth, id); if (binding) { sendJson(res, 403, {error: binding, code: 'thread_bound'}); return; }
     const thread = svc.store.getThread(id);
     if (!thread) { sendJson(res, 404, {error: '线程不存在', code: 'thread_not_found'}); return; }
     const at = thread.handoffAt || new Date().toISOString();
@@ -1120,6 +1127,7 @@ async function handle(
     // GET 但会写 attached_at/同步消息：按 write 能力收口。
     requireCap(auth, 'write');
     const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/attach'.length));
+    const binding = threadBindingError(auth, id); if (binding) { sendJson(res, 403, {error: binding, code: 'thread_bound'}); return; }
     const thread = svc.store.getThread(id);
     if (!thread) { sendJson(res, 404, { error: '线程不存在', code: 'thread_not_found' }); return; }
     const target = svc.cfg.agents.find((a) => a.id === thread.toAgent);
@@ -1138,7 +1146,7 @@ async function handle(
       try {
         const row = loadTrustedPlugins(svc.cfg.home).find((p) => p.manifest.runtime === target.runtime || p.lock.id === target.runtime || canonicalRuntime(p.manifest.runtime) === family || p.lock.id === family);
         const url = row?.lock.webUrl ?? '';
-        return /^https:\/\//i.test(url) ? url : '';
+        return isPublicHttpsUrl(url) ? url : '';
       } catch { return ''; }
     })();
     const storedUrl = String(thread.externalUrl || '');
@@ -1164,6 +1172,7 @@ async function handle(
   if (path.startsWith('/v1/threads/') && path.endsWith('/sync-turn') && req.method === 'POST') {
     requireCap(auth, 'write');
     const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/sync-turn'.length));
+    const binding = threadBindingError(auth, id); if (binding) { sendJson(res, 403, {error: binding, code: 'thread_bound'}); return; }
     const thread = svc.store.getThread(id);
     if (!thread) { sendJson(res, 404, { error: '线程不存在', code: 'thread_not_found' }); return; }
     const body = await readJson(req);
@@ -1180,6 +1189,7 @@ async function handle(
   if (path.startsWith('/v1/threads/') && path.endsWith('/external-url') && req.method === 'PATCH') {
     requireCap(auth, 'write');
     const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/external-url'.length));
+    const binding = threadBindingError(auth, id); if (binding) { sendJson(res, 403, {error: binding, code: 'thread_bound'}); return; }
     const thread = svc.store.getThread(id);
     if (!thread) { sendJson(res, 404, { error: '线程不存在', code: 'thread_not_found' }); return; }
     const body = await readJson(req);
