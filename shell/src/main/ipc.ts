@@ -242,6 +242,7 @@ export function registerIpc(
       catch (err) { return {mode: 'detail', reason: '生成启动脚本失败: ' + String(err instanceof Error ? err.message : err), descriptor}; }
       const openErr = await shell.openPath(launcher);
       if (openErr) return {mode: 'detail', reason: '打开启动脚本失败: ' + openErr, descriptor};
+      try { await hub.markThreadHandoff(threadId); } catch { /* 标记失败不回滚已打开 */ }
       if (handoffText && !sessionId) clipboard.writeText(handoffText);
       return {mode: 'terminal', launcher, descriptor};
     }
@@ -250,7 +251,9 @@ export function registerIpc(
     }
     const runtime = String(descriptor.runtime || agentId);
     const apps = desktopPane().getApps();
-    const desktopKey = [agentId, runtime, runtime.toLowerCase()].find((k) => k && Object.prototype.hasOwnProperty.call(apps, k)) || agentId;
+    const resolvedKey = [agentId, runtime, runtime.toLowerCase()].find((k) => k && Object.prototype.hasOwnProperty.call(apps, k));
+    if (!resolvedKey) return {mode: 'detail', reason: '没有为 ' + runtime + ' 配置桌面应用，不能走桌面接力', descriptor};
+    const desktopKey = resolvedKey;
     const deepLink = descriptor.desktop?.deepLink;
     let focusInstalledNow = false;
     if (isDshFamily(runtime) && sessionId) {

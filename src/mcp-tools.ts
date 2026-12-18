@@ -7,6 +7,7 @@ import { HUB_VERSION, resolveCapabilities } from './config.js';
 import { isQuorumRole } from './types.js';
 import { buildHandoff } from './handoff.js';
 import { clamp } from './util.js';
+import { createHash } from 'node:crypto';
 import type { Agent, HubConfig, Thread } from './types.js';
 import type { Store } from './store.js';
 import type { Orchestrator } from './orchestration.js';
@@ -417,6 +418,9 @@ export async function callMcpTool(ctx: McpContext, name: string, args: Record<st
       }
       case 'session_sync_turn': {
         const thread = resolveSessionThread(ctx, args, str, {requireToAgent: true});
+        if (thread.fromAgent !== 'human' && thread.fromAgent !== 'quorum' && thread.fromAgent !== 'steward') {
+          return {text: '不能向 Agent→Agent 线程写入人类消息: ' + thread.id, isError: true};
+        }
         // 先校验、后变更：assistant_message 为空时不能已经改写 sessionId。
         const rawAssistantMessage = str(args.assistant_message);
         if (!rawAssistantMessage.trim()) return { text: 'assistant_message 不能为空', isError: true };
@@ -433,8 +437,9 @@ export async function callMcpTool(ctx: McpContext, name: string, args: Record<st
           thread.sessionId = providerSessionId;
         }
         const userMessage = clamp(str(args.user_message), maxReplyChars);
-        const baseId = rawTurnId
-          || Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+        // 不传 turn_id 时按归一化消息内容生成确定性幂等键，避免网络重试产生重复气泡。
+        const autoSeed = createHash('sha256').update(assistantMessage + '\n---\n' + userMessage).digest('hex').slice(0, 24);
+        const baseId = rawTurnId || 'auto-' + autoSeed;
         const createdAt = new Date().toISOString();
         let userInserted = false;
         if (userMessage.trim()) {
@@ -461,7 +466,7 @@ export async function callMcpTool(ctx: McpContext, name: string, args: Record<st
           type: 'answer',
           text: assistantMessage,
           context: null,
-          hop: 1,
+          hop: thread.hop,
           status: 'answered',
           createdAt: new Date(Date.now() + 1).toISOString(),
           externalId: 'mcp:' + baseId + ':assistant',

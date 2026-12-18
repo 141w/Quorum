@@ -247,6 +247,7 @@ export default function App({skin, setSkin}) {
 
   // 在 Agent 原生会话中继续：命令由 Hub 生成，这里只传 threadId。
   async function continueInAgent(agent, group) {
+    if (group && !group.workspace?.id) { showToast({body: '未创建的工作区不能接力原生会话', type: 'info', uniqueID: 'resume-unmanaged'}); return; }
     const clickedWs = group?.workspace?.id ? String(group.workspace.id) : '';
     const targetWorkspaceId = (clickedWs || workspaceId).trim();
     let threads = targetWorkspaceId === workspaceId ? (workspaceServerThreads || []) : [];
@@ -282,6 +283,7 @@ export default function App({skin, setSkin}) {
   useEffect(() => {
     if (!workspaceServerThreads.length) { loadedSigRef.current = new Map(); setWorkspaceThreadMessageMap({}); return undefined; }
     let alive = true;
+    let retryTimer = 0;
     const stale = workspaceServerThreads.filter((t) => loadedSigRef.current.get(String(t.id)) !== [String(t.updatedAt ?? ''), String(t.syncCursor ?? '')].join('|'));
     if (!stale.length) return undefined;
     void (async () => {
@@ -293,9 +295,9 @@ export default function App({skin, setSkin}) {
       const good = settled.filter(([, m, sig]) => m != null && sig != null);
       for (const [id, , sig] of good) loadedSigRef.current.set(id, sig);
       if (good.length) setWorkspaceThreadMessageMap((prev) => ({...prev, ...Object.fromEntries(good.map(([id, m]) => [id, m]))}));
-      if (good.length < settled.length) window.setTimeout(() => setThreadFetchRetry((v) => v + 1), 3000);
+      if (good.length < settled.length) retryTimer = window.setTimeout(() => setThreadFetchRetry((v) => v + 1), 3000);
     })();
-    return () => { alive = false; };
+    return () => { alive = false; if (retryTimer) window.clearTimeout(retryTimer); };
   }, [workspaceThreadSig, threadFetchRetry]);
 
   const workspaceThreadTokens = useMemo(() => {
@@ -741,6 +743,7 @@ export default function App({skin, setSkin}) {
 
   // 项目视图：点 Agent 时直接接力当前 workspace 线程，不再只打开一个泛化 Agent 视图。
   async function viewWorkspaceAgent(agent, group) {
+    if (group && !group.workspace?.id) { await selectAgent(agent); return; }
     if (native) await closeNativeView();
     setSettingsOpen(false);
     setMarketOpen(false);
@@ -748,7 +751,6 @@ export default function App({skin, setSkin}) {
     const clickedWs = group?.workspace?.id ? String(group.workspace.id) : '';
     const targetWorkspaceId = (clickedWs || workspaceId).trim();
     const sameAsOpen = !!targetWorkspaceId && targetWorkspaceId === workspaceId;
-    if (!sameAsOpen && group) setWorkspacePane(group);
     let threads = sameAsOpen ? (workspaceServerThreads || []) : [];
     if (targetWorkspaceId && threads.length === 0 && window.shell?.workspaceThreads) {
       try {
@@ -760,6 +762,8 @@ export default function App({skin, setSkin}) {
     // attach descriptor 是按 toAgent 解析的：只匹配该 Agent 作为接手方的线程，且取最新。
     const hit = latestThreadForAgent(threads, agent.id);
     if (!hit?.id) { await selectAgent(agent); return; }
+    // 只有确定有可接力线程时才切换工作区窗格，避免 no-thread 回退把 pane 清掉。
+    if (!sameAsOpen && group) setWorkspacePane(group);
     const route = await attachAgentSession({threadId: hit.id, agentId: agent.id});
     if (!route || route.mode === 'detail') { await selectAgent(agent); return; }
     // 保留 workspacePane：NativeView 关闭后凭它回到离开前的工作区消息窗格。

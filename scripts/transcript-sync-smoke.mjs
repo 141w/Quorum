@@ -107,7 +107,7 @@ async function main() {
     const claudeMsgs = store.listMessages('thr_claude');
     check('DSH externalId 带 sessionId + seq', dshMsgs.map((m) => m.externalId).join(',') === 'dsh:session-dsh-1:seq:1,dsh:session-dsh-1:seq:3', dshMsgs.map((m) => m.externalId));
     check('裸 id 会话 externalId 不串号', allMsgs().some((m) => m.externalId === 'dsh:bare-dsh:seq:1'), allMsgs().map((m) => m.externalId));
-    check('Claude externalId 带 sessionId + offset', claudeMsgs.every((m) => m.externalId.startsWith('claude:session-claude-1:offset:')), claudeMsgs.map((m) => m.externalId));
+    check('Claude externalId 带 sessionId + 内容哈希', claudeMsgs.every((m) => m.externalId.startsWith('claude:session-claude-1:')), claudeMsgs.map((m) => m.externalId));
     check('source 统一为 ledger-sync', allMsgs().every((m) => m.source === 'ledger-sync'));
     check('用户/助手映射正确', allMsgs().every((m) => m.type === 'question' ? (m.from === 'human' && Array.isArray(m.to) && m.to[0] !== 'human') : (m.from !== 'human' && m.to.join() === 'human')), allMsgs().map((m) => ({ from: m.from, to: m.to, type: m.type })));
     check('status 分别 delivered/answered', allMsgs().every((m) => m.status === (m.type === 'question' ? 'delivered' : 'answered')));

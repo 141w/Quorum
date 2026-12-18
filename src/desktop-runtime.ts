@@ -17,7 +17,9 @@ export function canonicalRuntime(runtimeOrId: string): string {
 
 /** 只允许安全 provider session id：字母数字起头，不含路径分隔符。 */
 export function isSafeProviderSessionId(value: unknown): value is string {
-  return typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(value);
+  if (typeof value !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(value)) return false;
+  if (value.includes('..') || value.endsWith('.')) return false; // 阻断 session-.. / session-. 等路径穿越形态
+  return true;
 }
 
 /** DSH 会话目录名规则（与 transcript-sync.encodeDshCwd 一致）：/ 与 [A-Za-z0-9._~-] 之外字符转 ~XXXX。 */
@@ -75,7 +77,7 @@ export function buildDesktopDeepLink(runtimeOrId: string, sessionId: string | nu
   return null;
 }
 
-export const LOCAL_LEDGER_RUNTIMES = ['claude', 'dsh'] as const;
+export const LOCAL_LEDGER_RUNTIMES = ['claude', 'dsh', 'qoder'] as const;
 
 export function hasLocalLedgerSupport(runtimeOrId: string): boolean {
   const family = canonicalRuntime(runtimeOrId);

@@ -259,6 +259,13 @@ async function handle(
             rpcError(-32000, '会话令牌绑定线程 ' + boundThread + '，不能操作 ' + String(rawTarget));
             return;
           }
+          if (argsAny.workspace_id) {
+            const bound = svc.store.getThread(boundThread);
+            if (!bound || String(bound.workspaceId || '') !== String(argsAny.workspace_id)) {
+              rpcError(-32000, '会话令牌绑定线程不属于工作区 ' + String(argsAny.workspace_id));
+              return;
+            }
+          }
         }
       } catch (err) {
         rpcError(-32000, (err as HubError).message);
@@ -947,7 +954,10 @@ async function handle(
       wait: body.wait !== false,
       timeoutS: typeof body.timeout_s === 'number' ? body.timeout_s : undefined,
       cwd: workspace.cwd || undefined,
-      threadId: body.new_thread === true ? undefined : (svc.store.findLatestThreadForAgent(target.id, id)?.id ?? undefined),
+      threadId: body.new_thread === true ? undefined : (() => {
+        const latest = svc.store.findLatestThreadForAgent(target.id, id);
+        return latest && latest.workspaceId === id ? latest.id : undefined;
+      })(),
     });
     sendJson(res, 200, { ...result, workspace_id: id });
     return;
@@ -1276,7 +1286,7 @@ async function handle(
     const bundledDshCLI = defaultRuntime === 'dsh' && Boolean(resolveBundledDesktopCli(runtime) || resolveBundledDesktopCli(id));
     const wakeCfg = (body.wake as Agent['wake'] | undefined)
       ?? pluginWakeFor(svc.cfg.home, runtime)
-      ?? (bundledDshCLI ? defaultWakeSpec('dsh') : defaultWakeSpec(runtime));
+      ?? defaultWakeSpec((bundledDshCLI || !/(?:^|-)desktop$/i.test(runtime) ? defaultRuntime : runtime) as Runtime);
     const hasWakableCommand = Boolean(String(wakeCfg?.command ?? '').trim());
     const requestedManual = body.wake_mode === 'manual';
     const wakeMode: Agent['wakeMode'] = requestedManual || !hasWakableCommand ? 'manual' : 'consult';

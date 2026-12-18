@@ -2,7 +2,7 @@
  * DSH Cordis focus bridge：向 DeepSeek Harness desktop profile 写一个轻量插件，
  * 让 Quorum 可以依照 sessionId 精确切换桌面端会话。纯文件生成，不改 app.asar。
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -24,11 +24,12 @@ function ensureBridgeToken(): string {
   return token;
 }
 
-function writeFile(path: string, content: string, mode = 0o644): void {
+function writeFile(path: string, content: string, mode = 0o644): boolean {
   mkdirSync(dirname(path), { recursive: true });
-  try { if (readFileSync(path, 'utf8') === content) { try { chmodSync(path, mode); } catch { /* ignore */ } return; } } catch { /* 新文件 */ }
+  try { if (readFileSync(path, 'utf8') === content) { try { chmodSync(path, mode); } catch { /* ignore */ } return false; } } catch { /* 新文件 */ }
   writeFileSync(path, content, { encoding: 'utf8', mode });
   try { chmodSync(path, mode); } catch { /* ignore */ }
+  return true;
 }
 
 /** 幂等安装/更新 bridge 插件文件；不自动重启 DSH，profile 热加载失败时由用户重启。 */
@@ -38,14 +39,16 @@ export function ensureDshFocusBridge(): { ok: boolean; pluginDir: string; reason
   try {
     mkdirSync(dir, { recursive: true });
     const token = ensureBridgeToken();
-    writeFile(join(dir, 'package.json'), JSON.stringify({
+    let changed = false;
+    changed = writeFile(join(dir, 'package.json'), JSON.stringify({
       name: PLUGIN_ID, version: '0.1.0', private: true, type: 'module',
       main: 'host.js', exports: {'.': './host.js', './client': './client.js', './cordis.patch.yml': './cordis.patch.yml', './package.json': './package.json'},
       dsh: { bundle: { patch: './cordis.patch.yml' }, client: { platform: 'web', immediately: true, inject: ['uiWorkspace', 'sessions'] } },
-    }, null, 2) + '\n');
-    writeFile(join(dir, 'cordis.patch.yml'), "- insert:\n    - id: dsh-quorum-focus\n      name: 'dsh-quorum-focus'\n");
+    }, null, 2) + '\n') || changed;
+    changed = writeFile(join(dir, 'cordis.patch.yml'), "- insert:\n    - id: dsh-quorum-focus\n      name: 'dsh-quorum-focus'\n");
     writeFile(join(dir, 'host.js'), [
       "import { watchFile, unwatchFile, readFileSync } from 'node:fs';",
+      "import { timingSafeEqual } from 'node:crypto';",
       "import { homedir } from 'node:os';",
       "import { join } from 'node:path';",
       "export const name = 'dsh-quorum-focus';",
@@ -67,8 +70,8 @@ export function ensureDshFocusBridge(): { ok: boolean; pluginDir: string; reason
       "  read();",
       "  ctx.effect(() => { watchFile(file, { interval: 500 }, read); return () => { unwatchFile(file, read); }; }, 'quorum-focus: watcher');",
       "}",
-    ].join('\n') + '\n');
-    writeFile(join(dir, 'client.js'), [
+    ].join('\n') + '\n') || changed;
+    changed = writeFile(join(dir, 'client.js'), [
       "window.__dshLoadedIds = window.__dshLoadedIds || new Set();",
       "if (!window.__dshLoadedIds.has('dsh-quorum-focus')) {",
       "  window.__dshLoadedIds.add('dsh-quorum-focus');",
@@ -79,25 +82,28 @@ export function ensureDshFocusBridge(): { ok: boolean; pluginDir: string; reason
       "    exports.apply = (ctx) => { let last = 0; let busy = false; const misses = new Map(); const timer = setInterval(async () => { if (busy) return; busy = true;",
       "      try { const r = await fetch('/quorum-focus/next?after=' + last, { cache: 'no-store', headers: { 'x-quorum-focus-token': '__TOKEN__' } }); if (!r.ok) return; const items = await r.json();",
       "        for (const item of items) { const ids = (ctx.sessions?.list?.getSnapshot?.().ids) || []; if (!ids.includes(item.sessionId)) { const k = String(item.requestId || ''); const n = (misses.get(k) || 0) + 1; misses.set(k, n); if (n < 10) break; misses.delete(k); last = Math.max(last, item.seq || 0); fetch('/quorum-focus/ack?requestId=' + encodeURIComponent(item.requestId), { method: 'POST', headers: { 'x-quorum-focus-token': '__TOKEN__' } }).catch(() => {}); continue; }",
-      "          try { ctx.uiWorkspace.openSession(item.sessionId); last = Math.max(last, item.seq || 0); fetch('/quorum-focus/ack?requestId=' + encodeURIComponent(item.requestId), { method: 'POST', headers: { 'x-quorum-focus-token': '__TOKEN__' } }).catch(() => {}); } catch { break; } }",
+      "          try { ctx.uiWorkspace.openSession(item.sessionId); last = Math.max(last, item.seq || 0); fetch('/quorum-focus/ack?requestId=' + encodeURIComponent(item.requestId), { method: 'POST', headers: { 'x-quorum-focus-token': '__TOKEN__' } }).catch(() => {}); } catch { const k = String(item.requestId || ''); const n = (misses.get(k) || 0) + 1; misses.set(k, n); if (n < 10) break; misses.delete(k); last = Math.max(last, item.seq || 0); fetch('/quorum-focus/ack?requestId=' + encodeURIComponent(item.requestId), { method: 'POST', headers: { 'x-quorum-focus-token': '__TOKEN__' } }).catch(() => {}); } }",
       "      } catch {} finally { busy = false; } }, 1000); const stop = () => clearInterval(timer); if (typeof ctx.on === 'function') ctx.on('dispose', stop); else if (typeof ctx.effect === 'function') ctx.effect(() => stop); else window.addEventListener('pagehide', stop); };",
       "    return module.exports;",
       "  }});",
       "}",
-    ].join('\n').replaceAll('__TOKEN__', token) + '\n', 0o600);
+    ].join('\n').replaceAll('__TOKEN__', token) + '\n', 0o600) || changed;
 
     const patch = join(profileRoot(), 'cordis.patch.yml');
-    if (existsSync(patch)) {
-      const text = readFileSync(patch, 'utf8');
-      if (!text.includes(PLUGIN_ID)) {
-        const block = "\n# --- Quorum session focus bridge ---\n- insert:\n    - id: dsh-quorum-focus\n      name: 'dsh-quorum-focus'\n";
-        const nextText = text.replace(/\s*$/, '') + block + '\n';
-        const tmpPatch = patch + '.tmp.' + randomUUID();
-        writeFileSync(tmpPatch, nextText, 'utf8');
-        renameSync(tmpPatch, patch);
-      }
+    if (!existsSync(patch)) writeFileSync(patch, '[]\n', 'utf8');
+    const text = readFileSync(patch, 'utf8');
+    const topLevelSeq = /^\s*-\s/m.test(text) || /^\s*\[\s*\]/.test(text);
+    if (topLevelSeq && !text.includes(PLUGIN_ID)) {
+      const backup = patch + '.bak.' + Date.now();
+      try { copyFileSync(patch, backup); } catch { /* 备份失败不阻塞 */ }
+      const block = "\n# --- Quorum session focus bridge ---\n- insert:\n    - id: dsh-quorum-focus\n      name: 'dsh-quorum-focus'\n";
+      const nextText = text.replace(/\s*$/, '') + block + '\n';
+      const tmpPatch = patch + '.tmp.' + randomUUID();
+      writeFileSync(tmpPatch, nextText, 'utf8');
+      renameSync(tmpPatch, patch);
+      changed = true;
     }
-    return { ok: true, pluginDir: dir, installedNow: !installedBefore };
+    return { ok: true, pluginDir: dir, installedNow: !installedBefore || changed };
   } catch (err) {
     return { ok: false, pluginDir: dir, reason: String(err instanceof Error ? err.message : err) };
   }

@@ -206,18 +206,19 @@ const CONSULT_BLOCKED_TOOLS = ['Task', 'ToolSearch'];
  * 不写回文件；下次 saveConfig 时自然持久化。
  */
 function hardenConsultWake(wake: WakeSpec): WakeSpec {
+  const ensureJson = (next: WakeSpec): WakeSpec => next.parse === 'jsonl' && !next.args.includes('--json') ? {...next, args: [...next.args, '--json']} : next;
   let args = Array.isArray(wake.args) ? [...wake.args] : [];
   // 用户要求不设成本上限：去掉旧的 --max-budget-usd，避免每次会诊被 0.5 美元截断。
   const budgetIndex = args.indexOf('--max-budget-usd');
   if (budgetIndex >= 0) args.splice(budgetIndex, budgetIndex + 1 < args.length ? 2 : 1);
-  if (!args.includes('--strict-mcp-config')) return wake;
+  if (!args.includes('--strict-mcp-config')) return ensureJson({...wake, args});
   const i = args.indexOf('--disallowedTools');
-  if (i < 0 || i + 1 >= args.length) return wake;
+  if (i < 0 || i + 1 >= args.length) return ensureJson({...wake, args});
   const current = String(args[i + 1]).split(',').map((s) => s.trim()).filter(Boolean);
   const merged = Array.from(new Set([...current, ...CONSULT_BLOCKED_TOOLS]));
-  if (merged.length === current.length) return wake;
+  if (merged.length === current.length) return ensureJson({...wake, args});
   args[i + 1] = merged.join(',');
-  return { ...wake, args };
+  return ensureJson({ ...wake, args });
 }
 
 export function makeAgent(partial: Partial<Agent> & { id: string; runtime: Runtime }, opts: {legacyDshMigration?: boolean} = {}): Agent {

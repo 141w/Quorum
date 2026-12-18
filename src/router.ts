@@ -206,7 +206,8 @@ export class Router {
     timeoutS: number,
     cwdOverride = '',
   ): Promise<AskResult> {
-    const res = await this.waker.run(target, prompt, timeoutS, thread.id, cwdOverride ? { cwdOverride } : undefined);
+    const runCwd = cwdOverride || thread.cwd || target.cwd || '';
+    const res = await this.waker.run(target, prompt, timeoutS, thread.id, runCwd ? { cwdOverride: runCwd } : undefined);
 
     // 取消检查必须在超时判断之前：用户取消会杀掉子进程，waker 往往以 timedOut 返回，
     // 先判 timedOut 会把 canceled 覆盖成 failed，取消按钮看起来「没生效」。
@@ -252,7 +253,7 @@ export class Router {
       status: res.ok ? 'completed' : 'failed',
       tokensUsed: thread.tokensUsed + res.tokensEstimated,
       ...(sessionId ? { sessionId } : {}),
-      ...(cwdOverride ? { cwd: cwdOverride } : {}),
+      ...(runCwd ? { cwd: runCwd } : {}),
       updatedAt: nowIso(),
     });
     this.emit('consult.finished', thread.id, target.id, {

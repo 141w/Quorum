@@ -3,14 +3,15 @@
  * 第一阶段只认两种文件：session.v4.jsonl.zstd 与 projects/*.jsonl。
  */
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import * as zlib from 'node:zlib';
 import type { Store } from './store.js';
 import type { HubConfig, Message, Thread } from './types.js';
-import { encodeDshCwdDir, isSafeProviderSessionId, resolveDshHome } from './desktop-runtime.js';
+import { canonicalRuntime, encodeDshCwdDir, isSafeProviderSessionId, resolveDshHome } from './desktop-runtime.js';
 
-type LedgerRuntime = 'dsh' | 'claude';
+type LedgerRuntime = 'dsh' | 'claude' | 'qoder';
 type LedgerRecord = {seq?: unknown; type?: unknown; isMeta?: boolean; time?: unknown; timestamp?: unknown; message?: {content?: unknown}; data?: {content?: unknown; message?: {content?: unknown}}; [key: string]: unknown};
 type Cursor = { kind: 'seq' | 'offset'; value: number };
 type Role = 'user' | 'assistant';
@@ -123,7 +124,11 @@ export class TranscriptSyncer {
     const ids = [safeSessionId, thread.id].filter((id: unknown): id is string => typeof id === 'string' && !!id);
     if (!ids.length) return { inserted: 0, sessionId: thread.sessionId ?? null, matched: false };
 
-    const order: LedgerRuntime[] = this.runtimeHint(thread) === 'claude' ? ['claude', 'dsh'] : ['dsh', 'claude'];
+    const hint = this.runtimeHint(thread);
+    const order: LedgerRuntime[] = hint === 'dsh' ? ['dsh', 'claude', 'qoder']
+      : hint === 'claude' ? ['claude', 'qoder', 'dsh']
+      : hint === 'qoder' ? ['qoder', 'claude', 'dsh']
+      : ['dsh', 'claude', 'qoder'];
     for (const runtime of order) {
       const found = runtime === 'dsh' ? this.findDsh(ids, cwds) : this.findClaude(ids, cwds);
       if (!found) continue;
@@ -161,7 +166,8 @@ export class TranscriptSyncer {
     const agents = Array.isArray(cfg.agents) ? cfg.agents : [];
     for (const id of [thread.toAgent, thread.fromAgent]) {
       const agent = agents.find((a) => a && a.id === id);
-      if (agent?.runtime === 'dsh' || agent?.runtime === 'claude') return agent.runtime as LedgerRuntime;
+      const family = canonicalRuntime(agent?.runtime || '');
+      if (family === 'dsh' || family === 'claude' || family === 'qoder') return family as LedgerRuntime;
     }
     return null;
   }
@@ -194,22 +200,28 @@ export class TranscriptSyncer {
   }
 
   private findClaude(ids: string[], cwds: string[]): { path: string; sessionId: string } | null {
-    const root = join(this.claudeHome, 'projects');
+    const roots = [
+      join(this.claudeHome, 'projects'),
+      join(homedir(), '.qoder', 'projects'),
+      join(homedir(), '.qoder-cn', 'projects'),
+    ];
     const encoded = cwds.map(encodeClaudeCwd);
-    for (const id of ids) {
-      for (const cwd of encoded) {
-        const p = join(root, cwd, id + '.jsonl');
-        if (existsSync(p)) return { path: p, sessionId: id };
-      }
-    }
-    let projectDirs: string[] = [];
-    try {
-      projectDirs = readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
-    } catch { /* projects 目录不存在 */ }
-    for (const cwd of projectDirs) {
+    for (const root of roots) {
       for (const id of ids) {
-        const p = join(root, cwd, id + '.jsonl');
-        if (existsSync(p)) return { path: p, sessionId: id };
+        for (const cwd of encoded) {
+          const p = join(root, cwd, id + '.jsonl');
+          if (existsSync(p)) return { path: p, sessionId: id };
+        }
+      }
+      let projectDirs: string[] = [];
+      try {
+        projectDirs = readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+      } catch { /* projects 目录不存在 */ }
+      for (const cwd of projectDirs) {
+        for (const id of ids) {
+          const p = join(root, cwd, id + '.jsonl');
+          if (existsSync(p)) return { path: p, sessionId: id };
+        }
       }
     }
     return null;
@@ -281,7 +293,8 @@ export class TranscriptSyncer {
       if (!body) continue;
       // 与 syncDsh 一致：Hub 自己写进 transcript 的提示词不是人类在原生窗口说的话，不能回采。
       if (role === 'user' && HUB_FRAME_RE.test(body)) continue;
-      inserted += this.insertOne(thread, role, body, createdAtFrom(record.timestamp, fallbackCreatedAt), 'claude:' + sessionId + ':offset:' + lineStart);
+      const contentHash = createHash('sha256').update(body).digest('hex').slice(0, 20);
+      inserted += this.insertOne(thread, role, body, createdAtFrom(record.timestamp, fallbackCreatedAt), 'claude:' + sessionId + ':' + contentHash);
     }
     return { inserted, nextCursor: pos > fromOffset ? 'offset:' + pos : null };
   }

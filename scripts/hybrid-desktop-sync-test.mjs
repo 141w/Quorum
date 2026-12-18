@@ -11,6 +11,8 @@ assert.equal(buildDesktopDeepLink('codex-desktop', '0197a1bc-2222-7333-8444-5555
 assert.equal(buildDesktopDeepLink('codex-desktop', '--evil'), null);
 assert.equal(isSafeProviderSessionId('session-123'), true);
 assert.equal(isSafeProviderSessionId('../etc/passwd'), false);
+assert.equal(isSafeProviderSessionId('session-..'), false);
+assert.equal(isSafeProviderSessionId('session-.'), false);
 assert.equal(encodeDshCwdDir('/Users/demo/project'), '--Users-demo-project--');
 
 const dsh = {runtime:'dsh', wake:{command:'dsh', args:['--profile','headless','--json','-'], stdinPrompt:true, parse:'jsonl'}};
