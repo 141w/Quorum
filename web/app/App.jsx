@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {useToast} from '@astryxdesign/core/Toast';
 import {Text} from '@astryxdesign/core/Text';
 import {Card} from '@astryxdesign/core/Card';
@@ -200,12 +200,13 @@ export default function App({skin, setSkin}) {
     return keys;
   }, [workspaceAgents]);
   const [workspaceServerThreads, setWorkspaceServerThreads] = useState([]);
+  const [workspaceThreadMessageMap, setWorkspaceThreadMessageMap] = useState({});
   const workspaceId = workspaceDetail?.id ? String(workspaceDetail.id) : '';
   // 只按 (id, updatedAt) 变化增量拉取：一条线程更新不该重取整个工作区的消息。
-  const workspaceThreadSig = workspaceServerThreads.map((t) => [t.id, t.updatedAt].join(':')).join('|');
+  const workspaceThreadSig = workspaceServerThreads.map((t) => [t.id, t.updatedAt, t.syncCursor ?? ''].join(':')).join('|');
 
   // 工作区会话线程来自 Hub：threads.workspace_id === 当前工作区。
-  useEffect(() => {
+  useLayoutEffect(() => {
     // 切换工作区时先清空：否则 B 的窗格会短暂显示 A 的线程/消息。
     setWorkspaceServerThreads([]);
     setWorkspaceThreadMessageMap({});
@@ -224,9 +225,9 @@ export default function App({skin, setSkin}) {
 
   // 每个工作区 Agent 的原生会话接力可用性：按该 Agent 最近一条线程查 resume descriptor。
   const [resumeByAgent, setResumeByAgent] = useState({});
-  const resumeAgentSig = workspaceAgents.map((ag) => String(ag.id)).sort().join('|');
+  const resumeProbeSig = workspaceAgents.map((ag) => String(ag.id) + '=' + String(latestThreadForAgent(workspaceServerThreads, ag.id)?.id || '')).sort().join('|');
   useEffect(() => {
-    const ids = resumeAgentSig ? resumeAgentSig.split('|') : [];
+    const ids = resumeProbeSig ? resumeProbeSig.split('|').map((x) => x.split('=')[0]) : [];
     if (!ids.length) { setResumeByAgent({}); return undefined; }
     let alive = true;
     void (async () => {
@@ -239,7 +240,7 @@ export default function App({skin, setSkin}) {
       if (alive) setResumeByAgent(Object.fromEntries(entries));
     })();
     return () => { alive = false; };
-  }, [resumeAgentSig, workspaceThreadSig]);
+  }, [resumeProbeSig]);
 
   // 执行前确认：命令与 cwd 由 Hub 生成，这里只展示并要求确认（方案 §5 路径 B）。
   const [resumeConfirm, setResumeConfirm] = useState(null);
@@ -276,16 +277,15 @@ export default function App({skin, setSkin}) {
     }
   }
 
-  const [workspaceThreadMessageMap, setWorkspaceThreadMessageMap] = useState({});
   const loadedSigRef = useRef(new Map());
   useEffect(() => {
     if (!workspaceServerThreads.length) { loadedSigRef.current = new Map(); setWorkspaceThreadMessageMap({}); return undefined; }
     let alive = true;
-    const stale = workspaceServerThreads.filter((t) => loadedSigRef.current.get(String(t.id)) !== String(t.updatedAt ?? ''));
+    const stale = workspaceServerThreads.filter((t) => loadedSigRef.current.get(String(t.id)) !== [String(t.updatedAt ?? ''), String(t.syncCursor ?? '')].join('|'));
     if (!stale.length) return undefined;
     void (async () => {
       const settled = await Promise.all(stale.map(async (t) => {
-        try { return [String(t.id), await window.__ombData?.loadThreadMessages?.(t.id), String(t.updatedAt ?? '')]; }
+        try { return [String(t.id), await window.__ombData?.loadThreadMessages?.(t.id), [String(t.updatedAt ?? ''), String(t.syncCursor ?? '')].join('|')]; }
         catch { return [String(t.id), null, null]; }
       }));
       if (!alive) return;
@@ -733,10 +733,13 @@ export default function App({skin, setSkin}) {
   // 项目视图：点 Agent 时直接接力当前 workspace 线程，不再只打开一个泛化 Agent 视图。
   async function viewWorkspaceAgent(agent, group) {
     if (native) await closeNativeView();
+    setSettingsOpen(false);
+    setMarketOpen(false);
     // 点击的工作区优先于当前打开的工作区窗格：否则会去查错工作区的线程。
     const clickedWs = group?.workspace?.id ? String(group.workspace.id) : '';
     const targetWorkspaceId = (clickedWs || workspaceId).trim();
     const sameAsOpen = !!targetWorkspaceId && targetWorkspaceId === workspaceId;
+    if (!sameAsOpen && group) setWorkspacePane(group);
     let threads = sameAsOpen ? (workspaceServerThreads || []) : [];
     if (targetWorkspaceId && threads.length === 0 && window.shell?.workspaceThreads) {
       try {

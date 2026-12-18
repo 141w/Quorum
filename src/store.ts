@@ -174,9 +174,9 @@ export class Store {
   }
 
   /** 需要账本同步的线程：只取已吸附或有游标的，避免先 LIMIT 再内存过滤丢旧线程。 */
-  listSyncableThreads(limit = 200): Thread[] {
+  listSyncableThreads(limit = 200, offset = 0): Thread[] {
     this.ensureSyncSchema();
-    const rows = this.db.prepare('SELECT * FROM threads WHERE sync_cursor IS NOT NULL OR attached_at IS NOT NULL ORDER BY created_at DESC LIMIT ?').all(limit) as Record<string, unknown>[];
+    const rows = this.db.prepare('SELECT * FROM threads WHERE (sync_cursor IS NOT NULL OR attached_at IS NOT NULL) AND handoff_at IS NULL ORDER BY created_at DESC LIMIT ? OFFSET ?').all(limit, offset) as Record<string, unknown>[];
     return rows.map(rowToThread);
   }
 
@@ -244,8 +244,8 @@ export class Store {
     const targetNorm = norm(m.text);
     if (!targetNorm) return false;
     const recent = this.db.prepare('SELECT sender, type, text, source FROM messages WHERE thread_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 6').all(m.threadId) as Array<{sender: string; type: string; text: string; source: string | null}>;
-    // 只对 Hub 自己写的消息（source null / hub）做跨通道指纹去重；真实重复的 ledger 消息不能被吞。
-    if (recent.some((r) => (!r.source || r.source === 'hub') && r.sender === m.from && r.type === m.type && norm(r.text) === targetNorm)) return false;
+    // 只跨不同 source 做指纹去重（hub/mcp-sync/ledger-sync 互为渠道）；同源重复（真实重复的 ledger 消息）仍要保留。
+    if (recent.some((r) => r.source !== m.source && r.sender === m.from && r.type === m.type && norm(r.text) === targetNorm)) return false;
     const info = this.db.prepare('INSERT OR IGNORE INTO messages ' +
       '(id, thread_id, sender, recipients, type, text, context_json, hop, status, created_at, external_id, source) ' +
       'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(

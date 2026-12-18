@@ -35,7 +35,7 @@ function ClickableCard({label, role = 'button', isDisabled = false, hoverOpacity
       role={role}
       tabIndex={0}
       aria-label={label || props['aria-label']}
-      aria-disabled={isDisabled || undefined}
+      aria-disabled={isDisabled || props['aria-disabled'] || undefined}
       onClick={(event) => { if (!isDisabled) onClick?.(event); }}
       onMouseEnter={(event) => { if (hoverOpacity) event.currentTarget.style.opacity = String(hoverOpacity); }}
       onMouseLeave={(event) => { if (hoverOpacity) event.currentTarget.style.opacity = ''; }}
@@ -560,6 +560,11 @@ export default function ChatView({view, messages, quorum, members, threads, send
         <ClickableCard label="回到最新" variant="scroll-bottom" id="scrollBottom" onClick={scrollToBottom}>↓ 回到最新</ClickableCard>
       ) : null}
 
+          {workspace?.handedOffAgent ? (
+            <Card variant="composer-handoff-hint" data-tone="info" role="status">
+              <Text type="composer-hint" color="secondary">此会话已移交 {workspace.handedOffAgent} 的原生窗口；在这里继续会创建新的 Hub 线程。</Text>
+            </Card>
+          ) : null}
       <Card variant="composer-dock">
         <Card variant="composer-dock-bg" aria-hidden="true" />
         <Card variant="composer-shell">
@@ -587,11 +592,6 @@ export default function ChatView({view, messages, quorum, members, threads, send
                   <Text type="mention-id">{member.id}</Text>
                 </ClickableCard>
               ))}
-            </Card>
-          ) : null}
-          {workspace?.handedOffAgent ? (
-            <Card variant="composer-handoff-hint" data-tone="info" role="status">
-              <Text type="composer-hint" color="secondary">此会话已移交 {workspace.handedOffAgent} 的原生窗口；在这里继续会创建新的 Hub 线程。</Text>
             </Card>
           ) : null}
           <TextArea

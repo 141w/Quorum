@@ -196,7 +196,7 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
         </Card>
       )}
       <VStack gap={0} isScrollable paddingInline={rail ? 0 : 2}>
-        {projectView ? null : (
+        {projectView && !rail ? null : (
           <>
             {rail ? null : (<Card variant="sidebar-section-row"><Text type="sidebar-section-title" color="secondary">会诊</Text></Card>)}
             <AgentRow

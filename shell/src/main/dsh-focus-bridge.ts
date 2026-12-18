@@ -62,7 +62,7 @@ export function ensureDshFocusBridge(): { ok: boolean; pluginDir: string; reason
       "    if (u.pathname.endsWith('/ack')) { const id = u.searchParams.get('requestId'); const i = queue.findIndex(x => x.requestId === id); if (i >= 0) queue.splice(i, 1); res.writeHead(200); res.end('{}'); return; }",
       "    res.writeHead(404); res.end('{}');",
       "  }}), 'quorum-focus: route');",
-      "  const read = () => { try { const o = JSON.parse(readFileSync(file, 'utf8')); if (o && o.version === 1 && Number(o.seq) > last && typeof o.sessionId === 'string') { last = Number(o.seq); queue.push(o); if (queue.length > 128) queue.shift(); } } catch {} };",
+      "  const read = () => { try { const o = JSON.parse(readFileSync(file, 'utf8')); if (o && o.version === 1 && Number(o.seq) > last && typeof o.sessionId === 'string') { last = Number(o.seq); const age = Date.now() - Date.parse(o.createdAt || 0); if (age <= 60000) { queue.push(o); if (queue.length > 128) queue.shift(); } } } catch {} };",
       "  read();",
       "  ctx.effect(() => { watchFile(file, { interval: 500 }, read); return () => { unwatchFile(file, read); }; }, 'quorum-focus: watcher');",
       "}",
@@ -90,7 +90,10 @@ export function ensureDshFocusBridge(): { ok: boolean; pluginDir: string; reason
       const text = readFileSync(patch, 'utf8');
       if (!text.includes(PLUGIN_ID)) {
         const block = "\n# --- Quorum session focus bridge ---\n- insert:\n    - id: dsh-quorum-focus\n      name: 'dsh-quorum-focus'\n";
-        writeFileSync(patch, text.replace(/\s*$/, '') + block + '\n', 'utf8');
+        const nextText = text.replace(/\s*$/, '') + block + '\n';
+        const tmpPatch = patch + '.tmp.' + randomUUID();
+        writeFileSync(tmpPatch, nextText, 'utf8');
+        renameSync(tmpPatch, patch);
       }
     }
     return { ok: true, pluginDir: dir };

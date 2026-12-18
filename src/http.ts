@@ -1118,7 +1118,7 @@ async function handle(
     // web 接力需要真实 URL：优先线程已记录的 externalUrl，其次插件 native.web.url。
     const pluginWebUrl = (() => {
       try {
-        const row = loadTrustedPlugins(svc.cfg.home).find((p) => p.manifest.runtime === target.runtime || p.lock.id === target.runtime);
+        const row = loadTrustedPlugins(svc.cfg.home).find((p) => p.manifest.runtime === target.runtime || p.lock.id === target.runtime || canonicalRuntime(p.manifest.runtime) === family || p.lock.id === family);
         const url = row?.lock.webUrl ?? '';
         return /^https:\/\//i.test(url) ? url : '';
       } catch { return ''; }

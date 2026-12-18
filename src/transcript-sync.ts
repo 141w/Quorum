@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import * as zlib from 'node:zlib';
 import type { Store } from './store.js';
 import type { HubConfig, Message, Thread } from './types.js';
-import { encodeDshCwdDir, resolveDshHome } from './desktop-runtime.js';
+import { encodeDshCwdDir, isSafeProviderSessionId, resolveDshHome } from './desktop-runtime.js';
 
 type LedgerRuntime = 'dsh' | 'claude';
 type LedgerRecord = {seq?: unknown; type?: unknown; isMeta?: boolean; time?: unknown; timestamp?: unknown; message?: {content?: unknown}; data?: {content?: unknown; message?: {content?: unknown}}; [key: string]: unknown};
@@ -83,7 +83,7 @@ export interface TranscriptSyncResult {
   matched?: boolean;
 }
 
-const HUB_FRAME_RE = /Agent Hub 拉起的|<system-reminder>|^\s*\[Agent Hub/m;
+const HUB_FRAME_RE = /Agent Hub 拉起的|你是 Agent Hub 委派的子任务执行者|^续接线程 |Hub 已通过 --resume|<system-reminder>|^\s*\[Agent Hub/m;
 
 export class TranscriptSyncer {
   private readonly store: Store;
@@ -119,7 +119,8 @@ export class TranscriptSyncer {
     const cursor = parseCursor(thread.syncCursor);
     const fallbackCreatedAt = thread.updatedAt || new Date().toISOString();
     const cwds = this.cwdCandidates(thread);
-    const ids = [thread.sessionId, thread.id].filter((id: unknown): id is string => typeof id === 'string' && !!id);
+    const safeSessionId = typeof thread.sessionId === 'string' && isSafeProviderSessionId(thread.sessionId) ? thread.sessionId : null;
+    const ids = [safeSessionId, thread.id].filter((id: unknown): id is string => typeof id === 'string' && !!id);
     if (!ids.length) return { inserted: 0, sessionId: thread.sessionId ?? null, matched: false };
 
     const order: LedgerRuntime[] = this.runtimeHint(thread) === 'claude' ? ['claude', 'dsh'] : ['dsh', 'claude'];

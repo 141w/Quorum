@@ -217,7 +217,7 @@ export function registerIpc(
     const raw = (input ?? {}) as {threadId?: unknown; agentId?: unknown; surface?: unknown};
     const threadId = String(raw.threadId ?? ''); const agentId = String(raw.agentId ?? '');
     if (!threadId || !agentId) return {mode: 'detail', reason: '缺少 threadId / agentId'};
-    const surface = raw.surface === 'terminal' || raw.surface === 'web' ? raw.surface : undefined;
+    const surface = raw.surface === 'terminal' || raw.surface === 'web' || raw.surface === 'desktop' ? raw.surface : undefined;
     const descriptor = await hub.getThreadAttachDescriptor(threadId, surface);
     const sessionId = typeof descriptor.sessionId === 'string' ? descriptor.sessionId : '';
     const cwd = typeof descriptor.cwd === 'string' ? descriptor.cwd : '';
@@ -234,11 +234,15 @@ export function registerIpc(
     if (descriptor.mode === 'cli-resume') {
       const cli = descriptor.cli ?? undefined;
       if (!cli?.command) return {mode: 'detail', reason: '不支持该运行时的 CLI 接力', descriptor};
+      if (!cwd || !existsSync(cwd)) return {mode: 'detail', reason: '工作目录为空或不存在: ' + cwd, descriptor};
       const launcher = writeLauncherScript(app.getPath('userData'), threadId, {cwd, command: cli.command, args: cli.args || [], title: String(descriptor.displayName || agentId)});
       const openErr = await shell.openPath(launcher);
       if (openErr) return {mode: 'detail', reason: '打开启动脚本失败: ' + openErr, descriptor};
       if (handoffText && !sessionId) clipboard.writeText(handoffText);
       return {mode: 'terminal', launcher, descriptor};
+    }
+    if (descriptor.mode !== 'desktop-hybrid' && descriptor.mode !== 'desktop-manual') {
+      return {mode: 'detail', reason: '不支持的会话接力模式: ' + String(descriptor.mode || '')};
     }
     const deepLink = descriptor.desktop?.deepLink;
     if (isDshFamily(String(descriptor.runtime || agentId)) && sessionId) {

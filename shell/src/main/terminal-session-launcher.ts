@@ -29,13 +29,14 @@ export function isAllowedDesktopDeepLink(url: string): boolean {
 
 /** 返回写入的 .command 绝对路径；重复调用会覆盖并强制恢复 0700。 */
 export function writeLauncherScript(home: string, id: string, spec: TerminalLaunchSpec): string {
+  if (!spec.cwd || !String(spec.cwd).trim()) throw new Error('启动脚本缺少工作目录 cwd');
   const dir = join(home, 'launchers');
   const safeId = id.replace(/[^A-Za-z0-9._-]/g, '_') || 'session';
   const file = join(dir, `attach-${safeId}.command`);
   const title = spec.title?.replace(/[\r\n]+/g, ' ').trim();
   const command = [spec.command, ...spec.args].map((part) => posixQuote(part)).join(' ');
   const lines = [
-    '#!/bin/sh',
+    '#!/bin/zsh -l',
     ...(title ? [`# ${title}`] : []),
     `cd ${posixQuote(spec.cwd)} || exit 1`,
     `exec ${command}`,

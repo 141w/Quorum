@@ -8,7 +8,7 @@ import { app, BrowserWindow, screen, systemPreferences, type Rectangle } from 'e
 import { execFile } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { loadTrustedPlugins, pluginDesktopApps } from './plugin-meta';
 import { resolveHubHome } from './hub-home';
@@ -292,7 +292,7 @@ export class DesktopPaneHost {
     if (nav?.deepLink && isAllowedDesktopDeepLink(nav.deepLink)) {
       try { await execFileAsync('/usr/bin/open', [nav.deepLink], { timeout: 8000 }); launched = true; }
       catch (err) { return this.fail('深链打开失败: ' + messageOf(err)); }
-    } else if (nav?.cwd && existsSync(nav.cwd) && supportsOpenCwd) {
+    } else if (nav?.cwd && isAbsolute(nav.cwd) && !nav.cwd.startsWith('-') && existsSync(nav.cwd) && supportsOpenCwd) {
       try { await execFileAsync('/usr/bin/open', ['-b', spec.bundleId, nav.cwd], { timeout: 8000 }); launched = true; }
       catch (err) { return this.fail('按目录打开失败: ' + messageOf(err)); }
     }
@@ -311,11 +311,11 @@ export class DesktopPaneHost {
           catch (err) { return this.fail('启动桌面应用失败: ' + messageOf(err)); }
         }
       }
-      this.active = true;
+      this.active = false; // 只启动未贴合：不要假装 active（focus guard 会误调 activate 并报错）
       this.emitState();
       return { ok: true, ...this.getState() };
     }
-    return this.openWithSpec(agentId, spec, rect);
+    return this.openWithSpec(agentId, spec, rect, launched);
   }
 
   async open(agentId: string, rect: Rectangle): Promise<DesktopPaneState & { ok: boolean }> {
@@ -330,6 +330,7 @@ export class DesktopPaneHost {
     agentId: string,
     spec: DesktopAppSpec,
     rect: Rectangle,
+    skipLaunch = false,
   ): Promise<DesktopPaneState & { ok: boolean }> {
     if (!systemPreferences.isTrustedAccessibilityClient(false)) {
       systemPreferences.isTrustedAccessibilityClient(true);
@@ -352,9 +353,11 @@ export class DesktopPaneHost {
       }
       await sleep(150);
 
-      await execFileAsync('/usr/bin/open', ['-b', spec.bundleId], { timeout: 8000 }).catch(async () => {
-        await execFileAsync('/usr/bin/open', ['-a', spec.appName], { timeout: 8000 });
-      });
+      if (!skipLaunch) {
+        await execFileAsync('/usr/bin/open', ['-b', spec.bundleId], { timeout: 8000 }).catch(async () => {
+          await execFileAsync('/usr/bin/open', ['-a', spec.appName], { timeout: 8000 });
+        });
+      }
 
       const ready = await this.waitForWindow(spec.processName);
       if (!ready) return this.fail('应用已启动，但没找到可定位的窗口：' + spec.appName);

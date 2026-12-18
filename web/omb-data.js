@@ -171,13 +171,15 @@
       needCwd ? shellCall(s, 'snapshot', { optional: true }) : Promise.resolve(null),
     ]);
     if (needCwd) {
-      // 无论在线/空结果都推进 TTL：离线时 snapshot 不抛错而是 online:false，否则每 5s 还会再打 5 连请求。
-      cwdCacheAt = Date.now();
-      if (hubSnap && hubSnap.hub?.online !== false && Array.isArray(hubSnap.agents) && hubSnap.agents.length) {
-        const next = new Map();
-        for (const a of hubSnap.agents) { if (a && a.id && a.cwd) next.set(String(a.id), String(a.cwd)); }
-        cwdByIdCache = next;
+      if (hubSnap) {
+        cwdCacheAt = Date.now();
+        if (hubSnap.hub?.online !== false && Array.isArray(hubSnap.agents)) {
+          const next = new Map();
+          for (const a of hubSnap.agents) { if (a && a.id && a.cwd) next.set(String(a.id), String(a.cwd)); }
+          cwdByIdCache = next; // 在线空列表也要清空旧缓存
+        }
       }
+      // hubSnap === null（IPC 失败）时不推进 TTL，下一轮立刻重试
     }
     const cwdById = cwdByIdCache;
     const rawAgents = (snap && Array.isArray(snap.agents) ? snap.agents : [])

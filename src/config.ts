@@ -128,7 +128,7 @@ export function normalizeShell(raw: Partial<{ defaultTerminal: unknown }> | unde
 }
 
 export function defaultWakeSpec(runtime: Runtime): WakeSpec {
-  switch (runtime) {
+  switch (canonicalRuntime(runtime)) {
     case 'claude':
       // 已验证（本机，2026-10-25）：claude -p 无头模式经 stdin 收提示词，
       // --output-format json 返回 { result, total_cost_usd, usage... }；

@@ -35,7 +35,7 @@ try {
   assert.equal(file, join(home, 'launchers', 'attach-thr_test.command'));
   assert.equal(statSync(file).mode & 0o777, 0o700);
   const script = readFileSync(file, 'utf8');
-  assert.match(script, /^#!\/bin\/sh\n/);
+  assert.match(script, /^#!\/bin\/zsh -l\n/);
   assert.ok(script.includes("cd '/tmp' || exit 1"));
   assert.ok(script.includes("exec 'claude' '--resume' 'sess_1'"));
   assert.ok(script.includes('# Quorum'));
@@ -50,7 +50,8 @@ try {
     command: 'claude',
     args: [],
   });
-  assert.equal(join(traversal, '..'), join(home, 'launchers'));
+  assert.equal(traversal, join(home, 'launchers', 'attach-.._escape.command'));
+  assert.ok(readFileSync(traversal, 'utf8').startsWith('#!/bin/zsh -l\n'));
 } finally {
   rmSync(home, { recursive: true, force: true });
 }

@@ -48,9 +48,12 @@ export default function NativeView({agent, route, onBack, onSync}) {
         <Text type="native-badge" color="secondary">{BADGE[mode] || '详情'}</Text>
         <Text type="native-title" color="row-primary">{label}</Text>
         <Text type="native-meta" color="disabled">{meta}</Text>
-        <Badge variant={syncBadge.variant} label={syncBadge.label} />
+        {descriptor ? <Badge variant={syncBadge.variant} label={syncBadge.label} /> : null}
+        {descriptor?.mode === 'desktop-hybrid' || descriptor?.mode === 'desktop-manual' ? (
+          <Text type="native-meta" color="warning">原生会话已接管 · 后续消息以桌面端为准</Text>
+        ) : null}
         {descriptor?.mcpInstalled ? <Badge variant="success" label="MCP 已连接" /> : null}
-        {descriptor ? (
+        {descriptor && syncStrategy === 'ledger-auto' ? (
           <ClickableCard label="刷新同步" title="立即从共享账本回采" variant="native-icon-btn" hoverVariant="native-icon-btn-hover" onClick={() => onSync?.()}>⟳</ClickableCard>
         ) : null}
         <Card variant="native-spacer" />
@@ -74,9 +77,6 @@ export default function NativeView({agent, route, onBack, onSync}) {
           <Card id="nativeSlot" variant="native-slot" role="region" aria-label={label + ' 原生面板'}>
             <Card variant="native-slot-hint">
               <Text type="native-meta" color="disabled">原生面板已贴合</Text>
-              {descriptor?.mode === 'desktop-hybrid' || descriptor?.mode === 'desktop-manual' ? (
-                <Text type="native-meta" color="warning">原生会话已接管 · 后续消息以桌面端为准</Text>
-              ) : null}
             </Card>
           </Card>
         )}

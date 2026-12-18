@@ -395,8 +395,8 @@ export function parseOutput(spec: WakeSpec, stdout: string): string {
         }
       } catch { /* 忽略非 JSON 行 */ }
     }
-    if (lastAssistantText) return lastAssistantText;
     if (last.length) return last.join('\n');
+    if (lastAssistantText) return lastAssistantText;
     // 未识别到 assistant 文本：不要把整段 JSONL 当答案，但把最后一行/诊断信息作为失败文本带出去。
     const raw = linesAll[linesAll.length - 1] || '';
     return raw ? '执行失败：未解析到 assistant 文本。最后一行: ' + raw.slice(0, 500) : '';
