@@ -16,24 +16,6 @@ function check(name, cond, extra) {
   if (!cond) { failures++; if (extra !== undefined) console.log('        -> ' + JSON.stringify(extra).slice(0, 400)); }
 }
 
-class FakeStore {
-  constructor(threads) {
-    this.threads = new Map(threads.map((t) => [t.id, { ...t }]));
-    this.messages = [];
-  }
-  getThread(id) { return this.threads.get(id) ?? null; }
-  updateThread(id, patch) {
-    const thread = this.threads.get(id);
-    if (!thread) return;
-    Object.assign(thread, patch);
-    if (patch.updatedAt === undefined) thread.updatedAt = new Date().toISOString();
-  }
-  insertSyncedMessage(message) {
-    if (this.messages.some((m) => m.externalId === message.externalId)) throw new Error('UNIQUE constraint failed');
-    this.messages.push(message);
-    return true;
-  }
-}
 
 function dshRecord(type, seq, time, content, assistant = false) {
   return assistant
@@ -47,6 +29,8 @@ async function main() {
   const HOME = mkdtempSync(join(tmpdir(), 'transcript-sync-smoke-'));
   try {
     const { TranscriptSyncer, encodeDshCwd } = await import(join(ROOT, 'dist', 'transcript-sync.js'));
+    const { Store } = await import(join(ROOT, 'dist', 'store.js'));
+    const store = new Store(join(HOME, 'hub.db'));
     const dshHome = join(HOME, '.dsh');
     const claudeHome = join(HOME, '.claude');
     const workspace = join(HOME, 'workspace');
@@ -89,11 +73,12 @@ async function main() {
 
     console.log('3) 三个线程跑增量同步');
     const base = { status: 'working', hop: 1, tokensUsed: 0, resolution: '', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' };
-    const store = new FakeStore([
+    for (const t of [
       { ...base, id: 'thr_dsh', fromAgent: 'human', toAgent: 'dsh-agent', title: 'dsh', sessionId: 'session-dsh-1' },
       { ...base, id: 'thr_dsh_bare', fromAgent: 'human', toAgent: 'dsh-agent', title: 'bare', sessionId: 'bare-dsh' },
       { ...base, id: 'thr_claude', fromAgent: 'human', toAgent: 'claude-agent', title: 'claude', sessionId: 'session-claude-1' },
-    ]);
+    ]) store.insertThread(t);
+    const allMsgs = () => [...store.listMessages('thr_dsh'), ...store.listMessages('thr_dsh_bare'), ...store.listMessages('thr_claude')];
     const cfg = {
       home: HOME,
       agents: [
@@ -118,16 +103,17 @@ async function main() {
     check('Claude 第二轮不重复', syncer.syncThreadNow('thr_claude').inserted === 0);
 
     console.log('4) 校验落库字段');
-    const dshMsgs = store.messages.filter((m) => m.threadId === 'thr_dsh');
-    const claudeMsgs = store.messages.filter((m) => m.threadId === 'thr_claude');
+    const dshMsgs = store.listMessages('thr_dsh');
+    const claudeMsgs = store.listMessages('thr_claude');
     check('DSH externalId 带 sessionId + seq', dshMsgs.map((m) => m.externalId).join(',') === 'dsh:session-dsh-1:seq:1,dsh:session-dsh-1:seq:3', dshMsgs.map((m) => m.externalId));
-    check('裸 id 会话 externalId 不串号', store.messages.some((m) => m.externalId === 'dsh:bare-dsh:seq:1'), store.messages.map((m) => m.externalId));
+    check('裸 id 会话 externalId 不串号', allMsgs().some((m) => m.externalId === 'dsh:bare-dsh:seq:1'), allMsgs().map((m) => m.externalId));
     check('Claude externalId 带 sessionId + offset', claudeMsgs.every((m) => m.externalId.startsWith('claude:session-claude-1:offset:')), claudeMsgs.map((m) => m.externalId));
-    check('source 统一为 ledger-sync', store.messages.every((m) => m.source === 'ledger-sync'));
-    check('用户/助手映射正确', store.messages.every((m) => m.type === 'question' ? (m.from === 'human' && Array.isArray(m.to) && m.to[0] !== 'human') : (m.from !== 'human' && m.to.join() === 'human')), store.messages.map((m) => ({ from: m.from, to: m.to, type: m.type })));
-    check('status 分别 delivered/answered', store.messages.every((m) => m.status === (m.type === 'question' ? 'delivered' : 'answered')));
-    check('不引入 tool 噪声', !store.messages.some((m) => /internal|hidden|tool noise|Bash|Read/.test(m.text)), store.messages.map((m) => m.text));
-    check('共 6 条外部消息', store.messages.length === 6, store.messages.length);
+    check('source 统一为 ledger-sync', allMsgs().every((m) => m.source === 'ledger-sync'));
+    check('用户/助手映射正确', allMsgs().every((m) => m.type === 'question' ? (m.from === 'human' && Array.isArray(m.to) && m.to[0] !== 'human') : (m.from !== 'human' && m.to.join() === 'human')), allMsgs().map((m) => ({ from: m.from, to: m.to, type: m.type })));
+    check('status 分别 delivered/answered', allMsgs().every((m) => m.status === (m.type === 'question' ? 'delivered' : 'answered')));
+    check('不引入 tool 噪声', !allMsgs().some((m) => /internal|hidden|tool noise|Bash|Read/.test(m.text)), allMsgs().map((m) => m.text));
+    check('共 6 条外部消息', allMsgs().length === 6, allMsgs().length);
+    store.close();
   } finally {
     rmSync(HOME, { recursive: true, force: true });
   }

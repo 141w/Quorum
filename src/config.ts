@@ -128,7 +128,7 @@ export function normalizeShell(raw: Partial<{ defaultTerminal: unknown }> | unde
 }
 
 export function defaultWakeSpec(runtime: Runtime): WakeSpec {
-  switch (canonicalRuntime(runtime)) {
+  switch (runtime) {
     case 'claude':
       // 已验证（本机，2026-10-25）：claude -p 无头模式经 stdin 收提示词，
       // --output-format json 返回 { result, total_cost_usd, usage... }；
@@ -247,7 +247,7 @@ export function makeAgent(partial: Partial<Agent> & { id: string; runtime: Runti
   const wake = hardenConsultWake(
     useBundledDshWake
       ? {...(partial.wake ?? {}), ...defaultWakeSpec('dsh')}
-      : partial.wake ?? (wakeMode === 'consult' ? defaultWakeSpec(partial.runtime) : { command: '', args: [], stdinPrompt: true, parse: 'raw' }),
+      : partial.wake ?? (wakeMode === 'consult' ? defaultWakeSpec(canonicalRuntime(partial.runtime) as Runtime) : { command: '', args: [], stdinPrompt: true, parse: 'raw' }),
   );
   return {
     id: partial.id,

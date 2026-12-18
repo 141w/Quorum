@@ -256,8 +256,10 @@ export class TranscriptSyncer {
     fallbackCreatedAt: string,
   ): { inserted: number; nextCursor: string | null } {
     const buf = readFileSync(path);
-    const fromOffset = cursor?.kind === 'offset' ? cursor.value : 0;
-    let pos = Math.min(fromOffset, buf.length);
+    const rawFromOffset = cursor?.kind === 'offset' ? cursor.value : 0;
+    // 文件被截断/轮转：从 0 重读（external_id 唯一索引防重复），并把游标写回新位置。
+    const fromOffset = rawFromOffset > buf.length ? 0 : rawFromOffset;
+    let pos = fromOffset;
     if (pos > 0 && buf[pos - 1] !== 0x0a) {
       const nl = buf.indexOf(0x0a, pos);
       pos = nl === -1 ? buf.length : nl + 1;

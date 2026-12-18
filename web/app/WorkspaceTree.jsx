@@ -26,7 +26,7 @@ function projectName(parts) {
 
 /** Orca 的 agent 行：状态点 + 任务名 + 模型 + 时间，右侧眼睛进入 Agent。 */
 function AgentRow({agent, group, selected, onOpenWorkspace, onViewAgent}) {
-  const [label, tone] = stateMeta(agent);
+  const [label] = stateMeta(agent);
   const name = agent.display_name || agent.id;
   const meta = ageLabel(agent.last_event_age_s);
   const task = agent.last_thread_title || (agent.open_threads ? agent.open_threads + ' 个线程' : '空闲中');

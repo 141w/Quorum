@@ -32,8 +32,9 @@ function writeFile(path: string, content: string, mode = 0o644): void {
 }
 
 /** 幂等安装/更新 bridge 插件文件；不自动重启 DSH，profile 热加载失败时由用户重启。 */
-export function ensureDshFocusBridge(): { ok: boolean; pluginDir: string; reason?: string } {
+export function ensureDshFocusBridge(): { ok: boolean; pluginDir: string; reason?: string; installedNow?: boolean } {
   const dir = pluginDir();
+  const installedBefore = existsSync(join(dir, 'client.js'));
   try {
     mkdirSync(dir, { recursive: true });
     const token = ensureBridgeToken();
@@ -75,11 +76,11 @@ export function ensureDshFocusBridge(): { ok: boolean; pluginDir: string; reason
       "    const module = { exports: {} }; const exports = module.exports;",
       "    exports.isPlugin = true;",
       "    exports.inject = ['uiWorkspace', 'sessions'];",
-      "    exports.apply = (ctx) => { let last = 0; const misses = new Map(); const timer = setInterval(async () => {",
+      "    exports.apply = (ctx) => { let last = 0; let busy = false; const misses = new Map(); const timer = setInterval(async () => { if (busy) return; busy = true;",
       "      try { const r = await fetch('/quorum-focus/next?after=' + last, { cache: 'no-store', headers: { 'x-quorum-focus-token': '__TOKEN__' } }); if (!r.ok) return; const items = await r.json();",
-      "        for (const item of items) { const ids = (ctx.sessions?.list?.getSnapshot?.().ids) || []; if (!ids.includes(item.sessionId)) { const k = String(item.requestId || ''); const n = (misses.get(k) || 0) + 1; misses.set(k, n); if (n < 10) break; misses.delete(k); last = Math.max(last, item.seq || 0); fetch('/quorum-focus/ack?requestId=' + encodeURIComponent(item.requestId), { method: 'POST', headers: { 'x-quorum-focus-token': '__TOKEN__' } }); continue; }",
-      "          try { ctx.uiWorkspace.openSession(item.sessionId); last = Math.max(last, item.seq || 0); fetch('/quorum-focus/ack?requestId=' + encodeURIComponent(item.requestId), { method: 'POST', headers: { 'x-quorum-focus-token': '__TOKEN__' } }); } catch { break; } }",
-      "      } catch {} }, 1000); const stop = () => clearInterval(timer); if (typeof ctx.on === 'function') ctx.on('dispose', stop); else if (typeof ctx.effect === 'function') ctx.effect(() => stop); else window.addEventListener('pagehide', stop); };",
+      "        for (const item of items) { const ids = (ctx.sessions?.list?.getSnapshot?.().ids) || []; if (!ids.includes(item.sessionId)) { const k = String(item.requestId || ''); const n = (misses.get(k) || 0) + 1; misses.set(k, n); if (n < 10) break; misses.delete(k); last = Math.max(last, item.seq || 0); fetch('/quorum-focus/ack?requestId=' + encodeURIComponent(item.requestId), { method: 'POST', headers: { 'x-quorum-focus-token': '__TOKEN__' } }).catch(() => {}); continue; }",
+      "          try { ctx.uiWorkspace.openSession(item.sessionId); last = Math.max(last, item.seq || 0); fetch('/quorum-focus/ack?requestId=' + encodeURIComponent(item.requestId), { method: 'POST', headers: { 'x-quorum-focus-token': '__TOKEN__' } }).catch(() => {}); } catch { break; } }",
+      "      } catch {} finally { busy = false; } }, 1000); const stop = () => clearInterval(timer); if (typeof ctx.on === 'function') ctx.on('dispose', stop); else if (typeof ctx.effect === 'function') ctx.effect(() => stop); else window.addEventListener('pagehide', stop); };",
       "    return module.exports;",
       "  }});",
       "}",
@@ -96,14 +97,14 @@ export function ensureDshFocusBridge(): { ok: boolean; pluginDir: string; reason
         renameSync(tmpPatch, patch);
       }
     }
-    return { ok: true, pluginDir: dir };
+    return { ok: true, pluginDir: dir, installedNow: !installedBefore };
   } catch (err) {
     return { ok: false, pluginDir: dir, reason: String(err instanceof Error ? err.message : err) };
   }
 }
 
 /** 原子写一个 focus 请求；sessionId 必须安全，seq 用毫秒时间戳避免手工状态。 */
-export function writeDshFocus(input: {sessionId: string; threadId?: string; cwd?: string}): {ok: boolean; reason?: string} {
+export function writeDshFocus(input: {sessionId: string; threadId?: string; cwd?: string}): {ok: boolean; reason?: string; installedNow?: boolean} {
   if (!SAFE_SESSION_RE.test(input.sessionId)) return {ok: false, reason: '非法 sessionId'};
   const installed = ensureDshFocusBridge();
   if (!installed.ok) return installed;
@@ -126,7 +127,7 @@ export function writeDshFocus(input: {sessionId: string; threadId?: string; cwd?
     mkdirSync(dir, { recursive: true });
     writeFile(tmp, JSON.stringify(payload, null, 2) + '\n');
     renameSync(tmp, target);
-    return {ok: true};
+    return {ok: true, installedNow: installed.installedNow === true};
   } catch (err) {
     try { unlinkSync(tmp); } catch { /* 无临时文件 */ }
     return {ok: false, reason: String(err instanceof Error ? err.message : err)};

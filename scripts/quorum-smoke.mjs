@@ -8,6 +8,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { resolveBundledDesktopCli } from '../dist/desktop-runtime.js';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
@@ -866,8 +867,8 @@ async function main() {
   check('桌面 Agent 注册成功', deskReg.status === 201 || deskReg.status === 200, String(deskReg.status));
   const agentsAfter = await (await fetch(URL_BASE + '/v1/agents', { headers: H })).json();
   const deskCfg = (Array.isArray(agentsAfter) ? agentsAfter : (agentsAfter.agents || [])).find((a) => a.id === 't4-desk');
-  // 用 QUORUM_DESKTOP_CLI_PROBE 确定性驱动（不依赖本机路径探测）；1=有随包 CLI -> consult。
-  const deskDshCli = process.env.QUORUM_DESKTOP_CLI_PROBE === '1';
+  // 用与生产相同的探测函数（受 QUORUM_DESKTOP_CLI_PROBE 确定性驱动）。
+  const deskDshCli = Boolean(resolveBundledDesktopCli('dsh-desktop'));
   check('桌面 Agent 随包 CLI 可用性决定是否可唤醒', deskCfg && (deskCfg.wake_mode || deskCfg.wakeMode) === (deskDshCli ? 'consult' : 'manual') && deskCfg.dispatchable === deskDshCli, JSON.stringify(deskCfg && { w: deskCfg.wake_mode || deskCfg.wakeMode, d: deskCfg.dispatchable }));
   await fetch(URL_BASE + '/v1/agents/t4-desk', { method: 'DELETE', headers: H });
 

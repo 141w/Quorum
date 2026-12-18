@@ -1,6 +1,6 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Notification, shell } from 'electron';
 import { writeDshFocus } from './dsh-focus-bridge.js';
-import { isAllowedDesktopDeepLink, openInTerminalTab, writeLauncherScript } from './terminal-session-launcher.js';
+import { isAllowedDesktopDeepLink, openInTerminalTab, posixQuote, writeLauncherScript } from './terminal-session-launcher.js';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
@@ -218,7 +218,9 @@ export function registerIpc(
     const threadId = String(raw.threadId ?? ''); const agentId = String(raw.agentId ?? '');
     if (!threadId || !agentId) return {mode: 'detail', reason: '缺少 threadId / agentId'};
     const surface = raw.surface === 'terminal' || raw.surface === 'web' || raw.surface === 'desktop' ? raw.surface : undefined;
-    const descriptor = await hub.getThreadAttachDescriptor(threadId, surface);
+    let descriptor: Awaited<ReturnType<HubClient['getThreadAttachDescriptor']>>;
+    try { descriptor = await hub.getThreadAttachDescriptor(threadId, surface); }
+    catch (err) { return {mode: 'detail', reason: '查询会话接力信息失败: ' + String(err instanceof Error ? err.message : err)}; }
     const sessionId = typeof descriptor.sessionId === 'string' ? descriptor.sessionId : '';
     const cwd = typeof descriptor.cwd === 'string' ? descriptor.cwd : '';
     const handoffText = typeof descriptor.handoffText === 'string' ? descriptor.handoffText : '';
@@ -235,7 +237,9 @@ export function registerIpc(
       const cli = descriptor.cli ?? undefined;
       if (!cli?.command) return {mode: 'detail', reason: '不支持该运行时的 CLI 接力', descriptor};
       if (!cwd || !existsSync(cwd)) return {mode: 'detail', reason: '工作目录为空或不存在: ' + cwd, descriptor};
-      const launcher = writeLauncherScript(app.getPath('userData'), threadId, {cwd, command: cli.command, args: cli.args || [], title: String(descriptor.displayName || agentId)});
+      let launcher: string;
+      try { launcher = writeLauncherScript(app.getPath('userData'), threadId, {cwd, command: cli.command, args: cli.args || [], title: String(descriptor.displayName || agentId)}); }
+      catch (err) { return {mode: 'detail', reason: '生成启动脚本失败: ' + String(err instanceof Error ? err.message : err), descriptor}; }
       const openErr = await shell.openPath(launcher);
       if (openErr) return {mode: 'detail', reason: '打开启动脚本失败: ' + openErr, descriptor};
       if (handoffText && !sessionId) clipboard.writeText(handoffText);
@@ -244,21 +248,26 @@ export function registerIpc(
     if (descriptor.mode !== 'desktop-hybrid' && descriptor.mode !== 'desktop-manual') {
       return {mode: 'detail', reason: '不支持的会话接力模式: ' + String(descriptor.mode || '')};
     }
+    const runtime = String(descriptor.runtime || agentId);
+    const apps = desktopPane().getApps();
+    const desktopKey = [agentId, runtime, runtime.toLowerCase()].find((k) => k && Object.prototype.hasOwnProperty.call(apps, k)) || agentId;
     const deepLink = descriptor.desktop?.deepLink;
-    if (isDshFamily(String(descriptor.runtime || agentId)) && sessionId) {
+    let focusInstalledNow = false;
+    if (isDshFamily(runtime) && sessionId) {
       const focused = writeDshFocus({sessionId, threadId, cwd});
       if (!focused.ok) {
         if (handoffText) clipboard.writeText(handoffText);
-        return {mode: 'desktop', desktopKey: agentId, route: {ok: false, error: 'DSH focus bridge 失败: ' + (focused.reason || '未知')}, descriptor};
+        return {mode: 'desktop', desktopKey: desktopKey, route: {ok: false, error: 'DSH focus bridge 失败: ' + (focused.reason || '未知')}, descriptor};
       }
+      focusInstalledNow = focused.installedNow === true;
     }
     if (handoffText && !sessionId) clipboard.writeText(handoffText);
     try {
-      const result = await desktopPane().openDesktopSession(agentId, null, {cwd, deepLink: deepLink && isAllowedDesktopDeepLink(deepLink) ? deepLink : undefined});
-      return {mode: 'desktop', desktopKey: agentId, route: result, descriptor};
+      const result = await desktopPane().openDesktopSession(desktopKey, null, {cwd, deepLink: deepLink && isAllowedDesktopDeepLink(deepLink) ? deepLink : undefined});
+      return {mode: 'desktop', desktopKey, route: result, descriptor, ...(focusInstalledNow ? {warning: 'DSH focus bridge 已新安装，需重启 DSH 后才会自动切换会话'} : {})};
     } catch (err) {
       // 吸附失败（无辅助功能权限 / 窗口未就绪）不应让前端整段失败：返回 desktop 路由并带错误原因。
-      return {mode: 'desktop', desktopKey: agentId, route: {ok: false, error: String(err instanceof Error ? err.message : err)}, descriptor};
+      return {mode: 'desktop', desktopKey, route: {ok: false, error: String(err instanceof Error ? err.message : err)}, descriptor};
     }
   });
   // 原生会话接力：descriptor 查询与打开都只走 Hub 生成的命令，renderer 不传 shell 字符串。
@@ -284,7 +293,7 @@ export function registerIpc(
       const launcher = writeLauncherScript(app.getPath('userData'), threadId, launchSpec);
       const openErr = await shell.openPath(launcher);
       if (openErr) return {ok: false, reason: '打开启动脚本失败: ' + openErr, descriptor};
-      clipboard.writeText([descriptor.command || '', ''].join('\n'));
+      clipboard.writeText('cd ' + posixQuote(descriptor.cwd) + ' && ' + descriptor.argv.map(posixQuote).join(' ') + '\n');
       try { await hub.markThreadHandoff(threadId); } catch { /* 标记失败不回滚已打开 */ }
       return {ok: true, mode: 'launcher', launcher, fallbackReason: opened.reason, descriptor};
     } catch (err) {

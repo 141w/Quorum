@@ -303,6 +303,7 @@ export class DesktopPaneHost {
       this.relative = null;
       this.bounds = null;
       this.error = null;
+      this.needsAccessibility = false;
       if (!launched) {
         try {
           await execFileAsync('/usr/bin/open', ['-b', spec.bundleId], { timeout: 8000 });

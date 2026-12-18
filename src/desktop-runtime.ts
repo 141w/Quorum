@@ -50,7 +50,7 @@ export function bundledDesktopCliCandidates(runtimeOrId: string, homeOverride?: 
   if (family === 'qoder') {
     const out: string[] = [];
     for (const bin of ['qoderclicn', 'qodercli']) {
-      for (const dir of [join(homedir(), '.qoder-cn', 'bin'), join(homedir(), '.qoder', 'bin'), '/usr/local/bin', '/opt/homebrew/bin']) out.push(join(dir, bin));
+      for (const dir of [join(home, '.qoder-cn', 'bin'), join(home, '.qoder', 'bin'), '/usr/local/bin', '/opt/homebrew/bin']) out.push(join(dir, bin));
     }
     return out;
   }

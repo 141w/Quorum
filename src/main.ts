@@ -124,14 +124,20 @@ async function main(): Promise<number> {
     const unresolvedUntil = new Map<string, number>();
     let syncRunning = false;
     let syncOffset = 0;
+    let seenThisCycle = new Set<string>();
     const syncTimer = setInterval(() => {
       if (syncRunning) return; // 上一轮还没跑完就跳过，避免 setImmediate 队列堆积
       syncRunning = true;
       try {
         const active = store.listSyncableThreads(200, syncOffset);
-        syncOffset = active.length < 200 ? 0 : syncOffset + active.length;
-        // 清掉已不存在线程的退避记录，避免 Map 随历史线程 id 无限增长。
-        if (unresolvedUntil.size > 0) { const alive = new Set(active.map((t) => t.id)); for (const id of unresolvedUntil.keys()) if (!alive.has(id)) unresolvedUntil.delete(id); }
+        const wrapped = active.length < 200;
+        syncOffset = wrapped ? 0 : syncOffset + active.length;
+        for (const t of active) seenThisCycle.add(t.id);
+        // 只在完整翻完一圈后剪枝（跨页持有 alive 集合），否则别的页退避会被误删。
+        if (wrapped) {
+          for (const id of unresolvedUntil.keys()) if (!seenThisCycle.has(id)) unresolvedUntil.delete(id);
+          seenThisCycle = new Set<string>();
+        }
         const now = Date.now();
         const pending = active.filter((t) => (unresolvedUntil.get(t.id) ?? 0) <= now);
         // 逐个 setImmediate 分片：syncThreadNow 是同步 fs/decompress，一次跑完会卡住 HTTP/SSE。

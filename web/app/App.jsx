@@ -278,6 +278,7 @@ export default function App({skin, setSkin}) {
   }
 
   const loadedSigRef = useRef(new Map());
+  const [threadFetchRetry, setThreadFetchRetry] = useState(0);
   useEffect(() => {
     if (!workspaceServerThreads.length) { loadedSigRef.current = new Map(); setWorkspaceThreadMessageMap({}); return undefined; }
     let alive = true;
@@ -292,9 +293,10 @@ export default function App({skin, setSkin}) {
       const good = settled.filter(([, m, sig]) => m != null && sig != null);
       for (const [id, , sig] of good) loadedSigRef.current.set(id, sig);
       if (good.length) setWorkspaceThreadMessageMap((prev) => ({...prev, ...Object.fromEntries(good.map(([id, m]) => [id, m]))}));
+      if (good.length < settled.length) window.setTimeout(() => setThreadFetchRetry((v) => v + 1), 3000);
     })();
     return () => { alive = false; };
-  }, [workspaceThreadSig]);
+  }, [workspaceThreadSig, threadFetchRetry]);
 
   const workspaceThreadTokens = useMemo(() => {
     const tokens = [];
@@ -306,6 +308,13 @@ export default function App({skin, setSkin}) {
     }
     return tokens;
   }, [workspaceServerThreads, workspaceThreadMessageMap]);
+  const handedOffAgent = useMemo(() => {
+    const hit = (workspaceServerThreads || []).find((t) => t.handoffAt);
+    if (!hit) return '';
+    const found = workspaceAgents.find((x) => String(x.id) === String(hit.toAgent));
+    return found?.display_name || hit.toAgent || '';
+  }, [workspaceServerThreads, workspaceAgents]);
+
   // 群聊中属于该工作区 Agent 的发言；用户自己的消息由 workspace composer 本地回显。
   const workspaceGroupMessages = useMemo(() => {
     const tokens = [];
@@ -887,7 +896,7 @@ export default function App({skin, setSkin}) {
             loading={omb.loading}
             error={omb.error}
             model={model}
-            workspace={workspacePane ? {...workspacePane, agents: workspaceAgents, handedOffAgent: (native ? (native.agent?.display_name || native.agent?.id || '') : '') || (() => { const hit = (workspaceServerThreads || []).find((t) => t.handoffAt); return hit ? (workspaceAgents.find((x) => String(x.id) === String(hit.toAgent))?.display_name || hit.toAgent) : ''; })()} : undefined}
+            workspace={workspacePane ? {...workspacePane, agents: workspaceAgents, handedOffAgent} : undefined}
             onViewAgent={(agent, group) => void viewWorkspaceAgent(agent, group)}
             onContinueInAgent={(agent, group) => void continueInAgent(agent, group)}
             resumeByAgent={resumeByAgent}

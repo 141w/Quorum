@@ -1149,7 +1149,6 @@ async function handle(
     const body = await readJson(req);
     if (body.action === 'pull') {
       if (!svc.transcriptSyncer) { sendJson(res, 200, { ok: true, inserted: 0, sessionId: thread.sessionId ?? null }); return; }
-      await new Promise<void>((resolve) => setImmediate(resolve)); // 先让出事件循环，避免大账本的同步读阻塞当前 tick
       const r = svc.transcriptSyncer.syncThreadNow(thread.id);
       sendJson(res, 200, { ok: true, inserted: r.inserted, sessionId: r.sessionId ?? thread.sessionId ?? null });
       return;
@@ -1277,8 +1276,8 @@ async function handle(
     const bundledDshCLI = defaultRuntime === 'dsh' && Boolean(resolveBundledDesktopCli(runtime) || resolveBundledDesktopCli(id));
     const wakeCfg = (body.wake as Agent['wake'] | undefined)
       ?? pluginWakeFor(svc.cfg.home, runtime)
-      ?? (bundledDshCLI && defaultRuntime === 'dsh' ? defaultWakeSpec('dsh') : defaultWakeSpec(runtime));
-    const hasWakableCommand = Boolean(String(wakeCfg?.command ?? '').trim()) || bundledDshCLI;
+      ?? (bundledDshCLI ? defaultWakeSpec('dsh') : defaultWakeSpec(runtime));
+    const hasWakableCommand = Boolean(String(wakeCfg?.command ?? '').trim());
     const requestedManual = body.wake_mode === 'manual';
     const wakeMode: Agent['wakeMode'] = requestedManual || !hasWakableCommand ? 'manual' : 'consult';
     const a = makeAgent({

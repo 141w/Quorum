@@ -3,7 +3,7 @@
  * 所有 id 必过安全正则，避免命令注入。
  */
 import type { Agent } from './types.js';
-import { canonicalRuntime, isSafeProviderSessionId } from './desktop-runtime.js';
+import { canonicalRuntime, isSafeProviderSessionId, resolveBundledDesktopCli } from './desktop-runtime.js';
 
 function parseJsonLine(line: string): Record<string, unknown> | null {
   try { const obj = JSON.parse(line) as Record<string, unknown>; return obj && typeof obj === 'object' ? obj : null; }
@@ -51,7 +51,7 @@ export function buildHeadlessResumeArgs(agent: Pick<Agent, 'runtime' | 'wake'>, 
     return [...args, '--resume', sessionId];
   }
   if (family === 'codex') {
-    const extra = agent.wake.args.filter((a) => a !== 'exec' && a !== '--json' && a !== 'resume' && a !== '--full-auto');
+    const extra = agent.wake.args.filter((a) => a !== 'exec' && a !== '--json' && a !== 'resume');
     return ['exec', 'resume', '--json', ...extra, sessionId];
   }
   if (family === 'opencode') {
@@ -72,7 +72,10 @@ export function buildInteractiveResumeSpec(
   const family = canonicalRuntime(agent.runtime);
   const wakeCommand = typeof agent.wake?.command === 'string' && agent.wake.command.trim() ? agent.wake.command.trim() : '';
   if (family === 'claude') return { command: wakeCommand || 'claude', args: ['--resume', sessionId], cwd };
-  if (family === 'dsh') return { command: wakeCommand || 'dsh', args: ['--profile', 'tui', '--resume', sessionId], cwd };
+  if (family === 'dsh') {
+    const command = wakeCommand && wakeCommand !== 'dsh' ? wakeCommand : (resolveBundledDesktopCli('dsh') || wakeCommand || 'dsh');
+    return { command, args: ['--profile', 'tui', '--resume', sessionId], cwd };
+  }
   if (family === 'codex') return { command: wakeCommand || 'codex', args: ['resume', sessionId], cwd };
   return null;
 }
