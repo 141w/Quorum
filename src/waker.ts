@@ -3,6 +3,7 @@
  * 每个 Agent 同时最多 1 个会诊（由 Router 控制）；这里只负责"跑一个、可杀"。
  */
 import { spawn, type ChildProcess } from 'node:child_process';
+import { resolveBundledDesktopCli } from './desktop-runtime.js';
 import { existsSync, readFileSync } from 'node:fs';
 import type { Agent, HostSpec, WakeSpec } from './types.js';
 import { isRemote, wrapRemote } from './host-router.js';
@@ -320,6 +321,8 @@ export class Waker {
 
 function resolveCommand(cmd: string, pathEnv: string): string | null {
   if (cmd.includes('/')) return existsSync(cmd) ? cmd : null;
+  // config 现在只持久化 'dsh'（不再把 .app 内绝对路径写进 hub.json）；wake 时解析随包 CLI。
+  if (cmd === 'dsh') { const bundled = resolveBundledDesktopCli('dsh'); if (bundled) return bundled; }
   for (const dir of pathEnv.split(':')) {
     if (!dir) continue;
     const p = dir + '/' + cmd;
@@ -366,7 +369,9 @@ export function parseOutput(spec: WakeSpec, stdout: string): string {
   }
   if (spec.parse === 'jsonl') {
     const last: string[] = [];
-    for (const line of trimmed.split('\n')) {
+    let lastAssistantText: string | null = null;
+    const linesAll = trimmed.split('\n').filter((l) => l.trim());
+    for (const line of linesAll) {
       try {
         const obj = JSON.parse(line) as Record<string, unknown>;
         const type = typeof obj.type === 'string' ? obj.type : '';
@@ -376,19 +381,25 @@ export function parseOutput(spec: WakeSpec, stdout: string): string {
           const data = obj.data as { message?: { content?: unknown[] } };
           const blocks = data.message?.content ?? [];
           if (Array.isArray(blocks)) {
-            for (const b of blocks) if (b && typeof b === 'object' && (b as {type?: string}).type === 'text') { const text = (b as {text?: string}).text; if (typeof text === 'string') last.push(text); }
+            const hasTool = blocks.some((b) => b && typeof b === 'object' && /^tool/.test(String((b as {type?: unknown}).type || '')));
+            if (hasTool) continue; // 中间 narration（带 tool-call）不计入最终回答
+            const txt = blocks.filter((b) => b && typeof b === 'object' && (b as {type?: string}).type === 'text').map((b) => (b as {text?: string}).text || '').join('\n');
+            if (txt) lastAssistantText = txt;
           }
         } else if ((type === 'response_item' || type === 'assistant') && obj.payload && typeof obj.payload === 'object') {
           const payload = obj.payload as { role?: string; content?: unknown[] };
           if (payload.role === 'assistant' && Array.isArray(payload.content)) {
-            for (const b of payload.content) if (b && typeof b === 'object' && (b as {type?: string}).type === 'output_text') { const text = (b as {text?: string}).text; if (typeof text === 'string') last.push(text); }
+            const txt = payload.content.filter((b) => b && typeof b === 'object' && (b as {type?: string}).type === 'output_text').map((b) => (b as {text?: string}).text || '').join('\n');
+            if (txt) lastAssistantText = txt;
           }
         }
       } catch { /* 忽略非 JSON 行 */ }
     }
+    if (lastAssistantText) return lastAssistantText;
     if (last.length) return last.join('\n');
-    // 未识别到 assistant 文本时不要整段 JSONL 当答案返回。
-    return '';
+    // 未识别到 assistant 文本：不要把整段 JSONL 当答案，但把最后一行/诊断信息作为失败文本带出去。
+    const raw = linesAll[linesAll.length - 1] || '';
+    return raw ? '执行失败：未解析到 assistant 文本。最后一行: ' + raw.slice(0, 500) : '';
   }
   return trimmed;
 }

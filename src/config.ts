@@ -148,7 +148,7 @@ export function defaultWakeSpec(runtime: Runtime): WakeSpec {
       // dsh headless profile：任务文本经 stdin（-）送入，JSONL 事件/最终答案走 stdout，诊断走 stderr。
       // 优先使用 DeepSeek Harness 随包 CLI，避免依赖用户 PATH；找不到时回退 PATH 里的 dsh。
       return {
-        command: resolveBundledDesktopCli('dsh') ?? 'dsh',
+        command: 'dsh', // 不持久化随包绝对路径；wake 时由 waker.resolveCommand 解析随包 CLI 兜底
         args: ['--profile', 'headless', '--json', '-'],
         stdinPrompt: true,
         parse: 'jsonl',
@@ -175,13 +175,14 @@ export function defaultWakeSpec(runtime: Runtime): WakeSpec {
 /** 能力解析：显式声明 > 目录声明 > 运行时推断（借鉴 T3 Code ProviderCapabilities）。 */
 export function resolveCapabilities(agent: Pick<Agent, 'runtime' | 'wakeMode' | 'wake' | 'capabilities'>): AgentCapabilities {
   const explicit = agent.capabilities ?? {};
-  const catalog = findCatalogEntry(agent.runtime)?.capabilities ?? {};
+  const runtime = canonicalRuntime(agent.runtime);
+  const catalog = findCatalogEntry(runtime)?.capabilities ?? {};
   return {
     // steer 必须由真实 stdin 能力决定：catalog.steer 只是展示元数据，不能凭它 keepStdinOpen，
     // 否则以 stdin EOF 结束的 CLI 会永远不退出（thread-send-smoke 的 fake-claude 回归）。
     steer: explicit.steer ?? (agent.wake.steerable === true),
-    sessionResume: explicit.sessionResume ?? catalog.sessionResume ?? (agent.runtime === 'claude'),
-    worktree: explicit.worktree ?? catalog.worktree ?? (agent.runtime === 'claude' || agent.runtime === 'codex' || agent.runtime === 'opencode' || agent.runtime === 'pi'),
+    sessionResume: explicit.sessionResume ?? catalog.sessionResume ?? (runtime === 'claude'),
+    worktree: explicit.worktree ?? catalog.worktree ?? (runtime === 'claude' || runtime === 'codex' || runtime === 'opencode' || runtime === 'pi'),
     structuredOutput: explicit.structuredOutput ?? (agent.wakeMode === 'consult'),
     mcp: explicit.mcp ?? false,
     fork: explicit.fork ?? false,
@@ -234,7 +235,9 @@ export function makeAgent(partial: Partial<Agent> & { id: string; runtime: Runti
   const dshFamilyManual = partial.wakeMode === 'manual'
     && (canonicalRuntime(partial.runtime) === 'dsh' || canonicalRuntime(partial.id) === 'dsh');
   // 只做 loadConfig 的老配置迁移：POST /v1/agents 的显式 wake_mode 不能被悄悄改写。
-  const useBundledDshWake = opts.legacyDshMigration === true && !!bundledDsh && !hasExplicitCommand && partial.dispatchable !== false && (dshIdentity || dshFamilyManual);
+  const dshFamily = canonicalRuntime(partial.runtime) === 'dsh' || canonicalRuntime(partial.id) === 'dsh';
+  const useBundledDshWake = opts.legacyDshMigration === true && !!bundledDsh && !hasExplicitCommand
+    && (dshIdentity || dshFamilyManual || (isLegacyDshDefaultWake && dshFamily));
   if (useBundledDshWake) console.warn('[agent-hub] legacy 配置迁移: ' + partial.id + ' 使用随包 DSH CLI 迁移为 consult');
   const wakeMode = useBundledDshWake ? 'consult' : (partial.wakeMode ?? 'consult');
   // 旧配置里的 role: 'steward' 在这里归一成 'quorum'（读时迁移，写回即新名）
@@ -255,7 +258,7 @@ export function makeAgent(partial: Partial<Agent> & { id: string; runtime: Runti
     wakeMode,
     wake,
     role,
-    dispatchable: partial.dispatchable ?? (useBundledDshWake ? true : role === 'member'),
+    dispatchable: useBundledDshWake ? true : (partial.dispatchable ?? role === 'member'),
     capabilities: partial.capabilities,
     token: partial.token ?? newToken(),
     createdAt: partial.createdAt ?? nowIso(),

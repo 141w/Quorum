@@ -170,10 +170,14 @@
       // statusSnapshot 的 AgentStatus 没有 cwd；工作区视图需要它，从 Hub snapshot 合并（15s TTL）。
       needCwd ? shellCall(s, 'snapshot', { optional: true }) : Promise.resolve(null),
     ]);
-    if (hubSnap && Array.isArray(hubSnap.agents) && hubSnap.hub?.online !== false) {
-      const next = new Map();
-      for (const a of hubSnap.agents) { if (a && a.id && a.cwd) next.set(String(a.id), String(a.cwd)); }
-      cwdByIdCache = next; cwdCacheAt = Date.now();
+    if (needCwd) {
+      // 无论在线/空结果都推进 TTL：离线时 snapshot 不抛错而是 online:false，否则每 5s 还会再打 5 连请求。
+      cwdCacheAt = Date.now();
+      if (hubSnap && hubSnap.hub?.online !== false && Array.isArray(hubSnap.agents) && hubSnap.agents.length) {
+        const next = new Map();
+        for (const a of hubSnap.agents) { if (a && a.id && a.cwd) next.set(String(a.id), String(a.cwd)); }
+        cwdByIdCache = next;
+      }
     }
     const cwdById = cwdByIdCache;
     const rawAgents = (snap && Array.isArray(snap.agents) ? snap.agents : [])
@@ -535,8 +539,8 @@
   d.loadThreadMessages = loadThreadMessages;
   d.attachAgentSession = async (input) => window.shell?.attachAgentSession?.(input) ?? {mode: 'detail', reason: 'shell 不支持会话接力'};
   d.syncThreadTurn = async (threadId) => window.shell?.syncThreadTurn?.(threadId) ?? {ok: false, inserted: 0};
-  d.threadResume = async (threadId) => window.shell?.threadResume?.(threadId) ?? {supported: false, reason: 'shell 不支持原生会话接力'};
-  d.openAgentSession = async (input) => window.shell?.openAgentSession?.(input) ?? {ok: false, reason: 'shell 不支持原生会话接力'};
+  d.threadResume = async (threadId) => { try { return await (window.shell?.threadResume?.(threadId)) ?? {supported: false, reason: 'shell 不支持原生会话接力'}; } catch (err) { return {supported: false, reason: '原生会话接力查询失败: ' + String(err?.message || err)}; } };
+  d.openAgentSession = async (input) => { try { return await (window.shell?.openAgentSession?.(input)) ?? {ok: false, reason: 'shell 不支持原生会话接力'}; } catch (err) { return {ok: false, reason: '原生会话接力失败: ' + String(err?.message || err)}; } };
   d.openAgentNative = openAgentNative;
   d.closeNative = closeNative;
   d.vendorMeta = vendorMeta;

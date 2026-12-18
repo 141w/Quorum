@@ -74,7 +74,7 @@ export default function NativeView({agent, route, onBack, onSync}) {
           <Card id="nativeSlot" variant="native-slot" role="region" aria-label={label + ' 原生面板'}>
             <Card variant="native-slot-hint">
               <Text type="native-meta" color="disabled">原生面板已贴合</Text>
-              {mode === 'desktop-hybrid' || mode === 'desktop-manual' ? (
+              {descriptor?.mode === 'desktop-hybrid' || descriptor?.mode === 'desktop-manual' ? (
                 <Text type="native-meta" color="warning">原生会话已接管 · 后续消息以桌面端为准</Text>
               ) : null}
             </Card>

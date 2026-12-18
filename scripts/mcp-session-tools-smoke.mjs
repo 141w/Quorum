@@ -59,7 +59,7 @@ try {
     bind.cwd === '/tmp/ws-demo' && bind.sessionId === 'desk-sess-777', bind);
   check('附带 buildHandoff 上下文',
     bind.context?.requirement === '请用桌面端的完整工具帮我排查构建失败原因' &&
-    bind.context?.threadRef === '<quorum-thread://thr_mcp_desk>' && bind.handoff?.threadId === 'thr_mcp_desk', bind.context);
+    bind.context?.threadRef === '<quorum-thread://thr_mcp_desk>' && bind.context?.threadId === 'thr_mcp_desk', bind.context);
   check('合法 provider_session_id 已写回 thread.sessionId',
     store.getThread('thr_mcp_desk')?.sessionId === 'desk-sess-777');
 

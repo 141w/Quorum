@@ -115,7 +115,9 @@ export class Store {
   }
 
   /** 会话接力新增列与全局幂等索引；所有入口都经过构造函数，重复执行安全。 */
+  private syncSchemaReady = false;
   private ensureSyncSchema(): void {
+    if (this.syncSchemaReady) return;
     this.ensureColumn('threads', 'workspace_id', 'TEXT');
     this.ensureColumn('threads', 'cwd', 'TEXT');
     this.ensureColumn('threads', 'sync_cursor', 'TEXT');
@@ -126,6 +128,7 @@ export class Store {
     this.ensureColumn('messages', 'source', 'TEXT');
     this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_external ON messages(thread_id, external_id) WHERE external_id IS NOT NULL');
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_threads_workspace ON threads(workspace_id, created_at)');
+    this.syncSchemaReady = true;
   }
 
   insertThread(t: Thread): void {
@@ -200,8 +203,8 @@ export class Store {
 
   findLatestThreadForAgent(agentId: string, workspaceId?: string): Thread | null {
     const sql = workspaceId
-      ? 'SELECT * FROM threads WHERE to_agent = ? AND workspace_id = ? AND status NOT IN (?, ?) ORDER BY updated_at DESC LIMIT 1'
-      : 'SELECT * FROM threads WHERE to_agent = ? AND status NOT IN (?, ?) ORDER BY updated_at DESC LIMIT 1';
+      ? 'SELECT * FROM threads WHERE to_agent = ? AND workspace_id = ? AND status NOT IN (?, ?) AND handoff_at IS NULL ORDER BY updated_at DESC LIMIT 1'
+      : 'SELECT * FROM threads WHERE to_agent = ? AND status NOT IN (?, ?) AND handoff_at IS NULL ORDER BY updated_at DESC LIMIT 1';
     const args = workspaceId ? [agentId, workspaceId, 'canceled', 'failed'] : [agentId, 'canceled', 'failed'];
     const row = this.db.prepare(sql).get(...args) as Record<string, unknown> | undefined;
     return row ? rowToThread(row) : null;

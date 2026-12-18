@@ -307,6 +307,10 @@ export class HubClient {
     return this.request('/v1/threads/' + encodeURIComponent(threadId) + '/resume');
   }
 
+  async markThreadHandoff(threadId: string): Promise<{ok: boolean; handoffAt?: string}> {
+    return this.request('/v1/threads/' + encodeURIComponent(threadId) + '/handoff-confirm', {method: 'POST', body: JSON.stringify({})});
+  }
+
   async syncThreadTurn(threadId: string): Promise<{ok: boolean; inserted: number; sessionId?: string | null}> {
     return this.request('/v1/threads/' + encodeURIComponent(threadId) + '/sync-turn', {method: 'POST', body: JSON.stringify({action: 'pull'})});
   }
@@ -323,10 +327,10 @@ export class HubClient {
   }
 
   async postWorkspaceMessage(id: string, input: { text: string; to?: string; wait?: boolean }): Promise<Record<string, unknown> & { threadId?: string }> {
-    const wait = input.wait === true; // default non-blocking: request()默认8s，wait:true可阻塞到120s
+    const wait = input.wait === true; // default non-blocking: request()默认8s，wait:true 最长 600s（与 Hub consultTimeoutS 上限一致）
     const body: Record<string, unknown> = { text: input.text, wait };
     if (input.to) body.to = input.to;
-    return this.request('/v1/workspaces/' + encodeURIComponent(id) + '/messages', { method: 'POST', body: JSON.stringify(body) }, wait ? 180000 : 8000);
+    return this.request('/v1/workspaces/' + encodeURIComponent(id) + '/messages', { method: 'POST', body: JSON.stringify(body) }, wait ? 600000 : 8000);
   }
 
   async createWorkspace(input: { name: string; cwd?: string; agentIds?: string[] }): Promise<HubWorkspace> {

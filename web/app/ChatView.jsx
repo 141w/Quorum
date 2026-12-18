@@ -479,6 +479,7 @@ export default function ChatView({view, messages, quorum, members, threads, send
                             data-testid="continue-in-agent-btn"
                             aria-disabled={disabled || undefined}
                             onClick={(event) => { event.stopPropagation(); if (disabled) { onToast?.({body: reason, type: 'info', uniqueID: 'resume-unsupported'}); return; } onContinueInAgent?.(agent, workspace); }}
+                            onKeyDown={(event) => { event.stopPropagation(); if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); if (disabled) { onToast?.({body: reason, type: 'info', uniqueID: 'resume-unsupported'}); return; } onContinueInAgent?.(agent, workspace); } }}
                           >
                             <Text type="inherit">继续此会话</Text>
                           </ClickableCard>

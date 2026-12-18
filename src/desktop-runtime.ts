@@ -75,9 +75,11 @@ export function buildDesktopDeepLink(runtimeOrId: string, sessionId: string | nu
   return null;
 }
 
+export const LOCAL_LEDGER_RUNTIMES = ['claude', 'dsh'] as const;
+
 export function hasLocalLedgerSupport(runtimeOrId: string): boolean {
   const family = canonicalRuntime(runtimeOrId);
-  return family === 'claude' || family === 'dsh' || family === 'codex' || family === 'qoder' || family === 'opencode';
+  return (LOCAL_LEDGER_RUNTIMES as readonly string[]).includes(family);
 }
 
 /** 桌面端是否正持有该会话写锁：防止 Hub 无头续接与前台窗口并发写坏账本。 */

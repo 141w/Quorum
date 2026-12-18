@@ -13,7 +13,7 @@ import type { StatusClient } from './status-client';
 import { resolveHubHome } from './hub-home';
 import { loadTrustedPlugins } from './plugin-meta';
 
-const isDshFamily = (runtime: string) => /^dsh($|-)/i.test(runtime);
+const isDshFamily = (runtime: string) => /^dsh($|-)/i.test(runtime) || String(runtime).toLowerCase() === 'deepseek-harness';
 
 /** IPC 白名单：renderer 只能调用这里显式列出的能力。 */
 function pruneScreenshotCache(dir: string): void {
@@ -235,7 +235,8 @@ export function registerIpc(
       const cli = descriptor.cli ?? undefined;
       if (!cli?.command) return {mode: 'detail', reason: '不支持该运行时的 CLI 接力', descriptor};
       const launcher = writeLauncherScript(app.getPath('userData'), threadId, {cwd, command: cli.command, args: cli.args || [], title: String(descriptor.displayName || agentId)});
-      await shell.openPath(launcher);
+      const openErr = await shell.openPath(launcher);
+      if (openErr) return {mode: 'detail', reason: '打开启动脚本失败: ' + openErr, descriptor};
       if (handoffText && !sessionId) clipboard.writeText(handoffText);
       return {mode: 'terminal', launcher, descriptor};
     }
@@ -262,7 +263,9 @@ export function registerIpc(
     const raw = (input ?? {}) as {threadId?: unknown; terminalId?: unknown};
     const threadId = String(raw.threadId ?? '');
     if (!threadId) return {ok: false, reason: '缺少 threadId'};
-    const descriptor = await hub.getThreadResumeDescriptor(threadId);
+    let descriptor;
+    try { descriptor = await hub.getThreadResumeDescriptor(threadId); }
+    catch (err) { return {ok: false, reason: '查询原生会话接力失败: ' + String(err instanceof Error ? err.message : err)}; }
     if (!descriptor.supported || !descriptor.argv?.length || !descriptor.cwd) {
       return {ok: false, reason: descriptor.reason || '该线程不支持原生会话接力', descriptor};
     }
@@ -270,10 +273,15 @@ export function registerIpc(
     try {
       // 优先在终端 App 新建 tab 执行；失败回退：写 launcher 脚本并复制命令到剪贴板。
       const opened = await openInTerminalTab(launchSpec, typeof raw.terminalId === 'string' ? raw.terminalId : undefined);
-      if (opened.ok) return {ok: true, mode: 'terminal-tab', terminal: opened.terminal, descriptor};
+      if (opened.ok) {
+        try { await hub.markThreadHandoff(threadId); } catch { /* 标记失败不回滚已打开 */ }
+        return {ok: true, mode: 'terminal-tab', terminal: opened.terminal, descriptor};
+      }
       const launcher = writeLauncherScript(app.getPath('userData'), threadId, launchSpec);
-      await shell.openPath(launcher);
+      const openErr = await shell.openPath(launcher);
+      if (openErr) return {ok: false, reason: '打开启动脚本失败: ' + openErr, descriptor};
       clipboard.writeText([descriptor.command || '', ''].join('\n'));
+      try { await hub.markThreadHandoff(threadId); } catch { /* 标记失败不回滚已打开 */ }
       return {ok: true, mode: 'launcher', launcher, fallbackReason: opened.reason, descriptor};
     } catch (err) {
       return {ok: false, reason: String(err instanceof Error ? err.message : err), descriptor};

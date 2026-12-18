@@ -6,6 +6,7 @@
 import { HUB_VERSION, resolveCapabilities } from './config.js';
 import { isQuorumRole } from './types.js';
 import { buildHandoff } from './handoff.js';
+import { clamp } from './util.js';
 import type { Agent, HubConfig, Thread } from './types.js';
 import type { Store } from './store.js';
 import type { Orchestrator } from './orchestration.js';
@@ -398,7 +399,8 @@ export async function callMcpTool(ctx: McpContext, name: string, args: Record<st
       case 'session_bind': {
         const thread = resolveSessionThread(ctx, args, str);
         const providerSessionId = validatedProviderSessionId(args, str);
-        if (providerSessionId && thread.sessionId !== providerSessionId) {
+        // 只有 toAgent 能写原生 session id（与 session_sync_turn 同约束）。
+        if (providerSessionId && thread.toAgent === agent.id && thread.sessionId !== providerSessionId) {
           ctx.store.updateThread(thread.id, { sessionId: providerSessionId });
           thread.sessionId = providerSessionId;
         }
@@ -410,15 +412,16 @@ export async function callMcpTool(ctx: McpContext, name: string, args: Record<st
             cwd: thread.cwd ?? null,
             sessionId: thread.sessionId ?? null,
             context: packet,
-            handoff: packet,
           }, null, 2),
         };
       }
       case 'session_sync_turn': {
         const thread = resolveSessionThread(ctx, args, str, {requireToAgent: true});
         // 先校验、后变更：assistant_message 为空时不能已经改写 sessionId。
-        const assistantMessage = str(args.assistant_message);
-        if (!assistantMessage.trim()) return { text: 'assistant_message 不能为空', isError: true };
+        const rawAssistantMessage = str(args.assistant_message);
+        if (!rawAssistantMessage.trim()) return { text: 'assistant_message 不能为空', isError: true };
+        const maxReplyChars = Number(ctx.cfg.limits?.maxReplyChars) || 8000;
+        const assistantMessage = clamp(rawAssistantMessage, maxReplyChars);
         const rawTurnId = str(args.turn_id);
         if (rawTurnId && !PROVIDER_SESSION_ID_RE.test(rawTurnId)) {
           return { text: 'turn_id 不合法：只允许以字母或数字开头，随后最多 127 位字母、数字、点、下划线、冒号或连字符', isError: true };
@@ -429,7 +432,7 @@ export async function callMcpTool(ctx: McpContext, name: string, args: Record<st
           ctx.store.updateThread(thread.id, { sessionId: providerSessionId });
           thread.sessionId = providerSessionId;
         }
-        const userMessage = str(args.user_message);
+        const userMessage = clamp(str(args.user_message), maxReplyChars);
         const baseId = rawTurnId
           || Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
         const createdAt = new Date().toISOString();
@@ -464,14 +467,14 @@ export async function callMcpTool(ctx: McpContext, name: string, args: Record<st
           externalId: 'mcp:' + baseId + ':assistant',
           source: 'mcp-sync',
         });
-        // 只在确有新消息且线程仍在途时推进终态；幂等重放不动 updatedAt，避免把线程顶到列表最前。
+        // 有新消息就 bump updatedAt（否则工作区 3s 轮询的 sig 不刷新、新消息不显示）；
+        // 只有线程在途时才推进 completed；幂等重放（wroteNew=false）完全不动。
         const wroteNew = userInserted || assistantInserted;
         if (wroteNew) {
           const latest = ctx.store.getThread(thread.id);
-          if (latest && (latest.status === 'submitted' || latest.status === 'working')) {
-            ctx.store.updateThread(thread.id, { status: 'completed', updatedAt: new Date().toISOString() });
-            thread.status = 'completed';
-          }
+          const inFlight = latest && (latest.status === 'submitted' || latest.status === 'working');
+          ctx.store.updateThread(thread.id, { ...(inFlight ? { status: 'completed' } : {}), updatedAt: new Date().toISOString() });
+          if (inFlight) thread.status = 'completed';
         }
         return {
           text: JSON.stringify({

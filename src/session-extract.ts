@@ -36,18 +36,30 @@ export function buildHeadlessResumeArgs(agent: Pick<Agent, 'runtime' | 'wake'>, 
   if (!isSafeProviderSessionId(sessionId)) return null;
   const family = canonicalRuntime(agent.runtime);
   if (family === 'dsh') {
-    const args = agent.wake.args.slice();
+    const args: string[] = [];
+    const raw = agent.wake.args;
+    for (let i = 0; i < raw.length; i++) { if (raw[i] === '--session-id') { i++; continue; } args.push(raw[i]); }
     const dash = args.lastIndexOf('-');
     const insertAt = dash >= 0 ? dash : args.length;
     args.splice(insertAt, 0, '--session-id', sessionId);
     return args;
   }
   if (family === 'claude') {
-    const args = agent.wake.args.filter((a) => a !== '--resume' && !a.startsWith('session-'));
+    const args: string[] = [];
+    const raw = agent.wake.args;
+    for (let i = 0; i < raw.length; i++) { const a = raw[i]; if (a === '--resume') { i++; continue; } if (a.startsWith('session-')) continue; args.push(a); }
     return [...args, '--resume', sessionId];
   }
-  if (family === 'codex') return ['exec', 'resume', '--json', '--full-auto', sessionId];
-  if (family === 'opencode') return [...agent.wake.args.filter((a) => a !== '--session'), '--session', sessionId];
+  if (family === 'codex') {
+    const extra = agent.wake.args.filter((a) => a !== 'exec' && a !== '--json' && a !== 'resume' && a !== '--full-auto');
+    return ['exec', 'resume', '--json', ...extra, sessionId];
+  }
+  if (family === 'opencode') {
+    const args: string[] = [];
+    const raw = agent.wake.args;
+    for (let i = 0; i < raw.length; i++) { if (raw[i] === '--session') { i++; continue; } args.push(raw[i]); }
+    return [...args, '--session', sessionId];
+  }
   return null;
 }
 

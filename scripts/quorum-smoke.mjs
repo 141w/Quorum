@@ -69,6 +69,7 @@ function writeQuorumConfig(key, extra = {}) {
 }
 
 async function main() {
+  process.env.QUORUM_DESKTOP_CLI_PROBE = process.env.QUORUM_DESKTOP_CLI_PROBE || '1';
   rmSync(HOME, { recursive: true, force: true });
   mkdirSync(HOME, { recursive: true });
   writeFakeTools();
@@ -866,8 +867,8 @@ async function main() {
   check('桌面 Agent 注册成功', deskReg.status === 201 || deskReg.status === 200, String(deskReg.status));
   const agentsAfter = await (await fetch(URL_BASE + '/v1/agents', { headers: H })).json();
   const deskCfg = (Array.isArray(agentsAfter) ? agentsAfter : (agentsAfter.agents || [])).find((a) => a.id === 't4-desk');
-  // 用被测 Hub 的 HOME 探测：它在 fake-home 下运行，路径候选必须一致。
-  const deskDshCli = bundledDesktopCliCandidates('dsh', join(HOME, 'fake-home')).some((p) => existsSync(p));
+  // 用 QUORUM_DESKTOP_CLI_PROBE 确定性驱动（不依赖本机路径探测）；1=有随包 CLI -> consult。
+  const deskDshCli = process.env.QUORUM_DESKTOP_CLI_PROBE === '1';
   check('桌面 Agent 随包 CLI 可用性决定是否可唤醒', deskCfg && (deskCfg.wake_mode || deskCfg.wakeMode) === (deskDshCli ? 'consult' : 'manual') && deskCfg.dispatchable === deskDshCli, JSON.stringify(deskCfg && { w: deskCfg.wake_mode || deskCfg.wakeMode, d: deskCfg.dispatchable }));
   await fetch(URL_BASE + '/v1/agents/t4-desk', { method: 'DELETE', headers: H });
 

@@ -69,6 +69,17 @@ function UnreadBar({count, onClick}) {
   );
 }
 
+/** 该 Agent 作为接手方的最新线程（按 updatedAt）。 */
+function latestThreadForAgent(threads, agentId) {
+  return (threads || [])
+    .filter((t) => t.toAgent === agentId)
+    .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')))[0];
+}
+
+async function loadWorkspaceThreadsSafe(workspaceId) {
+  try { const list = await window.shell?.workspaceThreads?.(workspaceId); return Array.isArray(list) ? list : []; } catch { return []; }
+}
+
 export default function App({skin, setSkin}) {
   const omb = useOmb();
   const baseToast = useToast();
@@ -188,9 +199,10 @@ export default function App({skin, setSkin}) {
     }
     return keys;
   }, [workspaceAgents]);
-  const workspaceAgentSig = Array.from(workspaceAgentKeys).sort().join('|');
   const [workspaceServerThreads, setWorkspaceServerThreads] = useState([]);
   const workspaceId = workspaceDetail?.id ? String(workspaceDetail.id) : '';
+  // 只按 (id, updatedAt) 变化增量拉取：一条线程更新不该重取整个工作区的消息。
+  const workspaceThreadSig = workspaceServerThreads.map((t) => [t.id, t.updatedAt].join(':')).join('|');
 
   // 工作区会话线程来自 Hub：threads.workspace_id === 当前工作区。
   useEffect(() => {
@@ -219,9 +231,7 @@ export default function App({skin, setSkin}) {
     let alive = true;
     void (async () => {
       const entries = await Promise.all(ids.map(async (agentId) => {
-        const hit = (workspaceServerThreads || [])
-          .filter((t) => t.toAgent === agentId)
-          .sort((x, y) => String(y.updatedAt || '').localeCompare(String(x.updatedAt || '')))[0];
+        const hit = latestThreadForAgent(workspaceServerThreads, agentId);
         if (!hit?.id) return [agentId, {supported: false, reason: '该 Agent 在这个工作区还没有线程'}];
         try { return [agentId, await window.__ombData?.threadResume?.(hit.id)]; }
         catch { return [agentId, {supported: false, reason: '查询原生会话失败'}]; }
@@ -240,13 +250,13 @@ export default function App({skin, setSkin}) {
     const targetWorkspaceId = (clickedWs || workspaceId).trim();
     let threads = targetWorkspaceId === workspaceId ? (workspaceServerThreads || []) : [];
     if (targetWorkspaceId && !threads.length && window.shell?.workspaceThreads) {
-      try { const list = await window.shell.workspaceThreads(targetWorkspaceId); if (Array.isArray(list)) threads = list; } catch { /* ignore */ }
+      threads = await loadWorkspaceThreadsSafe(targetWorkspaceId);
     }
-    const hit = threads
-      .filter((t) => t.toAgent === agent.id)
-      .sort((x, y) => String(y.updatedAt || '').localeCompare(String(x.updatedAt || '')))[0];
+    const hit = latestThreadForAgent(threads, agent.id);
     if (!hit?.id) { showToast({body: '该 Agent 还没有可接力的线程', type: 'info', uniqueID: 'resume-no-thread'}); return; }
-    const descriptor = await window.__ombData?.threadResume?.(hit.id);
+    let descriptor;
+    try { descriptor = await window.__ombData?.threadResume?.(hit.id); }
+    catch (err) { showToast({body: '查询原生会话接力失败：' + String(err?.message || err), type: 'error', uniqueID: 'resume-failed'}); return; }
     if (!descriptor?.supported) { showToast({body: descriptor?.reason || '该线程不支持原生会话接力', type: 'info', uniqueID: 'resume-unsupported'}); return; }
     setResumeConfirm({threadId: hit.id, agent, descriptor});
   }
@@ -255,7 +265,9 @@ export default function App({skin, setSkin}) {
     const pending = resumeConfirm;
     if (!pending) return;
     setResumeConfirm(null);
-    const out = await window.__ombData?.openAgentSession?.({threadId: pending.threadId});
+    let out;
+    try { out = await window.__ombData?.openAgentSession?.({threadId: pending.threadId}); }
+    catch (err) { showToast({body: '原生会话接力失败：' + String(err?.message || err), type: 'error', uniqueID: 'resume-failed'}); return; }
     if (!out?.ok) { showToast({body: '原生会话接力失败：' + String(out?.reason || '未知原因'), type: 'error', uniqueID: 'resume-failed'}); return; }
     showToast({body: out.mode === 'terminal-tab' ? '已在 ' + (out.terminal || '终端') + ' 新标签页继续此会话' : '已生成启动脚本并复制命令', type: 'success', uniqueID: 'resume-ok'});
     // 刷新工作区线程，拿到持久化的接管标记。
@@ -264,21 +276,7 @@ export default function App({skin, setSkin}) {
     }
   }
 
-  // 把工作区线程渲染成消息 token；新线程会随 3s 轮询出现。
-  const workspaceThreadMessages = useMemo(() => {
-    const tokens = [];
-    for (const t of workspaceServerThreads) {
-      const id = String(t.id || '');
-      if (!id) continue;
-      tokens.push({type: 'day', text: t.title || t.display_name || id});
-      // 消息由下方 effect 异步补充
-    }
-    return tokens;
-  }, [workspaceServerThreads]);
-
   const [workspaceThreadMessageMap, setWorkspaceThreadMessageMap] = useState({});
-  // 只按 (id, updatedAt) 变化增量拉取：一条线程更新不该重取整个工作区的消息。
-  const workspaceThreadSig = workspaceServerThreads.map((t) => [t.id, t.updatedAt].join(':')).join('|');
   const loadedSigRef = useRef(new Map());
   useEffect(() => {
     if (!workspaceServerThreads.length) { loadedSigRef.current = new Map(); setWorkspaceThreadMessageMap({}); return undefined; }
@@ -286,13 +284,14 @@ export default function App({skin, setSkin}) {
     const stale = workspaceServerThreads.filter((t) => loadedSigRef.current.get(String(t.id)) !== String(t.updatedAt ?? ''));
     if (!stale.length) return undefined;
     void (async () => {
-      const entries = await Promise.all(stale.map(async (t) => {
-        try { return [t.id, await window.__ombData?.loadThreadMessages?.(t.id)]; }
-        catch { return [t.id, null]; }
+      const settled = await Promise.all(stale.map(async (t) => {
+        try { return [String(t.id), await window.__ombData?.loadThreadMessages?.(t.id), String(t.updatedAt ?? '')]; }
+        catch { return [String(t.id), null, null]; }
       }));
       if (!alive) return;
-      for (const t of stale) loadedSigRef.current.set(String(t.id), String(t.updatedAt ?? ''));
-      setWorkspaceThreadMessageMap((prev) => ({...prev, ...Object.fromEntries(entries)}));
+      const good = settled.filter(([, m, sig]) => m != null && sig != null);
+      for (const [id, , sig] of good) loadedSigRef.current.set(id, sig);
+      if (good.length) setWorkspaceThreadMessageMap((prev) => ({...prev, ...Object.fromEntries(good.map(([id, m]) => [id, m]))}));
     })();
     return () => { alive = false; };
   }, [workspaceThreadSig]);
@@ -733,6 +732,7 @@ export default function App({skin, setSkin}) {
 
   // 项目视图：点 Agent 时直接接力当前 workspace 线程，不再只打开一个泛化 Agent 视图。
   async function viewWorkspaceAgent(agent, group) {
+    if (native) await closeNativeView();
     // 点击的工作区优先于当前打开的工作区窗格：否则会去查错工作区的线程。
     const clickedWs = group?.workspace?.id ? String(group.workspace.id) : '';
     const targetWorkspaceId = (clickedWs || workspaceId).trim();
@@ -746,9 +746,7 @@ export default function App({skin, setSkin}) {
       } catch { /* 回退 selectAgent */ }
     }
     // attach descriptor 是按 toAgent 解析的：只匹配该 Agent 作为接手方的线程，且取最新。
-    const hit = threads
-      .filter((t) => t.toAgent === agent.id)
-      .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')))[0];
+    const hit = latestThreadForAgent(threads, agent.id);
     if (!hit?.id) { await selectAgent(agent); return; }
     const route = await attachAgentSession({threadId: hit.id, agentId: agent.id});
     if (!route || route.mode === 'detail') { await selectAgent(agent); return; }

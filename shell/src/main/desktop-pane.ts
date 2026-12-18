@@ -297,8 +297,11 @@ export class DesktopPaneHost {
       catch (err) { return this.fail('按目录打开失败: ' + messageOf(err)); }
     }
     if (!rect) {
+      this.stopWatch();
       this.target = { ...spec, agentId };
+      this.targetPid = null;
       this.relative = null;
+      this.bounds = null;
       this.error = null;
       if (!launched) {
         try {

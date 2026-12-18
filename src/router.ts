@@ -7,7 +7,7 @@ import type { Agent, ContextPackage, GroupMessage, HubConfig, Message, Thread } 
 import type { Store } from './store.js';
 import type { Waker } from './waker.js';
 import { resolveAgent, resolveCapabilities } from './config.js';
-import { isDesktopSessionLocked } from './desktop-runtime.js';
+import { canonicalRuntime, isDesktopSessionLocked } from './desktop-runtime.js';
 import { buildHeadlessResumeArgs, extractProviderSessionId } from './session-extract.js';
 import { normalizeContext, renderConsultPrompt } from './prompt.js';
 import { clamp, estimateTokens, nowIso, shortId } from './util.js';
@@ -111,11 +111,11 @@ export class Router {
       // 续接时 existing.cwd 优先于 target.cwd：否则不传 cwd 的续接会把工作区目录覆盖成 Agent 默认目录。
       effectiveCwd = String(input.cwd || existing.cwd || target.cwd || '').trim();
       const lockCwd = effectiveCwd;
-      if (existing.sessionId && resolveCapabilities(target).sessionResume) {
+      if (target.wakeMode !== 'manual' && existing.sessionId && resolveCapabilities(target).sessionResume) {
         const lock = isDesktopSessionLocked(target.runtime || target.id, lockCwd, existing.sessionId);
         if (lock.locked) throw new HubError(lock.reason || '桌面会话正在使用', 'desktop_session_locked', 409);
         const resumeArgs = buildHeadlessResumeArgs(target, existing.sessionId);
-        if (resumeArgs) runTarget = {...target, wake: {...target.wake, args: resumeArgs}};
+        if (resumeArgs) runTarget = {...target, wake: {...target.wake, args: resumeArgs, ...(canonicalRuntime(target.runtime) === 'codex' ? {parse: 'jsonl'} : {})}};
       }
       // 人类在工作区会话里连续追问不走「Agent 跳数」预算：hop 是给 Agent 委派链的。
       // 若把人类追问也累加，同一工作区会话四问后就 hop_limit 429 并 blockThread。

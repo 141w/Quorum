@@ -47,10 +47,12 @@ function isToolBlock(block: unknown): boolean {
 function extractText(content: unknown, dropRecordIfTool: boolean): string | null {
   if (typeof content === 'string') return content.trim() ? content : null;
   if (!Array.isArray(content)) return null;
-  if (dropRecordIfTool && content.some(isToolBlock)) return null;
+  void dropRecordIfTool; // 同条消息可能 text + tool 混合：逐块跳过 tool，不整条丢弃文本
   const parts: string[] = [];
   for (const block of content) {
     if (!block || typeof block !== 'object' || isToolBlock(block)) continue;
+    const blockType = (block as {type?: unknown}).type;
+    if (blockType === 'reasoning' || blockType === 'thinking') continue;
     const b = block as { text?: unknown; content?: unknown };
     const text = typeof b.text === 'string' ? b.text : typeof b.content === 'string' ? b.content : null;
     if (text && text.trim()) parts.push(text);
@@ -143,6 +145,7 @@ export class TranscriptSyncer {
     const agents = Array.isArray(cfg.agents) ? cfg.agents : [];
     const ids = [thread.toAgent, thread.fromAgent].filter((id: unknown) => typeof id === 'string' && !!id);
     const out: string[] = [];
+    if (thread.cwd) out.push(thread.cwd);
     for (const id of ids) {
       const agent = agents.find((a) => a && a.id === id);
       if (agent && typeof agent.cwd === 'string' && agent.cwd) out.push(agent.cwd);
@@ -273,6 +276,8 @@ export class TranscriptSyncer {
       if (!role) continue;
       const body = extractText(record.message?.content, role === 'assistant');
       if (!body) continue;
+      // 与 syncDsh 一致：Hub 自己写进 transcript 的提示词不是人类在原生窗口说的话，不能回采。
+      if (role === 'user' && HUB_FRAME_RE.test(body)) continue;
       inserted += this.insertOne(thread, role, body, createdAtFrom(record.timestamp, fallbackCreatedAt), 'claude:' + sessionId + ':offset:' + lineStart);
     }
     return { inserted, nextCursor: pos > fromOffset ? 'offset:' + pos : null };

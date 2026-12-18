@@ -91,6 +91,7 @@ function isPublicHttpsUrl(raw: string): boolean {
   const host = u.hostname.toLowerCase().replace(/\.$/, '');
   if (!host) return false;
   if (host === 'localhost' || host.endsWith('.localhost')) return false;
+  if (host === 'metadata.google.internal' || host.endsWith('.internal') || host.endsWith('.local') || host.endsWith('.home.arpa')) return false;
   const h = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
   const fam = isIP(h);
   if (fam === 4) return !PRIVATE_URL_NETS.check(h, 'ipv4');
@@ -1051,7 +1052,7 @@ async function handle(
   // ---- 会话吸附 descriptor：前端点「查看 Agent」时，Hub 决定桌面/终端/网页路径与同步策略。 ----
   // ---- 原生会话接力 descriptor：命令只由服务端生成，renderer 不传 shell 字符串。 ----
   if (req.method === 'GET' && path.startsWith('/v1/threads/') && path.endsWith('/resume')) {
-    requireCap(auth, 'read');
+    requireCap(auth, 'write');
     const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/resume'.length));
     const thread = svc.store.getThread(id);
     if (!thread) { sendJson(res, 404, {supported: false, reason: '线程不存在', code: 'thread_not_found'}); return; }
@@ -1067,8 +1068,6 @@ async function handle(
     if (!existsSync(cwd)) { deny('工作目录不存在或不可访问: ' + cwd, 'cwd_missing'); return; }
     const spec = buildInteractiveResumeSpec(target, thread.sessionId, cwd);
     if (!spec) { deny('无法为该运行时生成 resume 命令', 'no_command'); return; }
-    // 标记为原生接管：Hub 不再假装同步原生回复（方案 §6 简单交接）。
-    svc.store.updateThread(thread.id, {handoffAt: new Date().toISOString()});
     sendJson(res, 200, {
       supported: true,
       reason: '',
@@ -1081,9 +1080,21 @@ async function handle(
       command: [spec.command, ...spec.args].join(' '),
       argv: [spec.command, ...spec.args],
       newTab: true,
-      handoffAt: new Date().toISOString(),
+      handoffAt: thread.handoffAt ?? null,
       warnings: ['进入原生会话后将不受 Quorum 的工具限制与预算约束'],
     });
+    return;
+  }
+
+  // 确认打开后才把线程标为原生接管（读取 descriptor 不再有写副作用）。
+  if (req.method === 'POST' && path.startsWith('/v1/threads/') && path.endsWith('/handoff-confirm')) {
+    requireCap(auth, 'write');
+    const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/handoff-confirm'.length));
+    const thread = svc.store.getThread(id);
+    if (!thread) { sendJson(res, 404, {error: '线程不存在', code: 'thread_not_found'}); return; }
+    const at = thread.handoffAt || new Date().toISOString();
+    svc.store.updateThread(id, {handoffAt: at});
+    sendJson(res, 200, {ok: true, threadId: id, handoffAt: at});
     return;
   }
 
@@ -1097,8 +1108,6 @@ async function handle(
     if (!target) { sendJson(res, 404, { error: '目标 Agent 不存在', code: 'agent_not_found' }); return; }
     const workspace = thread.workspaceId ? svc.store.getWorkspace(thread.workspaceId) : null;
     const cwd = String(thread.cwd || workspace?.cwd || target.cwd || '');
-    svc.store.setActiveAttachedThread(target.id, thread.id);
-    if (svc.transcriptSyncer) { try { svc.transcriptSyncer.syncThreadNow(thread.id); } catch { /* 同步失败不阻塞吸附 */ } }
     const family = canonicalRuntime(target.runtime || target.id);
     const mcpInstalled = mcpInfoForAgent(target, svc.cfg.port)?.installed === true;
     const ledgerSupported = hasLocalLedgerSupport(target.runtime || target.id);
@@ -1116,6 +1125,9 @@ async function handle(
     })();
     const webUrl = surface === 'web' ? (String(thread.externalUrl || '') || pluginWebUrl) : undefined;
     if (surface === 'web' && !webUrl) { sendJson(res, 409, { error: '该 Agent 没有可用的网页会话地址', code: 'no_web_session' }); return; }
+    svc.store.setActiveAttachedThread(target.id, thread.id);
+    const syncer = svc.transcriptSyncer;
+    if (syncer && !thread.handoffAt) setImmediate(() => { try { syncer.syncThreadNow(thread.id); } catch { /* 同步失败不阻塞吸附 */ } });
     const descriptor = {
       ok: true, mode, syncStrategy, threadId: thread.id, workspaceId: thread.workspaceId ?? null,
       agentId: target.id, displayName: target.displayName, runtime: target.runtime, cwd,
@@ -1137,6 +1149,7 @@ async function handle(
     const body = await readJson(req);
     if (body.action === 'pull') {
       if (!svc.transcriptSyncer) { sendJson(res, 200, { ok: true, inserted: 0, sessionId: thread.sessionId ?? null }); return; }
+      await new Promise<void>((resolve) => setImmediate(resolve)); // 先让出事件循环，避免大账本的同步读阻塞当前 tick
       const r = svc.transcriptSyncer.syncThreadNow(thread.id);
       sendJson(res, 200, { ok: true, inserted: r.inserted, sessionId: r.sessionId ?? thread.sessionId ?? null });
       return;
@@ -1260,8 +1273,8 @@ async function handle(
     // 显式 wake > 已信任插件模板 > 内置 runtime 的默认模板。
     // 少了最后一级，claude/codex/opencode/pi/dsh 这些内置 runtime 注册时
     // 会被误判为「没有可执行 wake」而被强制归正成 manual。
-    const bundledDshCLI = Boolean(resolveBundledDesktopCli(runtime) || resolveBundledDesktopCli(id));
     const defaultRuntime = canonicalRuntime(runtime);
+    const bundledDshCLI = defaultRuntime === 'dsh' && Boolean(resolveBundledDesktopCli(runtime) || resolveBundledDesktopCli(id));
     const wakeCfg = (body.wake as Agent['wake'] | undefined)
       ?? pluginWakeFor(svc.cfg.home, runtime)
       ?? (bundledDshCLI && defaultRuntime === 'dsh' ? defaultWakeSpec('dsh') : defaultWakeSpec(runtime));
