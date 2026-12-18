@@ -82,7 +82,12 @@ export interface TranscriptSyncResult {
   sessionId?: string | null;
   /** 是否找到了对应 ledger 文件。false 供调用方做未解析退避。 */
   matched?: boolean;
+  /** 文件过大而暂缓同步，避免在事件循环内解压超大账本。 */
+  deferred?: boolean;
+  reason?: string;
 }
+
+const MAX_LEDGER_BYTES = 16 * 1024 * 1024;
 
 const HUB_FRAME_RE = /^\s*(?:Agent Hub 拉起的|你是 Agent Hub 委派的子任务执行者|续接线程 |Hub 已通过 --resume|<system-reminder>|\[Agent Hub)/;
 
@@ -154,6 +159,7 @@ export class TranscriptSyncer {
     if (!found) return { inserted: 0, sessionId: thread.sessionId ?? null, matched: false };
     let mt = 0; let sz = 0;
     try { const st = statSync(found.path); mt = st.mtimeMs; sz = st.size; } catch { this.resolvedCache.delete(threadId); return { inserted: 0, sessionId: found.sessionId ?? thread.sessionId ?? null, matched: false }; }
+    if (sz > MAX_LEDGER_BYTES) return { inserted: 0, sessionId: found.sessionId ?? thread.sessionId ?? null, matched: true, deferred: true, reason: 'ledger_too_large' };
     const sig = found.path + ':' + mt + ':' + sz + ':' + String(thread.syncCursor ?? '');
     if (this.statCache.get(threadId) === sig) return { inserted: 0, sessionId: found.sessionId ?? thread.sessionId ?? null, matched: true };
     const result = found.runtime === 'dsh'

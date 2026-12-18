@@ -951,6 +951,43 @@ async function main() {
   check('决策事件带幂等回执', evStore.db.prepare('SELECT COUNT(*) AS n FROM command_receipts').get().n >= 1);
   evStore.close();
 
+  console.log('12) 无随包 CLI 时桌面 Agent 保持 manual');
+  const PORT2 = 7794;
+  const URL2 = 'http://127.0.0.1:' + PORT2;
+  const serve2 = spawn(process.execPath, [join(ROOT, 'dist', 'main.js'), 'serve', '--port', String(PORT2)], {
+    cwd: ROOT,
+    env: {
+      ...process.env,
+      HOME: join(HOME, 'fake-home'), AGENT_HUB_HOME: HOME,
+      FAKE_PI_DECISION: DECISION, FAKE_PI_PROMPT_OUT: PROMPT_OUT,
+      QUORUM_DESKTOP_CLI_PROBE: '0',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  serve2.stderr.on('data', () => {});
+  try {
+    const start2 = Date.now();
+    for (;;) {
+      try { if ((await fetch(URL2 + '/v1/health')).ok) break; } catch { /* retry */ }
+      if (Date.now() - start2 > 15000) throw new Error('Hub(no-cli) 未就绪');
+      await sleep(200);
+    }
+    const token2 = JSON.parse(readFileSync(cfgPath, 'utf8')).agents.find((a) => a.id === 'human').token;
+    const H2 = { authorization: 'Bearer ' + token2, 'content-type': 'application/json' };
+    const reg2 = await fetch(URL2 + '/v1/agents', {
+      method: 'POST', headers: H2,
+      body: JSON.stringify({ id: 't4-desk-nocli', runtime: 'dsh-desktop', display_name: 'T4 Desk NoCLI', wake_mode: 'consult' }),
+    });
+    check('无 CLI 时桌面 Agent 注册成功', reg2.status === 201 || reg2.status === 200, String(reg2.status));
+    const after2 = await (await fetch(URL2 + '/v1/agents', { headers: H2 })).json();
+    const desk2 = (Array.isArray(after2) ? after2 : (after2.agents || [])).find((a) => a.id === 't4-desk-nocli');
+    check('无 CLI 时桌面 Agent 保持 manual 且不可派发', desk2 && (desk2.wake_mode || desk2.wakeMode) === 'manual' && desk2.dispatchable === false, JSON.stringify(desk2 && { w: desk2.wake_mode || desk2.wakeMode, d: desk2.dispatchable }));
+    await fetch(URL2 + '/v1/agents/t4-desk-nocli', { method: 'DELETE', headers: H2 });
+  } finally {
+    serve2.kill('SIGTERM');
+    await sleep(400);
+  }
+
   console.log(failures === 0 ? '\n群主 Quorum 冒烟测试全部通过' : '\n有 ' + failures + ' 项失败');
   process.exit(failures === 0 ? 0 : 1);
 }

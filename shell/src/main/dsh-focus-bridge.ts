@@ -48,19 +48,26 @@ export function ensureDshFocusBridge(): { ok: boolean; pluginDir: string; reason
     changed = writeFile(join(dir, 'cordis.patch.yml'), "- insert:\n    - id: dsh-quorum-focus\n      name: 'dsh-quorum-focus'\n") || changed;
     changed = writeFile(join(dir, 'host.js'), [
       "import { watchFile, unwatchFile, readFileSync } from 'node:fs';",
-      "import { timingSafeEqual, createHash } from 'node:crypto';",
-      "import { homedir } from 'node:os';",
-      "import { join } from 'node:path';",
+      "import { randomBytes } from 'node:crypto';",
       "export const name = 'dsh-quorum-focus';",
       "export const inject = ['webServer', 'sessions'];",
       "export function apply(ctx) {",
       "  const file = " + JSON.stringify(join(focusDir(), 'focus.json')) + ";",
-      "  const tokenFile = " + JSON.stringify(bridgeTokenPath()) + ";",
-      "  const token = (() => { try { return readFileSync(tokenFile, 'utf8').trim(); } catch { return ''; } })();",
+      "  const sessions = new Set();",
       "  let last = 0; const queue = [];",
       "  ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: '/quorum-focus', auth: 'anonymous', handler: async (req, res) => {",
       "    const u = new URL(req.url || '/', 'http://localhost');",
-      "    const provided = String(req.headers?.['x-quorum-focus-token'] || ''); const a = createHash('sha256').update(String(token || '')).digest(); const b = createHash('sha256').update(provided).digest(); if (!token || !timingSafeEqual(a, b)) { res.writeHead(403); res.end('{}'); return; }",
+      "    if (u.pathname.endsWith('/bootstrap') && req.method === 'POST') {",
+      "      const site = String(req.headers?.['sec-fetch-site'] || '');",
+      "      if (site && site !== 'same-origin') { res.writeHead(403); res.end('{}'); return; }",
+      "      const sid = randomBytes(32).toString('hex'); sessions.add(sid);",
+      "      res.writeHead(200, {'content-type':'application/json','set-cookie':'quorum_focus=' + sid + '; HttpOnly; SameSite=Strict; Path=/quorum-focus'});",
+      "      res.end('{}'); return;",
+      "    }",
+      "    const cookieParts = String(req.headers?.cookie || '').split(';').map((x) => x.trim());",
+      "    const cm = cookieParts.find((x) => x.startsWith('quorum_focus='));",
+      "    const sid = cm ? cm.slice('quorum_focus='.length) : '';",
+      "    if (!sid || !sessions.has(sid)) { res.writeHead(403); res.end('{}'); return; }",
       "    if (u.pathname.endsWith('/next')) { const after = Number(u.searchParams.get('after') || 0) || 0; res.writeHead(200, {'content-type':'application/json'}); res.end(JSON.stringify(queue.filter(x => x.seq > after).slice(-20))); return; }",
       "    if (u.pathname.endsWith('/ack')) { const id = u.searchParams.get('requestId'); const i = queue.findIndex(x => x.requestId === id); if (i >= 0) queue.splice(i, 1); res.writeHead(200); res.end('{}'); return; }",
       "    res.writeHead(404); res.end('{}');",
@@ -69,7 +76,7 @@ export function ensureDshFocusBridge(): { ok: boolean; pluginDir: string; reason
       "  read();",
       "  ctx.effect(() => { watchFile(file, { interval: 500 }, read); return () => { unwatchFile(file, read); }; }, 'quorum-focus: watcher');",
       "}",
-    ].join('\n') + '\n') || changed;
+].join('\n') + '\n') || changed;
     changed = writeFile(join(dir, 'client.js'), [
       "window.__dshLoadedIds = window.__dshLoadedIds || new Set();",
       "if (!window.__dshLoadedIds.has('dsh-quorum-focus')) {",
@@ -78,15 +85,15 @@ export function ensureDshFocusBridge(): { ok: boolean; pluginDir: string; reason
       "    const module = { exports: {} }; const exports = module.exports;",
       "    exports.isPlugin = true;",
       "    exports.inject = ['uiWorkspace', 'sessions'];",
-      "    exports.apply = (ctx) => { let last = 0; let busy = false; const misses = new Map(); const timer = setInterval(async () => { if (busy) return; busy = true;",
-      "      try { const r = await fetch('/quorum-focus/next?after=' + last, { cache: 'no-store', headers: { 'x-quorum-focus-token': '__TOKEN__' } }); if (!r.ok) return; const items = await r.json();",
-      "        for (const item of items) { const ids = (ctx.sessions?.list?.getSnapshot?.().ids) || []; if (!ids.includes(item.sessionId)) { const k = String(item.requestId || ''); const n = (misses.get(k) || 0) + 1; misses.set(k, n); if (n < 10) break; misses.delete(k); last = Math.max(last, item.seq || 0); fetch('/quorum-focus/ack?requestId=' + encodeURIComponent(item.requestId), { method: 'POST', headers: { 'x-quorum-focus-token': '__TOKEN__' } }).catch(() => {}); continue; }",
-      "          try { ctx.uiWorkspace.openSession(item.sessionId); last = Math.max(last, item.seq || 0); fetch('/quorum-focus/ack?requestId=' + encodeURIComponent(item.requestId), { method: 'POST', headers: { 'x-quorum-focus-token': '__TOKEN__' } }).catch(() => {}); } catch { const k = String(item.requestId || ''); const n = (misses.get(k) || 0) + 1; misses.set(k, n); if (n < 10) break; misses.delete(k); last = Math.max(last, item.seq || 0); fetch('/quorum-focus/ack?requestId=' + encodeURIComponent(item.requestId), { method: 'POST', headers: { 'x-quorum-focus-token': '__TOKEN__' } }).catch(() => {}); } }",
+      "    exports.apply = (ctx) => { let last = 0; let busy = false; const misses = new Map(); const f = async (url, opts) => { let r = await fetch(url, { ...(opts || {}), credentials: 'same-origin', cache: 'no-store' }); if (r.status === 403) { try { await fetch('/quorum-focus/bootstrap', { method: 'POST', credentials: 'same-origin' }); } catch {} r = await fetch(url, { ...(opts || {}), credentials: 'same-origin', cache: 'no-store' }); } return r; }; const timer = setInterval(async () => { if (busy) return; busy = true;",
+      "      try { const r = await f('/quorum-focus/next?after=' + last); if (!r.ok) return; const items = await r.json();",
+      "        for (const item of items) { const ids = (ctx.sessions?.list?.getSnapshot?.().ids) || []; if (!ids.includes(item.sessionId)) { const k = String(item.requestId || ''); const n = (misses.get(k) || 0) + 1; misses.set(k, n); if (n < 10) break; misses.delete(k); last = Math.max(last, item.seq || 0); f('/quorum-focus/ack?requestId=' + encodeURIComponent(item.requestId), { method: 'POST' }).catch(() => {}); continue; }",
+      "          try { ctx.uiWorkspace.openSession(item.sessionId); last = Math.max(last, item.seq || 0); f('/quorum-focus/ack?requestId=' + encodeURIComponent(item.requestId), { method: 'POST' }).catch(() => {}); } catch { const k = String(item.requestId || ''); const n = (misses.get(k) || 0) + 1; misses.set(k, n); if (n < 10) break; misses.delete(k); last = Math.max(last, item.seq || 0); f('/quorum-focus/ack?requestId=' + encodeURIComponent(item.requestId), { method: 'POST' }).catch(() => {}); } }",
       "      } catch {} finally { busy = false; } }, 1000); const stop = () => clearInterval(timer); if (typeof ctx.on === 'function') ctx.on('dispose', stop); else if (typeof ctx.effect === 'function') ctx.effect(() => stop); else window.addEventListener('pagehide', stop); };",
       "    return module.exports;",
       "  }});",
-      "}",
-    ].join('\n').replaceAll('__TOKEN__', token) + '\n', 0o600) || changed;
+      "}"
+].join('\n') + '\n', 0o600) || changed;
 
     const patch = join(profileRoot(), 'cordis.patch.yml');
     if (!existsSync(patch)) writeFileSync(patch, '', 'utf8');

@@ -1187,7 +1187,7 @@ async function handle(
     if (body.action === 'pull') {
       if (!svc.transcriptSyncer) { sendJson(res, 200, { ok: true, inserted: 0, sessionId: thread.sessionId ?? null }); return; }
       const r = svc.transcriptSyncer.syncThreadNow(thread.id);
-      sendJson(res, 200, { ok: true, inserted: r.inserted, sessionId: r.sessionId ?? thread.sessionId ?? null });
+      sendJson(res, 200, { ok: true, inserted: r.inserted, sessionId: r.sessionId ?? thread.sessionId ?? null, ...(r.deferred ? {deferred: true, reason: r.reason || 'ledger_too_large'} : {}) });
       return;
     }
     sendJson(res, 400, { error: '仅支持 action=pull；手动回帖请用 MCP session_sync_turn', code: 'unsupported_action' });

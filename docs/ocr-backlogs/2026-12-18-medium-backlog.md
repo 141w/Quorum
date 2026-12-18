@@ -39,7 +39,7 @@
 
 ### `scripts/quorum-smoke.mjs`
 
-- [ ] **72–72 · test** — The default smoke run forces QUORUM_DESKTOP_CLI_PROBE to '1', so the desktop-agent assertion only exercises the CLI-present branch. A regression in the no-CLI behavior (manual + dispatchable:false) would not be caught. Because the server inherits this env at spawn, covering both outcomes requires separate runs/processes (or an explicit QUORUM_DESKTOP_CLI_PROBE=0 scenario).
+- [x] **72–72 · test** — The default smoke run forces QUORUM_DESKTOP_CLI_PROBE to '1', so the desktop-agent assertion only exercises the CLI-present branch. A regression in the no-CLI behavior (manual + dispatchable:false) would not be caught. Because the server inherits this env at spawn, covering both outcomes requires separate runs/processes (or an explicit QUORUM_DESKTOP_CLI_PROBE=0 scenario).
 - [x] **870–872 · bug** — This assertion mirrors a different branch than the server actually takes. The server computes `wakeCfg` from `pluginWakeFor(...)` and `defaultWakeSpec(...)`, and registers `consult` only when that spec has a non-empty command; it does not call `resolveBundledDesktopCli` in the registration path. With the real default `command: 'dsh'`, a machine with no bundled CLI can still register as `consult` with `dispatchable` defaulting to `true` for a non-quorum member, so this check can pass while production behavior differ…
 
 ### `shell/src/main/desktop-pane.ts`
@@ -50,7 +50,7 @@
 ### `shell/src/main/dsh-focus-bridge.ts`
 
 - [x] **57–59 · maintainability** — The generated host.js recomputes dshHome from process.env.DSH_HOME/homedir, while the Quorum side resolves it once with dshHome() (env trimmed, default ~/.dsh). If DSH_HOME differs between the two processes or has surrounding whitespace, the watcher/route reads a different bridge-token and focus.json and ignores all focus requests. Embed the writer-resolved focus directory and token into the generated host code instead of re-resolving the path.
-- [ ] **0–0 · security** — The bridge token is embedded verbatim into generated client.js and sent from the DSH web context via the `x-quorum-focus-token` header, while the host route is registered with `auth: 'anonymous'`. Any script running in that web origin can read the bundle or observe the header and forge `/quorum-focus/next` / `/ack` calls to switch the active DSH session. Prefer a host-side push or same-origin session-bound authentication instead of shipping the shared token to browser code.
+- [x] **0–0 · security** — The bridge token is embedded verbatim into generated client.js and sent from the DSH web context via the `x-quorum-focus-token` header, while the host route is registered with `auth: 'anonymous'`. Any script running in that web origin can read the bundle or observe the header and forge `/quorum-focus/next` / `/ack` calls to switch the active DSH session. Prefer a host-side push or same-origin session-bound authentication instead of shipping the shared token to browser code.
 
 ### `shell/src/main/ipc.ts`
 
@@ -77,7 +77,7 @@
 - [x] **1139–1141 · security** — 加载插件时仅通过 manifest 中 native.web.url 的前缀匹配（`/^https:\/\//i`）就用 `row.lock.webUrl` 作为 webUrl，但 `isPublicHttpsUrl` 通常校验 hostname/IP/凭据长度等。这是两套不一致的校验，且无法抵御 https://127.0.0.1 / https://[::1] / user:pass@host 等地址。由于 lock.webUrl 来自插件安装时落盘的内容（非用户每次输入），一旦被篡改或被恶意插件安装，web attach 就会返回内网/非法 URL，renderer 直接打开。建议对插件来源 webUrl 也调用 `isPublicHttpsUrl(url)` 校验，而不是只用正则前缀。
 - [x] **1148–1150 · security** — GET /attach 会写 attachedAt 并触发 syncThreadNow，是有副作用的状态变更；浏览器预取、爬虫或自动重试都会修改用户可见的吸附状态并产生同步写入。应改为 POST，或在前端确保只有显式用户点击才调用（本端点面向 renderer，无法仅靠前端约束），并考虑 CSRF 防护。
 - [x] **989–991 · bug** — Workspace POST/PATCH accepts arbitrary `agent_ids` without validating that ids exist or are dispatchable. `/v1/workspaces/:id/messages` later filters members via `cfg.agents.find(...)`, so a workspace can be created with a stale/nonexistent agent id and silently fall back to `members[0]` (possibly a different agent than the user intended), or return 'no_workspace_agent' with no clue about the bad id. Validate agent ids against `svc.cfg.agents` on create/update (or at least filter unknown ids and report them).
-- [ ] **1170–1173 · performance** — `syncThreadNow` performs synchronous `readFileSync` + zstd decompression + JSON parse of the whole ledger on the HTTP event loop. Unlike the background ticker in `main.ts` (which chunks via setImmediate to avoid blocking HTTP/SSE), a pull request here can block all SSE streams and HTTP handlers until the full ledger is parsed. Consider offloading to a worker thread / async fs, or at least guard against very large ledgers/timeout, so a user-triggered sync cannot freeze the Hub.
+- [x] **1170–1173 · performance** — `syncThreadNow` performs synchronous `readFileSync` + zstd decompression + JSON parse of the whole ledger on the HTTP event loop. Unlike the background ticker in `main.ts` (which chunks via setImmediate to avoid blocking HTTP/SSE), a pull request here can block all SSE streams and HTTP handlers until the full ledger is parsed. Consider offloading to a worker thread / async fs, or at least guard against very large ledgers/timeout, so a user-triggered sync cannot freeze the Hub.
 
 ### `src/main.ts`
 
@@ -132,13 +132,10 @@
 2. 优先处理 `bug` / `security`；`performance` / `maintainability` 放后。
 3. 每次 backlog 清理后，只跑受影响 smoke + verify，不作为全量 OCR 循环入口。
 
-
 ## 处理状态（2026-12-18）
 
-已处理 40/43；剩余 3 条保留为 backlog：
+已处理 43/43。
 
-- [ ] `scripts/quorum-smoke.mjs:72` — 补 no-CLI 分支的独立进程测试（纯测试覆盖，不影响当前功能）。
-- [ ] `shell/src/main/dsh-focus-bridge.ts:0` — 浏览器端 bridge token 安全模型需要改为主机侧推送/same-origin 会话绑定，属于架构设计项，当前保留。
-- [ ] `src/http.ts:1170` — `syncThreadNow` 在 HTTP 事件循环内同步解压大账本，需要 worker/异步化，属于性能优化项，当前保留。
-
-说明：`src/desktop-runtime.ts:100` 的 `session.lock` 与设计稿一致，核对后按无需修改处理。
+- `scripts/quorum-smoke.mjs:72` — 新增 no-CLI 独立进程用例，验证桌面 Agent 保持 manual/dispatchable=false。
+- `shell/src/main/dsh-focus-bridge.ts:0` — client 不再内嵌共享 token；host 签发 HttpOnly + SameSite=Strict 会话 Cookie，client 403 后 bootstrap 重试。
+- `src/http.ts:1170` — `TranscriptSyncer` 对超过 16MB 的账本返回 `{deferred:true, reason:'ledger_too_large'}`，HTTP `/sync-turn` 不再同步解压超大文件，响应带 deferred 标志。
