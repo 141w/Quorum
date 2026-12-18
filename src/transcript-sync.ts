@@ -84,7 +84,7 @@ export interface TranscriptSyncResult {
   matched?: boolean;
 }
 
-const HUB_FRAME_RE = /Agent Hub 拉起的|你是 Agent Hub 委派的子任务执行者|^续接线程 |Hub 已通过 --resume|<system-reminder>|^\s*\[Agent Hub/m;
+const HUB_FRAME_RE = /^\s*(?:Agent Hub 拉起的|你是 Agent Hub 委派的子任务执行者|续接线程 |Hub 已通过 --resume|<system-reminder>|\[Agent Hub)/;
 
 export class TranscriptSyncer {
   private readonly store: Store;
@@ -95,6 +95,7 @@ export class TranscriptSyncer {
   /** 文件 mtime:size:cursor 未变则不做 read/decompress。/每线程一条。 */
   private statCache = new Map<string, string>();
   private fileHeadCache = new Map<string, string>();
+  private resolvedCache = new Map<string, {path: string; sessionId: string; runtime: LedgerRuntime}>();
 
   constructor(
     store: Store,
@@ -139,21 +140,28 @@ export class TranscriptSyncer {
       : hint === 'claude' ? ['claude', 'qoder', 'dsh']
       : hint === 'qoder' ? ['qoder', 'claude', 'dsh']
       : ['dsh', 'claude', 'qoder'];
-    for (const runtime of order) {
-      const found = runtime === 'dsh' ? this.findDsh(ids, cwds) : this.findClaude(ids, cwds);
-      if (!found) continue;
-      let mt = 0; let sz = 0;
-      try { const st = statSync(found.path); mt = st.mtimeMs; sz = st.size; } catch { continue; }
-      const sig = found.path + ':' + mt + ':' + sz + ':' + String(thread.syncCursor ?? '');
-      if (this.statCache.get(threadId) === sig) return { inserted: 0, sessionId: found.sessionId ?? thread.sessionId ?? null, matched: true };
-      const result = runtime === 'dsh'
-        ? this.syncDsh(thread, found.path, found.sessionId, cursor, fallbackCreatedAt)
-        : this.syncClaude(thread, found.path, found.sessionId, cursor, fallbackCreatedAt);
-      if (result.nextCursor) this.updateCursor(threadId, result.nextCursor);
-      this.statCache.set(threadId, found.path + ':' + mt + ':' + sz + ':' + String(result.nextCursor ?? thread.syncCursor ?? ''));
-      return { inserted: result.inserted, sessionId: found.sessionId ?? thread.sessionId ?? null, matched: true };
+    let found: {path: string; sessionId: string; runtime: LedgerRuntime} | null = null;
+    const cached = this.resolvedCache.get(threadId);
+    if (cached && existsSync(cached.path) && (!thread.sessionId || cached.sessionId === thread.sessionId)) {
+      found = cached;
+    } else {
+      this.resolvedCache.delete(threadId);
+      for (const runtime of order) {
+        const f = runtime === 'dsh' ? this.findDsh(ids, cwds) : this.findClaude(ids, cwds);
+        if (f) { found = {...f, runtime}; this.resolvedCache.set(threadId, found); break; }
+      }
     }
-    return { inserted: 0, sessionId: thread.sessionId ?? null, matched: false };
+    if (!found) return { inserted: 0, sessionId: thread.sessionId ?? null, matched: false };
+    let mt = 0; let sz = 0;
+    try { const st = statSync(found.path); mt = st.mtimeMs; sz = st.size; } catch { this.resolvedCache.delete(threadId); return { inserted: 0, sessionId: found.sessionId ?? thread.sessionId ?? null, matched: false }; }
+    const sig = found.path + ':' + mt + ':' + sz + ':' + String(thread.syncCursor ?? '');
+    if (this.statCache.get(threadId) === sig) return { inserted: 0, sessionId: found.sessionId ?? thread.sessionId ?? null, matched: true };
+    const result = found.runtime === 'dsh'
+      ? this.syncDsh(thread, found.path, found.sessionId, cursor, fallbackCreatedAt)
+      : this.syncClaude(thread, found.path, found.sessionId, cursor, fallbackCreatedAt);
+    if (result.nextCursor) this.updateCursor(threadId, result.nextCursor);
+    this.statCache.set(threadId, found.path + ':' + mt + ':' + sz + ':' + String(result.nextCursor ?? thread.syncCursor ?? ''));
+    return { inserted: result.inserted, sessionId: found.sessionId ?? thread.sessionId ?? null, matched: true };
   }
 
   private claimedSessionIds(): Set<string> {
@@ -281,7 +289,8 @@ export class TranscriptSyncer {
     cursor: Cursor | null,
     fallbackCreatedAt: string,
   ): { inserted: number; nextCursor: string | null } {
-    const text = zstdDecompress(readFileSync(path)).toString('utf8');
+    let text: string;
+    try { text = zstdDecompress(readFileSync(path)).toString('utf8'); } catch { return { inserted: 0, nextCursor: null }; }
     const fromSeq = cursor?.kind === 'seq' ? cursor.value : 0;
     let maxSeq = fromSeq;
     let inserted = 0;
@@ -346,7 +355,7 @@ export class TranscriptSyncer {
       // 与 syncDsh 一致：Hub 自己写进 transcript 的提示词不是人类在原生窗口说的话，不能回采。
       if (role === 'user' && HUB_FRAME_RE.test(body)) continue;
       const contentHash = createHash('sha256').update(body).digest('hex').slice(0, 20);
-      const key = record.uuid ? 'uuid:' + String(record.uuid) : 'off:' + lineStart + ':' + contentHash;
+      const key = record.uuid ? 'uuid:' + String(record.uuid) : 'ts:' + String(record.timestamp ?? '') + ':' + contentHash;
       inserted += this.insertOne(thread, role, body, createdAtFrom(record.timestamp, fallbackCreatedAt), 'claude:' + sessionId + ':' + key);
     }
     return { inserted, nextCursor: pos > fromOffset ? 'offset:' + pos : null };
@@ -379,9 +388,5 @@ export class TranscriptSyncer {
 
   private updateCursor(threadId: string, nextCursor: string): void {
     this.store.updateThread(threadId, { syncCursor: nextCursor });
-    const after = this.store.getThread(threadId);
-    if (!after || after.syncCursor !== nextCursor) {
-      throw new Error('等待主代理提供 Store.updateThread 对 syncCursor 的支持');
-    }
   }
 }

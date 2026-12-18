@@ -6,7 +6,7 @@
  */
 import { app, BrowserWindow, screen, systemPreferences, type Rectangle } from 'electron';
 import { execFile } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -289,10 +289,11 @@ export class DesktopPaneHost {
     if (!spec) return this.fail('没有为 ' + agentId + ' 配置桌面应用');
     const supportsOpenCwd = spec.supportsOpenCwd === true || /qoder/i.test(spec.appName);
     let launched = false;
-    if (nav?.deepLink && isAllowedDesktopDeepLink(nav.deepLink)) {
+    if (nav?.deepLink && !isAllowedDesktopDeepLink(nav.deepLink)) return this.fail('桌面深链不合法或不在允许列表');
+    if (nav?.deepLink) {
       try { await execFileAsync('/usr/bin/open', [nav.deepLink], { timeout: 8000 }); launched = true; }
       catch (err) { return this.fail('深链打开失败: ' + messageOf(err)); }
-    } else if (nav?.cwd && isAbsolute(nav.cwd) && !nav.cwd.startsWith('-') && existsSync(nav.cwd) && supportsOpenCwd) {
+    } else if (nav?.cwd && isAbsolute(nav.cwd) && !nav.cwd.startsWith('-') && (() => { try { return statSync(nav.cwd).isDirectory(); } catch { return false; } })() && supportsOpenCwd) {
       try { await execFileAsync('/usr/bin/open', ['-b', spec.bundleId, nav.cwd], { timeout: 8000 }); launched = true; }
       catch (err) { return this.fail('按目录打开失败: ' + messageOf(err)); }
     }

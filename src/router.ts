@@ -97,7 +97,8 @@ export class Router {
       }
     }
     // 频率限制同样前置：放在建线程之后会让 429 留下僵尸线程。
-    this.checkRate(fromAgent.id, { humanMention: input.humanMention === true });
+    const humanSender = fromAgent.role === 'human' || fromAgent.id === 'human';
+    if (!humanSender) this.checkRate(fromAgent.id, { humanMention: input.humanMention === true });
 
     // 线程：新建或续接
     let thread: Thread;

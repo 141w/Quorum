@@ -78,6 +78,10 @@ function mergeWorkspaceThreads(prev, next) {
   });
 }
 
+function latestHandoffThread(threads) {
+  return (threads || []).filter((t) => t.handoffAt).sort((a, b) => String(b.handoffAt).localeCompare(String(a.handoffAt)))[0] || null;
+}
+
 function latestThreadForAgent(threads, agentId) {
   return (threads || [])
     .filter((t) => t.toAgent === agentId)
@@ -233,12 +237,13 @@ export default function App({skin, setSkin}) {
 
   // 每个工作区 Agent 的原生会话接力可用性：按该 Agent 最近一条线程查 resume descriptor。
   const [resumeByAgent, setResumeByAgent] = useState({});
+  const resumeAgentIds = workspaceAgents.map((ag) => String(ag.id));
   const resumeProbeSig = workspaceAgents.map((ag) => {
     const t = latestThreadForAgent(workspaceServerThreads, ag.id);
     return JSON.stringify([String(ag.id), String(t?.id || ''), String(t?.updatedAt || ''), String(t?.sessionId || ''), String(t?.status || '')]);
   }).sort().join('|');
   useEffect(() => {
-    const ids = resumeProbeSig ? resumeProbeSig.split('|').map((x) => JSON.parse(x)[0]) : [];
+    const ids = resumeProbeSig ? resumeAgentIds : [];
     if (!ids.length) { setResumeByAgent({}); return undefined; }
     let alive = true;
     void (async () => {
@@ -322,7 +327,7 @@ export default function App({skin, setSkin}) {
     return tokens;
   }, [workspaceServerThreads, workspaceThreadMessageMap]);
   const handedOffAgent = useMemo(() => {
-    const hit = (workspaceServerThreads || []).find((t) => t.handoffAt);
+    const hit = latestHandoffThread(workspaceServerThreads);
     if (!hit) return '';
     const found = workspaceAgents.find((x) => String(x.id) === String(hit.toAgent));
     return found?.display_name || hit.toAgent || '';
@@ -356,7 +361,7 @@ export default function App({skin, setSkin}) {
       return false;
     }
     try {
-      const handoff = (workspaceServerThreads || []).find((t) => t.handoffAt);
+      const handoff = latestHandoffThread(workspaceServerThreads);
       const body = { text: value, wait: false, ...(handoff ? {to: handoff.toAgent, new_thread: true} : {}) };
       const result = await window.shell?.postWorkspaceMessage?.(workspaceId, body);
       if (!result?.threadId) throw new Error(result?.error || '无线程返回');

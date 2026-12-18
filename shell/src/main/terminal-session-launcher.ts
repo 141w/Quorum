@@ -53,7 +53,7 @@ export function writeLauncherScript(home: string, id: string, spec: TerminalLaun
 function terminalScript(terminalId: string, shellLine: string): string | null {
   const escaped = shellLine.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
   if (terminalId === 'iterm2') {
-    return ['tell application "iTerm2"', '  activate', '  tell current window', '    create tab with default profile', '    tell current session', '      write text "' + escaped + '"', '    end tell', '  end tell', 'end tell'].join('\n');
+    return ['tell application "iTerm2"', '  activate', '  tell current window', '    create tab with default profile', '    tell current session', '      write text "' + escaped + '\\n"', '    end tell', '  end tell', 'end tell'].join('\n');
   }
   if (terminalId === 'terminal') {
     return ['tell application "Terminal"', '  activate', '  do script "' + escaped + '"', 'end tell'].join('\n');

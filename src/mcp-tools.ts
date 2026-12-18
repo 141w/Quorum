@@ -437,7 +437,7 @@ export async function callMcpTool(ctx: McpContext, name: string, args: Record<st
         }
         const userMessage = clamp(str(args.user_message), maxReplyChars);
         // 不传 turn_id 时按归一化消息内容生成确定性幂等键，避免网络重试产生重复气泡。
-        const autoSeed = createHash('sha256').update(assistantMessage + '\n---\n' + userMessage).digest('hex').slice(0, 24);
+        const autoSeed = createHash('sha256').update(rawAssistantMessage + '\n---\n' + str(args.user_message)).digest('hex').slice(0, 24);
         const baseId = rawTurnId || 'auto-' + autoSeed;
         const createdAt = new Date().toISOString();
         let userInserted = false;

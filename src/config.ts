@@ -207,7 +207,8 @@ const CONSULT_BLOCKED_TOOLS = ['Task', 'ToolSearch'];
  */
 function hardenConsultWake(wake: WakeSpec): WakeSpec {
   const ensureJson = (next: WakeSpec): WakeSpec => {
-    if (next.parse !== 'jsonl' || next.args.includes('--json')) return next;
+    const cmd = String(next.command || '');
+    if (next.parse !== 'jsonl' || next.args.includes('--json') || !(cmd === 'dsh' || cmd.endsWith('/dsh'))) return next;
     const dash = next.args.lastIndexOf('-');
     const args = dash >= 0 ? [...next.args.slice(0, dash), '--json', ...next.args.slice(dash)] : [...next.args, '--json'];
     return {...next, args};
@@ -237,11 +238,11 @@ export function makeAgent(partial: Partial<Agent> & { id: string; runtime: Runti
     && partial.wake?.parse === 'raw'
     && wakeArgs.length === 2 && wakeArgs[0] === 'headless' && wakeArgs[1] === '-';
   const hasExplicitCommand = wakeCommand.length > 0 && !isLegacyDshDefaultWake;
-  const dshIdentity = ['dsh-desktop', 'dsh-main'].some((key) => key === partial.runtime || key === partial.id);
-  const dshFamilyManual = partial.wakeMode === 'manual'
-    && (canonicalRuntime(partial.runtime) === 'dsh' || canonicalRuntime(partial.id) === 'dsh');
-  // 只做 loadConfig 的老配置迁移：POST /v1/agents 的显式 wake_mode 不能被悄悄改写。
-  const dshFamily = canonicalRuntime(partial.runtime) === 'dsh' || canonicalRuntime(partial.id) === 'dsh';
+  const runtimeIsDsh = canonicalRuntime(partial.runtime) === 'dsh';
+  const dshIdentity = runtimeIsDsh && ['dsh-desktop', 'dsh-main'].some((key) => key === partial.runtime || key === partial.id);
+  const dshFamilyManual = partial.wakeMode === 'manual' && runtimeIsDsh;
+  // 只做 loadConfig 的老配置迁移：POST /v1/agents 的显式 wake_mode 不能被悄悄改写；id 不再单独决定 runtime 家族。
+  const dshFamily = runtimeIsDsh;
   const useBundledDshWake = opts.legacyDshMigration === true && !!bundledDsh && !hasExplicitCommand
     && (dshIdentity || dshFamilyManual || (isLegacyDshDefaultWake && dshFamily));
   if (useBundledDshWake) console.warn('[agent-hub] legacy 配置迁移: ' + partial.id + ' 使用随包 DSH CLI 迁移为 consult');

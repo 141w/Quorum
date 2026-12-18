@@ -964,6 +964,7 @@ async function handle(
       question: text,
       workspaceId: id,
       wait: body.wait !== false,
+      humanMention: true,
       timeoutS: typeof body.timeout_s === 'number' ? body.timeout_s : undefined,
       cwd: workspace.cwd || undefined,
       threadId: body.new_thread === true ? undefined : (() => {
@@ -994,6 +995,8 @@ async function handle(
     if (!validWorkspaceCwd(cwd)) { sendJson(res, 400, {error: 'cwd 必须是存在的绝对目录', code: 'invalid_cwd'}); return; }
     const now = new Date().toISOString();
     const agentIds = Array.isArray(body.agent_ids) ? (body.agent_ids as unknown[]).map(String) : [];
+    const invalidAgentIds = agentIds.filter((aid) => { const a = svc.cfg.agents.find((x) => x.id === aid); return !a || a.role === 'quorum'; });
+    if (invalidAgentIds.length) { sendJson(res, 400, {error: 'agent_ids 含未知或 quorum Agent: ' + invalidAgentIds.join(', '), code: 'invalid_agent_ids'}); return; }
     const workspace = {
       id: shortId('ws'),
       name,
@@ -1026,7 +1029,12 @@ async function handle(
     };
     if (typeof body.name === 'string' && body.name.trim()) patch.name = body.name.trim();
     if (typeof body.cwd === 'string') { if (!validWorkspaceCwd(body.cwd)) { sendJson(res, 400, {error: 'cwd 必须是存在的绝对目录', code: 'invalid_cwd'}); return; } patch.cwd = body.cwd; }
-    if (Array.isArray(body.agent_ids)) patch.agentIds = (body.agent_ids as unknown[]).map(String);
+    if (Array.isArray(body.agent_ids)) {
+      const ids = (body.agent_ids as unknown[]).map(String);
+      const invalidAgentIds = ids.filter((aid) => { const a = svc.cfg.agents.find((x) => x.id === aid); return !a || a.role === 'quorum'; });
+      if (invalidAgentIds.length) { sendJson(res, 400, {error: 'agent_ids 含未知或 quorum Agent: ' + invalidAgentIds.join(', '), code: 'invalid_agent_ids'}); return; }
+      patch.agentIds = ids;
+    }
     svc.store.updateWorkspace(id, patch);
     sendJson(res, 200, { workspace: svc.store.getWorkspace(id) });
     return;
@@ -1123,8 +1131,8 @@ async function handle(
     return;
   }
 
-  if (path.startsWith('/v1/threads/') && path.endsWith('/attach') && req.method === 'GET') {
-    // GET 但会写 attached_at/同步消息：按 write 能力收口。
+  if (path.startsWith('/v1/threads/') && path.endsWith('/attach') && req.method === 'POST') {
+    // POST：会写 attached_at 并触发同步，避开浏览器预取/爬虫的 GET 副作用。
     requireCap(auth, 'write');
     const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/attach'.length));
     const binding = threadBindingError(auth, id); if (binding) { sendJson(res, 403, {error: binding, code: 'thread_bound'}); return; }

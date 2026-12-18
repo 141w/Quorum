@@ -300,7 +300,7 @@ export class HubClient {
   /** 会话接力 descriptor：Hub 决定桌面/终端/网页路径与同步策略。 */
   async getThreadAttachDescriptor(threadId: string, surface?: 'desktop' | 'terminal' | 'web'): Promise<ThreadAttachDescriptor> {
     const q = surface ? '?surface=' + encodeURIComponent(surface) : '';
-    return this.request('/v1/threads/' + encodeURIComponent(threadId) + '/attach' + q);
+    return this.request('/v1/threads/' + encodeURIComponent(threadId) + '/attach' + q, { method: 'POST' });
   }
 
   async getThreadResumeDescriptor(threadId: string): Promise<ThreadResumeDescriptor> {

@@ -102,7 +102,12 @@ export class Store {
       }
     }
     if (schemaErr) throw schemaErr;
-    this.ensureSyncSchema();
+    let syncErr: unknown = null;
+    for (let attempt = 0; attempt < 20; attempt++) {
+      try { this.ensureSyncSchema(); syncErr = null; break; }
+      catch (err) { if (!/database is locked|SQLITE_BUSY/i.test(String(err))) throw err; syncErr = err; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); }
+    }
+    if (syncErr) throw syncErr;
   }
 
   // ---- threads ----
@@ -226,6 +231,12 @@ export class Store {
   onMessageInserted: ((m: Message) => void) | null = null;
 
   insertMessage(m: Message): void {
+    const nm = (s: string) => s.replace(/\s+/g, ' ').trim();
+    const targetNorm = nm(m.text);
+    if (targetNorm) {
+      const dup = this.db.prepare("SELECT text FROM messages WHERE thread_id = ? AND sender = ? AND type = ? AND source IS NOT NULL AND source <> 'hub'").all(m.threadId, m.from, m.type) as Array<{text: string}>;
+      if (dup.some((r) => nm(r.text) === targetNorm)) return;
+    }
     this.db.prepare('INSERT INTO messages ' +
       '(id, thread_id, sender, recipients, type, text, context_json, hop, status, created_at) ' +
       'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
@@ -243,9 +254,9 @@ export class Store {
     const norm = (s: string) => s.replace(/\s+/g, ' ').trim();
     const targetNorm = norm(m.text);
     if (!targetNorm) return false;
-    const recent = this.db.prepare('SELECT sender, type, text, source FROM messages WHERE thread_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 6').all(m.threadId) as Array<{sender: string; type: string; text: string; source: string | null}>;
-    // 只跨不同 source 做指纹去重（hub/mcp-sync/ledger-sync 互为渠道）；同源重复（真实重复的 ledger 消息）仍要保留。
-    if (recent.some((r) => r.source !== m.source && r.sender === m.from && r.type === m.type && norm(r.text) === targetNorm)) return false;
+    const dup = this.db.prepare("SELECT text FROM messages WHERE thread_id = ? AND sender = ? AND type = ? AND COALESCE(source,'hub') <> ?").all(m.threadId, m.from, m.type, m.source) as Array<{text: string}>;
+    // 跨不同 source 的文本指纹去重覆盖整条线程（不再只看最近 6 条）；同源重复仍保留。
+    if (dup.some((r) => norm(r.text) === targetNorm)) return false;
     const info = this.db.prepare('INSERT OR IGNORE INTO messages ' +
       '(id, thread_id, sender, recipients, type, text, context_json, hop, status, created_at, external_id, source) ' +
       'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(

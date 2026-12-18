@@ -71,7 +71,7 @@ export function buildInteractiveResumeSpec(
   if (family === 'claude') return { command: wakeCommand || 'claude', args: ['--resume', sessionId], cwd };
   if (family === 'dsh') {
     const command = wakeCommand && wakeCommand !== 'dsh' ? wakeCommand : (resolveBundledDesktopCli('dsh') || wakeCommand || 'dsh');
-    return { command, args: ['--profile', 'tui', '--resume', sessionId], cwd };
+    return { command, args: ['--profile', 'tui', '--session-id', sessionId, '-'], cwd };
   }
   if (family === 'codex') return { command: wakeCommand || 'codex', args: ['resume', sessionId], cwd };
   return null;

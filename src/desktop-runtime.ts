@@ -91,7 +91,7 @@ export function isDesktopSessionLocked(
   sessionId: string,
   overrides?: { dshHome?: string; codexHome?: string },
 ): { locked: boolean; reason?: string } {
-  if (!isSafeProviderSessionId(sessionId)) return { locked: false };
+  if (!isSafeProviderSessionId(sessionId)) return { locked: true, reason: '会话 ID 不合法，拒绝继续在桌面端复用' };
   const family = canonicalRuntime(runtimeOrId);
   if (family === 'dsh') {
     const dshHome = overrides?.dshHome || resolveDshHome();

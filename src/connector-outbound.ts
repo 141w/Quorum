@@ -145,6 +145,7 @@ export function enqueueExistingReplies(store: Store, connectors: ConnectorConfig
  * 返回是否入队（便于测试与日志）。
  */
 export function enqueueMessageReply(store: Store, connectors: ConnectorConfig[], m: Message): boolean {
+  if (m.source && m.source !== 'hub') return false; // 账本/同步回采不向第三方连接器重复外发
   const ref = getReplyRef(store, m.threadId);
   if (!ref) return false;
   const connector = connectors.find((c) => c.id === ref.connectorId);

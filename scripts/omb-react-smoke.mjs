@@ -4,9 +4,9 @@ import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
 const ROOT = join(import.meta.dirname, '..');
-const read = (path) => readFileSync(join(ROOT, path), 'utf8');
 let pass = 0;
 let fail = 0;
+const read = (path) => { try { return readFileSync(join(ROOT, path), 'utf8'); } catch (err) { console.log('  FAIL read ' + path + ': ' + err.message); fail++; return ''; } };
 function check(name, ok) {
   if (ok) { pass++; console.log('  PASS ' + name); }
   else { fail++; console.log('  FAIL ' + name); }

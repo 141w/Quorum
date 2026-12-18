@@ -14,7 +14,7 @@ import { resolveHubHome } from './hub-home';
 import { loadTrustedPlugins } from './plugin-meta';
 
 const SAFE_LAUNCH_COMMANDS = new Set(['claude', 'dsh', 'codex', 'opencode', 'qoder', 'qodercli', 'qoderclicn', 'pi']);
-const SAFE_ARG_RE = /^[-A-Za-z0-9._:@/=+, ]{0,200}$/;
+const SAFE_ARG_RE = /^(?:--?[A-Za-z0-9][A-Za-z0-9-]*|[A-Za-z0-9][A-Za-z0-9._:@\/=-]{0,160}|-)$/;
 function safeLaunchCommand(command: string): boolean {
   return SAFE_LAUNCH_COMMANDS.has(command) || (command.includes('/') && command.startsWith('/Applications/DeepSeek Harness.app/') && command.endsWith('/dsh'));
 }
@@ -249,7 +249,7 @@ export function registerIpc(
     }
     if (descriptor.mode === 'cli-resume') {
       const cli = descriptor.cli ?? undefined;
-      if (!cli?.command || !safeLaunchCommand(cli.command) || !safeLaunchArgs(cli.args || [])) return {mode: 'detail', reason: '不支持该运行时的 CLI 接力', descriptor};
+      if (!cli?.command || !Array.isArray(cli.args) || cli.args.length === 0 || !safeLaunchCommand(cli.command) || !safeLaunchArgs(cli.args)) return {mode: 'detail', reason: '不支持该运行时的 CLI 接力', descriptor};
       if (!safeLaunchCwd(cwd)) return {mode: 'detail', reason: '工作目录为空或不存在: ' + cwd, descriptor};
       let launcher: string;
       try { launcher = writeLauncherScript(app.getPath('userData'), threadId, {cwd, command: cli.command, args: cli.args || [], title: String(descriptor.displayName || agentId)}); }
@@ -301,6 +301,7 @@ export function registerIpc(
       return {ok: false, reason: descriptor.reason || '该线程不支持原生会话接力', descriptor};
     }
     const launchSpec = {cwd: launchCwd, command: descriptor.argv[0], args: descriptor.argv.slice(1), title: 'Quorum · ' + (descriptor.agentId || threadId)};
+    const commandLine = 'cd ' + posixQuote(launchCwd) + ' && ' + descriptor.argv.map(posixQuote).join(' ') + '\n';
     try {
       // 优先在终端 App 新建 tab 执行；失败回退：写 launcher 脚本并复制命令到剪贴板。
       const opened = await openInTerminalTab(launchSpec, typeof raw.terminalId === 'string' ? raw.terminalId : undefined);
@@ -310,11 +311,12 @@ export function registerIpc(
       }
       const launcher = writeLauncherScript(app.getPath('userData'), threadId, launchSpec);
       const openErr = await shell.openPath(launcher);
-      if (openErr) return {ok: false, reason: '打开启动脚本失败: ' + openErr, descriptor};
-      clipboard.writeText('cd ' + posixQuote(launchCwd) + ' && ' + descriptor.argv.map(posixQuote).join(' ') + '\n');
+      if (openErr) { clipboard.writeText(commandLine); return {ok: false, reason: '打开启动脚本失败: ' + openErr, descriptor}; }
+      clipboard.writeText(commandLine);
       try { await hub.markThreadHandoff(threadId); } catch { /* 标记失败不回滚已打开 */ }
       return {ok: true, mode: 'launcher', launcher, fallbackReason: opened.reason, descriptor};
     } catch (err) {
+      try { clipboard.writeText(commandLine); } catch { /* ignore */ }
       return {ok: false, reason: String(err instanceof Error ? err.message : err), descriptor};
     }
   });
