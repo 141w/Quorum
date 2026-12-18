@@ -5,7 +5,7 @@
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
 import { BlockList, isIP } from 'node:net';
 import { statSync, existsSync, readFileSync, writeFileSync, appendFileSync, chmodSync } from 'node:fs';
-import { join, dirname, extname } from 'node:path';
+import { join, dirname, extname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { HubConfig, Agent, Runtime } from './types.js';
 import { isQuorumRole } from './types.js';
@@ -82,6 +82,12 @@ export interface HubServices {
 const PRIVATE_URL_NETS = new BlockList();
 for (const [addr, prefix] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16], ['224.0.0.0', 4], ['240.0.0.0', 4]] as Array<[string, number]>) PRIVATE_URL_NETS.addSubnet(addr, prefix, 'ipv4');
 for (const [addr, prefix] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]] as Array<[string, number]>) PRIVATE_URL_NETS.addSubnet(addr, prefix, 'ipv6');
+
+function validWorkspaceCwd(raw: string): boolean {
+  const cwd = String(raw || '').trim();
+  if (!cwd || !isAbsolute(cwd) || !existsSync(cwd)) return false;
+  try { return statSync(cwd).isDirectory(); } catch { return false; }
+}
 
 function isPublicHttpsUrl(raw: string): boolean {
   if (!raw || raw.length > 2048) return false;
@@ -978,12 +984,14 @@ async function handle(
       sendJson(res, 400, { error: 'name 不能为空', code: 'invalid_name' });
       return;
     }
+    const cwd = String(body.cwd ?? '').trim();
+    if (!validWorkspaceCwd(cwd)) { sendJson(res, 400, {error: 'cwd 必须是存在的绝对目录', code: 'invalid_cwd'}); return; }
     const now = new Date().toISOString();
     const agentIds = Array.isArray(body.agent_ids) ? (body.agent_ids as unknown[]).map(String) : [];
     const workspace = {
       id: shortId('ws'),
       name,
-      cwd: String(body.cwd ?? ''),
+      cwd,
       agentIds,
       createdAt: now,
       updatedAt: now,
@@ -1011,7 +1019,7 @@ async function handle(
       updatedAt: new Date().toISOString(),
     };
     if (typeof body.name === 'string' && body.name.trim()) patch.name = body.name.trim();
-    if (typeof body.cwd === 'string') patch.cwd = body.cwd;
+    if (typeof body.cwd === 'string') { if (!validWorkspaceCwd(body.cwd)) { sendJson(res, 400, {error: 'cwd 必须是存在的绝对目录', code: 'invalid_cwd'}); return; } patch.cwd = body.cwd; }
     if (Array.isArray(body.agent_ids)) patch.agentIds = (body.agent_ids as unknown[]).map(String);
     svc.store.updateWorkspace(id, patch);
     sendJson(res, 200, { workspace: svc.store.getWorkspace(id) });
@@ -1133,7 +1141,9 @@ async function handle(
         return /^https:\/\//i.test(url) ? url : '';
       } catch { return ''; }
     })();
-    const webUrl = surface === 'web' ? (String(thread.externalUrl || '') || pluginWebUrl) : undefined;
+    const storedUrl = String(thread.externalUrl || '');
+    const safeStoredUrl = isPublicHttpsUrl(storedUrl) ? storedUrl : '';
+    const webUrl = surface === 'web' ? (safeStoredUrl || pluginWebUrl) : undefined;
     if (surface === 'web' && !webUrl) { sendJson(res, 409, { error: '该 Agent 没有可用的网页会话地址', code: 'no_web_session' }); return; }
     svc.store.setActiveAttachedThread(target.id, thread.id);
     const syncer = svc.transcriptSyncer;

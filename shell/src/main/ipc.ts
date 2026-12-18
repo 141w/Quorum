@@ -3,7 +3,7 @@ import { writeDshFocus } from './dsh-focus-bridge.js';
 import { isAllowedDesktopDeepLink, openInTerminalTab, posixQuote, writeLauncherScript } from './terminal-session-launcher.js';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import type { HubClient } from './hub-client';
 import { isBlockedHost } from './host-guard';
@@ -12,6 +12,19 @@ import type { DesktopPaneHost } from './desktop-pane';
 import type { StatusClient } from './status-client';
 import { resolveHubHome } from './hub-home';
 import { loadTrustedPlugins } from './plugin-meta';
+
+const SAFE_LAUNCH_COMMANDS = new Set(['claude', 'dsh', 'codex', 'opencode', 'qoder', 'qodercli', 'qoderclicn', 'pi']);
+const SAFE_ARG_RE = /^[-A-Za-z0-9._:@/=+, ]{0,200}$/;
+function safeLaunchCommand(command: string): boolean {
+  return SAFE_LAUNCH_COMMANDS.has(command) || (command.includes('/') && command.startsWith('/Applications/DeepSeek Harness.app/') && command.endsWith('/dsh'));
+}
+function safeLaunchCwd(cwd: string): boolean {
+  if (!cwd || !isAbsolute(cwd) || !existsSync(cwd)) return false;
+  try { return statSync(cwd).isDirectory(); } catch { return false; }
+}
+function safeLaunchArgs(args: string[]): boolean {
+  return args.every((a) => SAFE_ARG_RE.test(a));
+}
 
 const isDshFamily = (runtime: string) => /^dsh($|-)/i.test(runtime) || String(runtime).toLowerCase() === 'deepseek-harness';
 
@@ -235,8 +248,8 @@ export function registerIpc(
     }
     if (descriptor.mode === 'cli-resume') {
       const cli = descriptor.cli ?? undefined;
-      if (!cli?.command) return {mode: 'detail', reason: '不支持该运行时的 CLI 接力', descriptor};
-      if (!cwd || !existsSync(cwd)) return {mode: 'detail', reason: '工作目录为空或不存在: ' + cwd, descriptor};
+      if (!cli?.command || !safeLaunchCommand(cli.command) || !safeLaunchArgs(cli.args || [])) return {mode: 'detail', reason: '不支持该运行时的 CLI 接力', descriptor};
+      if (!safeLaunchCwd(cwd)) return {mode: 'detail', reason: '工作目录为空或不存在: ' + cwd, descriptor};
       let launcher: string;
       try { launcher = writeLauncherScript(app.getPath('userData'), threadId, {cwd, command: cli.command, args: cli.args || [], title: String(descriptor.displayName || agentId)}); }
       catch (err) { return {mode: 'detail', reason: '生成启动脚本失败: ' + String(err instanceof Error ? err.message : err), descriptor}; }
@@ -282,10 +295,11 @@ export function registerIpc(
     let descriptor;
     try { descriptor = await hub.getThreadResumeDescriptor(threadId); }
     catch (err) { return {ok: false, reason: '查询原生会话接力失败: ' + String(err instanceof Error ? err.message : err)}; }
-    if (!descriptor.supported || !descriptor.argv?.length || !descriptor.cwd) {
+    const launchCwd = descriptor.cwd || '';
+    if (!descriptor.supported || !descriptor.argv?.length || !safeLaunchCwd(launchCwd) || !safeLaunchCommand(descriptor.argv[0]) || !safeLaunchArgs(descriptor.argv.slice(1))) {
       return {ok: false, reason: descriptor.reason || '该线程不支持原生会话接力', descriptor};
     }
-    const launchSpec = {cwd: descriptor.cwd, command: descriptor.argv[0], args: descriptor.argv.slice(1), title: 'Quorum · ' + (descriptor.agentId || threadId)};
+    const launchSpec = {cwd: launchCwd, command: descriptor.argv[0], args: descriptor.argv.slice(1), title: 'Quorum · ' + (descriptor.agentId || threadId)};
     try {
       // 优先在终端 App 新建 tab 执行；失败回退：写 launcher 脚本并复制命令到剪贴板。
       const opened = await openInTerminalTab(launchSpec, typeof raw.terminalId === 'string' ? raw.terminalId : undefined);
@@ -296,7 +310,7 @@ export function registerIpc(
       const launcher = writeLauncherScript(app.getPath('userData'), threadId, launchSpec);
       const openErr = await shell.openPath(launcher);
       if (openErr) return {ok: false, reason: '打开启动脚本失败: ' + openErr, descriptor};
-      clipboard.writeText('cd ' + posixQuote(descriptor.cwd) + ' && ' + descriptor.argv.map(posixQuote).join(' ') + '\n');
+      clipboard.writeText('cd ' + posixQuote(launchCwd) + ' && ' + descriptor.argv.map(posixQuote).join(' ') + '\n');
       try { await hub.markThreadHandoff(threadId); } catch { /* 标记失败不回滚已打开 */ }
       return {ok: true, mode: 'launcher', launcher, fallbackReason: opened.reason, descriptor};
     } catch (err) {

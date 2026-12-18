@@ -539,8 +539,8 @@
   d.loadWorkspaces = loadWorkspaces;
   d.loadThreads = loadThreads;
   d.loadThreadMessages = loadThreadMessages;
-  d.attachAgentSession = async (input) => window.shell?.attachAgentSession?.(input) ?? {mode: 'detail', reason: 'shell 不支持会话接力'};
-  d.syncThreadTurn = async (threadId) => window.shell?.syncThreadTurn?.(threadId) ?? {ok: false, inserted: 0};
+  d.attachAgentSession = async (input) => { try { return await (window.shell?.attachAgentSession?.(input)) ?? {mode: 'detail', reason: 'shell 不支持会话接力'}; } catch (err) { return {mode: 'detail', reason: '会话接力失败: ' + String(err?.message || err)}; } };
+  d.syncThreadTurn = async (threadId) => { try { return await (window.shell?.syncThreadTurn?.(threadId)) ?? {ok: false, inserted: 0}; } catch { return {ok: false, inserted: 0}; } };
   d.threadResume = async (threadId) => { try { return await (window.shell?.threadResume?.(threadId)) ?? {supported: false, reason: 'shell 不支持原生会话接力'}; } catch (err) { return {supported: false, reason: '原生会话接力查询失败: ' + String(err?.message || err)}; } };
   d.openAgentSession = async (input) => { try { return await (window.shell?.openAgentSession?.(input)) ?? {ok: false, reason: 'shell 不支持原生会话接力'}; } catch (err) { return {ok: false, reason: '原生会话接力失败: ' + String(err?.message || err)}; } };
   d.openAgentNative = openAgentNative;

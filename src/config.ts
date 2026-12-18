@@ -206,7 +206,12 @@ const CONSULT_BLOCKED_TOOLS = ['Task', 'ToolSearch'];
  * 不写回文件；下次 saveConfig 时自然持久化。
  */
 function hardenConsultWake(wake: WakeSpec): WakeSpec {
-  const ensureJson = (next: WakeSpec): WakeSpec => next.parse === 'jsonl' && !next.args.includes('--json') ? {...next, args: [...next.args, '--json']} : next;
+  const ensureJson = (next: WakeSpec): WakeSpec => {
+    if (next.parse !== 'jsonl' || next.args.includes('--json')) return next;
+    const dash = next.args.lastIndexOf('-');
+    const args = dash >= 0 ? [...next.args.slice(0, dash), '--json', ...next.args.slice(dash)] : [...next.args, '--json'];
+    return {...next, args};
+  };
   let args = Array.isArray(wake.args) ? [...wake.args] : [];
   // 用户要求不设成本上限：去掉旧的 --max-budget-usd，避免每次会诊被 0.5 美元截断。
   const budgetIndex = args.indexOf('--max-budget-usd');

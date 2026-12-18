@@ -381,8 +381,6 @@ export function parseOutput(spec: WakeSpec, stdout: string): string {
           const data = obj.data as { message?: { content?: unknown[] } };
           const blocks = data.message?.content ?? [];
           if (Array.isArray(blocks)) {
-            const hasTool = blocks.some((b) => b && typeof b === 'object' && /^tool/.test(String((b as {type?: unknown}).type || '')));
-            if (hasTool) continue; // 中间 narration（带 tool-call）不计入最终回答
             const txt = blocks.filter((b) => b && typeof b === 'object' && (b as {type?: string}).type === 'text').map((b) => (b as {text?: string}).text || '').join('\n');
             if (txt) lastAssistantText = txt;
           }

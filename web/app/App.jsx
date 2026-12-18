@@ -70,6 +70,14 @@ function UnreadBar({count, onClick}) {
 }
 
 /** 该 Agent 作为接手方的最新线程（按 updatedAt）。 */
+function mergeWorkspaceThreads(prev, next) {
+  const byId = new Map((prev || []).map((t) => [t.id, t]));
+  return (next || []).map((t) => {
+    const old = byId.get(t.id);
+    return old ? {...t, syncCursor: old.syncCursor, handoffAt: old.handoffAt || t.handoffAt} : t;
+  });
+}
+
 function latestThreadForAgent(threads, agentId) {
   return (threads || [])
     .filter((t) => t.toAgent === agentId)
@@ -215,7 +223,7 @@ export default function App({skin, setSkin}) {
     const load = async () => {
       try {
         const list = await window.shell.workspaceThreads(workspaceId);
-        if (alive && Array.isArray(list)) setWorkspaceServerThreads(list);
+        if (alive && Array.isArray(list)) setWorkspaceServerThreads((prev) => mergeWorkspaceThreads(prev, list));
       } catch { /* 下次轮询重试 */ }
     };
     void load();
@@ -225,9 +233,12 @@ export default function App({skin, setSkin}) {
 
   // 每个工作区 Agent 的原生会话接力可用性：按该 Agent 最近一条线程查 resume descriptor。
   const [resumeByAgent, setResumeByAgent] = useState({});
-  const resumeProbeSig = workspaceAgents.map((ag) => String(ag.id) + '=' + String(latestThreadForAgent(workspaceServerThreads, ag.id)?.id || '')).sort().join('|');
+  const resumeProbeSig = workspaceAgents.map((ag) => {
+    const t = latestThreadForAgent(workspaceServerThreads, ag.id);
+    return JSON.stringify([String(ag.id), String(t?.id || ''), String(t?.updatedAt || ''), String(t?.sessionId || ''), String(t?.status || '')]);
+  }).sort().join('|');
   useEffect(() => {
-    const ids = resumeProbeSig ? resumeProbeSig.split('|').map((x) => x.split('=')[0]) : [];
+    const ids = resumeProbeSig ? resumeProbeSig.split('|').map((x) => JSON.parse(x)[0]) : [];
     if (!ids.length) { setResumeByAgent({}); return undefined; }
     let alive = true;
     void (async () => {
@@ -274,7 +285,7 @@ export default function App({skin, setSkin}) {
     showToast({body: out.mode === 'terminal-tab' ? '已在 ' + (out.terminal || '终端') + ' 新标签页继续此会话' : '已生成启动脚本并复制命令', type: 'success', uniqueID: 'resume-ok'});
     // 刷新工作区线程，拿到持久化的接管标记。
     if (workspaceId && window.shell?.workspaceThreads) {
-      try { const list = await window.shell.workspaceThreads(workspaceId); if (Array.isArray(list)) setWorkspaceServerThreads(list); } catch { /* 下次轮询 */ }
+      try { const list = await window.shell.workspaceThreads(workspaceId); if (Array.isArray(list)) setWorkspaceServerThreads((prev) => mergeWorkspaceThreads(prev, list)); } catch { /* 下次轮询 */ }
     }
   }
 
@@ -345,11 +356,13 @@ export default function App({skin, setSkin}) {
       return false;
     }
     try {
-      const result = await window.shell?.postWorkspaceMessage?.(workspaceId, { text: value, wait: false });
+      const handoff = (workspaceServerThreads || []).find((t) => t.handoffAt);
+      const body = { text: value, wait: false, ...(handoff ? {to: handoff.toAgent, new_thread: true} : {}) };
+      const result = await window.shell?.postWorkspaceMessage?.(workspaceId, body);
       if (!result?.threadId) throw new Error(result?.error || '无线程返回');
       // 立刻刷新工作区线程，随后 3s 轮询会带回 Agent 的回答。
       const list = await window.shell?.workspaceThreads?.(workspaceId);
-      if (Array.isArray(list)) setWorkspaceServerThreads(list);
+      if (Array.isArray(list)) setWorkspaceServerThreads((prev) => mergeWorkspaceThreads(prev, list));
       return true;
     } catch (err) {
       showToast({ body: '工作区发消息失败：' + String(err?.message || err), type: 'error', uniqueID: 'workspace-send-failed' });
@@ -756,7 +769,7 @@ export default function App({skin, setSkin}) {
       try {
         const list = await window.shell.workspaceThreads(targetWorkspaceId);
         // 只在就是当前打开的工作区时写回 state，别把别的工作区线程塞进当前窗格。
-        if (Array.isArray(list)) { threads = list; if (sameAsOpen) setWorkspaceServerThreads(list); }
+        if (Array.isArray(list)) { threads = list; if (sameAsOpen) setWorkspaceServerThreads((prev) => mergeWorkspaceThreads(prev, list)); }
       } catch { /* 回退 selectAgent */ }
     }
     // attach descriptor 是按 toAgent 解析的：只匹配该 Agent 作为接手方的线程，且取最新。

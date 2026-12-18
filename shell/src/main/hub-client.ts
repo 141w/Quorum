@@ -326,11 +326,19 @@ export class HubClient {
     return r.threads ?? [];
   }
 
+  private consultTimeoutMs(): number {
+    try {
+      const raw = JSON.parse(readFileSync(join(this.cfg.home, 'hub.json'), 'utf8')) as {limits?: {consultTimeoutS?: number}};
+      const n = Number(raw.limits?.consultTimeoutS);
+      return Number.isFinite(n) && n > 0 ? Math.min(600, Math.max(1, n)) * 1000 : 120000;
+    } catch { return 120000; }
+  }
+
   async postWorkspaceMessage(id: string, input: { text: string; to?: string; wait?: boolean }): Promise<Record<string, unknown> & { threadId?: string }> {
-    const wait = input.wait === true; // default non-blocking: request()默认8s，wait:true 最长 600s（与 Hub consultTimeoutS 上限一致）
+    const wait = input.wait === true; // default non-blocking: request()默认8s，wait:true 由 hub.json limits.consultTimeoutS 决定
     const body: Record<string, unknown> = { text: input.text, wait };
     if (input.to) body.to = input.to;
-    return this.request('/v1/workspaces/' + encodeURIComponent(id) + '/messages', { method: 'POST', body: JSON.stringify(body) }, wait ? 600000 : 8000);
+    return this.request('/v1/workspaces/' + encodeURIComponent(id) + '/messages', { method: 'POST', body: JSON.stringify(body) }, wait ? this.consultTimeoutMs() : 8000);
   }
 
   async createWorkspace(input: { name: string; cwd?: string; agentIds?: string[] }): Promise<HubWorkspace> {

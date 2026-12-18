@@ -94,6 +94,7 @@ export class TranscriptSyncer {
   private readonly claudeHome: string;
   /** 文件 mtime:size:cursor 未变则不做 read/decompress。/每线程一条。 */
   private statCache = new Map<string, string>();
+  private fileHeadCache = new Map<string, string>();
 
   constructor(
     store: Store,
@@ -121,7 +122,8 @@ export class TranscriptSyncer {
     const fallbackCreatedAt = thread.updatedAt || new Date().toISOString();
     const cwds = this.cwdCandidates(thread);
     const safeSessionId = typeof thread.sessionId === 'string' && isSafeProviderSessionId(thread.sessionId) ? thread.sessionId : null;
-    const ids = [safeSessionId, thread.id].filter((id: unknown): id is string => typeof id === 'string' && !!id);
+    const safeThreadId = isSafeProviderSessionId(thread.id) ? thread.id : null;
+    const ids = [safeSessionId, safeThreadId].filter((id: unknown): id is string => typeof id === 'string' && !!id);
     if (!ids.length) return { inserted: 0, sessionId: thread.sessionId ?? null, matched: false };
 
     const hint = this.runtimeHint(thread);
@@ -270,7 +272,12 @@ export class TranscriptSyncer {
     const buf = readFileSync(path);
     const rawFromOffset = cursor?.kind === 'offset' ? cursor.value : 0;
     // 文件被截断/轮转：从 0 重读（external_id 唯一索引防重复），并把游标写回新位置。
-    const fromOffset = rawFromOffset > buf.length ? 0 : rawFromOffset;
+    const firstNl = buf.indexOf(0x0a);
+    const head = createHash('sha256').update(buf.subarray(0, firstNl < 0 ? buf.length : firstNl)).digest('hex').slice(0, 20);
+    const prevHead = this.fileHeadCache.get(thread.id);
+    const rotated = prevHead != null && prevHead !== head;
+    this.fileHeadCache.set(thread.id, head);
+    const fromOffset = (rotated || rawFromOffset > buf.length) ? 0 : rawFromOffset;
     let pos = fromOffset;
     if (pos > 0 && buf[pos - 1] !== 0x0a) {
       const nl = buf.indexOf(0x0a, pos);
@@ -294,7 +301,8 @@ export class TranscriptSyncer {
       // 与 syncDsh 一致：Hub 自己写进 transcript 的提示词不是人类在原生窗口说的话，不能回采。
       if (role === 'user' && HUB_FRAME_RE.test(body)) continue;
       const contentHash = createHash('sha256').update(body).digest('hex').slice(0, 20);
-      inserted += this.insertOne(thread, role, body, createdAtFrom(record.timestamp, fallbackCreatedAt), 'claude:' + sessionId + ':' + contentHash);
+      const key = record.uuid ? 'uuid:' + String(record.uuid) : 'off:' + lineStart + ':' + contentHash;
+      inserted += this.insertOne(thread, role, body, createdAtFrom(record.timestamp, fallbackCreatedAt), 'claude:' + sessionId + ':' + key);
     }
     return { inserted, nextCursor: pos > fromOffset ? 'offset:' + pos : null };
   }

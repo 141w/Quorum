@@ -8,6 +8,7 @@ import { isQuorumRole } from './types.js';
 import { buildHandoff } from './handoff.js';
 import { clamp } from './util.js';
 import { createHash } from 'node:crypto';
+import { isSafeProviderSessionId } from './desktop-runtime.js';
 import type { Agent, HubConfig, Thread } from './types.js';
 import type { Store } from './store.js';
 import type { Orchestrator } from './orchestration.js';
@@ -38,8 +39,6 @@ const obj = (props: Record<string, unknown>, required: string[] = []): Record<st
   type: 'object', properties: props, required, additionalProperties: false,
 });
 
-const PROVIDER_SESSION_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
-
 /** 会话桥接工具共用：定位线程并校验调用方是否是该线程参与方（或 human/quorum 角色）。 */
 function resolveSessionThread(
   ctx: McpContext,
@@ -63,8 +62,8 @@ function resolveSessionThread(
   if (workspaceId && thread.workspaceId !== workspaceId) {
     throw new Error('线程不属于工作区: ' + workspaceId);
   }
-  const privileged = ctx.agent.role === 'human' || isQuorumRole(ctx.agent.role);
-  const allowed = privileged || thread.toAgent === ctx.agent.id || (!opts.requireToAgent && thread.fromAgent === ctx.agent.id);
+  // 会话工具只认线程参与方：privileged 角色也不能替别人写 sessionId / 回帖。
+  const allowed = thread.toAgent === ctx.agent.id || (!opts.requireToAgent && thread.fromAgent === ctx.agent.id);
   if (!allowed) {
     throw new Error('无权访问线程: ' + thread.id);
   }
@@ -78,7 +77,7 @@ function validatedProviderSessionId(
 ): string | null {
   const raw = str(args.provider_session_id);
   if (!raw) return null;
-  if (!PROVIDER_SESSION_ID_RE.test(raw)) {
+  if (!isSafeProviderSessionId(raw)) {
     throw new Error('provider_session_id 不合法：只允许以字母或数字开头，随后最多 127 位字母、数字、点、下划线、冒号或连字符');
   }
   return raw;
@@ -427,7 +426,7 @@ export async function callMcpTool(ctx: McpContext, name: string, args: Record<st
         const maxReplyChars = Number(ctx.cfg.limits?.maxReplyChars) || 8000;
         const assistantMessage = clamp(rawAssistantMessage, maxReplyChars);
         const rawTurnId = str(args.turn_id);
-        if (rawTurnId && !PROVIDER_SESSION_ID_RE.test(rawTurnId)) {
+        if (rawTurnId && !isSafeProviderSessionId(rawTurnId)) {
           return { text: 'turn_id 不合法：只允许以字母或数字开头，随后最多 127 位字母、数字、点、下划线、冒号或连字符', isError: true };
         }
         const providerSessionId = validatedProviderSessionId(args, str);

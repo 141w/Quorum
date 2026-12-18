@@ -17,7 +17,7 @@ function pluginDir(): string { return join(profileRoot(), 'node_modules', PLUGIN
 function bridgeTokenPath(): string { return join(focusDir(), 'bridge-token'); }
 function ensureBridgeToken(): string {
   const p = bridgeTokenPath();
-  try { const cur = readFileSync(p, 'utf8').trim(); if (/^[a-f0-9]{64}$/.test(cur)) return cur; } catch { /* 首次 */ }
+  try { const cur = readFileSync(p, 'utf8').trim(); if (/^[a-f0-9]{64}$/.test(cur)) { try { chmodSync(p, 0o600); } catch { /* ignore */ } return cur; } } catch { /* 首次 */ }
   const token = randomBytes(32).toString('hex');
   mkdirSync(focusDir(), { recursive: true });
   writeFileSync(p, token + '\n', { encoding: 'utf8', mode: 0o600 });
@@ -45,10 +45,10 @@ export function ensureDshFocusBridge(): { ok: boolean; pluginDir: string; reason
       main: 'host.js', exports: {'.': './host.js', './client': './client.js', './cordis.patch.yml': './cordis.patch.yml', './package.json': './package.json'},
       dsh: { bundle: { patch: './cordis.patch.yml' }, client: { platform: 'web', immediately: true, inject: ['uiWorkspace', 'sessions'] } },
     }, null, 2) + '\n') || changed;
-    changed = writeFile(join(dir, 'cordis.patch.yml'), "- insert:\n    - id: dsh-quorum-focus\n      name: 'dsh-quorum-focus'\n");
-    writeFile(join(dir, 'host.js'), [
+    changed = writeFile(join(dir, 'cordis.patch.yml'), "- insert:\n    - id: dsh-quorum-focus\n      name: 'dsh-quorum-focus'\n") || changed;
+    changed = writeFile(join(dir, 'host.js'), [
       "import { watchFile, unwatchFile, readFileSync } from 'node:fs';",
-      "import { timingSafeEqual } from 'node:crypto';",
+      "import { timingSafeEqual, createHash } from 'node:crypto';",
       "import { homedir } from 'node:os';",
       "import { join } from 'node:path';",
       "export const name = 'dsh-quorum-focus';",
@@ -61,7 +61,7 @@ export function ensureDshFocusBridge(): { ok: boolean; pluginDir: string; reason
       "  let last = 0; const queue = [];",
       "  ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: '/quorum-focus', auth: 'anonymous', handler: async (req, res) => {",
       "    const u = new URL(req.url || '/', 'http://localhost');",
-      "    const provided = u.searchParams.get('token') || req.headers?.['x-quorum-focus-token'] || ''; if (!token || provided !== token) { res.writeHead(403); res.end('{}'); return; }",
+      "    const provided = String(req.headers?.['x-quorum-focus-token'] || ''); const a = createHash('sha256').update(String(token || '')).digest(); const b = createHash('sha256').update(provided).digest(); if (!token || !timingSafeEqual(a, b)) { res.writeHead(403); res.end('{}'); return; }",
       "    if (u.pathname.endsWith('/next')) { const after = Number(u.searchParams.get('after') || 0) || 0; res.writeHead(200, {'content-type':'application/json'}); res.end(JSON.stringify(queue.filter(x => x.seq > after).slice(-20))); return; }",
       "    if (u.pathname.endsWith('/ack')) { const id = u.searchParams.get('requestId'); const i = queue.findIndex(x => x.requestId === id); if (i >= 0) queue.splice(i, 1); res.writeHead(200); res.end('{}'); return; }",
       "    res.writeHead(404); res.end('{}');",

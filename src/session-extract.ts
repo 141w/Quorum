@@ -27,7 +27,7 @@ export function extractProviderSessionId(agent: Pick<Agent, 'runtime' | 'wake'>,
     } else {
       candidates.push(obj.session_id, obj.sessionId, obj.sessionID, obj.thread_id);
     }
-    for (const c of candidates) if (isSafeProviderSessionId(c)) return c;
+    for (const c of candidates) if (typeof c === 'string' && isSafeProviderSessionId(c)) return c;
   }
   return null;
 }
@@ -57,8 +57,7 @@ export function buildHeadlessResumeArgs(agent: Pick<Agent, 'runtime' | 'wake'>, 
   }
   if (family === 'opencode') {
     const args: string[] = [];
-    const raw = rawArgs;
-    for (let i = 0; i < raw.length; i++) { if (raw[i] === '--session') { i++; continue; } args.push(raw[i]); }
+    for (let i = 0; i < rawArgs.length; i++) { if (rawArgs[i] === '--session') { i++; continue; } args.push(rawArgs[i]); }
     return [...args, '--session', sessionId];
   }
   return null;

@@ -37,11 +37,12 @@ console.log('hybrid-desktop-sync-test: all passed');
     assert.equal(manual.wakeMode, 'manual');
     const legacy = makeAgent({id:'dsh-desktop',runtime:'dsh-desktop',wakeMode:'manual'}, {legacyDshMigration:true});
     // 两个分支都确定性覆盖：不依赖本机是否装了 DeepSeek Harness.app。
+    const savedProbe = process.env.QUORUM_DESKTOP_CLI_PROBE;
     process.env.QUORUM_DESKTOP_CLI_PROBE = '0';
     assert.equal(makeAgent({id:'dsh-desktop',runtime:'dsh-desktop',wakeMode:'manual'}, {legacyDshMigration:true}).wakeMode, 'manual');
     process.env.QUORUM_DESKTOP_CLI_PROBE = '1';
     assert.equal(makeAgent({id:'dsh-desktop',runtime:'dsh-desktop',wakeMode:'manual'}, {legacyDshMigration:true}).wakeMode, 'consult');
-    delete process.env.QUORUM_DESKTOP_CLI_PROBE;
+    if (savedProbe === undefined) delete process.env.QUORUM_DESKTOP_CLI_PROBE; else process.env.QUORUM_DESKTOP_CLI_PROBE = savedProbe;
     assert.equal(legacy.wakeMode, resolveBundledDesktopCli('dsh') ? 'consult' : 'manual');
     const cfg = defaultConfig(home);
     cfg.limits = {...cfg.limits, maxHops: 1, ratePerMin: 100};
