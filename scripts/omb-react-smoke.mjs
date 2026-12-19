@@ -181,7 +181,7 @@ check('data-skin 与 Astryx mode 同步', main.includes('document.documentElemen
 check('Astryx 组件按皮肤强制 color-scheme', css.includes('html[data-skin="midnight"] #root *') && css.includes('html[data-skin="daylight"] #root *'));
 check('构建脚本存在并接入 verify', pkg.scripts['build:web'] && pkg.scripts.verify.includes('build:web'));
 
-check('Orca 风侧栏：品牌头 / 导航 / section 行', sidebar.includes('sidebar-brandrow') && sidebar.includes('sidebar-nav-item') && sidebar.includes('sidebar-section-row') && sidebar.includes('sidebar-brand'));
+check('Orca 风侧栏：工具栏 / 搜索 / section 行', sidebar.includes('sidebar-toolrail') && sidebar.includes('sidebarSearch') && sidebar.includes('sidebar-section-row') && !sidebar.includes('sidebar-brandrow') && !sidebar.includes('sidebar-nav'))
 check('底部信号栏接入 App 且含数据指标', app.includes('StatusBar') && app.includes('app-body') && read('web/app/StatusBar.jsx').includes('data-testid="statusbar"') && read('web/app/StatusBar.jsx').includes('reviews_last_hour') && read('web/app/StatusBar.jsx').includes('statusbar-meter'));
 check('Orca 风 token 已定义', read('web/app/quorum-theme.ts').includes('--quorum-sidebar-bg') && read('web/app/quorum-theme.ts').includes('--quorum-statusbar-bg'));
 
@@ -190,9 +190,9 @@ check('usage popover 已实现', read('web/app/StatusBar.jsx').includes('Popover
 
 check('侧栏毛玻璃与独立工具栏', read('web/app/quorum-theme.ts').includes('--quorum-sidebar-bg-glass') && read('web/app/quorum-theme.ts').includes('backdropFilter: ') && read('web/app/quorum-theme.ts').includes("'variant:sidebar-toolrail'") && sidebar.includes('sidebar-toolrail'));
 check('工具栏图标无底部重复', sidebar.includes('tool-market-btn') && sidebar.includes('tool-settings-btn') && sidebar.includes('tool-notifications-btn') && !sidebar.includes('sidebar-footer') && !sidebar.includes('id="market-btn"') && !sidebar.includes('id="settings-btn"') && !sidebar.includes('id="notifications-btn"'));
-check('本机 Agent 与项目视图可切换', sidebar.includes('projectView') && sidebar.includes('aria-label="项目视图"') && sidebar.includes('aria-label="会话视图"') && sidebar.includes('WorkspaceTree'));
+check('本机 Agent 与项目视图通过工具栏切换', sidebar.includes('projectView') && sidebar.includes('tool-projects-btn') && sidebar.includes('tool-sessions-btn') && sidebar.includes('WorkspaceTree'))
 
-check('顶部项目行自带数量与管理动作', sidebar.includes('sidebar-nav-count') && sidebar.includes('sidebar-section-action') && sidebar.includes('新建项目') && sidebar.includes('新建工作区') && sidebar.includes('新建 Agent') && sidebar.includes('刷新项目与 Agent') && !sidebar.includes('sidebar-section-title-btn'));
+check('项目头部只保留新建项目动作', sidebar.includes('sidebar-section-action') && sidebar.includes('新建项目') && !sidebar.includes('新建 Agent') && !sidebar.includes('刷新项目与 Agent'))
 
 check('rail 态用展开按钮替换通知', sidebar.includes('rail-expand-btn') && sidebar.includes('onExpandRail') && app.includes('onExpandRail') && !/rail \? \([\s\S]{0,400}notifications-btn/.test(sidebar));
 
@@ -209,11 +209,11 @@ check('主进程精确 setTypeOfService EINVAL 过滤', read('shell/src/main/ind
 check('OCR: 工作区 live agents / 服务端线程 / 真实发送', read('web/app/App.jsx').includes('workspaceAgents') && read('web/app/App.jsx').includes('workspaceThreads') && read('web/app/App.jsx').includes('sendWorkspaceMessage') && read('web/app/App.jsx').includes('postWorkspaceMessage') && !read('web/app/App.jsx').includes('工作区消息仅本地显示'));
 check('OCR: Agent 状态一致与 no-drag 按钮', read('web/app/ChatView.jsx').includes('stateMeta(agent)') && read('web/app/chat-theme.ts').includes("WebkitAppRegion: 'no-drag'") && read('web/app/agent-state.js').includes('waiting:'));
 check('OCR 复评：cwd 合并与待你回复独立徽标', read('web/omb-data.js').includes("shellCall(s, 'snapshot', { optional: true })") && read('web/omb-data.js').includes('cwd: agent.cwd ||') && read('web/app/agent-state.js').includes('needsYouBadge') && !read('web/app/agent-state.js').includes("return ['待你回复', 'warning']") && read('web/app/WorkspaceTree.jsx').includes('workspace-needs-you'));
-check('项目视图入口移到顶部会话', read('web/app/Sidebar.jsx').includes('aria-label="项目视图"') && read('web/app/Sidebar.jsx').includes('sidebar-nav-item-active') && !read('web/app/Sidebar.jsx').includes('project-toggle-btn') && read('web/app/App.jsx').includes('onProjectViewChange={handleProjectViewChange}'));
+check('项目视图入口移到工具栏', read('web/app/Sidebar.jsx').includes('tool-projects-btn') && read('web/app/Sidebar.jsx').includes('active={projectView}') && !read('web/app/Sidebar.jsx').includes('sidebar-nav-item-active') && read('web/app/App.jsx').includes('onProjectViewChange={handleProjectViewChange}'))
 
 check('项目视图按文件夹（cwd）分组', read('web/app/WorkspaceTree.jsx').includes('pathParts') && read('web/app/WorkspaceTree.jsx').includes('projectName(parts)') && read('web/app/WorkspaceTree.jsx').includes('data-testid="workspace-project-row"') && read('web/app/Sidebar.jsx').includes('>项目<'));
 
-check('项目视图为 Orca 四层结构', read('web/app/WorkspaceTree.jsx').includes('workspace-card-head') && read('web/app/WorkspaceTree.jsx').includes('data-testid=\"workspace-card\"') && read('web/app/WorkspaceTree.jsx').includes('workspace-card-branch') && read('web/app/quorum-theme.ts').includes("'variant:workspace-card': {"));
+check('项目视图为 Orca 平铺四层结构', read('web/app/WorkspaceTree.jsx').includes('workspace-card-head') && read('web/app/WorkspaceTree.jsx').includes('data-testid="workspace-card"') && read('web/app/WorkspaceTree.jsx').includes('workspace-card-toggle') && !read('web/app/WorkspaceTree.jsx').includes('workspace-card-branch') && read('web/app/quorum-theme.ts').includes("'variant:workspace-card': {"))
 
 check('工作区模型：后端表 + 路由 + 客户端 + UI', read('src/store.ts').includes('CREATE TABLE IF NOT EXISTS workspaces') && read('src/store.ts').includes('listWorkspaces') && read('src/http.ts').includes("'/v1/workspaces'") && read('shell/src/main/hub-client.ts').includes('createWorkspace') && read('shell/src/preload/index.ts').includes('workspaces:') && read('web/omb-data.js').includes('loadWorkspaces') && read('web/app/WorkspaceTree.jsx').includes('workspace.managed'));
 

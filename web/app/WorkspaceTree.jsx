@@ -27,7 +27,7 @@ function projectName(parts) {
 /** Orca 的 agent 行：状态点 + 任务名 + 模型 + 时间，右侧眼睛进入 Agent。 */
 function AgentRow({agent, group, selected, defaultSession, onOpenWorkspace, onViewAgent}) {
   const [label] = stateMeta(agent);
-  const name = agent.display_name || agent.id;
+  const name = agent.runtime === 'quorum' ? 'Quorum' : (agent.display_name || agent.id);
   const meta = ageLabel(agent.last_event_age_s);
   const task = agent.last_thread_title || (agent.open_threads ? agent.open_threads + ' 个线程' : '空闲中');
   const open = () => onOpenWorkspace?.({...group, focusAgent: agent, defaultAgent: agent.runtime === 'quorum' ? 'quorum' : (group.defaultAgent || agent.id)});
@@ -47,7 +47,7 @@ function AgentRow({agent, group, selected, defaultSession, onOpenWorkspace, onVi
         {defaultSession ? <Text type="workspace-default-badge" color="accent">默认</Text> : null}
         <StackItem size="fill" />
         {needsYouBadge(agent) ? <Text type="workspace-needs-you" color="warning">待你回复</Text> : null}
-        <Text type="workspace-agent-time" color="secondary" maxLines={1}>{defaultSession ? '项目会话' : (meta || task)}</Text>
+        {defaultSession ? null : <Text type="workspace-agent-time" color="secondary" maxLines={1}>{meta || task}</Text>}
       </Card>
       {agent.runtime === 'quorum' ? null : (
         <Card variant="workspace-view-agent" role="button" tabIndex={0} aria-label="查看 Agent" title={label + ' · 查看并吸附 Agent'} onClick={() => onViewAgent?.(agent, group)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onViewAgent?.(agent, group); } }}>
@@ -172,7 +172,6 @@ export default function WorkspaceTree({agents = [], workspaces = [], quorum, sel
                       <Text type="workspace-card-meta" color="secondary" maxLines={1}>{workspace.agents.length + 1} 个会话</Text>
                     </Card>
                   </Card>
-                  <Text type="workspace-card-branch" color="secondary" maxLines={1}>{workspace.cwd || project.cwd || '未指定目录'}</Text>
                   {wsCollapsed ? null : (
                     <>
                       <AgentRow agent={quorumAgent} group={group} selected={selected === 'quorum' && String(selectedWorkspaceId || '') === String(workspace.id || '')} defaultSession onOpenWorkspace={onOpenWorkspace} />
