@@ -113,6 +113,16 @@ async function main() {
     check('status 分别 delivered/answered', allMsgs().every((m) => m.status === (m.type === 'question' ? 'delivered' : 'answered')));
     check('不引入 tool 噪声', !allMsgs().some((m) => /internal|hidden|tool noise|Bash|Read/.test(m.text)), allMsgs().map((m) => m.text));
     check('共 6 条外部消息', allMsgs().length === 6, allMsgs().length);
+
+    console.log('5) 解压后账本上限');
+    const hugeDir = join(dshHome, 'sessions', encodeDshCwd(workspace), 'session-huge');
+    mkdirSync(hugeDir, { recursive: true });
+    const hugeCompressed = zstdCompressSync(Buffer.alloc(65 * 1024 * 1024, 0x20));
+    const hugePath = join(hugeDir, 'session.v4.jsonl.zstd');
+    writeFileSync(hugePath, hugeCompressed);
+    store.insertThread({ ...base, id: 'thr_huge', fromAgent: 'human', toAgent: 'dsh-agent', title: 'huge', sessionId: 'huge' });
+    const hugeResult = syncer.syncThreadNow('thr_huge');
+    check('压缩文件很小也按解压后大小暂缓', hugeCompressed.length < 16 * 1024 * 1024 && hugeResult.deferred === true && hugeResult.inserted === 0, hugeResult);
     store.close();
   } finally {
     rmSync(HOME, { recursive: true, force: true });

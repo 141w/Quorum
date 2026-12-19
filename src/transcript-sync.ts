@@ -27,9 +27,9 @@ export function encodeClaudeCwd(cwd: string): string {
 }
 
 function zstdDecompress(buf: Buffer): Buffer {
-  const fn = (zlib as unknown as { zstdDecompressSync?: (input: Buffer) => Buffer }).zstdDecompressSync;
+  const fn = (zlib as unknown as { zstdDecompressSync?: (input: Buffer, options?: { maxOutputLength?: number }) => Buffer }).zstdDecompressSync;
   if (typeof fn !== 'function') throw new Error('当前 Node 不支持 zstdDecompressSync，需要 Node >= 22.19');
-  return fn(buf);
+  return fn(buf, { maxOutputLength: MAX_DECOMPRESSED_LEDGER_BYTES });
 }
 
 function parseCursor(raw: unknown): Cursor | null {
@@ -88,6 +88,7 @@ export interface TranscriptSyncResult {
 }
 
 const MAX_LEDGER_BYTES = 16 * 1024 * 1024;
+const MAX_DECOMPRESSED_LEDGER_BYTES = 64 * 1024 * 1024;
 
 const HUB_FRAME_RE = /^\s*(?:Agent Hub 拉起的|你是 Agent Hub 委派的子任务执行者|续接线程 |Hub 已通过 --resume|<system-reminder>|\[Agent Hub)/;
 
@@ -162,12 +163,12 @@ export class TranscriptSyncer {
     if (sz > MAX_LEDGER_BYTES) return { inserted: 0, sessionId: found.sessionId ?? thread.sessionId ?? null, matched: true, deferred: true, reason: 'ledger_too_large' };
     const sig = found.path + ':' + mt + ':' + sz + ':' + String(thread.syncCursor ?? '');
     if (this.statCache.get(threadId) === sig) return { inserted: 0, sessionId: found.sessionId ?? thread.sessionId ?? null, matched: true };
-    const result = found.runtime === 'dsh'
+    const result: { inserted: number; nextCursor: string | null; deferred?: boolean; reason?: string } = found.runtime === 'dsh'
       ? this.syncDsh(thread, found.path, found.sessionId, cursor, fallbackCreatedAt)
       : this.syncClaude(thread, found.path, found.sessionId, cursor, fallbackCreatedAt);
     if (result.nextCursor) this.updateCursor(threadId, result.nextCursor);
     this.statCache.set(threadId, found.path + ':' + mt + ':' + sz + ':' + String(result.nextCursor ?? thread.syncCursor ?? ''));
-    return { inserted: result.inserted, sessionId: found.sessionId ?? thread.sessionId ?? null, matched: true };
+    return { inserted: result.inserted, sessionId: found.sessionId ?? thread.sessionId ?? null, matched: true, ...(result.deferred ? {deferred: true, reason: result.reason} : {}) };
   }
 
   private claimedSessionIds(): Set<string> {
@@ -294,9 +295,10 @@ export class TranscriptSyncer {
     sessionId: string,
     cursor: Cursor | null,
     fallbackCreatedAt: string,
-  ): { inserted: number; nextCursor: string | null } {
+  ): { inserted: number; nextCursor: string | null; deferred?: boolean; reason?: string } {
     let text: string;
-    try { text = zstdDecompress(readFileSync(path)).toString('utf8'); } catch { return { inserted: 0, nextCursor: null }; }
+    try { text = zstdDecompress(readFileSync(path)).toString('utf8'); }
+    catch { return { inserted: 0, nextCursor: null, deferred: true, reason: 'ledger_decompress_failed_or_too_large' }; }
     const fromSeq = cursor?.kind === 'seq' ? cursor.value : 0;
     let maxSeq = fromSeq;
     let inserted = 0;

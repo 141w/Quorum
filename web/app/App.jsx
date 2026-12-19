@@ -300,7 +300,7 @@ export default function App({skin, setSkin}) {
     if (!workspaceServerThreads.length) { loadedSigRef.current = new Map(); setWorkspaceThreadMessageMap({}); return undefined; }
     let alive = true;
     let retryTimer = 0;
-    const stale = workspaceServerThreads.filter((t) => loadedSigRef.current.get(String(t.id)) !== [String(t.updatedAt ?? ''), String(t.syncCursor ?? '')].join('|'));
+    const stale = workspaceServerThreads.filter((t) => !workspaceThreadMessageMap[t.id] || loadedSigRef.current.get(String(t.id)) !== [String(t.updatedAt ?? ''), String(t.syncCursor ?? '')].join('|'));
     if (!stale.length) return undefined;
     void (async () => {
       const settled = await Promise.all(stale.map(async (t) => {
@@ -320,7 +320,7 @@ export default function App({skin, setSkin}) {
     const tokens = [];
     for (const t of workspaceServerThreads) {
       const m = workspaceThreadMessageMap[t.id];
-      if (!m || !m.length) continue;
+      if (m == null) continue;
       tokens.push({type: 'day', text: t.title || t.display_name || t.id});
       tokens.push(...m);
     }

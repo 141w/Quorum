@@ -415,7 +415,7 @@
     try {
       const detail = await s.getThread(threadId);
       const msgs = (detail && detail.messages) || [];
-      if (!msgs.length) return null;
+      if (!msgs.length) return [];
       const agents = await d.loadAgents();
       const agentMap = new Map(agents.map((a) => [a.id, a]));
       const nameOf = (id) => { const a = agentMap.get(id); return (a && (a.display_name || a.name)) || id; };
