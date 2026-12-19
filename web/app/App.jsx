@@ -154,7 +154,7 @@ export default function App({skin, setSkin}) {
   const [selected, setSelected] = useState(() => readLastView());
   const [workspacePane, setWorkspacePane] = useState(null);
   const [workspaces, setWorkspaces] = useState([]);
-  const [workspaceForm, setWorkspaceForm] = useState({open: false, cwd: ''});
+  const [workspaceForm, setWorkspaceForm] = useState({open: false, cwd: '', mode: 'workspace'});
 
   // 工作区列表来自 Hub（/v1/workspaces）；轮询刷新即可，不需要事件推送。
   useEffect(() => {
@@ -171,17 +171,20 @@ export default function App({skin, setSkin}) {
   }, []);
 
   // 打开新建工作区表单（Orca 的 New Workspace 对话框等价物）。
-  function openWorkspaceForm(group) {
-    setWorkspaceForm({open: true, cwd: group?.cwd || ''});
+  function openWorkspaceForm(group, mode = 'workspace') {
+    setWorkspaceForm({open: true, cwd: group?.cwd || '', mode});
   }
 
   async function submitWorkspaceForm(input) {
     try {
       const created = await window.shell?.createWorkspace?.({ name: input.name, cwd: input.cwd, agentIds: input.agentIds });
       if (!created) return false;
+      const ws = created.workspace || created;
       const list = await window.__ombData?.loadWorkspaces?.();
       if (Array.isArray(list)) setWorkspaces(list);
-      showToast({ body: '工作区已创建：' + (created.name || input.name), type: 'success', uniqueID: 'workspace-created' });
+      const createdAgents = (omb.members || []).filter((agent) => (ws.agentIds || input.agentIds || []).some((id) => String(id) === String(agent.id)));
+      await openWorkspaceMessage({key: ws.cwd || input.cwd, name: ws.name || input.name, cwd: ws.cwd || input.cwd, agents: createdAgents, workspace: {id: ws.id, name: ws.name || input.name, cwd: ws.cwd || input.cwd, agentIds: ws.agentIds || input.agentIds || []}, defaultAgent: 'quorum'});
+      showToast({ body: (workspaceForm.mode === 'project' ? '项目' : '工作区') + '已创建：' + (ws.name || input.name), type: 'success', uniqueID: 'workspace-created' });
       return true;
     } catch (err) {
       showToast({ body: '新建工作区失败：' + String(err?.message || err), type: 'error', uniqueID: 'workspace-create-failed' });
@@ -209,8 +212,13 @@ export default function App({skin, setSkin}) {
       if (agent.id) keys.add(String(agent.id));
       if (agent.display_name) keys.add(String(agent.display_name));
     }
+    if (workspacePane?.defaultAgent === 'quorum') {
+      keys.add('quorum');
+      if (omb.quorum?.display_name) keys.add(String(omb.quorum.display_name));
+      if (omb.quorum?.name) keys.add(String(omb.quorum.name));
+    }
     return keys;
-  }, [workspaceAgents]);
+  }, [workspaceAgents, workspacePane?.defaultAgent, omb.quorum]);
   const [workspaceServerThreads, setWorkspaceServerThreads] = useState([]);
   const [workspaceThreadMessageMap, setWorkspaceThreadMessageMap] = useState({});
   const workspaceId = workspaceDetail?.id ? String(workspaceDetail.id) : '';
@@ -260,6 +268,8 @@ export default function App({skin, setSkin}) {
 
   // 执行前确认：命令与 cwd 由 Hub 生成，这里只展示并要求确认（方案 §5 路径 B）。
   const [resumeConfirm, setResumeConfirm] = useState(null);
+  const [resumeBusy, setResumeBusy] = useState(false);
+  const resumeBusyRef = useRef(false);
 
   // 在 Agent 原生会话中继续：命令由 Hub 生成，这里只传 threadId。
   async function continueInAgent(agent, group) {
@@ -276,21 +286,30 @@ export default function App({skin, setSkin}) {
     try { descriptor = await window.__ombData?.threadResume?.(hit.id); }
     catch (err) { showToast({body: '查询原生会话接力失败：' + String(err?.message || err), type: 'error', uniqueID: 'resume-failed'}); return; }
     if (!descriptor?.supported) { showToast({body: descriptor?.reason || '该线程不支持原生会话接力', type: 'info', uniqueID: 'resume-unsupported'}); return; }
-    setResumeConfirm({threadId: hit.id, agent, descriptor});
+    setResumeConfirm({threadId: hit.id, agent, descriptor, workspaceId: targetWorkspaceId});
   }
 
   async function runResumeConfirmed() {
     const pending = resumeConfirm;
-    if (!pending) return;
-    setResumeConfirm(null);
+    if (!pending || resumeBusyRef.current) return;
+    resumeBusyRef.current = true;
+    setResumeBusy(true);
     let out;
-    try { out = await window.__ombData?.openAgentSession?.({threadId: pending.threadId}); }
-    catch (err) { showToast({body: '原生会话接力失败：' + String(err?.message || err), type: 'error', uniqueID: 'resume-failed'}); return; }
-    if (!out?.ok) { showToast({body: '原生会话接力失败：' + String(out?.reason || '未知原因'), type: 'error', uniqueID: 'resume-failed'}); return; }
+    try {
+      out = await window.__ombData?.openAgentSession?.({threadId: pending.threadId});
+      if (!out?.ok) throw new Error(out?.reason || '未知原因');
+    } catch (err) {
+      showToast({body: '原生会话接力失败：' + String(err?.message || err), type: 'error', uniqueID: 'resume-failed'});
+      return;
+    } finally {
+      resumeBusyRef.current = false;
+      setResumeBusy(false);
+    }
+    setResumeConfirm(null);
     showToast({body: out.mode === 'terminal-tab' ? '已在 ' + (out.terminal || '终端') + ' 新标签页继续此会话' : '已生成启动脚本并复制命令', type: 'success', uniqueID: 'resume-ok'});
     // 刷新工作区线程，拿到持久化的接管标记。
-    if (workspaceId && window.shell?.workspaceThreads) {
-      try { const list = await window.shell.workspaceThreads(workspaceId); if (Array.isArray(list)) setWorkspaceServerThreads((prev) => mergeWorkspaceThreads(prev, list)); } catch { /* 下次轮询 */ }
+    if (pending.workspaceId && window.shell?.workspaceThreads) {
+      try { const list = await window.shell.workspaceThreads(pending.workspaceId); if (Array.isArray(list)) setWorkspaceServerThreads((prev) => mergeWorkspaceThreads(prev, list)); } catch { /* 下次轮询 */ }
     }
   }
 
@@ -361,10 +380,16 @@ export default function App({skin, setSkin}) {
       return false;
     }
     try {
+      if (workspacePane?.defaultAgent === 'quorum') {
+        const ok = await omb.send('@quorum [工作区:' + (workspacePane.name || workspaceId) + '] ' + value);
+        if (ok) return true;
+        throw new Error(omb.error || 'Quorum 会话发送失败');
+      }
       const handoff = latestHandoffThread(workspaceServerThreads);
-      const body = { text: value, wait: false, ...(handoff ? {to: handoff.toAgent, new_thread: true} : {}) };
+      const body = { text: value, wait: false, ...(handoff ? {to: handoff.toAgent, new_thread: true} : workspacePane?.defaultAgent ? {to: workspacePane.defaultAgent} : {}), ...(workspacePane?.newThread ? {new_thread: true} : {}) };
       const result = await window.shell?.postWorkspaceMessage?.(workspaceId, body);
       if (!result?.threadId) throw new Error(result?.error || '无线程返回');
+      setWorkspacePane((prev) => prev ? {...prev, newThread: false} : prev);
       // 立刻刷新工作区线程，随后 3s 轮询会带回 Agent 的回答。
       const list = await window.shell?.workspaceThreads?.(workspaceId);
       if (Array.isArray(list)) setWorkspaceServerThreads((prev) => mergeWorkspaceThreads(prev, list));
@@ -744,8 +769,9 @@ export default function App({skin, setSkin}) {
     if (native) await closeNativeView();
     setSettingsOpen(false);
     setMarketOpen(false);
-    setWorkspacePane(group || null);
-    setSelected('');
+    const next = group ? {...group, defaultAgent: group.focusAgent?.runtime === 'quorum' ? 'quorum' : (group.focusAgent?.id || group.defaultAgent || 'quorum')} : null;
+    setWorkspacePane(next);
+    setSelected(next?.defaultAgent === 'quorum' ? 'quorum' : '');
     await omb.openGroup();
   }
 
@@ -872,6 +898,8 @@ export default function App({skin, setSkin}) {
         onProjectViewChange={handleProjectViewChange}
         workspaces={workspaces}
         onCreateWorkspace={(group) => openWorkspaceForm(group)}
+        onCreateProject={() => openWorkspaceForm(null, 'project')}
+        selectedWorkspaceId={workspacePane?.workspace?.id || ''}
         onExpandRail={() => { setSize(280); try { window.localStorage.setItem('quorum.omb.sidebarWidth', '280'); } catch { /* ignore */ } }}
         filter={filter}
         setFilter={setFilter}
@@ -929,12 +957,13 @@ export default function App({skin, setSkin}) {
       <StatusBar online={omb.online} model={model} snapshot={omb.quorum?.snapshot} onRefresh={() => { void omb.refresh(); void refreshModel(); }} />
       <AlertDialog
         isOpen={!!resumeConfirm}
-        onOpenChange={(open) => { if (!open) setResumeConfirm(null); }}
+        onOpenChange={(open) => { if (!open && !resumeBusy) setResumeConfirm(null); }}
         title="在 Agent 原生会话中继续此会话？"
         description={(resumeConfirm ? ['目录：' + (resumeConfirm.descriptor.cwd || ''), '命令：' + ((resumeConfirm.descriptor.argv || []).join(' ') || ''), '（执行后原生回复不会回写 Hub）'].join('\n') : '')}
         cancelLabel="取消"
         actionLabel="打开原生会话"
         onAction={() => void runResumeConfirmed()}
+        isActionLoading={resumeBusy}
       />
       <NewWorkspaceDialog
         isOpen={workspaceForm.open}
@@ -942,6 +971,7 @@ export default function App({skin, setSkin}) {
         agents={omb.members}
         workspaces={workspaces}
         defaultCwd={workspaceForm.cwd}
+        mode={workspaceForm.mode}
         onSubmit={submitWorkspaceForm}
       />
       {!onboarded ? <Onboarding onDone={finishOnboarding} /> : null}

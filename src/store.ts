@@ -9,6 +9,18 @@ export class Store {
   readonly db: DatabaseSync;
   private activeAttached = new Map<string, string>();
 
+  transaction<T>(fn: () => T): T {
+    this.db.exec('BEGIN');
+    try {
+      const result = fn();
+      this.db.exec('COMMIT');
+      return result;
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
   constructor(path: string) {
     this.db = new DatabaseSync(path);
     // 两个 Hub 同 home 同时启动时，建表 PRAGMA 会撞 database is locked；

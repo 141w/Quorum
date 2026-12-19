@@ -937,7 +937,15 @@ async function main() {
   await fetch(URL_BASE + '/v1/config', { method: 'PATCH', headers: H, body: JSON.stringify({ limits: { ratePerMin: 10 } }) });
 
   serve.kill('SIGTERM');
-  await sleep(400);
+  await new Promise((resolve, reject) => {
+    if (serve.exitCode !== null || serve.signalCode !== null) return resolve();
+    const timer = setTimeout(() => {
+      serve.removeListener('exit', done);
+      reject(new Error('第一个 Hub 未在 3 秒内退出'));
+    }, 3000);
+    function done() { clearTimeout(timer); resolve(); }
+    serve.once('exit', done);
+  });
 
   console.log('9) 决策事件内核接入');
   const { Store } = await import('file://' + join(ROOT, 'dist', 'store.js'));

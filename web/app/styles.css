@@ -40,6 +40,16 @@ html[data-shell="1"] #root {
   overflow: hidden;
 }
 
+[data-testid="sidebar"][data-state="rail"] [data-variant="sidebar-toolrail"] {
+  width: 100%;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+[data-testid="sidebar"] [data-collapsed="true"] {
+  display: none !important;
+}
+
 .omb-sidebar-scroll {
   overflow-y: auto;
   overflow-x: hidden;

@@ -188,11 +188,11 @@ check('Orca 风 token 已定义', read('web/app/quorum-theme.ts').includes('--qu
 check('workspace / worktree 树接入侧栏', sidebar.includes('WorkspaceTree') && read('web/app/WorkspaceTree.jsx').includes('workspace-project-row') && read('web/app/WorkspaceTree.jsx').includes('workspace-row'));
 check('usage popover 已实现', read('web/app/StatusBar.jsx').includes('Popover') && read('web/app/StatusBar.jsx').includes('usage-panel') && read('web/app/StatusBar.jsx').includes('maxOpenThreads'));
 
-check('侧栏毛玻璃与标题避让红绿灯', read('web/app/quorum-theme.ts').includes('--quorum-sidebar-bg-glass') && read('web/app/quorum-theme.ts').includes('backdropFilter: ') && read('web/app/quorum-theme.ts').includes("padding: '0px 12px 0px 104px'"));
-check('底部按钮为图标行且无重复市场入口', sidebar.includes('FootIcon') && sidebar.includes('footer-icons') && (sidebar.match(/id="market-btn"/g) || []).length === 2 && !sidebar.includes('sidebar-nav-label">插件市场'));
-check('本机 Agent 与项目视图可切换', sidebar.includes('projectView') && sidebar.includes('切换到项目视图') && sidebar.includes('WorkspaceTree'));
+check('侧栏毛玻璃与独立工具栏', read('web/app/quorum-theme.ts').includes('--quorum-sidebar-bg-glass') && read('web/app/quorum-theme.ts').includes('backdropFilter: ') && read('web/app/quorum-theme.ts').includes("'variant:sidebar-toolrail'") && sidebar.includes('sidebar-toolrail'));
+check('工具栏与底部图标入口无重复', sidebar.includes('FootIcon') && sidebar.includes('footer-icons') && sidebar.includes('id="tool-market-btn"') && !sidebar.includes('id="market-btn"') && !sidebar.includes('sidebar-nav-label">插件市场'));
+check('本机 Agent 与项目视图可切换', sidebar.includes('projectView') && sidebar.includes('aria-label="项目视图"') && sidebar.includes('aria-label="会话视图"') && sidebar.includes('WorkspaceTree'));
 
-check('顶部项目行自带数量与三个动作', sidebar.includes('sidebar-nav-count') && sidebar.includes('sidebar-section-action') && sidebar.includes('新建工作区') && sidebar.includes('新建 Agent') && sidebar.includes('刷新 Agent 列表') && !sidebar.includes('sidebar-section-title-btn'));
+check('顶部项目行自带数量与管理动作', sidebar.includes('sidebar-nav-count') && sidebar.includes('sidebar-section-action') && sidebar.includes('新建项目') && sidebar.includes('新建工作区') && sidebar.includes('新建 Agent') && sidebar.includes('刷新项目与 Agent') && !sidebar.includes('sidebar-section-title-btn'));
 
 check('rail 态用展开按钮替换通知', sidebar.includes('rail-expand-btn') && sidebar.includes('onExpandRail') && app.includes('onExpandRail') && !/rail \? \([\s\S]{0,400}notifications-btn/.test(sidebar));
 
@@ -209,9 +209,9 @@ check('主进程精确 setTypeOfService EINVAL 过滤', read('shell/src/main/ind
 check('OCR: 工作区 live agents / 服务端线程 / 真实发送', read('web/app/App.jsx').includes('workspaceAgents') && read('web/app/App.jsx').includes('workspaceThreads') && read('web/app/App.jsx').includes('sendWorkspaceMessage') && read('web/app/App.jsx').includes('postWorkspaceMessage') && !read('web/app/App.jsx').includes('工作区消息仅本地显示'));
 check('OCR: Agent 状态一致与 no-drag 按钮', read('web/app/ChatView.jsx').includes('stateMeta(agent)') && read('web/app/chat-theme.ts').includes("WebkitAppRegion: 'no-drag'") && read('web/app/agent-state.js').includes('waiting:'));
 check('OCR 复评：cwd 合并与待你回复独立徽标', read('web/omb-data.js').includes("shellCall(s, 'snapshot', { optional: true })") && read('web/omb-data.js').includes('cwd: agent.cwd ||') && read('web/app/agent-state.js').includes('needsYouBadge') && !read('web/app/agent-state.js').includes("return ['待你回复', 'warning']") && read('web/app/WorkspaceTree.jsx').includes('workspace-needs-you'));
-check('项目视图入口移到顶部会话', read('web/app/Sidebar.jsx').includes("aria-label={projectView ? '返回会话' : '切换到项目视图'}") && read('web/app/Sidebar.jsx').includes('sidebar-nav-item-active') && !read('web/app/Sidebar.jsx').includes('project-toggle-btn') && read('web/app/Sidebar.jsx').includes('{projectView ? null : (') && read('web/app/App.jsx').includes('onProjectViewChange={handleProjectViewChange}'));
+check('项目视图入口移到顶部会话', read('web/app/Sidebar.jsx').includes('aria-label="项目视图"') && read('web/app/Sidebar.jsx').includes('sidebar-nav-item-active') && !read('web/app/Sidebar.jsx').includes('project-toggle-btn') && read('web/app/App.jsx').includes('onProjectViewChange={handleProjectViewChange}'));
 
-check('项目视图按文件夹（cwd）分组', read('web/app/WorkspaceTree.jsx').includes('pathParts') && read('web/app/WorkspaceTree.jsx').includes('projectName(parts)') && read('web/app/WorkspaceTree.jsx').includes('data-testid="workspace-project-row"') && read('web/app/Sidebar.jsx').includes('>文件夹<'));
+check('项目视图按文件夹（cwd）分组', read('web/app/WorkspaceTree.jsx').includes('pathParts') && read('web/app/WorkspaceTree.jsx').includes('projectName(parts)') && read('web/app/WorkspaceTree.jsx').includes('data-testid="workspace-project-row"') && read('web/app/Sidebar.jsx').includes('>项目<'));
 
 check('项目视图为 Orca 四层结构', read('web/app/WorkspaceTree.jsx').includes('workspace-card-head') && read('web/app/WorkspaceTree.jsx').includes('data-testid=\"workspace-card\"') && read('web/app/WorkspaceTree.jsx').includes('workspace-card-branch') && read('web/app/quorum-theme.ts').includes("'variant:workspace-card': {"));
 
@@ -231,5 +231,10 @@ check('原生会话接力：UI 入口与禁用原因', read('web/app/ChatView.js
 check('原生会话接力：接管状态可见', read('web/app/NativeView.jsx').includes('原生会话已接管') && read('web/app/ChatView.jsx').includes('已移交'));
 check('原生会话接力：执行前确认 + 持久化接管标记', read('web/app/App.jsx').includes('resumeConfirm') && read('web/app/App.jsx').includes('AlertDialog') && read('web/app/App.jsx').includes('runResumeConfirmed') && read('src/store.ts').includes('handoff_at') && read('src/http.ts').includes('handoffAt') && read('web/app/App.jsx').includes('t.handoffAt'));
 check('工作区头部不再嵌套交互卡片', read('web/app/ChatView.jsx').indexOf('const headerContent') > read('web/app/ChatView.jsx').indexOf('export default function ChatView') && read('web/app/ChatView.jsx').includes('<Card variant="head-pill" title="工作区消息">'));
+check('Orca 工具栏：项目/通知/会话/工作区/设置', sidebar.includes('tool-projects-btn') && sidebar.includes('tool-notifications-btn') && sidebar.includes('tool-sessions-btn') && sidebar.includes('tool-workspaces-btn') && sidebar.includes('tool-settings-btn'));
+check('项目树：Quorum 默认会话 + 新建会话', read('web/app/WorkspaceTree.jsx').includes('quorumAgent') && read('web/app/WorkspaceTree.jsx').includes('defaultSession') && read('web/app/WorkspaceTree.jsx').includes('NewSessionRow') && read('web/app/App.jsx').includes("defaultAgent: 'quorum'"));
+check('创建项目/工作区后自动打开 Quorum 默认会话', read('web/app/App.jsx').includes('await openWorkspaceMessage') && read('web/app/App.jsx').includes("onCreateProject") && read('web/app/NewWorkspaceDialog.jsx').includes("mode = 'workspace'") && read('web/app/NewWorkspaceDialog.jsx').includes('创建项目'));
+check('Quorum 默认会话走群聊巡检且不写入后端 agentIds', read('web/app/App.jsx').includes("omb.send('@quorum ") && read('web/app/App.jsx').includes("workspacePane?.defaultAgent === 'quorum'") && read('src/http.ts').includes("a.role === 'quorum'"));
+check('项目树与 ChatView 菜单无嵌套交互按钮', read('web/app/WorkspaceTree.jsx').includes('variant="workspace-agent-item"') && read('web/app/ChatView.jsx').includes('variant="agent-menu-item"') && read('web/app/chat-theme.ts').includes("'variant:agent-menu-item'"));
 console.log('\nomb-react-smoke: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

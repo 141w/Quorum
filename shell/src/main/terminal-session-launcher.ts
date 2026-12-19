@@ -55,7 +55,7 @@ export function writeLauncherScript(home: string, id: string, spec: TerminalLaun
 
 /** 终端 App 的 AppleScript 片段：新建 tab 并执行命令（不复用当前 tab）。 */
 function terminalScript(terminalId: string, shellLine: string): string | null {
-  const escaped = shellLine.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  const escaped = shellLine.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r/g, '\\r').replace(/\n/g, '\\n');
   if (terminalId === 'iterm2') {
     return ['tell application "iTerm2"', '  activate', '  tell current window', '    create tab with default profile', '    tell current session', '      write text "' + escaped + '\\n"', '    end tell', '  end tell', 'end tell'].join('\n');
   }
@@ -79,7 +79,7 @@ export async function openInTerminalTab(
     {id: 'ghostty', app: 'Ghostty.app', bundleId: 'com.mitchellh.ghostty'},
     {id: 'wave', app: 'Wave.app', bundleId: 'dev.commandline.waveterm'},
   ];
-  const order = terminalId ? [terminalId, ...candidates.map((c) => c.id)] : candidates.map((c) => c.id);
+  const order = terminalId ? [terminalId] : candidates.map((c) => c.id);
   const installed = order
     .map((id) => candidates.find((c) => c.id === id))
     .filter((c): c is {id: string; app: string; bundleId: string} => !!c && dirs.some((d) => existsSync(join(d, c.app))));
@@ -91,7 +91,7 @@ export async function openInTerminalTab(
       await execFileAsync('/usr/bin/osascript', ['-e', script], {timeout: 10000});
       return {ok: true, terminal: candidate.id};
     } catch (err) {
-      // 换下一个终端继续试
+      // 显式 terminalId 只有当前候选；未指定时才继续尝试下一个终端。
       void err;
     }
   }

@@ -120,6 +120,48 @@ try {
   const sameTurn = await callMcpTool(ctx, 'session_sync_turn', { thread_id:'thr_mcp_desk2', user_message:'hi2', assistant_message:'yo2', turn_id:'turn_01' });
   const sameJson = JSON.parse(sameTurn.text);
   check('同 turn_id 跨线程不撞主键', sameTurn.isError === undefined && sameJson.user_inserted === true && sameJson.assistant_inserted === true && store.listMessages('thr_mcp_desk2').length === 2, sameTurn.text);
+
+  console.log('8) 非人类发起方保留线程参与方与 hop');
+  store.insertThread({id:'thr_quorum_sync',fromAgent:'quorum',toAgent:'dsh-desktop',title:'quorum sync',status:'working',hop:3,tokensUsed:0,resolution:'',createdAt:now,updatedAt:now});
+  const quorumSync = await callMcpTool(ctx, 'session_sync_turn', {thread_id:'thr_quorum_sync',user_message:'quorum question',assistant_message:'desktop answer',turn_id:'quorum_turn'});
+  const quorumMessages = store.listMessages('thr_quorum_sync');
+  check('quorum 线程问答参与方正确', quorumSync.isError === undefined && quorumMessages.length === 2 &&
+    quorumMessages[0].from === 'quorum' && quorumMessages[0].to[0] === 'dsh-desktop' &&
+    quorumMessages[1].from === 'dsh-desktop' && quorumMessages[1].to[0] === 'quorum', quorumMessages);
+  check('问答使用线程 hop', quorumMessages.every((m) => m.hop === 3), quorumMessages.map((m) => m.hop));
+
+  console.log('9) 无 turn_id 仍按内容幂等');
+  store.insertThread({id:'thr_auto_sync',fromAgent:'human',toAgent:'dsh-desktop',title:'auto sync',status:'working',hop:1,tokensUsed:0,resolution:'',createdAt:now,updatedAt:now});
+  const autoArgs = {thread_id:'thr_auto_sync',user_message:'same question',assistant_message:'same answer'};
+  const autoFirst = await callMcpTool(ctx, 'session_sync_turn', autoArgs);
+  const autoReplay = await callMcpTool(ctx, 'session_sync_turn', autoArgs);
+  const autoReplayJson = JSON.parse(autoReplay.text);
+  check('无 turn_id 重放不重复写入', autoFirst.isError === undefined && autoReplay.isError === undefined &&
+    autoReplayJson.user_inserted === false && autoReplayJson.assistant_inserted === false && store.listMessages('thr_auto_sync').length === 2, autoReplay.text);
+
+  console.log('10) session_bind / session_sync_turn 失败回滚');
+  const beforeBindSession = store.getThread('thr_mcp_desk').sessionId;
+  const originalListMessages = store.listMessages;
+  store.listMessages = () => { throw new Error('injected handoff failure'); };
+  const bindFailure = await callMcpTool(ctx, 'session_bind', {thread_id:'thr_mcp_desk',provider_session_id:'sess_bind_rollback'});
+  store.listMessages = originalListMessages;
+  check('handoff 失败不写 sessionId', bindFailure.isError === true && store.getThread('thr_mcp_desk').sessionId === beforeBindSession, bindFailure.text);
+
+  const beforeSyncSession = store.getThread('thr_mcp_desk').sessionId;
+  const beforeSyncCount = store.listMessages('thr_mcp_desk').length;
+  const originalInsertSyncedMessage = store.insertSyncedMessage;
+  store.insertSyncedMessage = (message) => {
+    if (message.type === 'answer') throw new Error('injected answer failure');
+    return originalInsertSyncedMessage.call(store, message);
+  };
+  const syncFailure = await callMcpTool(ctx, 'session_sync_turn', {
+    thread_id:'thr_mcp_desk',user_message:'rollback question',assistant_message:'rollback answer',
+    turn_id:'rollback_turn',provider_session_id:'sess_sync_rollback',
+  });
+  store.insertSyncedMessage = originalInsertSyncedMessage;
+  check('部分写入失败时 sessionId 与消息一起回滚', syncFailure.isError === true &&
+    store.getThread('thr_mcp_desk').sessionId === beforeSyncSession && store.listMessages('thr_mcp_desk').length === beforeSyncCount &&
+    !store.listMessages('thr_mcp_desk').some((m) => m.text === 'rollback question'), syncFailure.text);
 } finally {
   store.close();
 }

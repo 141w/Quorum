@@ -298,6 +298,8 @@ export class DesktopPaneHost {
       catch (err) { return this.fail('深链打开失败: ' + messageOf(err)); }
     } else if (nav?.cwd && (!isAbsolute(nav.cwd) || nav.cwd.startsWith('-') || !(() => { try { return statSync(nav.cwd).isDirectory(); } catch { return false; } })())) {
       return this.fail('工作目录无效: ' + nav.cwd);
+    } else if (nav?.cwd && !supportsOpenCwd) {
+      return this.fail('桌面应用不支持按工作目录打开: ' + spec.appName);
     } else if (nav?.cwd && supportsOpenCwd) {
       try { await execFileAsync('/usr/bin/open', ['-b', spec.bundleId, nav.cwd], { timeout: 8000 }); launched = true; }
       catch (err) { return this.fail('按目录打开失败: ' + messageOf(err)); }

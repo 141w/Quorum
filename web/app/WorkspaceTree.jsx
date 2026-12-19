@@ -3,7 +3,7 @@ import {Card} from '@astryxdesign/core/Card';
 import {Text} from '@astryxdesign/core/Text';
 import {Icon} from '@astryxdesign/core/Icon';
 import {StackItem} from '@astryxdesign/core/Layout';
-import {ChevronDownIcon, ChevronRightIcon, EyeIcon, FolderIcon, GlobeAltIcon} from '@heroicons/react/24/outline';
+import {ChevronDownIcon, ChevronRightIcon, EyeIcon, FolderIcon, GlobeAltIcon, PlusIcon} from '@heroicons/react/24/outline';
 import {stateMeta, ageLabel, needsYouBadge} from './agent-state';
 
 function pathParts(cwd) {
@@ -25,30 +25,45 @@ function projectName(parts) {
 }
 
 /** Orca 的 agent 行：状态点 + 任务名 + 模型 + 时间，右侧眼睛进入 Agent。 */
-function AgentRow({agent, group, selected, onOpenWorkspace, onViewAgent}) {
+function AgentRow({agent, group, selected, defaultSession, onOpenWorkspace, onViewAgent}) {
   const [label] = stateMeta(agent);
   const name = agent.display_name || agent.id;
   const meta = ageLabel(agent.last_event_age_s);
   const task = agent.last_thread_title || (agent.open_threads ? agent.open_threads + ' 个线程' : '空闲中');
+  const open = () => onOpenWorkspace?.({...group, focusAgent: agent, defaultAgent: agent.runtime === 'quorum' ? 'quorum' : (group.defaultAgent || agent.id)});
   return (
-    <Card
-      data-testid="workspace-row"
-      variant={selected ? 'workspace-agent-row-selected' : 'workspace-agent-row'}
-      role="button"
-      tabIndex={0}
-      aria-pressed={selected}
-      title={name + ' · ' + task}
-      onClick={() => onOpenWorkspace?.({...group, focusAgent: agent})}
-      onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpenWorkspace?.({...group, focusAgent: agent}); } }}
-    >
-      <Card variant={'workspace-agent-dot-' + (agent.state || 'idle')} aria-hidden="true" />
-      <Text type="workspace-agent-model" color="row-primary" maxLines={1}>{name}</Text>
-      <StackItem size="fill" />
-      {needsYouBadge(agent) ? <Text type="workspace-needs-you" color="warning">待你回复</Text> : null}
-      <Text type="workspace-agent-time" color="secondary" maxLines={1}>{meta || task}</Text>
-      <Card variant="workspace-view-agent" role="button" tabIndex={0} aria-label="查看 Agent" title={label + ' · 查看并吸附 Agent'} onClick={(event) => { event.stopPropagation(); onViewAgent?.(agent, group); }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); onViewAgent?.(agent, group); } }}>
-        <Icon icon={EyeIcon} size="xsm" color="secondary" />
+    <Card data-testid="workspace-row" variant="workspace-agent-item">
+      <Card
+        variant={selected ? 'workspace-agent-row-selected' : 'workspace-agent-row'}
+        role="button"
+        tabIndex={0}
+        aria-pressed={selected}
+        title={name + ' · ' + task}
+        onClick={open}
+        onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); } }}
+      >
+        <Card variant={'workspace-agent-dot-' + (agent.state || 'idle')} aria-hidden="true" />
+        <Text type="workspace-agent-model" color="row-primary" maxLines={1}>{name}</Text>
+        {defaultSession ? <Text type="workspace-default-badge" color="accent">默认</Text> : null}
+        <StackItem size="fill" />
+        {needsYouBadge(agent) ? <Text type="workspace-needs-you" color="warning">待你回复</Text> : null}
+        <Text type="workspace-agent-time" color="secondary" maxLines={1}>{defaultSession ? '项目会话' : (meta || task)}</Text>
       </Card>
+      {agent.runtime === 'quorum' ? null : (
+        <Card variant="workspace-view-agent" role="button" tabIndex={0} aria-label="查看 Agent" title={label + ' · 查看并吸附 Agent'} onClick={() => onViewAgent?.(agent, group)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onViewAgent?.(agent, group); } }}>
+          <Icon icon={EyeIcon} size="xsm" color="secondary" />
+        </Card>
+      )}
+    </Card>
+  );
+}
+
+function NewSessionRow({group, onOpenWorkspace}) {
+  const open = () => onOpenWorkspace?.({...group, newThread: true, defaultAgent: group.agents?.[0]?.id || 'quorum'});
+  return (
+    <Card variant="workspace-new-session" role="button" tabIndex={0} aria-label="新建会话" title="在当前工作区新建会话" onClick={open} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); } }}>
+      <Icon icon={PlusIcon} size="xsm" color="secondary" />
+      <Text type="workspace-agent-model" color="secondary">新建会话</Text>
     </Card>
   );
 }
@@ -61,8 +76,9 @@ function AgentRow({agent, group, selected, onOpenWorkspace, onViewAgent}) {
  *   4. Agent 行（状态点 + 任务 + 模型 + 时间）
  * Quorum 没有 git worktree，卡片层用「运行时（runtime）」聚合，代表同一目录下的一个工作区。
  */
-export default function WorkspaceTree({agents = [], workspaces = [], selected, onOpenWorkspace, onViewAgent}) {
+export default function WorkspaceTree({agents = [], workspaces = [], quorum, selected, selectedWorkspaceId, onOpenWorkspace, onViewAgent, onCreateWorkspace}) {
   const [collapsed, setCollapsed] = useState({});
+  const quorumAgent = useMemo(() => ({id: 'quorum', display_name: quorum?.display_name || quorum?.name || 'Quorum', runtime: 'quorum', state: 'idle', cwd: ''}), [quorum]);
   const projects = useMemo(() => {
     const map = new Map();
     const byId = new Map(agents.map((a) => [String(a.id), a]));
@@ -78,7 +94,8 @@ export default function WorkspaceTree({agents = [], workspaces = [], selected, o
       const matched = (workspaces || []).filter((ws) => {
         const wsCwd = String(ws.cwd || '').replace(/\/+$/, '');
         if (wsCwd) return wsCwd === project.key;
-        return (ws.agentIds || []).some((id) => project.agents.some((a) => String(a.id) === String(id)));
+        const owner = Array.from(map.values()).find((candidate) => (ws.agentIds || []).some((id) => candidate.agents.some((a) => String(a.id) === String(id))));
+        return owner === project;
       });
       const covered = new Set();
       for (const ws of matched) {
@@ -129,59 +146,42 @@ export default function WorkspaceTree({agents = [], workspaces = [], selected, o
         const projectCollapsed = collapsed['p:' + project.key] === true;
         return (
           <Card key={project.key} variant="workspace-project" role="treeitem" aria-expanded={!projectCollapsed}>
-            <Card
-              data-testid="workspace-project-row"
-              variant="workspace-project-row"
-              role="button"
-              tabIndex={0}
-              aria-label={(projectCollapsed ? '展开 ' : '折叠 ') + project.name}
-              title={project.cwd}
-              onClick={() => toggle('p:' + project.key)}
-              onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle('p:' + project.key); } }}
-            >
-              <Icon icon={projectCollapsed ? ChevronRightIcon : ChevronDownIcon} size="xsm" color="secondary" />
-              <Icon icon={GlobeAltIcon} size="sm" color="secondary" />
-              <Text type="workspace-project-name" color="row-primary" maxLines={1}>{project.name}</Text>
-              <StackItem size="fill" />
-              <Card variant="workspace-project-count">{project.agents.length}</Card>
+            <Card data-testid="workspace-project-row" variant="workspace-project-row">
+              <Card variant="workspace-project-toggle" role="button" tabIndex={0} aria-label={(projectCollapsed ? '展开 ' : '折叠 ') + project.name} title={project.cwd} onClick={() => toggle('p:' + project.key)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle('p:' + project.key); } }}>
+                <Icon icon={projectCollapsed ? ChevronRightIcon : ChevronDownIcon} size="xsm" color="secondary" />
+                <Icon icon={GlobeAltIcon} size="sm" color="secondary" />
+                <Text type="workspace-project-name" color="row-primary" maxLines={1}>{project.name}</Text>
+                <StackItem size="fill" />
+                <Card variant="workspace-project-count">{project.workspaces.length}</Card>
+              </Card>
+              <Card variant="workspace-project-add" role="button" tabIndex={0} aria-label="在项目中新建工作区" title="在项目中新建工作区" onClick={() => onCreateWorkspace?.(project)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onCreateWorkspace?.(project); } }}><Icon icon={PlusIcon} size="xsm" color="secondary" /></Card>
             </Card>
             {projectCollapsed ? null : project.workspaces.map((workspace) => {
               const wsCollapsed = collapsed['w:' + project.key + ':' + workspace.key] === true;
               const primary = workspace.agents[0] || {state: 'idle'};
               const wsName = workspace.name;
+              const group = {key: project.key, name: project.name, cwd: project.cwd, agents: workspace.managed ? workspace.agents : project.agents, workspace: workspace.managed ? {id: workspace.id, name: workspace.name, cwd: workspace.cwd, agentIds: workspace.agents.map((a) => String(a.id))} : null, defaultAgent: 'quorum'};
               return (
-                <Card
-                  key={workspace.key}
-                  data-testid="workspace-card"
-                  variant="workspace-card"
-                  role="treeitem"
-                  aria-expanded={!wsCollapsed}
-                >
-                  <Card
-                    variant="workspace-card-head"
-                    role="button"
-                    tabIndex={0}
-                    aria-label={(wsCollapsed ? '展开 ' : '折叠 ') + wsName}
-                    onClick={() => toggle('w:' + project.key + ':' + workspace.key)}
-                    onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle('w:' + project.key + ':' + workspace.key); } }}
-                  >
-                    <Card variant={'workspace-agent-dot-' + (primary.state || 'idle')} aria-hidden="true" />
-                    <Text type="workspace-card-title" color="row-primary" maxLines={1}>{wsName}</Text>
-                    <StackItem size="fill" />
-                    {workspace.managed ? null : <Text type="workspace-card-tag" color="disabled">未建工作区</Text>}
-                    <Text type="workspace-card-meta" color="secondary" maxLines={1}>{workspace.agents.length} 个 Agent</Text>
+                <Card key={workspace.key} data-testid="workspace-card" variant="workspace-card" role="treeitem" aria-expanded={!wsCollapsed}>
+                  <Card variant="workspace-card-head">
+                    <Card variant="workspace-card-toggle" role="button" tabIndex={0} aria-label={(wsCollapsed ? '展开 ' : '折叠 ') + wsName} onClick={() => toggle('w:' + project.key + ':' + workspace.key)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle('w:' + project.key + ':' + workspace.key); } }}>
+                      <Card variant={'workspace-agent-dot-' + (primary.state || 'idle')} aria-hidden="true" />
+                      <Text type="workspace-card-title" color="row-primary" maxLines={1}>{wsName}</Text>
+                      <StackItem size="fill" />
+                      {workspace.managed ? null : <Text type="workspace-card-tag" color="disabled">未建工作区</Text>}
+                      <Text type="workspace-card-meta" color="secondary" maxLines={1}>{workspace.agents.length + 1} 个会话</Text>
+                    </Card>
                   </Card>
                   <Text type="workspace-card-branch" color="secondary" maxLines={1}>{workspace.cwd || project.cwd || '未指定目录'}</Text>
-                  {wsCollapsed ? null : workspace.agents.map((agent) => (
-                    <AgentRow
-                      key={agent.id}
-                      agent={agent}
-                      group={{key: project.key, name: project.name, cwd: project.cwd, agents: workspace.managed ? workspace.agents : project.agents, workspace: workspace.managed ? {id: workspace.id, name: workspace.name, cwd: workspace.cwd, agentIds: workspace.agents.map((a) => String(a.id))} : null}}
-                      selected={selected === agent.id}
-                      onOpenWorkspace={onOpenWorkspace}
-                      onViewAgent={onViewAgent}
-                    />
-                  ))}
+                  {wsCollapsed ? null : (
+                    <>
+                      <AgentRow agent={quorumAgent} group={group} selected={selected === 'quorum' && String(selectedWorkspaceId || '') === String(workspace.id || '')} defaultSession onOpenWorkspace={onOpenWorkspace} />
+                      {workspace.agents.map((agent) => (
+                        <AgentRow key={agent.id} agent={agent} group={{...group, defaultAgent: agent.id}} selected={selected === agent.id} onOpenWorkspace={onOpenWorkspace} onViewAgent={onViewAgent} />
+                      ))}
+                      <NewSessionRow group={group} onOpenWorkspace={onOpenWorkspace} />
+                    </>
+                  )}
                 </Card>
               );
             })}

@@ -6,7 +6,7 @@ import {TextInput} from '@astryxdesign/core/TextInput';
 import {Icon} from '@astryxdesign/core/Icon';
 import {Popover} from '@astryxdesign/core/Popover';
 import {Item} from '@astryxdesign/core/Item';
-import {ArrowPathIcon, BellIcon, ChatBubbleLeftEllipsisIcon, Cog6ToothIcon, FolderIcon, MagnifyingGlassIcon, PlusIcon, PuzzlePieceIcon, UserPlusIcon, ViewColumnsIcon} from '@heroicons/react/24/outline';
+import {ArrowPathIcon, BellIcon, ChatBubbleLeftEllipsisIcon, ClockIcon, Cog6ToothIcon, EllipsisHorizontalCircleIcon, FolderIcon, ListBulletIcon, MagnifyingGlassIcon, PlusIcon, PuzzlePieceIcon, Squares2X2Icon, UserPlusIcon, ViewColumnsIcon} from '@heroicons/react/24/outline';
 import AgentHud from './AgentHud';
 import WorkspaceTree from './WorkspaceTree';
 
@@ -97,6 +97,25 @@ function FootIcon({label, icon, onClick, id, badge = 0, active = false}) {
   );
 }
 
+function ToolIcon({label, icon, onClick, id, active = false, badge = 0}) {
+  return (
+    <Card
+      data-testid={id}
+      variant={active ? 'sidebar-tool-active' : 'sidebar-tool'}
+      role="button"
+      tabIndex={0}
+      aria-label={label}
+      aria-pressed={active}
+      title={label}
+      onClick={onClick}
+      onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onClick?.(); } }}
+    >
+      <Icon icon={icon} size="sm" color={active ? 'accent' : 'secondary'} />
+      {badge > 0 ? <Card variant="sidebar-tool-badge">{badge > 99 ? '99+' : badge}</Card> : null}
+    </Card>
+  );
+}
+
 function NotificationPanel({notifications, onClear, onOpen, onItemClick}) {
   return (
     <Card variant="notification-panel">
@@ -124,7 +143,7 @@ function NotificationPanel({notifications, onClear, onOpen, onItemClick}) {
   );
 }
 
-export default function Sidebar({quorum, members, selected, onSelect, onQuorum, onSettings, onMarket, onRefresh, onExpandRail, onOpenWorkspace, onViewAgent, onProjectViewChange, workspaces = [], onCreateWorkspace, filter, setFilter, size, onResizeStart, doneAgents = {}, groupUnread = 0, notifications = [], unreadNotifications = 0, onNotificationsOpen, onNotificationClear, onNotificationOpen}) {
+export default function Sidebar({quorum, members, selected, selectedWorkspaceId, onSelect, onQuorum, onSettings, onMarket, onRefresh, onExpandRail, onOpenWorkspace, onViewAgent, onProjectViewChange, workspaces = [], onCreateWorkspace, onCreateProject, filter, setFilter, size, onResizeStart, doneAgents = {}, groupUnread = 0, notifications = [], unreadNotifications = 0, onNotificationsOpen, onNotificationClear, onNotificationOpen}) {
   const q = filter.trim().toLowerCase();
   const visible = members.filter((a) => !q || String(a.display_name || a.id).toLowerCase().includes(q) || String(a.id).toLowerCase().includes(q));
   const rail = size < 168;
@@ -142,14 +161,38 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [projectView, setProjectView] = useState(false);
   const busyCount = members.filter((a) => a.state === 'busy' || a.state === 'waiting').length;
-  function toggleProjectView() {
-    const next = !projectView;
+  function changeProjectView(next) {
     setProjectView(next);
     onProjectViewChange?.(next);
   }
-  function newWorkspace() { onCreateWorkspace?.({name: '新工作区', cwd: '', agents: []}); }
+  function newWorkspace(group) { onCreateWorkspace?.({name: '新工作区', cwd: group?.cwd || '', agents: []}); }
+  function newProject() { onCreateProject?.({name: '新项目', cwd: '', agents: []}); }
   return (
     <Card data-testid="sidebar" variant="sidebar" data-state={rail ? 'rail' : 'expanded'} width={rail ? 64 : size} height="100%">
+      <HStack height="100%" gap={0}>
+      <Card variant="sidebar-toolrail">
+        <ToolIcon id="tool-projects-btn" label="项目" icon={Squares2X2Icon} active={projectView} onClick={() => changeProjectView(true)} />
+        <Popover
+          label="通知中心"
+          placement="right"
+          alignment="start"
+          width={320}
+          padding={0}
+          isOpen={notificationsOpen}
+          onOpenChange={(open) => { setNotificationsOpen(open); if (open) onNotificationsOpen?.(); }}
+          content={<NotificationPanel notifications={notifications} onClear={onNotificationClear} onOpen={onNotificationOpen} onItemClick={() => setNotificationsOpen(false)} />}
+        >
+          <ToolIcon id="tool-notifications-btn" label="通知" icon={BellIcon} badge={unreadNotifications} />
+        </Popover>
+        <ToolIcon id="tool-sessions-btn" label="会话" icon={ListBulletIcon} active={!projectView} onClick={() => changeProjectView(false)} />
+        <ToolIcon id="tool-workspaces-btn" label="工作区" icon={ClockIcon} active={projectView} onClick={() => changeProjectView(true)} />
+        <ToolIcon id="tool-market-btn" label="插件市场" icon={EllipsisHorizontalCircleIcon} onClick={onMarket} />
+        <StackItem size="fill" />
+        <ToolIcon id="tool-refresh-btn" label="刷新" icon={ArrowPathIcon} onClick={onRefresh} />
+        {rail ? <ToolIcon id="rail-expand-btn" label="展开侧边栏" icon={ViewColumnsIcon} onClick={onExpandRail} /> : null}
+        <ToolIcon id="tool-settings-btn" label="设置" icon={Cog6ToothIcon} onClick={onSettings} />
+      </Card>
+      <Card variant="sidebar-content" data-collapsed={rail ? 'true' : 'false'}>
       {rail ? <HStack height={46} paddingInlineStart={72} /> : (
         <Card variant="sidebar-brandrow">
           <Text type="sidebar-brand">Quorum</Text>
@@ -174,24 +217,17 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
       )}
       {rail ? null : (
         <Card variant="sidebar-nav">
-          <Card variant={projectView ? 'sidebar-nav-item-active' : 'sidebar-nav-item'} role="button" tabIndex={0} aria-label={projectView ? '返回会话' : '切换到项目视图'} aria-expanded={projectView} title={projectView ? '返回会话' : '切换到项目视图'} onClick={toggleProjectView} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleProjectView(); } }}>
-            <Icon icon={projectView ? FolderIcon : ChatBubbleLeftEllipsisIcon} size="sm" color="secondary" />
-            <Text type="sidebar-nav-label">{projectView ? '项目' : '会话'}</Text>
-            <StackItem size="fill" />
-            <Text type="sidebar-nav-count">{members.length}</Text>
-            {projectView ? (
-              <Card variant="sidebar-section-actions">
-                <Card variant="sidebar-section-action" role="button" tabIndex={0} title="新建工作区" aria-label="新建工作区" onClick={(event) => { event.stopPropagation(); newWorkspace(); }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); newWorkspace(); } }}>
-                  <Icon icon={PlusIcon} size="xsm" color="secondary" />
-                </Card>
-                <Card variant="sidebar-section-action" role="button" tabIndex={0} title="新建 Agent" aria-label="新建 Agent" onClick={(event) => { event.stopPropagation(); onSettings?.('agents'); }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); onSettings?.('agents'); } }}>
-                  <Icon icon={UserPlusIcon} size="xsm" color="secondary" />
-                </Card>
-                <Card variant="sidebar-section-action" role="button" tabIndex={0} title="刷新 Agent 列表" aria-label="刷新 Agent 列表" onClick={(event) => { event.stopPropagation(); onRefresh?.(); }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); onRefresh?.(); } }}>
-                  <Icon icon={ArrowPathIcon} size="xsm" color="secondary" />
-                </Card>
-              </Card>
-            ) : null}
+          <Card variant="sidebar-view-switch">
+            <Card variant={!projectView ? 'sidebar-nav-item-active' : 'sidebar-nav-item'} role="button" tabIndex={0} aria-label="会话视图" aria-pressed={!projectView} onClick={() => changeProjectView(false)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); changeProjectView(false); } }}>
+              <Icon icon={ChatBubbleLeftEllipsisIcon} size="sm" color="secondary" />
+              <Text type="sidebar-nav-label">会话</Text>
+              <Text type="sidebar-nav-count">{members.length}</Text>
+            </Card>
+            <Card variant={projectView ? 'sidebar-nav-item-active' : 'sidebar-nav-item'} role="button" tabIndex={0} aria-label="项目视图" aria-pressed={projectView} onClick={() => changeProjectView(true)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); changeProjectView(true); } }}>
+              <Icon icon={FolderIcon} size="sm" color="secondary" />
+              <Text type="sidebar-nav-label">项目</Text>
+              <Text type="sidebar-nav-count">{workspaces.length}</Text>
+            </Card>
           </Card>
         </Card>
       )}
@@ -215,15 +251,28 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
         ))}
         {projectView && !rail && !filter.trim() ? (
           <>
-            {rail ? null : (<Card variant="sidebar-section-row"><Text type="sidebar-section-title" color="secondary">文件夹</Text></Card>)}
-            <WorkspaceTree agents={treeVisible} workspaces={workspaces} selected={selected} onOpenWorkspace={onOpenWorkspace} onViewAgent={onViewAgent} onCreateWorkspace={onCreateWorkspace} />
+            {rail ? null : (
+              <Card variant="sidebar-section-row">
+                <Text type="sidebar-section-title" color="secondary">项目</Text>
+                <StackItem size="fill" />
+                <Card variant="sidebar-section-actions">
+                  <Card variant="sidebar-section-action" role="button" tabIndex={0} title="新建项目" aria-label="新建项目" onClick={newProject} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); newProject(); } }}><Icon icon={PlusIcon} size="xsm" color="secondary" /></Card>
+                  <Card variant="sidebar-section-action" role="button" tabIndex={0} title="新建工作区" aria-label="新建工作区" onClick={() => newWorkspace()} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); newWorkspace(); } }}><Icon icon={FolderIcon} size="xsm" color="secondary" /></Card>
+                  <Card variant="sidebar-section-action" role="button" tabIndex={0} title="新建 Agent" aria-label="新建 Agent" onClick={() => onSettings?.('agents')} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSettings?.('agents'); } }}><Icon icon={UserPlusIcon} size="xsm" color="secondary" /></Card>
+                  <Card variant="sidebar-section-action" role="button" tabIndex={0} title="刷新项目与 Agent" aria-label="刷新项目与 Agent" onClick={onRefresh} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onRefresh?.(); } }}><Icon icon={ArrowPathIcon} size="xsm" color="secondary" /></Card>
+                </Card>
+              </Card>
+            )}
+            <WorkspaceTree agents={treeVisible} workspaces={workspaces} quorum={quorum} selected={selected} selectedWorkspaceId={selectedWorkspaceId} onOpenWorkspace={onOpenWorkspace} onViewAgent={onViewAgent} onCreateWorkspace={newWorkspace} />
           </>
         ) : (
           visible.map((agent) => (
             <AgentRow key={agent.id} agent={agent} selected={selected === agent.id} onSelect={onSelect} rail={rail} doneInfo={doneAgents[agent.id]} />
           ))
         )}
-        {visible.length === 0 && !rail ? (
+        {projectView && !rail && !filter.trim() && treeVisible.length === 0 && workspaces.length === 0 ? (
+          <Card variant="workspace-empty"><Text type="supporting" color="secondary">还没有项目，点击右上角 + 新建项目。</Text></Card>
+        ) : !projectView && visible.length === 0 && !rail ? (
           <Text type="supporting" padding={2}>{filter.trim() ? '没有匹配的 Agent' : '还没有已注册的 Agent'}</Text>
         ) : null}
       </VStack>
@@ -231,8 +280,6 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
       <Card variant="sidebar-footer">
         {rail ? (
           <>
-            <FootRow id="rail-expand-btn" label="展开侧边栏" icon={ViewColumnsIcon} onClick={onExpandRail} rail={rail} />
-            <FootRow id="market-btn" label="插件市场" icon={PuzzlePieceIcon} onClick={onMarket} rail={rail} />
             <FootRow id="settings-btn" label="设置" icon={Cog6ToothIcon} onClick={onSettings} rail={rail} />
           </>
         ) : (
@@ -251,7 +298,6 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
               >
                 <FootIcon id="notifications-btn" label="通知" icon={BellIcon} badge={unreadNotifications} />
               </Popover>
-              <FootIcon id="market-btn" label="插件市场" icon={PuzzlePieceIcon} onClick={onMarket} />
             </Card>
             <Card variant="foot-icon-spacer" />
             <Card variant="footer-icons">
@@ -261,6 +307,8 @@ export default function Sidebar({quorum, members, selected, onSelect, onQuorum, 
         )}
       </Card>
       <Card variant="resize-handle" role="separator" aria-label="调整侧边栏宽度" onPointerDown={onResizeStart} />
+      </Card>
+      </HStack>
     </Card>
   );
 }

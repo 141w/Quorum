@@ -399,21 +399,19 @@ export async function callMcpTool(ctx: McpContext, name: string, args: Record<st
       case 'session_bind': {
         const thread = resolveSessionThread(ctx, args, str, {requireToAgent: true});
         const providerSessionId = validatedProviderSessionId(args, str);
-        // 只有 toAgent 能写原生 session id（与 session_sync_turn 同约束）。
-        if (providerSessionId && thread.toAgent === agent.id && thread.sessionId !== providerSessionId) {
-          ctx.store.updateThread(thread.id, { sessionId: providerSessionId });
-          thread.sessionId = providerSessionId;
-        }
-        const packet = buildHandoff(ctx.store, thread.id, 12000);
-        return {
-          text: JSON.stringify({
+        const result = ctx.store.transaction(() => {
+          const packet = buildHandoff(ctx.store, thread.id, 12000);
+          const sessionId = providerSessionId && thread.toAgent === agent.id ? providerSessionId : thread.sessionId;
+          if (sessionId !== thread.sessionId) ctx.store.updateThread(thread.id, { sessionId });
+          return {
             thread_id: thread.id,
             workspace_id: thread.workspaceId ?? null,
             cwd: thread.cwd ?? null,
-            sessionId: thread.sessionId ?? null,
+            sessionId: sessionId ?? null,
             context: packet,
-          }, null, 2),
-        };
+          };
+        });
+        return { text: JSON.stringify(result, null, 2) };
       }
       case 'session_sync_turn': {
         const thread = resolveSessionThread(ctx, args, str, {requireToAgent: true});
@@ -430,66 +428,65 @@ export async function callMcpTool(ctx: McpContext, name: string, args: Record<st
           return { text: 'turn_id 不合法：只允许以字母或数字开头，随后最多 127 位字母、数字、点、下划线、冒号或连字符', isError: true };
         }
         const providerSessionId = validatedProviderSessionId(args, str);
-        // thread.sessionId 是 toAgent 的原生会话 id：只有接手方才能写回。
-        if (providerSessionId && thread.toAgent === agent.id && thread.sessionId !== providerSessionId) {
-          ctx.store.updateThread(thread.id, { sessionId: providerSessionId });
-          thread.sessionId = providerSessionId;
-        }
         const userMessage = clamp(str(args.user_message), maxReplyChars);
         // 不传 turn_id 时按归一化消息内容生成确定性幂等键，避免网络重试产生重复气泡。
         const autoSeed = createHash('sha256').update(JSON.stringify([str(args.user_message), rawAssistantMessage])).digest('hex').slice(0, 24);
         const baseId = rawTurnId || 'auto-' + autoSeed;
         const createdAt = new Date().toISOString();
-        let userInserted = false;
-        if (userMessage.trim()) {
-          userInserted = ctx.store.insertSyncedMessage({
-            id: 'mcp_' + thread.id + '_' + baseId + '_user',
+        const result = ctx.store.transaction(() => {
+          const sessionId = providerSessionId && thread.toAgent === agent.id ? providerSessionId : thread.sessionId;
+          if (sessionId !== thread.sessionId) ctx.store.updateThread(thread.id, { sessionId });
+          let userInserted = false;
+          if (userMessage.trim()) {
+            userInserted = ctx.store.insertSyncedMessage({
+              id: 'mcp_' + thread.id + '_' + baseId + '_user',
+              threadId: thread.id,
+              from: thread.fromAgent,
+              to: [thread.toAgent],
+              type: 'question',
+              text: userMessage,
+              context: null,
+              hop: thread.hop,
+              status: 'delivered',
+              createdAt,
+              externalId: 'mcp:' + baseId + ':user',
+              source: 'mcp-sync',
+            });
+          }
+          const assistantInserted = ctx.store.insertSyncedMessage({
+            id: 'mcp_' + thread.id + '_' + baseId + '_assistant',
             threadId: thread.id,
-            from: 'human',
-            to: [agent.id],
-            type: 'question',
-            text: userMessage,
+            from: thread.toAgent,
+            to: [thread.fromAgent],
+            type: 'answer',
+            text: assistantMessage,
             context: null,
-            hop: 1,
-            status: 'delivered',
-            createdAt,
-            externalId: 'mcp:' + baseId + ':user',
+            hop: thread.hop,
+            status: 'answered',
+            createdAt: new Date(Date.now() + 1).toISOString(),
+            externalId: 'mcp:' + baseId + ':assistant',
             source: 'mcp-sync',
           });
-        }
-        const assistantInserted = ctx.store.insertSyncedMessage({
-          id: 'mcp_' + thread.id + '_' + baseId + '_assistant',
-          threadId: thread.id,
-          from: agent.id,
-          to: ['human'],
-          type: 'answer',
-          text: assistantMessage,
-          context: null,
-          hop: thread.hop,
-          status: 'answered',
-          createdAt: new Date(Date.now() + 1).toISOString(),
-          externalId: 'mcp:' + baseId + ':assistant',
-          source: 'mcp-sync',
-        });
-        // 有新消息就 bump updatedAt（否则工作区 3s 轮询的 sig 不刷新、新消息不显示）；
-        // 只有线程在途时才推进 completed；幂等重放（wroteNew=false）完全不动。
-        const wroteNew = userInserted || assistantInserted;
-        if (wroteNew) {
-          const latest = ctx.store.getThread(thread.id);
-          const inFlight = latest && (latest.status === 'submitted' || latest.status === 'working');
-          ctx.store.updateThread(thread.id, { ...(inFlight ? { status: 'completed' } : {}), updatedAt: new Date().toISOString() });
-          if (inFlight) thread.status = 'completed';
-        }
-        return {
-          text: JSON.stringify({
+          // 有新消息就 bump updatedAt（否则工作区 3s 轮询的 sig 不刷新、新消息不显示）；
+          // 只有线程在途时才推进 completed；幂等重放（wroteNew=false）完全不动。
+          const wroteNew = userInserted || assistantInserted;
+          let status = thread.status;
+          if (wroteNew) {
+            const latest = ctx.store.getThread(thread.id);
+            const inFlight = latest && (latest.status === 'submitted' || latest.status === 'working');
+            ctx.store.updateThread(thread.id, { ...(inFlight ? { status: 'completed' } : {}), updatedAt: new Date().toISOString() });
+            if (inFlight) status = 'completed';
+          }
+          return {
             thread_id: thread.id,
             turn_id: baseId,
             user_inserted: userInserted,
             assistant_inserted: assistantInserted,
-            status: ctx.store.getThread(thread.id)?.status ?? thread.status,
-            sessionId: thread.sessionId ?? null,
-          }, null, 2),
-        };
+            status: ctx.store.getThread(thread.id)?.status ?? status,
+            sessionId: sessionId ?? null,
+          };
+        });
+        return { text: JSON.stringify(result, null, 2) };
       }
       default:
         return { text: '未知工具: ' + name, isError: true };

@@ -71,6 +71,21 @@ async function main() {
   console.log('4) listDelegations');
   check('列表含 1 条', store.listDelegations().length === 1);
 
+  console.log('5) transaction 提交与回滚');
+  const committed = store.transaction(() => {
+    store.updateThread('thr_new', { sessionId: 'sess_committed' });
+    return 'committed';
+  });
+  check('transaction 返回回调结果并提交', committed === 'committed' && store.getThread('thr_new').sessionId === 'sess_committed');
+  let rolledBack = false;
+  try {
+    store.transaction(() => {
+      store.updateThread('thr_new', { sessionId: 'sess_rolled_back' });
+      throw new Error('rollback');
+    });
+  } catch { rolledBack = true; }
+  check('transaction 异常时回滚', rolledBack && store.getThread('thr_new').sessionId === 'sess_committed');
+
   store.close();
   console.log(failures === 0 ? '\nstore-smoke: 全部通过' : '\nstore-smoke: ' + failures + ' 项失败');
   process.exit(failures === 0 ? 0 : 1);

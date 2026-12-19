@@ -425,7 +425,7 @@ export default function ChatView({view, messages, quorum, members, threads, send
     <>
       <Card variant="quorum-mark"><BrandImage kind="mark" src={workspace ? './assets/quorum-logo-256.png' : './assets/quorum-logo-256.png'} alt="" /></Card>
       <Text type="head-title" color="row-primary">{title}</Text>
-      {workspace ? <Text type="head-model" color="row-primary">· {workspace.agents?.length || 0} 个 Agent</Text> : null}
+          {workspace ? <Text type="head-model" color="row-primary">· {workspace.defaultAgent === 'quorum' ? ((workspace.agents?.length || 0) + 1) + ' 个会话' : (workspace.agents?.length || 0) + ' 个 Agent'}</Text> : null}
       {model ? <Text type="head-model" color="row-primary">{model}</Text> : null}
       <Text type="head-chev">›</Text>
     </>
@@ -457,44 +457,43 @@ export default function ChatView({view, messages, quorum, members, threads, send
                 <Card variant="agent-menu" data-testid="agent-menu">
                   <Card variant="agent-menu-head">
                     <Text type="agent-menu-title">工作区 Agent</Text>
-                    <Text type="agent-menu-sub">{workspace.agents?.length || 0} 个</Text>
+                    <Text type="agent-menu-sub">{workspace.agents?.length || 0} 个{workspace.defaultAgent === 'quorum' ? ' · Quorum 默认' : ''}</Text>
                   </Card>
-                  {(workspace.agents || []).length ? workspace.agents.map((agent) => (
-                    <ClickableCard
-                      key={agent.id}
-                      label={(agent.display_name || agent.id) + ' · 查看并吸附'}
-                      variant="agent-menu-row"
-                      data-testid="agent-menu-row"
-                      onClick={() => onViewAgent?.(agent, workspace)}
-                    >
-                      <Card variant="agent-menu-avatar" aria-hidden="true"><BrandImage kind="member" src={brandSrc(agent.runtime || agent.id)} alt="" /></Card>
-                      <Card variant="agent-menu-info">
-                        <Text type="agent-menu-name" color="row-primary">{agent.display_name || agent.id}</Text>
-                        <Text type="agent-menu-meta" color="secondary">{agent.runtime || agent.id}{agent.last_thread_title ? ' · ' + agent.last_thread_title : ''}</Text>
+                  {(workspace.agents || []).length ? workspace.agents.map((agent) => {
+                    const resume = resumeByAgent[String(agent.id)] || null;
+                    const disabled = !resume || resume.supported !== true;
+                    const reason = !resume ? '正在检查原生会话…' : (resume.reason || '该 Agent 暂不支持原生会话接力');
+                    return (
+                      <Card key={agent.id} variant="agent-menu-item">
+                        <ClickableCard
+                          label={(agent.display_name || agent.id) + ' · 查看并吸附'}
+                          variant="agent-menu-row"
+                          data-testid="agent-menu-row"
+                          onClick={() => onViewAgent?.(agent, workspace)}
+                        >
+                          <Card variant="agent-menu-avatar" aria-hidden="true"><BrandImage kind="member" src={brandSrc(agent.runtime || agent.id)} alt="" /></Card>
+                          <Card variant="agent-menu-info">
+                            <Text type="agent-menu-name" color="row-primary">{agent.display_name || agent.id}</Text>
+                            <Text type="agent-menu-meta" color="secondary">{agent.runtime || agent.id}{agent.last_thread_title ? ' · ' + agent.last_thread_title : ''}</Text>
+                          </Card>
+                          {needsYouBadge(agent)
+                            ? <Text type="agent-menu-state" color="warning">待你回复</Text>
+                            : (() => { const [label, tone] = stateMeta(agent); return <Text type="agent-menu-state" color={tone === 'muted' ? 'disabled' : tone}>{label}</Text>; })()}
+                        </ClickableCard>
+                        <ClickableCard
+                          label={(agent.display_name || agent.id) + ' · 在 Agent 中继续此会话'}
+                          title={disabled ? reason : '在该 Agent 的原生会话里继续这条线程'}
+                          variant="agent-menu-action"
+                          data-testid="continue-in-agent-btn"
+                          aria-disabled={disabled || undefined}
+                          onClick={() => { if (disabled) { onToast?.({body: reason, type: 'info', uniqueID: 'resume-unsupported'}); return; } onContinueInAgent?.(agent, workspace); }}
+                          onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); if (disabled) { onToast?.({body: reason, type: 'info', uniqueID: 'resume-unsupported'}); return; } onContinueInAgent?.(agent, workspace); } }}
+                        >
+                          <Text type="inherit">继续此会话</Text>
+                        </ClickableCard>
                       </Card>
-                      {needsYouBadge(agent)
-                        ? <Text type="agent-menu-state" color="warning">待你回复</Text>
-                        : (() => { const [label, tone] = stateMeta(agent); return <Text type="agent-menu-state" color={tone === 'muted' ? 'disabled' : tone}>{label}</Text>; })()}
-                      {(() => {
-                        const resume = resumeByAgent[String(agent.id)] || null;
-                        const disabled = !resume || resume.supported !== true;
-                        const reason = !resume ? '正在检查原生会话…' : (resume.reason || '该 Agent 暂不支持原生会话接力');
-                        return (
-                          <ClickableCard
-                            label={(agent.display_name || agent.id) + ' · 在 Agent 中继续此会话'}
-                            title={disabled ? reason : '在该 Agent 的原生会话里继续这条线程'}
-                            variant="agent-menu-action"
-                            data-testid="continue-in-agent-btn"
-                            aria-disabled={disabled || undefined}
-                            onClick={(event) => { event.stopPropagation(); if (disabled) { onToast?.({body: reason, type: 'info', uniqueID: 'resume-unsupported'}); return; } onContinueInAgent?.(agent, workspace); }}
-                            onKeyDown={(event) => { event.stopPropagation(); if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); if (disabled) { onToast?.({body: reason, type: 'info', uniqueID: 'resume-unsupported'}); return; } onContinueInAgent?.(agent, workspace); } }}
-                          >
-                            <Text type="inherit">继续此会话</Text>
-                          </ClickableCard>
-                        );
-                      })()}
-                    </ClickableCard>
-                  )) : <Card variant="agent-menu-empty"><Text type="agent-menu-sub" color="secondary">这个工作区没有已参与的 Agent</Text></Card>}
+                    );
+                  }) : <Card variant="agent-menu-empty"><Text type="agent-menu-sub" color="secondary">这个工作区没有已参与的 Agent</Text></Card>}
                 </Card>
               }
             >

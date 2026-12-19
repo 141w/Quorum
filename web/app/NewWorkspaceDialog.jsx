@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {Card} from '@astryxdesign/core/Card';
 import {Text} from '@astryxdesign/core/Text';
 import {Icon} from '@astryxdesign/core/Icon';
@@ -12,12 +12,14 @@ import {FolderOpenIcon, CheckIcon} from '@heroicons/react/24/outline';
  * 新建工作区表单：参考 Orca 的 New Workspace 对话框——
  * 名称、目录（可浏览选择）、参与 Agent 多选。替代原来的 window.prompt。
  */
-export default function NewWorkspaceDialog({isOpen, onOpenChange, agents = [], workspaces = [], defaultCwd = '', onSubmit}) {
+export default function NewWorkspaceDialog({isOpen, onOpenChange, agents = [], workspaces = [], defaultCwd = '', mode = 'workspace', onSubmit}) {
   const [name, setName] = useState('');
   const [cwd, setCwd] = useState('');
   const [selected, setSelected] = useState([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const seenAgentsRef = useRef(new Set());
+  const isProject = mode === 'project';
 
   // 只在打开时初始化：omb.members 每 5s 轮询都会是新数组，不能放进依赖，
   // 否则会每 5 秒清掉用户正在填写的名称/目录/Agent 选择。
@@ -26,10 +28,19 @@ export default function NewWorkspaceDialog({isOpen, onOpenChange, agents = [], w
     setName('');
     setCwd(defaultCwd || '');
     setSelected(agents.map((a) => String(a.id)));
+    seenAgentsRef.current = new Set(agents.map((a) => String(a.id)));
     setError('');
     setBusy(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, defaultCwd]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const fresh = agents.map((a) => String(a.id)).filter((id) => !seenAgentsRef.current.has(id));
+    if (!fresh.length) return;
+    for (const id of fresh) seenAgentsRef.current.add(id);
+    setSelected((prev) => Array.from(new Set([...prev, ...fresh])));
+  }, [agents, isOpen]);
 
   // 目录名作为默认工作区名（Orca 同样用目录/仓库名预填）。
   const suggestedName = useMemo(() => {
@@ -76,10 +87,10 @@ export default function NewWorkspaceDialog({isOpen, onOpenChange, agents = [], w
 
   return (
     <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" width={520}>
-      <DialogHeader title="新建工作区" subtitle="一个目录 + 一组参与的 Agent，对应侧栏里的一张工作区卡片。" />
+      <DialogHeader title={isProject ? '新建项目' : '新建工作区'} subtitle={isProject ? '选择一个项目目录，创建后自动打开 Quorum 默认会话。' : '一个目录 + 一组参与的 Agent，对应侧栏里的一张工作区卡片。'} />
       <Card variant="ws-form">
         <Card variant="ws-form-row">
-          <Text type="ws-form-label" color="row-primary">工作目录</Text>
+          <Text type="ws-form-label" color="row-primary">{isProject ? '项目目录' : '工作目录'}</Text>
           <Card variant="ws-form-dir">
             <Text type="ws-form-dir-text" color={cwd ? 'row-primary' : 'secondary'} maxLines={1}>{cwd || '尚未选择目录'}</Text>
             <StackItem size="fill" />
@@ -145,7 +156,7 @@ export default function NewWorkspaceDialog({isOpen, onOpenChange, agents = [], w
       <Card variant="ws-form-footer">
         <StackItem size="fill" />
         <Button label="取消" variant="secondary" onClick={() => onOpenChange?.(false)} />
-        <Button label={busy ? '创建中…' : '创建工作区'} variant="primary" isDisabled={busy} onClick={() => void submit()} />
+        <Button label={busy ? '创建中…' : (isProject ? '创建项目' : '创建工作区')} variant="primary" isDisabled={busy} onClick={() => void submit()} />
       </Card>
     </Dialog>
   );
