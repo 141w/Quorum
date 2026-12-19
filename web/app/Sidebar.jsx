@@ -65,38 +65,6 @@ function AgentRow({agent, selected, onSelect, primary, rail, doneInfo, unread = 
   );
 }
 
-function FootRow({label, icon, onClick, rail, id, badge = 0}) {
-  return (
-    <Card data-testid={id} variant={rail ? 'footrow-rail' : 'footrow'} role="button" tabIndex={0} aria-label={label} title={label} onClick={onClick} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onClick?.(); } }}>
-      <Card variant={rail ? 'footrow-rail-inner' : 'footrow-inner'}>
-        {rail ? <StackItem size="fill" /> : <Text type="foot-label" color="row-primary">{label}</Text>}
-        {rail ? null : <StackItem size="fill" />}
-        {badge > 0 ? <Card variant="footrow-badge">{badge > 99 ? '99+' : badge}</Card> : null}
-        <Icon icon={icon} size="sm" color="secondary" />
-        {rail ? <StackItem size="fill" /> : null}
-      </Card>
-    </Card>
-  );
-}
-
-function FootIcon({label, icon, onClick, id, badge = 0, active = false}) {
-  return (
-    <Card
-      data-testid={id}
-      variant={active ? 'foot-icon-btn-active' : 'foot-icon-btn'}
-      role="button"
-      tabIndex={0}
-      aria-label={label}
-      title={label}
-      onClick={onClick}
-      onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onClick?.(); } }}
-    >
-      <Icon icon={icon} size="sm" color={active ? 'accent' : 'secondary'} />
-      {badge > 0 ? <Card variant="foot-icon-badge">{badge > 99 ? '99+' : badge}</Card> : null}
-    </Card>
-  );
-}
-
 function ToolIcon({label, icon, onClick, id, active = false, badge = 0}) {
   return (
     <Card
@@ -277,35 +245,6 @@ export default function Sidebar({quorum, members, selected, selectedWorkspaceId,
         ) : null}
       </VStack>
       <StackItem size="fill" />
-      <Card variant="sidebar-footer">
-        {rail ? (
-          <>
-            <FootRow id="settings-btn" label="设置" icon={Cog6ToothIcon} onClick={onSettings} rail={rail} />
-          </>
-        ) : (
-          <>
-            <Card variant="footer-icons">
-              <FootIcon id="settings-btn" label="设置" icon={Cog6ToothIcon} onClick={onSettings} />
-              <Popover
-                label="通知中心"
-                placement="above"
-                alignment="start"
-                width={320}
-                padding={0}
-                isOpen={notificationsOpen}
-                onOpenChange={(open) => { setNotificationsOpen(open); if (open) onNotificationsOpen?.(); }}
-                content={<NotificationPanel notifications={notifications} onClear={onNotificationClear} onOpen={onNotificationOpen} onItemClick={() => setNotificationsOpen(false)} />}
-              >
-                <FootIcon id="notifications-btn" label="通知" icon={BellIcon} badge={unreadNotifications} />
-              </Popover>
-            </Card>
-            <Card variant="foot-icon-spacer" />
-            <Card variant="footer-icons">
-              <FootIcon id="rail-toggle-btn" label="切换侧边栏" icon={ViewColumnsIcon} onClick={() => window.dispatchEvent(new KeyboardEvent('keydown', {key: 'b', metaKey: true, ctrlKey: true, bubbles: true}))} />
-            </Card>
-          </>
-        )}
-      </Card>
       <Card variant="resize-handle" role="separator" aria-label="调整侧边栏宽度" onPointerDown={onResizeStart} />
       </Card>
       </HStack>

@@ -37,7 +37,7 @@ const installedAgentSection = settings.match(/<Section title="本机已探测的
 check('壳加载 React 入口 app.html', windowTs.includes('web/app.html'));
 check('app.html 加载 bundle 与数据桥', appHtml.includes('./dist/app.js') && appHtml.includes('./omb-data.js'));
 check('app.html 不再加载 legacy omb.js', !appHtml.includes('./omb.js'));
-check('设置行是整行按钮', sidebar.includes('FootRow') && sidebar.includes('aria-label={label}'));
+check('设置是工具栏按钮', sidebar.includes('ToolIcon') && sidebar.includes('tool-settings-btn') && sidebar.includes('aria-label={label}'));
 check('插件市场是独立页面与侧栏入口', app.includes('PluginMarketView') && sidebar.includes('onMarket') && market.includes('搜索插件') && market.includes('pluginIndex'));
 check('市场支持在应用内加载索引', market.includes('loadPluginIndex') && market.includes('加载索引') && shellIpc.includes('shell:plugin-index-load'));
 check('插件元数据跨 IIFE 桥接', ombData.includes('window.__quorumPluginMeta') && ombData.includes('window.__quorumPluginMeta?.load'));
@@ -139,7 +139,7 @@ check('设置页使用后端返回的 limits', settings.includes('setLimits(cfg?
 check('关闭 pane 后抑制 focus 守护', shellDesktopPane.includes('suppressUntil') && shellDesktopPane.includes('canReactivate'));
 check('关闭 pane 后抢回 Electron 前台', shellDesktopPane.includes('app.focus({ steal: true })'));
 check('点击会诊群等导航不激活 pane', app.includes('[data-testid="roster-row"]') && app.includes('[data-variant="sidebar-footer"]'));
-check('设置行整行可点', sidebar.includes('FootRow') && sidebar.includes('onClick={onSettings}'));
+check('工具栏设置按钮可点', sidebar.includes('tool-settings-btn') && sidebar.includes('onClick={onSettings}'));
 check('设置页回显凭据掩码与模型列表', settings.includes('apiKeyMask') && settings.includes('已保存 ') && settings.includes('models') && settings.includes('选择或输入模型名'));
 check('市场无缓存显示空态而非示例卡片', !shellIpc.includes('samplePluginIndex') && market.includes('没有匹配的插件'));
 check('设置页不再包含插件市场区块', !settings.includes('title="插件市场"'));
@@ -152,7 +152,7 @@ check('失败 toast 排除 human 并从快照读显示名', app.includes("id ===
 check('失败 toast 可点击跳转并关闭', app.includes('renderContent') && app.includes('dismiss(); onClick();') && app.includes('查看会诊') && app.includes('variant="toast-action"'));
 check('侧栏完成信息在右侧显示用时', sidebar.includes('doneInfo.durationS') && sidebar.includes('已用时') && css.includes('.row-state.st-done') && app.includes('busyStartsRef'));
 check('toast 位于左下角并避开侧栏底部', main.includes("position: 'bottomStart'") && main.includes('--quorum-sidebar-width') && app.includes('--quorum-sidebar-width'));
-check('侧栏有通知铃铛与历史列表', sidebar.includes('notifications-btn') && sidebar.includes('NotificationPanel') && sidebar.includes('unreadNotifications') && app.includes('NOTIFICATIONS_KEY'));
+check('侧栏有通知铃铛与历史列表', sidebar.includes('tool-notifications-btn') && sidebar.includes('NotificationPanel') && sidebar.includes('unreadNotifications') && app.includes('NOTIFICATIONS_KEY'));
 check('通知历史点击后自动关闭弹层', sidebar.includes('notificationsOpen') && sidebar.includes('onItemClick'));
 check('系统通知 IPC 已接入', shellIpc.includes('shell:notify') && preload.includes('notify:'));
 check('禁用原生全屏改用 simple fullscreen', shellWindow.includes('fullscreenable: false') && shellIpc.includes('setSimpleFullScreen') && preload.includes('toggleFullScreen'));
@@ -169,7 +169,7 @@ check('复用旧 OMB 视觉基座', css.includes('@import "../omb.css"'));
 check('侧栏头像带 canvas 状态圆环', read('web/app/AgentHud.jsx').includes("createElement('canvas'") && read('web/app/AgentHud.jsx').includes('drawRing'));
 check('rail 态圆环放大到 52/3.5/28', hud.includes('{size: 52, ring: 3.5, logo: 28}') && hud.includes('{size: 40, ring: 3, logo: 22}'));
 check('AgentRow 使用 AgentHud 而非裸 Avatar', sidebar.includes('AgentHud') && !sidebar.includes('@astryxdesign/core/Avatar'));
-check('rail 态底部保留图标且移除状态灯', sidebar.includes('<Icon icon={icon} size="sm" color="secondary" />') && !sidebar.includes('StatusDot'));
+check('rail 态保留工具栏图标且无重复底栏', sidebar.includes('sidebar-toolrail') && sidebar.includes('rail-expand-btn') && !sidebar.includes('sidebar-footer') && !sidebar.includes('StatusDot'));
 check('rail 选中态不铺深色方块', (() => { const m = read('web/app/quorum-theme.ts').match(/variant:row-rail-selected'\s*:\s*\{backgroundColor:\s*'([^']+)'/); return m && m[1] === 'transparent'; })());
 check('侧栏 hover 只作用于未选中行', read('web/app/global-styles.txt').includes('[data-testid="roster-row"]:hover:not([aria-pressed="true"])'));
 check('顶栏模型胶囊可点击进入模型设置', (read('web/app/ChatView.jsx').match(/onOpenSettings\?\.\('model'\)/g) || []).length >= 2);
@@ -189,7 +189,7 @@ check('workspace / worktree 树接入侧栏', sidebar.includes('WorkspaceTree') 
 check('usage popover 已实现', read('web/app/StatusBar.jsx').includes('Popover') && read('web/app/StatusBar.jsx').includes('usage-panel') && read('web/app/StatusBar.jsx').includes('maxOpenThreads'));
 
 check('侧栏毛玻璃与独立工具栏', read('web/app/quorum-theme.ts').includes('--quorum-sidebar-bg-glass') && read('web/app/quorum-theme.ts').includes('backdropFilter: ') && read('web/app/quorum-theme.ts').includes("'variant:sidebar-toolrail'") && sidebar.includes('sidebar-toolrail'));
-check('工具栏与底部图标入口无重复', sidebar.includes('FootIcon') && sidebar.includes('footer-icons') && sidebar.includes('id="tool-market-btn"') && !sidebar.includes('id="market-btn"') && !sidebar.includes('sidebar-nav-label">插件市场'));
+check('工具栏图标无底部重复', sidebar.includes('tool-market-btn') && sidebar.includes('tool-settings-btn') && sidebar.includes('tool-notifications-btn') && !sidebar.includes('sidebar-footer') && !sidebar.includes('id="market-btn"') && !sidebar.includes('id="settings-btn"') && !sidebar.includes('id="notifications-btn"'));
 check('本机 Agent 与项目视图可切换', sidebar.includes('projectView') && sidebar.includes('aria-label="项目视图"') && sidebar.includes('aria-label="会话视图"') && sidebar.includes('WorkspaceTree'));
 
 check('顶部项目行自带数量与管理动作', sidebar.includes('sidebar-nav-count') && sidebar.includes('sidebar-section-action') && sidebar.includes('新建项目') && sidebar.includes('新建工作区') && sidebar.includes('新建 Agent') && sidebar.includes('刷新项目与 Agent') && !sidebar.includes('sidebar-section-title-btn'));
