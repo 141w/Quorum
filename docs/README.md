@@ -1,14 +1,14 @@
 # 文档索引
 
-> 最后整理：2026-12-09（v0.3.0 交付就绪整改完成） · 本索引是找文档的唯一入口。
-> 项目状态以 [DELIVERY.md](DELIVERY.md) 为准；产品演进方向以仓库根的 [NEXT_PLAN.md](../NEXT_PLAN.md) 为准。
+> 最后整理：2026-12-19（对齐 v0.3.1-beta.2 与当前 README） · 本索引是找文档的唯一入口。
+> 当前功能状态以仓库根的 [README.md](../README.md) 与代码为准；[DELIVERY.md](DELIVERY.md) 保留历史交付矩阵，产品演进方向见 [NEXT_PLAN.md](../NEXT_PLAN.md)。
 
 ## 一、先看这些
 
 | 文档 | 作用 | 状态 |
 | :--- | :--- | :--- |
 | [DELIVERY.md](DELIVERY.md) | 安装、验证矩阵、已知限制、回滚；按时间倒序记录每次交付 | **权威交付记录** |
-| [../README.md](../README.md) | 项目总览与快速开始 | 活跃（状态标注停留在 2026-10-31，细节以 DELIVERY 为准） |
+| [../README.md](../README.md) | 项目总览与快速开始 | 活跃（已对齐 v0.3.1-beta.2；历史交付细节见 DELIVERY） |
 | [../NEXT_PLAN.md](../NEXT_PLAN.md) | Quorum 演进方案 v4：OMB 1:1 复刻 + Agent HUD + T3 Code 互联技术 | 目标方案 |
 | [STATUS-ADAPTERS.md](STATUS-ADAPTERS.md) | 新增 CLI Agent 实时状态 adapter 的接入、测试与排查 | 扩展指南 |
 | [PLUGIN-ARCHITECTURE.md](PLUGIN-ARCHITECTURE.md) | Agent 插件架构、清单/协议/安全边界与 Bun 方案对比 | **P0–P10 已实现** |
@@ -51,7 +51,7 @@
 ## 五、归档
 
 - [archive/](archive/) —— 已被 OMB 方案取代的 status-bar 旧工作流文档（设计稿、视觉原型、交接记录）。
-  这些文档描述的是 `index.html` 工作台侧栏的改造路径；默认入口已切到 `omb.html`，故不再维护。
+  这些文档描述的是 `index.html` 工作台侧栏的改造路径；当前入口为 `web/app.html`，故不再维护。
 
 ## 六、素材与设计参考
 
@@ -63,7 +63,7 @@
 
 ## 整理原则
 
-1. **DELIVERY 是事实源**：任何“当前状态”冲突，以 DELIVERY 最新条目为准。
+1. **README 与代码是当前状态来源**：DELIVERY 用于查历史交付与验证记录，不覆盖最新实现。
 2. **计划文档不回填**：完成后保持原样，复盘另写报告（见 OMB-POLISH-REPORT）。
 3. **归档不等于删除**：旧工作流文档移入 `archive/`，可追溯但不占主线视野。
 4. **截图留在 docs/**：索引只列文本入口，图片按需直接引用。
