@@ -39,7 +39,7 @@ await build({
  * 手工维护 ?v= 一定会漏更（这次就漏了 4 个提交，用户看到的是旧缓存），
  * 用内容 hash 既不会漏，也不会因为「没改内容」而无谓失效缓存。
  */
-const assets = ['app.js'];
+const assets = ['app.js', 'omb-data.js'];
 const hash = createHash('sha256');
 for (const name of assets) {
   try {
@@ -54,7 +54,8 @@ const htmlPath = join(root, 'web', 'app.html');
 let html = readFileSync(htmlPath, 'utf8');
 const before = html;
 // 覆盖 app.js；其它脚本（omb-data.js 等）保持原样。
-html = html.replace(/(\.\/dist\/app\.(?:css|js))\?v=[^"']*/g, '$1?v=' + stamp);
+  html = html.replace(/(\.\/dist\/app\.(?:css|js))\?v=[^"']*/g, '$1?v=' + stamp);
+  html = html.replace(/(\.\/omb-data\.js)\?v=[^"']*/g, '$1?v=' + stamp);
 if (html !== before) {
   writeFileSync(htmlPath, html);
   console.log('[build:web] 版本戳更新为 ' + stamp);

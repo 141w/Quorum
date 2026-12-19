@@ -269,20 +269,27 @@
         const snap = await s.snapshot();
         const gm = (snap && snap.groupMessages) || [];
         const out = [];
+        const seenAgentReplies = new Set();
         let lastDay = '';
         for (const m of gm) {
+          const text = String(m.text || '');
+          if (m.from !== 'human') {
+            const replyKey = JSON.stringify([m.from, text]);
+            if (seenAgentReplies.has(replyKey)) continue;
+            seenAgentReplies.add(replyKey);
+          }
           const label = dayLabel(m.createdAt);
           if (label && label !== lastDay) { out.push({ type: 'day', text: label }); lastDay = label; }
           // 只有 human 是本机用户；claude-main / dsh-main 是 Agent，靠右显示会把对话看反。
           const isUser = m.from === 'human';
           if (isUser) {
             out.push({ type: 'speaker', name: '你', color: '', meta: '', mark: '●' });
-            out.push({ type: 'bubble-user', text: String(m.text || '') });
+            out.push({ type: 'bubble-user', text });
           } else {
             const runtime = (agents.find((x) => x.id === m.from) || {}).runtime || m.from;
             const color = COLOR[runtime] ? runtime : 'generic';
             out.push({ type: 'speaker', name: nameOf(m.from), color, meta: '', mark: MARK[runtime] || '•' });
-            out.push({ type: 'bubble', text: String(m.text || ''), ...(m.threadId ? { threadId: m.threadId } : {}) });
+            out.push({ type: 'bubble', text, ...(m.threadId ? { threadId: m.threadId } : {}) });
           }
         }
         return out;
