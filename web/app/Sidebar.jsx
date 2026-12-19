@@ -137,7 +137,7 @@ export default function Sidebar({quorum, members, selected, selectedWorkspaceId,
   function newProject() { onCreateProject?.({name: '新项目', cwd: '', agents: []}); }
   return (
     <Card data-testid="sidebar" variant="sidebar" data-state={rail ? 'rail' : 'expanded'} width={rail ? 64 : size} height="100%">
-      <HStack height="100%" gap={0}>
+      <HStack height="100%" gap={0} paddingBlockStart={28}>
       <Card variant="sidebar-toolrail">
         <ToolIcon id="tool-projects-btn" label="项目" icon={Squares2X2Icon} active={projectView} onClick={() => changeProjectView(true)} />
         <Popover
