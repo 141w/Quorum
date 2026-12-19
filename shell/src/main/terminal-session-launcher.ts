@@ -1,11 +1,12 @@
 /**
  * CLI Agent 启动脚本：写入 $AGENT_HUB_HOME/launchers，路径与参数一律按 POSIX 单引号转义。
  */
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { randomUUID } from 'node:crypto';
 
 const execFileAsync = promisify(execFile);
 
@@ -44,8 +45,11 @@ export function writeLauncherScript(home: string, id: string, spec: TerminalLaun
     '',
   ];
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  writeFileSync(file, lines.join('\n'), { mode: 0o700 });
-  chmodSync(file, 0o700);
+  try { if (lstatSync(dir).isSymbolicLink()) throw new Error('启动脚本目录不能是符号链接'); } catch (err) { if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err; }
+  const tmp = file + '.tmp.' + randomUUID();
+  writeFileSync(tmp, lines.join('\n'), { mode: 0o700, flag: 'wx' });
+  chmodSync(tmp, 0o700);
+  renameSync(tmp, file);
   return file;
 }
 

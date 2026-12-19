@@ -240,13 +240,15 @@ export function makeAgent(partial: Partial<Agent> & { id: string; runtime: Runti
   const hasExplicitCommand = wakeCommand.length > 0 && !isLegacyDshDefaultWake;
   const runtimeIsDsh = canonicalRuntime(partial.runtime) === 'dsh';
   const dshIdentity = runtimeIsDsh && ['dsh-desktop', 'dsh-main'].some((key) => key === partial.runtime || key === partial.id);
-  const dshFamilyManual = partial.wakeMode === 'manual' && runtimeIsDsh;
+  const dshFamilyManual = partial.wakeMode === 'manual' && runtimeIsDsh
+    && wakeArgs.length === 0 && (!partial.wake?.parse || partial.wake.parse === 'raw');
   // 只做 loadConfig 的老配置迁移：POST /v1/agents 的显式 wake_mode 不能被悄悄改写；id 不再单独决定 runtime 家族。
   const dshFamily = runtimeIsDsh;
   const useBundledDshWake = opts.legacyDshMigration === true && !!bundledDsh && !hasExplicitCommand
     && (dshIdentity || dshFamilyManual || (isLegacyDshDefaultWake && dshFamily));
-  if (useBundledDshWake) console.warn('[agent-hub] legacy 配置迁移: ' + partial.id + ' 使用随包 DSH CLI 迁移为 consult');
-  const wakeMode = useBundledDshWake ? 'consult' : (partial.wakeMode ?? 'consult');
+  if (useBundledDshWake) console.warn('[agent-hub] legacy 配置迁移: ' + partial.id + ' 升级 wake 配置（保留 wakeMode/dispatchable）');
+  // 迁移只升级可识别的旧 wake 配置；用户显式选择的 manual 与 dispatchable:false 必须保留。
+  const wakeMode = partial.wakeMode ?? 'consult';
   // 旧配置里的 role: 'steward' 在这里归一成 'quorum'（读时迁移，写回即新名）
   const role: AgentRole = normalizeRole(partial.role)
     ?? (partial.runtime === 'human' || partial.id === 'human' ? 'human'
@@ -265,7 +267,7 @@ export function makeAgent(partial: Partial<Agent> & { id: string; runtime: Runti
     wakeMode,
     wake,
     role,
-    dispatchable: useBundledDshWake ? true : (partial.dispatchable ?? role === 'member'),
+    dispatchable: partial.dispatchable ?? role === 'member',
     capabilities: partial.capabilities,
     token: partial.token ?? newToken(),
     createdAt: partial.createdAt ?? nowIso(),

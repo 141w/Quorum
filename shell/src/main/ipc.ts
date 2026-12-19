@@ -3,8 +3,9 @@ import { writeDshFocus } from './dsh-focus-bridge.js';
 import { isAllowedDesktopDeepLink, openInTerminalTab, posixQuote, writeLauncherScript } from './terminal-session-launcher.js';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
+import { homedir } from 'node:os';
 import type { HubClient } from './hub-client';
 import { isBlockedHost } from './host-guard';
 import type { WebPaneHost } from './web-pane';
@@ -16,14 +17,24 @@ import { loadTrustedPlugins } from './plugin-meta';
 const SAFE_LAUNCH_COMMANDS = new Set(['claude', 'dsh', 'codex', 'opencode', 'qoder', 'qodercli', 'qoderclicn', 'pi']);
 const SAFE_ARG_RE = /^(?:--?[A-Za-z0-9][A-Za-z0-9-]*|[A-Za-z0-9][A-Za-z0-9._:@\/=-]{0,160}|-)$/;
 function safeLaunchCommand(command: string): boolean {
-  return SAFE_LAUNCH_COMMANDS.has(command) || (command.includes('/') && command.startsWith('/Applications/DeepSeek Harness.app/') && command.endsWith('/dsh'));
+  if (typeof command !== 'string' || !command) return false;
+  if (SAFE_LAUNCH_COMMANDS.has(command)) return true;
+  if (!isAbsolute(command)) return false;
+  const resolved = resolve(command);
+  const bundledDsh = [
+    '/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh',
+    join(homedir(), 'Applications', 'DeepSeek Harness.app', 'Contents', 'Resources', 'runtime', 'cli', 'bin', 'dsh'),
+  ];
+  if (bundledDsh.some((p) => resolve(p) === resolved)) return existsSync(resolved);
+  const binDirs = ['/usr/local/bin', '/opt/homebrew/bin', join(homedir(), '.local', 'bin'), join(homedir(), '.qoder-cn', 'bin'), join(homedir(), '.qoder', 'bin')];
+  return binDirs.includes(dirname(resolved)) && SAFE_LAUNCH_COMMANDS.has(basename(resolved)) && existsSync(resolved);
 }
 function safeLaunchCwd(cwd: string): boolean {
-  if (!cwd || !isAbsolute(cwd) || !existsSync(cwd)) return false;
+  if (typeof cwd !== 'string' || !cwd || !isAbsolute(cwd) || !existsSync(cwd)) return false;
   try { return statSync(cwd).isDirectory(); } catch { return false; }
 }
 function safeLaunchArgs(args: string[]): boolean {
-  return args.every((a) => SAFE_ARG_RE.test(a));
+  return Array.isArray(args) && args.every((a) => typeof a === 'string' && SAFE_ARG_RE.test(a));
 }
 
 const isDshFamily = (runtime: string) => /^dsh($|-)/i.test(runtime) || String(runtime).toLowerCase() === 'deepseek-harness';

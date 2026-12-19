@@ -291,13 +291,19 @@ export class DesktopPaneHost {
     let launched = false;
     if (nav?.deepLink && !isAllowedDesktopDeepLink(nav.deepLink)) return this.fail('桌面深链不合法或不在允许列表');
     if (nav?.deepLink) {
+      const identity = `${agentId} ${spec.appName} ${spec.processName} ${spec.bundleId}`.toLowerCase();
+      if (nav.deepLink.startsWith('codex://') && !/codex/.test(identity)) return this.fail('Codex 深链与目标桌面应用不匹配');
+      if (nav.deepLink.startsWith('dsh://') && !/dsh|deepseek/.test(identity)) return this.fail('DSH 深链与目标桌面应用不匹配');
       try { await execFileAsync('/usr/bin/open', [nav.deepLink], { timeout: 8000 }); launched = true; }
       catch (err) { return this.fail('深链打开失败: ' + messageOf(err)); }
-    } else if (nav?.cwd && isAbsolute(nav.cwd) && !nav.cwd.startsWith('-') && (() => { try { return statSync(nav.cwd).isDirectory(); } catch { return false; } })() && supportsOpenCwd) {
+    } else if (nav?.cwd && (!isAbsolute(nav.cwd) || nav.cwd.startsWith('-') || !(() => { try { return statSync(nav.cwd).isDirectory(); } catch { return false; } })())) {
+      return this.fail('工作目录无效: ' + nav.cwd);
+    } else if (nav?.cwd && supportsOpenCwd) {
       try { await execFileAsync('/usr/bin/open', ['-b', spec.bundleId, nav.cwd], { timeout: 8000 }); launched = true; }
       catch (err) { return this.fail('按目录打开失败: ' + messageOf(err)); }
     }
     if (!rect) {
+      const previous = { target: this.target, targetPid: this.targetPid, relative: this.relative, bounds: this.bounds, active: this.active, error: this.error, needsAccessibility: this.needsAccessibility };
       this.stopWatch();
       this.target = { ...spec, agentId };
       this.targetPid = null;
@@ -310,7 +316,14 @@ export class DesktopPaneHost {
           await execFileAsync('/usr/bin/open', ['-b', spec.bundleId], { timeout: 8000 });
         } catch {
           try { await execFileAsync('/usr/bin/open', ['-a', spec.appName], { timeout: 8000 }); }
-          catch (err) { return this.fail('启动桌面应用失败: ' + messageOf(err)); }
+          catch (err) {
+            this.target = previous.target; this.targetPid = previous.targetPid; this.relative = previous.relative; this.bounds = previous.bounds;
+            this.active = previous.active; this.error = previous.error; this.needsAccessibility = previous.needsAccessibility;
+            if (previous.active) this.startWatch();
+            this.error = '启动桌面应用失败: ' + messageOf(err);
+            this.emitState();
+            return { ok: false, ...this.getState() };
+          }
         }
       }
       this.active = false; // 只启动未贴合：不要假装 active（focus guard 会误调 activate 并报错）

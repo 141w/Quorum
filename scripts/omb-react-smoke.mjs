@@ -230,5 +230,6 @@ check('原生会话接力：shell IPC/preload 暴露且不接收 renderer 命令
 check('原生会话接力：UI 入口与禁用原因', read('web/app/ChatView.jsx').includes('在 Agent 中继续此会话') && read('web/app/ChatView.jsx').includes('continue-in-agent-btn') && read('web/app/ChatView.jsx').includes('resumeByAgent') && read('web/app/App.jsx').includes('openAgentSession') && read('web/omb-data.js').includes('d.threadResume'));
 check('原生会话接力：接管状态可见', read('web/app/NativeView.jsx').includes('原生会话已接管') && read('web/app/ChatView.jsx').includes('已移交'));
 check('原生会话接力：执行前确认 + 持久化接管标记', read('web/app/App.jsx').includes('resumeConfirm') && read('web/app/App.jsx').includes('AlertDialog') && read('web/app/App.jsx').includes('runResumeConfirmed') && read('src/store.ts').includes('handoff_at') && read('src/http.ts').includes('handoffAt') && read('web/app/App.jsx').includes('t.handoffAt'));
+check('工作区头部不再嵌套交互卡片', read('web/app/ChatView.jsx').indexOf('const headerContent') > read('web/app/ChatView.jsx').indexOf('export default function ChatView') && read('web/app/ChatView.jsx').includes('<Card variant="head-pill" title="工作区消息">'));
 console.log('\nomb-react-smoke: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

@@ -421,18 +421,26 @@ export default function ChatView({view, messages, quorum, members, threads, send
     }
   });
 
+  const headerContent = (
+    <>
+      <Card variant="quorum-mark"><BrandImage kind="mark" src={workspace ? './assets/quorum-logo-256.png' : './assets/quorum-logo-256.png'} alt="" /></Card>
+      <Text type="head-title" color="row-primary">{title}</Text>
+      {workspace ? <Text type="head-model" color="row-primary">· {workspace.agents?.length || 0} 个 Agent</Text> : null}
+      {model ? <Text type="head-model" color="row-primary">{model}</Text> : null}
+      <Text type="head-chev">›</Text>
+    </>
+  );
+
   return (
     <Card variant="stage">
       <Card variant="glass-top">
         <Card variant="glass-top-mask" aria-hidden="true" />
         <Card variant="stage-head">
-        <ClickableCard label={title} variant="head-pill" onClick={() => { if (!workspace) { onGroup?.(); onOpenSettings?.('model'); } }} title={workspace ? '工作区消息' : model ? '当前模型 ' + model + '，点击去设置' : '尚未选择模型，点击去设置'}>
-          <Card variant="quorum-mark"><BrandImage kind="mark" src={workspace ? './assets/quorum-logo-256.png' : './assets/quorum-logo-256.png'} alt="" /></Card>
-          <Text type="head-title" color="row-primary">{title}</Text>
-          {workspace ? <Text type="head-model" color="row-primary">· {workspace.agents?.length || 0} 个 Agent</Text> : null}
-          {model ? <Text type="head-model" color="row-primary">{model}</Text> : null}
-          <Text type="head-chev">›</Text>
-        </ClickableCard>
+        {workspace ? (
+          <Card variant="head-pill" title="工作区消息">{headerContent}</Card>
+        ) : (
+          <ClickableCard label={title} variant="head-pill" onClick={() => { onGroup?.(); onOpenSettings?.('model'); }} title={model ? '当前模型 ' + model + '，点击去设置' : '尚未选择模型，点击去设置'}>{headerContent}</ClickableCard>
+        )}
         <Card variant="head-controls">
           {workspace ? (
             <Card variant="agent-btn-group">

@@ -397,7 +397,7 @@ export async function callMcpTool(ctx: McpContext, name: string, args: Record<st
         return { text: JSON.stringify(packet, null, 2) };
       }
       case 'session_bind': {
-        const thread = resolveSessionThread(ctx, args, str);
+        const thread = resolveSessionThread(ctx, args, str, {requireToAgent: true});
         const providerSessionId = validatedProviderSessionId(args, str);
         // 只有 toAgent 能写原生 session id（与 session_sync_turn 同约束）。
         if (providerSessionId && thread.toAgent === agent.id && thread.sessionId !== providerSessionId) {
@@ -437,7 +437,7 @@ export async function callMcpTool(ctx: McpContext, name: string, args: Record<st
         }
         const userMessage = clamp(str(args.user_message), maxReplyChars);
         // 不传 turn_id 时按归一化消息内容生成确定性幂等键，避免网络重试产生重复气泡。
-        const autoSeed = createHash('sha256').update(rawAssistantMessage + '\n---\n' + str(args.user_message)).digest('hex').slice(0, 24);
+        const autoSeed = createHash('sha256').update(JSON.stringify([str(args.user_message), rawAssistantMessage])).digest('hex').slice(0, 24);
         const baseId = rawTurnId || 'auto-' + autoSeed;
         const createdAt = new Date().toISOString();
         let userInserted = false;

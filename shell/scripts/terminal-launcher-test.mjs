@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -52,6 +52,21 @@ try {
   });
   assert.equal(traversal, join(home, 'launchers', 'attach-.._escape.command'));
   assert.ok(readFileSync(traversal, 'utf8').startsWith('#!/bin/zsh -l\n'));
+
+  const injectedTitle = writeLauncherScript(home, 'title', {cwd: '/tmp', command: 'claude', args: [], title: 'Quorum\ntouch /tmp/quorum-title-injected'});
+  const titleScript = readFileSync(injectedTitle, 'utf8');
+  assert.ok(titleScript.includes('# Quorum touch /tmp/quorum-title-injected'));
+  assert.ok(!titleScript.includes('\ntouch /tmp/quorum-title-injected'));
+
+  const linkedHome = mkdtempSync(join(tmpdir(), 'quorum-shell-launcher-link-'));
+  try {
+    const realDir = join(linkedHome, 'real');
+    mkdirSync(realDir);
+    symlinkSync(realDir, join(linkedHome, 'launchers'), 'dir');
+    assert.throws(() => writeLauncherScript(linkedHome, 'symlink', {cwd: '/tmp', command: 'claude', args: []}), /符号链接/);
+  } finally {
+    rmSync(linkedHome, {recursive: true, force: true});
+  }
 } finally {
   rmSync(home, { recursive: true, force: true });
 }

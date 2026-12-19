@@ -70,6 +70,9 @@ try {
     store.getThread('thr_mcp_desk')?.sessionId === 'desk-sess-777', badId.text);
   const outsider = await callMcpTool({ ...ctx, agent: { ...agent, id: 'other-agent' } }, 'session_bind', { thread_id: 'thr_mcp_desk' });
   check('非参与方访问被拒', outsider.isError === true && /无权访问/.test(outsider.text), outsider.text);
+  store.insertThread({id: 'thr_agent_to_agent', fromAgent: 'initiator', toAgent: 'dsh-desktop', title: 'agent thread', status: 'working', hop: 1, tokensUsed: 0, resolution: '', createdAt: now, updatedAt: now});
+  const initiator = await callMcpTool({ ...ctx, agent: { ...agent, id: 'initiator' } }, 'session_bind', { thread_id: 'thr_agent_to_agent' });
+  check('Agent 发起方不能读取接收方 sessionId', initiator.isError === true && /无权访问/.test(initiator.text), initiator.text);
   const wrongWorkspace = await callMcpTool(ctx, 'session_bind', { workspace_id: 'ws_other' });
   check('工作区不匹配不会误绑线程', wrongWorkspace.isError === true, wrongWorkspace.text);
 
