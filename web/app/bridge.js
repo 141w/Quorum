@@ -2,19 +2,27 @@ export const data = () => window.__ombData;
 export const shell = () => window.shell;
 
 export async function loadAgents() {
-  try { return (await data()?.loadAgents()) || []; } catch { return []; }
+  const api = data();
+  if (typeof api?.loadAgents !== 'function') return window.shell ? null : [];
+  return api.loadAgents();
 }
 
 export async function loadGroup() {
-  try { return (await data()?.loadMessages()) || []; } catch { return []; }
+  const api = data();
+  if (typeof api?.loadMessages !== 'function') return window.shell ? null : [];
+  return api.loadMessages();
 }
 
 export async function loadThread(id) {
-  try { return (await data()?.loadThreadMessages(id)) || []; } catch { return []; }
+  const api = data();
+  if (typeof api?.loadThreadMessages !== 'function') return window.shell ? null : [];
+  return api.loadThreadMessages(id);
 }
 
 export async function loadThreads() {
-  try { return (await data()?.loadThreads()) || []; } catch { return []; }
+  const api = data();
+  if (typeof api?.loadThreads !== 'function') return window.shell ? null : [];
+  return api.loadThreads();
 }
 
 export async function sendGroup(text) {

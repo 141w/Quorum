@@ -58,6 +58,32 @@ if (!canPty) {
   assert.match(r.stdout, /TTY=true/);
   assert.match(r.stdout, /GOT=PING/);
   console.log('PASS node-pty 真 TTY：isTTY=true，输入与 resize 可用');
+
+  writeFileSync(probe, "let ready=false;process.stdin.on('data',c=>{if(!ready){process.stdout.write('EARLY\\n');process.exit(2)}process.stdout.write('GOT='+c.toString().trim()+'\\n');process.exit(0)});setTimeout(()=>{ready=true;process.stdout.write('READY\\n')},250);");
+  const promptRec = d.start({ threadId: 'thr_pty_prompt', agentId: 'fake', command: process.execPath, args: [probe], cwd: home, env: process.env, prompt: 'HELLO', timeoutS: 10, pty: true });
+  const promptResult = await d.wait(promptRec.id, 10);
+  assert.equal(promptResult.exitCode, 0, JSON.stringify(promptResult));
+  assert.match(promptResult.stdout, /READY/);
+  assert.match(promptResult.stdout, /GOT=HELLO/);
+  assert.doesNotMatch(promptResult.stdout, /EARLY/);
+  console.log('PASS PTY prompt 等首段输出后再写');
+
+  writeFileSync(probe, "let ready=false;process.stdin.on('data',c=>{if(!ready){process.stdout.write('EARLY\\n');process.exit(2)}process.stdout.write('GOT='+c.toString().trim()+'\\n');process.exit(0)});process.stdout.write('BOOT\\n');setTimeout(()=>{ready=true;process.stdout.write('READY\\n')},250);");
+  const readyRec = d.start({ threadId: 'thr_pty_ready', agentId: 'fake', command: process.execPath, args: [probe], cwd: home, env: { ...process.env, QUORUM_PTY_READY: 'READY', QUORUM_PTY_READY_TIMEOUT_MS: '1000' }, prompt: 'MARKED', timeoutS: 10, pty: true });
+  const readyResult = await d.wait(readyRec.id, 10);
+  assert.equal(readyResult.exitCode, 0, JSON.stringify(readyResult));
+  assert.match(readyResult.stdout, /READY/);
+  assert.match(readyResult.stdout, /GOT=MARKED/);
+  assert.doesNotMatch(readyResult.stdout, /EARLY/);
+  console.log('PASS PTY prompt 等显式 ready 标记后再写');
+
+  writeFileSync(probe, "let s='';process.stdin.on('data',c=>{s+=c;if(s.includes('TIMEOUT')){process.stdout.write('GOT='+s.trim());process.exit(0)}});");
+  const timeoutRec = d.start({ threadId: 'thr_pty_timeout', agentId: 'fake', command: process.execPath, args: [probe], cwd: home, env: { ...process.env, QUORUM_PTY_READY: 'NEVER', QUORUM_PTY_READY_TIMEOUT_MS: '100' }, prompt: 'TIMEOUT', timeoutS: 10, pty: true });
+  const timeoutResult = await d.wait(timeoutRec.id, 10);
+  assert.equal(timeoutResult.exitCode, 0, JSON.stringify(timeoutResult));
+  assert.match(timeoutResult.stdout, /GOT=TIMEOUT/);
+  assert.match(timeoutResult.stderr, /readiness timeout/);
+  console.log('PASS PTY ready 超时后有界发送 prompt');
 }
 rmSync(home, { recursive: true, force: true });
 console.log('pty-test: done');

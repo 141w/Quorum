@@ -158,7 +158,8 @@ function ModelPickerPill({model, onOpenSettings, onModelSaved}) {
     const current = meta || {};
     setBusy(true); setError('');
     try {
-      const result = await window.shell?.saveQuorumModel?.({
+      if (typeof window.shell?.saveQuorumModel !== 'function') throw new Error('当前环境不支持切换模型');
+      const result = await window.shell.saveQuorumModel({
         providerId: current.providerId || current.provider || 'hub',
         baseUrl: current.baseUrl || '',
         apiKey: '',
@@ -169,7 +170,7 @@ function ModelPickerPill({model, onOpenSettings, onModelSaved}) {
         models: choices.map((choice) => choice.value),
         ...(Array.isArray(current.modelDetails) ? {modelDetails: current.modelDetails} : {}),
       });
-      if (result && result.ok === false) throw new Error(result.error || '保存失败');
+      if (result?.ok !== true) throw new Error(result?.error || '保存失败');
       setOpen(false);
       await onModelSaved?.();
     } catch (err) {
@@ -221,6 +222,10 @@ function ModelPickerPill({model, onOpenSettings, onModelSaved}) {
 }
 
 export default function ChatView({view, messages, quorum, members, threads, send, onRefresh, onGroup, onOpenThread, onOpenSettings, onModelSaved, loading, error, model, onToast, workspace, onViewAgent, onContinueInAgent, resumeByAgent = {}}) {
+  const destinationKey = String(workspace?.workspace?.id || workspace?.key || (view.kind === 'thread' ? view.id : 'group'));
+  const destinationRef = useRef(destinationKey);
+  const previousDestinationRef = useRef(destinationKey);
+  destinationRef.current = destinationKey;
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [awaitingReply, setAwaitingReply] = useState(false);
@@ -235,10 +240,33 @@ export default function ChatView({view, messages, quorum, members, threads, send
   const inputRef = useRef(null);
   const thread = view.kind === 'thread' ? threads.find((t) => t.id === view.id) : null;
   const title = workspace ? (workspace.name || '工作区') : thread ? (thread.display_name || thread.id) : 'Quorum 联合会诊';
-  const busy = (members || []).some((a) => a.state === 'busy' || a.state === 'waiting');
+  const threadAgentIds = new Set([thread?.fromAgent, thread?.toAgent].filter(Boolean).map(String));
+  const scopedMembers = workspace
+    ? (workspace.agents || [])
+    : thread
+      ? (members || []).flatMap((agent) => [agent, ...(Array.isArray(agent.members) ? agent.members : [])]).filter((agent) => threadAgentIds.has(String(agent.id)))
+      : (members || []);
+  const busy = Boolean(thread?.state === 'busy') || scopedMembers.some((a) => a && (a.state === 'busy' || a.state === 'waiting'));
 
   const stickRef = useRef(true);
   const [atBottom, setAtBottom] = useState(true);
+
+  useEffect(() => {
+    if (previousDestinationRef.current === destinationKey) return;
+    previousDestinationRef.current = destinationKey;
+    setDraft('');
+    setSending(false);
+    setAwaitingReply(false);
+    setThinkingSince(null);
+    setThinkingElapsed(0);
+    setThinkingStage('');
+    setPlusOpen(false);
+    setMentionQuery(null);
+    setMentionIndex(0);
+    replyBaselineRef.current = 0;
+    stickRef.current = true;
+    setAtBottom(true);
+  }, [destinationKey]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -301,28 +329,40 @@ export default function ChatView({view, messages, quorum, members, threads, send
   async function submit() {
     const text = draft.trim();
     if (!text || sending) return;
+    const destination = destinationRef.current;
+    const replyBaseline = (messages || []).filter((token) => token && token.type === 'bubble').length;
     setSending(true);
     const quorumEnabled = quorum?.snapshot?.hub?.quorum_enabled !== false;
     if (!workspace && !quorumEnabled) {
       onToast?.({body: '群主未启用：消息已记录，但不会自动生成回复。到 设置 → 模型 开启群主。', type: 'info', autoHideDuration: 6000, uniqueID: 'quorum-disabled'});
     }
-    const ok = await send(text);
-    if (ok) {
-      setDraft('');
-      if (!workspace && quorumEnabled) {
-        replyBaselineRef.current = (messages || []).filter((token) => token && token.type === 'bubble').length;
-        setAwaitingReply(true);
+    try {
+      const ok = await send(text);
+      if (destinationRef.current !== destination) return;
+      if (ok) {
+        setDraft('');
+        if (!workspace && quorumEnabled) {
+          replyBaselineRef.current = replyBaseline;
+          setAwaitingReply(true);
+        }
+      }
+    } finally {
+      if (destinationRef.current === destination) {
+        setSending(false);
+        inputRef.current?.focus();
       }
     }
-    setSending(false);
-    inputRef.current?.focus();
   }
 
   useEffect(() => {
     if (!awaitingReply) return undefined;
     const timer = setTimeout(() => setAwaitingReply(false), 120000);
-    if ((messages || []).filter((token) => token && token.type === 'bubble').length > replyBaselineRef.current) setAwaitingReply(false);
     return () => clearTimeout(timer);
+  }, [awaitingReply]);
+
+  useEffect(() => {
+    if (!awaitingReply) return;
+    if ((messages || []).filter((token) => token && token.type === 'bubble').length > replyBaselineRef.current) setAwaitingReply(false);
   }, [messages, awaitingReply]);
 
   useEffect(() => {

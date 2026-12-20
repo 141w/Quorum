@@ -61,9 +61,10 @@ function MarketShot({ src }) {
   const [data, setData] = useState('');
   useEffect(() => {
     let alive = true;
-    if (!src) { setData(''); return () => { alive = false; }; }
+    setData('');
+    if (!src) return () => { alive = false; };
     if (String(src).startsWith('data:')) { setData(src); return () => { alive = false; }; }
-    window.shell?.pluginScreenshot?.(src).then((value) => { if (alive) setData(value || ''); }).catch(() => {});
+    window.shell?.pluginScreenshot?.(src).then((value) => { if (alive) setData(value || ''); }).catch(() => { if (alive) setData(''); });
     return () => { alive = false; };
   }, [src]);
   return data

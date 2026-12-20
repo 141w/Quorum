@@ -949,7 +949,7 @@
       $('#desktopPaneSlot').hidden = false;
       if (window.shell && window.shell.openDesktopPane) {
         const r = $('#desktopPaneSlot').getBoundingClientRect();
-        window.shell.openDesktopPane(agent.id, { x: r.x, y: r.y, width: r.width, height: r.height }).catch(() => {});
+        window.shell.openDesktopPane(route.desktopKey || agent.id, { x: r.x, y: r.y, width: r.width, height: r.height }).catch(() => {});
       }
       return;
     }
@@ -1216,28 +1216,41 @@
     const input = must('#composerInput');
     const text = input.value.trim(); if (!text) return;
     const col = must('#chatColumn');
+    const token = Symbol();
+    const selectedKindAtSend = selectedKind;
+    groupLoadToken = token;
     const optimistic = el('div', 'bubble user', text);
     col.appendChild(optimistic);
     input.value = ''; autoGrow(input);
     const scroller = $('#chatScroll');
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
     try {
-      if (window.__ombData && window.__ombData.send) {
-          const ok = await window.__ombData.send(text);
-          if (ok && window.__ombData.loadMessages) {
-          try {
-            const live = await window.__ombData.loadMessages();
-            if (Array.isArray(live)) { groupFallback = live; clearDataError('group'); renderMessages(live); }
-            else if (window.shell) showDataError('群聊消息刷新失败，正在显示上次结果', 'group');
-          } catch (err) {
-            console.error('[omb] 群聊消息刷新失败:', err);
-            showDataError('群聊消息刷新失败，正在显示上次结果', 'group');
-          }
+      const ok = await window.__ombData?.send?.(text);
+      if (groupLoadToken !== token || currentThreadId !== null || selectedKind !== selectedKindAtSend) return;
+      if (!ok) {
+        input.value = text;
+        autoGrow(input);
+        optimistic.textContent = text + '（发送失败）';
+        return;
+      }
+      if (window.__ombData && window.__ombData.loadMessages) {
+        try {
+          const live = await window.__ombData.loadMessages();
+          if (groupLoadToken !== token || currentThreadId !== null || selectedKind !== selectedKindAtSend) return;
+          if (Array.isArray(live)) { groupFallback = live; clearDataError('group'); renderMessages(live); }
+          else if (window.shell) showDataError('群聊消息刷新失败，正在显示上次结果', 'group');
+        } catch (err) {
+          console.error('[omb] 群聊消息刷新失败:', err);
+          showDataError('群聊消息刷新失败，正在显示上次结果', 'group');
         }
       }
     } catch (err) {
       console.error('[omb] 发送失败:', err);
-      optimistic.textContent = text + '（发送失败）';
+      if (groupLoadToken === token && currentThreadId === null && selectedKind === selectedKindAtSend) {
+        input.value = text;
+        autoGrow(input);
+        optimistic.textContent = text + '（发送失败）';
+      }
     }
   }
   function autoGrow(t) { t.style.height = 'auto'; t.style.height = Math.min(120, t.scrollHeight) + 'px'; }

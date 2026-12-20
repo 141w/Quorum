@@ -29,7 +29,7 @@
     qwen: { name:'Qwen Code', aliases:['qwen'] },
     crush: { name:'Crush', aliases:['crush'] },
   };
-  const STATE_RANK = { idle:1, done:2, busy:3, waiting:4, failed:5 };
+  const STATE_RANK = { idle:1, done:2, waiting:3, failed:4, busy:5 };
   const PLUGIN_ICONS = {};
   /** 插件元数据：壳内由 shell.plugins() 提供；浏览器回落空表。 */
   let PLUGIN_META = [];
@@ -72,6 +72,7 @@
       return PLUGIN_META;
     }).catch(() => {
       PLUGIN_META = [];
+      pluginReady = null;
       return [];
     });
     return pluginReady;
@@ -349,7 +350,7 @@
     return typeof off === 'function' ? off : () => {};
   }
 
-  window.__ombData = { loadAgents, loadMessages, send, subscribe, COLOR, MARK };
+  window.__ombData = { loadAgents, loadMessages, send, subscribe, COLOR, MARK, dayLabel };
 })();
 
 /* ---- 侧栏联动：线程列表 + 原生视图路由（NEXT_PLAN Phase 3） ---- */
@@ -382,10 +383,11 @@
 
   async function loadThreads() {
     const s = window.shell;
-    if (!s || typeof s.threads !== 'function') return [];
+    if (!s) return [];
+    if (typeof s.threads !== 'function') return null;
     try {
       const list = await s.threads();
-      if (!Array.isArray(list)) return [];
+      if (!Array.isArray(list)) return null;
       const THREAD_STATE = { completed: 'done', failed: 'failed', canceled: 'failed' };
       return list.slice(0, 12).map((t) => ({
         id: t.id,
@@ -399,7 +401,7 @@
         time: t.status,
         open_threads: 1,
       }));
-    } catch (err) { console.error('[omb] loadThreads 失败:', err); return []; }
+    } catch (err) { console.error('[omb] loadThreads 失败:', err); return null; }
   }
 
   /** Hub 的 pendingQuestionJson → { question, options }；无/非法返回 null。 */
@@ -428,11 +430,14 @@
       const agentMap = new Map(agents.map((a) => [a.id, a]));
       const nameOf = (id) => { const a = agentMap.get(id); return (a && (a.display_name || a.name)) || id; };
       const runtimeOf = (id) => (agentMap.get(id) || {}).runtime || id;
-      const out = [{ type: 'day', text: new Date().toLocaleDateString() }];
+      const out = [];
+      let lastDay = '';
       // 线程上有未回答的反向提问时，渲染成可提交的审批卡（Hub 的 pendingQuestionJson）
       const thread = detail && detail.thread;
       const pending = parsePendingQuestion(thread);
       for (const m of msgs) {
+        const label = d.dayLabel(m.createdAt);
+        if (label && label !== lastDay) { out.push({ type: 'day', text: label }); lastDay = label; }
         const isUser = m.from === 'human';
         if (isUser) {
           out.push({ type: 'speaker', name: '你', color: '', meta: '', mark: '\u25cf' });

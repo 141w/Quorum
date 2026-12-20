@@ -68,8 +68,8 @@ export default function StatusBar({online, model, snapshot, onRefresh}) {
   const dispatchPct = percentOf(dispatches, maxDispatches);
   const threadPct = percentOf(threads, maxThreads);
   const host = String(hub.base_url || hub.baseUrl || '').replace(/^https?:\/\//, '');
-  const enabled = q.enabled ?? hub.quorum_enabled;
-  const running = q.running ?? hub.quorum_running;
+  const enabled = hub.quorum_enabled ?? q.enabled;
+  const running = hub.quorum_running ?? q.running;
   const quorumState = enabled === false ? '群主已停用' : running ? '群主运行中' : '群主待命';
   const isOnline = hub.online ?? online;
   const lastReview = hub.last_review_at ? new Date(hub.last_review_at).toLocaleString('zh-CN', {hour12: false}) : '—';

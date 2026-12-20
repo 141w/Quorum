@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { WakeSpec } from './types.js';
-import { satisfies } from './semver.js';
+import { parseVersion, satisfies } from './semver.js';
 
 export interface PluginLockEntry {
   id: string;
@@ -142,6 +142,7 @@ function inspectPlugin(
   if (!ID_PATTERN.test(String(manifest.id ?? ''))) throw new Error('插件 id 非法: ' + String(manifest.id));
   if (manifest.id !== expectedId) throw new Error('目录名与 plugin.json 的 id 不一致');
   if (typeof manifest.runtime !== 'string' || !ID_PATTERN.test(manifest.runtime)) throw new Error('插件 runtime 非法: ' + String(manifest.runtime));
+  if (typeof manifest.version !== 'string' || !parseVersion(manifest.version)) throw new Error('插件 version 非法: ' + String(manifest.version));
   if (options.hubVersion && manifest.engines?.quorum && !satisfies(options.hubVersion, manifest.engines.quorum)) {
     throw new Error('插件要求 Quorum ' + manifest.engines.quorum + '，当前 ' + options.hubVersion + ' 不满足');
   }

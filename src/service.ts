@@ -9,7 +9,7 @@
  */
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { connect } from 'node:net';
@@ -185,6 +185,26 @@ function launchctl(args: string[], timeout = 8000): { ok: boolean; status: numbe
   };
 }
 
+/** 解析 launchctl print 的 environment 段；只用于存在性检查，不打印值。 */
+export function parseLaunchctlEnvironment(text: string): Record<string, string> {
+  const env: Record<string, string> = {};
+  let inEnvironment = false;
+  for (const line of text.split(/\r?\n/)) {
+    if (/^\s*environment\s*=\s*\{\s*$/.test(line)) { inEnvironment = true; continue; }
+    if (!inEnvironment) continue;
+    if (/^\s*\}\s*$/.test(line)) break;
+    const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=>\s*(.*)$/.exec(line);
+    if (match) env[match[1]] = (match[2] ?? '').trim();
+  }
+  return env;
+}
+
+/** 读取已加载 LaunchAgent 的实际环境；失败时返回 null，让 doctor 按缺 key 处理。 */
+export function serviceEnvironment(paths: ServicePaths): Record<string, string> | null {
+  const result = launchctl(['print', domain() + '/' + paths.label]);
+  return result.ok ? parseLaunchctlEnvironment(result.stdout) : null;
+}
+
 export function isServiceLoaded(paths: ServicePaths): boolean {
   if (!domain()) return false;
   return launchctl(['print', domain() + '/' + paths.label]).ok;
@@ -288,23 +308,55 @@ export async function installService(opts: InstallOptions): Promise<{ ok: boolea
   if (!existsSync(spec.mainPath)) {
     return { ok: false, error: '找不到入口文件：' + spec.mainPath + '（先 npm run build）', plistPath: paths.plistPath, label: paths.label, text };
   }
-  mkdirSync(dirname(paths.outLog), { recursive: true });
+  try {
+    mkdirSync(dirname(paths.outLog), { recursive: true });
+    mkdirSync(dirname(paths.plistPath), { recursive: true });
+    accessSync(dirname(paths.plistPath), constants.W_OK);
+  } catch (err) {
+    return { ok: false, error: '服务目录不可写：' + String(err), plistPath: paths.plistPath, label: paths.label, text };
+  }
   const hadService = isServiceLoaded(paths);
-  if (hadService) launchctl(['bootout', domain() + '/' + paths.label]);
-  // bootout 之后旧进程可能还没释放端口，给它最多 4 秒。
-  await waitForPortRelease(spec.port);
-  // 如果是手工起的 Hub 占着端口，不要盲目让 launchd 进入重启循环。
-  if (await isPortOpen(spec.port)) {
+  if (!hadService && await isPortOpen(spec.port)) {
     return { ok: false, error: '端口 ' + spec.port + ' 已被一个手工进程占用；先停掉它再安装服务', plistPath: paths.plistPath, label: paths.label, text };
   }
-  writeFileSync(paths.plistPath, text, { mode: 0o644 });
-  let loaded = launchctl(['bootstrap', domain(), paths.plistPath]);
-  if (!loaded.ok) {
-    // 旧版 macOS 的回退路径；仍失败就保留 plist 并返回错误
-    loaded = launchctl(['load', '-w', paths.plistPath]);
+  const previousPlist = existsSync(paths.plistPath) ? readFileSync(paths.plistPath, 'utf8') : (hadService ? text : null);
+  const restorePrevious = (): string | null => {
+    try {
+      if (previousPlist === null) {
+        if (existsSync(paths.plistPath)) unlinkSync(paths.plistPath);
+        return null;
+      }
+      writeFileSync(paths.plistPath, previousPlist, { mode: 0o644 });
+      if (!hadService) return null;
+      let restored = launchctl(['bootstrap', domain(), paths.plistPath]);
+      if (!restored.ok) restored = launchctl(['load', '-w', paths.plistPath]);
+      return restored.ok ? null : '恢复原服务失败：' + (restored.stderr || restored.stdout || 'unknown').slice(-500);
+    } catch (err) {
+      return '恢复原服务失败：' + String(err);
+    }
+  };
+  if (hadService) {
+    const stopped = launchctl(['bootout', domain() + '/' + paths.label]);
+    if (!stopped.ok) {
+      return { ok: false, error: '停止原服务失败：' + (stopped.stderr || stopped.stdout || 'unknown').slice(-500), plistPath: paths.plistPath, label: paths.label, text };
+    }
   }
-  if (!loaded.ok) {
-    return { ok: false, error: 'launchctl 加载失败：' + (loaded.stderr || loaded.stdout || 'unknown').slice(-500), plistPath: paths.plistPath, label: paths.label, text };
+  // bootout 之后旧进程可能还没释放端口，给它最多 4 秒。
+  if (!(await waitForPortRelease(spec.port)) || await isPortOpen(spec.port)) {
+    const restoreError = restorePrevious();
+    return { ok: false, error: '端口 ' + spec.port + ' 已被一个手工进程占用；先停掉它再安装服务' + (restoreError ? '；' + restoreError : ''), plistPath: paths.plistPath, label: paths.label, text };
+  }
+  try {
+    writeFileSync(paths.plistPath, text, { mode: 0o644 });
+    let loaded = launchctl(['bootstrap', domain(), paths.plistPath]);
+    if (!loaded.ok) loaded = launchctl(['load', '-w', paths.plistPath]);
+    if (!loaded.ok) {
+      const restoreError = restorePrevious();
+      return { ok: false, error: 'launchctl 加载失败：' + (loaded.stderr || loaded.stdout || 'unknown').slice(-500) + (restoreError ? '；' + restoreError : ''), plistPath: paths.plistPath, label: paths.label, text };
+    }
+  } catch (err) {
+    const restoreError = restorePrevious();
+    return { ok: false, error: '写入服务配置失败：' + String(err) + (restoreError ? '；' + restoreError : ''), plistPath: paths.plistPath, label: paths.label, text };
   }
   return { ok: true, plistPath: paths.plistPath, label: paths.label, text };
 }
@@ -314,7 +366,12 @@ export function uninstallService(home: string, plistDir?: string): { ok: boolean
   if (process.platform !== 'darwin') {
     return { ok: false, error: '服务卸载只支持 macOS', plistPath: paths.plistPath, label: paths.label };
   }
-  if (isServiceLoaded(paths)) launchctl(['bootout', domain() + '/' + paths.label]);
+  if (isServiceLoaded(paths)) {
+    const stopped = launchctl(['bootout', domain() + '/' + paths.label]);
+    if (!stopped.ok) {
+      return { ok: false, error: '停止服务失败：' + (stopped.stderr || stopped.stdout || 'unknown').slice(-500), plistPath: paths.plistPath, label: paths.label };
+    }
+  }
   try {
     if (existsSync(paths.plistPath)) unlinkSync(paths.plistPath);
   } catch (err) {

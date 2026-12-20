@@ -144,6 +144,33 @@ async function main() {
     utimesSync(noHintClaudePath, new Date(discoveredAt + 1_000), new Date(discoveredAt + 1_000));
     const noHintResult = syncer.syncThreadNow('thr/no-hint');
     check('无 runtime hint 时按 mtime 选择最新会话', noHintResult.sessionId === 'claude-no-hint' && noHintResult.inserted === 1, noHintResult);
+
+    console.log('7) DSH 非数字 seq 与畸形尾行安全游标');
+    const mixedDir = join(dshHome, 'sessions', encodeDshCwd(workspace), 'session-mixed-seq');
+    mkdirSync(mixedDir, { recursive: true });
+    const mixedPath = join(mixedDir, 'session.v4.jsonl.zstd');
+    const mixedLines = [
+      dshRecord('user/message', 1, t1, [{ type: 'text', text: 'before invalid seq' }]),
+      dshRecord('user/message', 'not-a-number', t1 + 1, [{ type: 'text', text: 'string seq fallback' }]),
+      dshRecord('assistant/message', [9], t1 + 2, [{ type: 'text', text: 'array seq fallback' }], true),
+    ];
+    writeFileSync(mixedPath, zstdCompressSync(Buffer.from(mixedLines.join('\n') + '\n' + '{"type":"user/message","seq":2', 'utf8')));
+    store.insertThread({ ...base, id: 'thr_dsh_mixed', fromAgent: 'human', toAgent: 'dsh-agent', title: 'mixed seq', sessionId: 'mixed-seq' });
+    const mixedResult = syncer.syncThreadNow('thr_dsh_mixed');
+    check('非数字 seq 消息仍导入且畸形尾行不越过', mixedResult.inserted === 3 && store.getThread('thr_dsh_mixed').syncCursor === 'seq:1', mixedResult);
+    const mixedBeforeRepair = store.listMessages('thr_dsh_mixed');
+    check('非数字 seq 使用稳定 raw externalId', mixedBeforeRepair.filter((m) => m.externalId.includes(':raw:')).length === 2 && !mixedBeforeRepair.some((m) => m.externalId.endsWith(':seq:9')), mixedBeforeRepair.map((m) => m.externalId));
+    check('非数字 seq 首轮不重复', syncer.syncThreadNow('thr_dsh_mixed').inserted === 0);
+
+    const repairedLines = [
+      ...mixedLines,
+      dshRecord('user/message', 2, t1 + 3, [{ type: 'text', text: 'repaired tail' }]),
+      dshRecord('assistant/message', 3, t1 + 4, [{ type: 'text', text: 'after repair' }], true),
+    ];
+    writeFileSync(mixedPath, zstdCompressSync(Buffer.from(repairedLines.join('\n') + '\n', 'utf8')));
+    const repairedResult = syncer.syncThreadNow('thr_dsh_mixed');
+    check('尾行补全后安全推进到 seq:3', repairedResult.inserted === 2 && store.getThread('thr_dsh_mixed').syncCursor === 'seq:3', repairedResult);
+    check('重放非数字 seq 消息不重复', store.listMessages('thr_dsh_mixed').length === 5, store.listMessages('thr_dsh_mixed').map((m) => m.externalId));
     store.close();
   } finally {
     rmSync(HOME, { recursive: true, force: true });

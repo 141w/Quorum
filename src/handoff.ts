@@ -47,25 +47,54 @@ export function buildHandoff(store: Store, threadId: string, budgetTokens = 1600
 
   const requirement = questions.length ? clampText(questions[0].text, 500) : '';
 
-  // 问答对：按时间顺序把 answer 归到它前面最近的 question
+  // 问答对：按时间顺序把 answer 归到它前面最近的未答复 question，每个 answer 只用一次。
   const pairs: Array<{ q: Message; a: Message | null }> = [];
-  for (const q of questions) {
-    const a: Message | null = answers.find((x) => x.createdAt >= q.createdAt) ?? null;
-    pairs.push({ q, a });
+  let latest: { q: Message; a: Message | null } | null = null;
+  for (const message of messages) {
+    if (message.type === 'question') {
+      latest = { q: message, a: null };
+      pairs.push(latest);
+    } else if (message.type === 'answer' && latest && !latest.a) {
+      latest.a = message;
+    }
   }
 
-  // 预算内倒序保留最近的问答对
-  const exchangeBudget = Math.floor(budgetTokens * 0.6);
-  const exchanges: HandoffExchange[] = [];
-  let used = 0;
-  for (let i = pairs.length - 1; i >= 0; i--) {
-    const pair = pairs[i];
-    const q = clampText(pair.q.text, MAX_Q);
-    const a = pair.a ? clampText(pair.a.text, MAX_A) : '（无答复）';
-    const cost = estimateTokens(q) + estimateTokens(a);
-    if (used + cost > exchangeBudget && exchanges.length > 0) break;
-    exchanges.unshift({ q, a });
-    used += cost;
+  const budget = Number.isFinite(budgetTokens) ? Math.max(1, Math.floor(budgetTokens)) : 16000;
+  const packet: HandoffPacket = {
+    threadId,
+    threadRef: '<quorum-thread://' + threadId + '>',
+    requirement: '',
+    exchanges: [],
+    keyResults: [],
+    files: [],
+    omitted: messages.length,
+    tokensEstimated: 0,
+  };
+  const fits = (): boolean => {
+    packet.tokensEstimated = 0;
+    packet.tokensEstimated = estimateTokens(JSON.stringify(packet));
+    packet.tokensEstimated = estimateTokens(JSON.stringify(packet));
+    return packet.tokensEstimated <= budget;
+  };
+
+  // 固定字段本身放不下时明确报错；其余字段按预算贪心保留，问答对允许为零。
+  fits();
+  if (packet.tokensEstimated > budget) throw new RangeError('handoff token budget too small');
+
+  if (requirement) {
+    packet.requirement = requirement;
+    if (!fits()) {
+      let low = 0;
+      let high = requirement.length;
+      while (low < high) {
+        const mid = Math.ceil((low + high) / 2);
+        packet.requirement = clampText(requirement, mid);
+        if (fits()) low = mid;
+        else high = mid - 1;
+      }
+      packet.requirement = low > 0 ? clampText(requirement, low) : '';
+      fits();
+    }
   }
 
   const keyResults: string[] = [];
@@ -85,16 +114,28 @@ export function buildHandoff(store: Store, threadId: string, budgetTokens = 1600
     for (const match of m.text.matchAll(FILE_RE)) files.add(match[0]);
   }
 
-  const packet: HandoffPacket = {
-    threadId,
-    threadRef: '<quorum-thread://' + threadId + '>',
-    requirement,
-    exchanges,
-    keyResults: keyResults.slice(0, MAX_RESULTS),
-    files: [...files].slice(0, 50),
-    omitted: Math.max(0, messages.length - exchanges.length * 2),
-    tokensEstimated: 0,
-  };
-  packet.tokensEstimated = estimateTokens(JSON.stringify(packet));
+  for (let i = pairs.length - 1; i >= 0; i--) {
+    const pair = pairs[i];
+    const exchange = { q: clampText(pair.q.text, MAX_Q), a: pair.a ? clampText(pair.a.text, MAX_A) : '（无答复）' };
+    packet.exchanges.unshift(exchange);
+    packet.omitted = Math.max(0, messages.length - packet.exchanges.length * 2);
+    if (!fits()) {
+      packet.exchanges.shift();
+      packet.omitted = Math.max(0, messages.length - packet.exchanges.length * 2);
+      fits();
+    }
+  }
+
+  for (const result of keyResults.slice(0, MAX_RESULTS)) {
+    packet.keyResults.push(result);
+    if (!fits()) { packet.keyResults.pop(); fits(); }
+  }
+  for (const file of [...files].slice(0, 50)) {
+    packet.files.push(file);
+    if (!fits()) { packet.files.pop(); fits(); }
+  }
+
+  fits();
+  if (packet.tokensEstimated > budget) throw new RangeError('handoff token budget too small');
   return packet;
 }

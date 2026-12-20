@@ -19,6 +19,17 @@ export interface ReplayGuard {
 }
 
 const memoryReplay = new Map<string, number>();
+export function pruneMemoryReplay(nowMs = Date.now()): number {
+  let removed = 0;
+  for (const [key, expiresAt] of memoryReplay) {
+    if (expiresAt <= nowMs) { memoryReplay.delete(key); removed++; }
+  }
+  return removed;
+}
+
+// 唯一签名不会再次查询，不能只依赖 has() 顺手删除；定期清理避免进程内缓存无限增长。
+setInterval(() => { pruneMemoryReplay(); }, 60_000).unref?.();
+
 const memoryGuard: ReplayGuard = {
   has(key, nowMs) {
     const exp = memoryReplay.get(key);

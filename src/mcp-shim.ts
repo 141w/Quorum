@@ -17,7 +17,7 @@ const HUB_URL = (process.env.AGENT_HUB_URL ?? 'http://127.0.0.1:7676').replace(/
 const TOKEN = process.env.AGENT_HUB_TOKEN ?? '';
 
 /** 转发一次 JSON-RPC 调用到 Hub 的 /mcp 端点。 */
-async function hubRpc(method: string, params: unknown): Promise<Record<string, unknown>> {
+async function hubRpc(method: string, params: unknown, signal?: AbortSignal): Promise<Record<string, unknown>> {
   if (!TOKEN) throw new Error('缺少 AGENT_HUB_TOKEN 环境变量（该 Agent 接入 Hub 的凭证）');
   const res = await fetch(HUB_URL + '/mcp', {
     method: 'POST',
@@ -26,6 +26,7 @@ async function hubRpc(method: string, params: unknown): Promise<Record<string, u
       Authorization: 'Bearer ' + TOKEN,
     },
     body: JSON.stringify({ jsonrpc: '2.0', id: Date.now() % 2147483647, method, params }),
+    signal,
   });
   const text = await res.text();
   let body: { result?: Record<string, unknown>; error?: { message?: string } };
@@ -45,11 +46,11 @@ const server = new Server(
 
 server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: MCP_TOOLS }));
 
-server.setRequestHandler(CallToolRequestSchema, async (request) => {
+server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
   const name = request.params.name;
   const args = (request.params.arguments ?? {}) as Record<string, unknown>;
   try {
-    const result = await hubRpc('tools/call', { name, arguments: args });
+    const result = await hubRpc('tools/call', { name, arguments: args }, extra.signal);
     const content = Array.isArray(result.content) ? result.content : [];
     return {
       content: content as Array<{ type: 'text'; text: string }>,

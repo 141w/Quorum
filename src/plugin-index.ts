@@ -12,9 +12,9 @@
  *   ]
  * }
  */
-import { createHash, createPublicKey, verify as cryptoVerify } from 'node:crypto';
+import { createHash, createPublicKey, randomUUID, verify as cryptoVerify } from 'node:crypto';
 import { lookup as dnsLookup } from 'node:dns/promises';
-import { createWriteStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createWriteStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type RequestOptions } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { BlockList, isIP, type LookupFunction } from 'node:net';
@@ -22,7 +22,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { gunzipSync } from 'node:zlib';
-import { satisfies, validateRange } from './semver.js';
+import { parseVersion, satisfies, validateRange } from './semver.js';
 
 export interface IndexTarget {
   tarball: string;
@@ -82,6 +82,8 @@ export interface PluginIndex {
 
 const ID_PATTERN = /^[a-zA-Z0-9._-]+$/;
 export const MAX_INDEX_BYTES = 2 * 1024 * 1024;
+/** 索引缓存最多保留 24 小时；索引自带的 expiresAt 可更早使其失效。 */
+export const MAX_INDEX_CACHE_AGE_MS = 24 * 60 * 60 * 1000;
 export const MAX_TARBALL_BYTES = 50 * 1024 * 1024;
 export const MAX_TAR_EXTRACT_BYTES = 200 * 1024 * 1024;
 export const MAX_TAR_MEMBERS = 10_000;
@@ -100,6 +102,26 @@ for (const [addr, prefix] of [
 ] as Array<[string, number]>) NON_PUBLIC_NETS.addSubnet(addr, prefix, 'ipv6');
 
 const TARGET_KEY = /^[a-z0-9]+-(arm64|x64|amd64|armv7|universal)$/;
+
+function validateEntryVersion(entry: IndexEntry): void {
+  if (typeof entry.version !== 'string' || !parseVersion(entry.version)) {
+    throw new Error('索引项 version 非法: ' + entry.id);
+  }
+}
+
+export function validateIndexTimestamps(index: PluginIndex, now = Date.now()): void {
+  const issuedAt = index.issuedAt === undefined ? undefined : Date.parse(index.issuedAt);
+  const expiresAt = index.expiresAt === undefined ? undefined : Date.parse(index.expiresAt);
+  if (index.issuedAt !== undefined && (typeof index.issuedAt !== 'string' || !Number.isFinite(issuedAt))) {
+    throw new Error('索引 issuedAt 非法');
+  }
+  if (index.expiresAt !== undefined && (typeof index.expiresAt !== 'string' || !Number.isFinite(expiresAt))) {
+    throw new Error('索引 expiresAt 非法');
+  }
+  if (issuedAt !== undefined && issuedAt > now) throw new Error('索引尚未生效');
+  if (expiresAt !== undefined && expiresAt <= now) throw new Error('索引已过期');
+  if (issuedAt !== undefined && expiresAt !== undefined && expiresAt <= issuedAt) throw new Error('索引 expiresAt 必须晚于 issuedAt');
+}
 
 function validateTarget(target: IndexTarget, id: string, label: string): void {
   if (!target || typeof target.tarball !== 'string' || !isSecureUrl(target.tarball)) throw new Error('索引项 ' + label + ' 的 tarball 必须是 https: ' + id);
@@ -140,6 +162,9 @@ export function resolveInstallPlan(
   platform = platformKey(),
   options: { multiVersion?: boolean } = {},
 ): ResolvedInstall[] {
+  validateIndexTimestamps(index);
+  for (const entry of index.plugins) validateEntryVersion(entry);
+  if (version && !parseVersion(version)) throw new Error('版本非法: ' + version);
   type Constraint = { range: string; parent: string; optional: boolean };
   const constraints = new Map<string, Constraint[]>();
   const selected = new Map<string, IndexEntry>();
@@ -185,32 +210,52 @@ export function resolveInstallPlan(
     visit(root, 0);
     return plan;
   }
-  const addConstraints = (entry: IndexEntry): void => {
-    selected.set(entry.id, entry);
-    for (const dep of entry.dependencies ?? []) {
-      const list = constraints.get(dep.id) ?? [];
-      list.push({ range: dep.version ?? '', parent: entry.id, optional: dep.optional === true });
-      constraints.set(dep.id, list);
-    }
-  };
-  addConstraints(root);
+  selected.set(root.id, root);
   let changed = true;
   let rounds = 0;
-  while (changed && rounds++ < 32) {
+  while (changed) {
+    if (++rounds > index.plugins.length + 1) throw new Error('依赖解析未能收敛');
     changed = false;
+    constraints.clear();
+    const seen = new Set<string>();
+    const collect = (entry: IndexEntry): void => {
+      if (seen.has(entry.id)) return;
+      seen.add(entry.id);
+      for (const dep of entry.dependencies ?? []) {
+        const list = constraints.get(dep.id) ?? [];
+        list.push({ range: dep.version ?? '', parent: entry.id, optional: dep.optional === true });
+        constraints.set(dep.id, list);
+        const child = selected.get(dep.id);
+        if (child) collect(child);
+      }
+    };
+    collect(root);
+    let conflict: string | undefined;
     for (const [depId, list] of constraints) {
-      if (depId === root.id) continue;
+      if (depId === root.id) {
+        if (!list.every((c) => !c.range || satisfies(root.version, c.range))) {
+          const required = list.map((c) => c.parent + ' 要求 ' + (c.range || '任意版本'));
+          conflict = '依赖冲突 ' + depId + ': ' + required.join('；');
+        }
+        continue;
+      }
       const candidate = pick(depId, list.map((c) => c.range));
       if (!candidate) {
-        if (list.every((c) => c.optional)) continue;
+        if (list.every((c) => c.optional)) {
+          if (selected.delete(depId)) changed = true;
+          continue;
+        }
         const required = list.filter((c) => !c.optional).map((c) => c.parent + ' 要求 ' + (c.range || '任意版本'));
-        throw new Error('依赖冲突 ' + depId + ': ' + required.join('；'));
+        conflict = '依赖冲突 ' + depId + ': ' + required.join('；');
+        continue;
       }
       if (selected.get(depId)?.version !== candidate.version) {
-        addConstraints(candidate);
+        selected.set(depId, candidate);
         changed = true;
       }
     }
+    if (changed) continue;
+    if (conflict) throw new Error(conflict);
   }
   const plan: ResolvedInstall[] = [];
   const done = new Set<string>();
@@ -247,6 +292,8 @@ export function canonicalIndexPayload(index: PluginIndex): string {
     expiresAt: index.expiresAt ?? null,
     plugins: index.plugins,
     revoked: index.revoked ?? [],
+    // 仅在声明时纳入，保持旧版无 feed 签名兼容；新增或修改 feed 都会改变载荷。
+    ...(index.revocationFeed === undefined ? {} : { revocationFeed: index.revocationFeed }),
   });
 }
 
@@ -261,6 +308,7 @@ export function parseIndex(raw: unknown): PluginIndex {
     if (!entry || typeof entry !== 'object') throw new Error('索引项不是对象');
     const row = entry as IndexEntry;
     if (!ID_PATTERN.test(String(row.id ?? ''))) throw new Error('索引项 id 非法: ' + String(row.id));
+    validateEntryVersion(row);
     const key = row.id + '@' + row.version;
     if (seen.has(key)) throw new Error('索引项重复: ' + key);
     seen.add(key);
@@ -461,6 +509,7 @@ export async function fetchIndex(url: string, options: { publicKey?: string; key
   } else {
     index.verified = false;
   }
+  validateIndexTimestamps(index);
   return index;
 }
 
@@ -469,8 +518,18 @@ export function indexCachePath(home: string): string {
 }
 
 export function saveIndexCache(home: string, url: string, index: PluginIndex): void {
+  validateIndexTimestamps(index);
+  const existing = loadIndexCache(home);
+  if (existing?.verified && index.verified !== true) throw new Error('未验签索引不能覆盖已验签索引缓存');
   mkdirSync(home, { recursive: true });
-  writeFileSync(indexCachePath(home), JSON.stringify({ url, fetchedAt: new Date().toISOString(), verified: index.verified === true, index }, null, 2) + '\n', { mode: 0o600 });
+  const path = indexCachePath(home);
+  const temp = path + '.' + process.pid + '.' + randomUUID() + '.tmp';
+  try {
+    writeFileSync(temp, JSON.stringify({ url, fetchedAt: new Date().toISOString(), verified: index.verified === true, index }, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+    renameSync(temp, path);
+  } finally {
+    rmSync(temp, { force: true });
+  }
 }
 
 export function loadIndexCache(home: string): { url: string; fetchedAt: string; verified: boolean; index: PluginIndex } | null {
@@ -479,8 +538,13 @@ export function loadIndexCache(home: string): { url: string; fetchedAt: string; 
   try {
     const raw = JSON.parse(readFileSync(path, 'utf8')) as { url?: string; fetchedAt?: string; verified?: boolean; index?: PluginIndex };
     if (!raw.index || !Array.isArray(raw.index.plugins)) return null;
-    raw.index.verified = raw.verified === true;
-    return { url: raw.url ?? '', fetchedAt: raw.fetchedAt ?? '', verified: raw.verified === true, index: raw.index };
+    const fetchedAt = Date.parse(raw.fetchedAt ?? '');
+    const now = Date.now();
+    if (!Number.isFinite(fetchedAt) || fetchedAt > now || now - fetchedAt > MAX_INDEX_CACHE_AGE_MS) return null;
+    const index = parseIndex(raw.index);
+    validateIndexTimestamps(index, now);
+    index.verified = raw.verified === true;
+    return { url: raw.url ?? '', fetchedAt: raw.fetchedAt ?? '', verified: raw.verified === true, index };
   } catch { return null; }
 }
 

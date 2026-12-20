@@ -6,18 +6,22 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { createServer } from 'node:http';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const cli = join(root, 'dist', 'main.js');
-const { canonicalIndexPayload, resolveInstallPlan } = await import(join(root, 'dist', 'plugin-index.js'));
+const { canonicalIndexPayload, loadIndexCache, MAX_INDEX_CACHE_AGE_MS, parseIndex, resolveInstallPlan, saveIndexCache, validateIndexTimestamps, verifyIndexSignature } = await import(join(root, 'dist', 'plugin-index.js'));
+const { addPlugin } = await import(join(root, 'dist', 'plugins.js'));
 let failures = 0;
 function check(name, cond, extra) {
   if (cond) console.log('  ok  ' + name);
   else { failures++; console.log('  FAIL ' + name + (extra !== undefined ? ' → ' + JSON.stringify(extra) : '')); }
+}
+function errorText(fn) {
+  try { fn(); return ''; } catch (err) { return err instanceof Error ? err.message : String(err); }
 }
 function run(args, env) {
   return new Promise((resolve) => {
@@ -123,6 +127,75 @@ try {
   const multiPlan = resolveInstallPlan(conflictIndex, 'conflict-root', undefined, '0.2.0', undefined, { multiVersion: true });
   check('多版本共存计划保留两个版本', multiPlan.some((p) => p.entry.id === 'dep' && p.entry.version === '1.0.0') && multiPlan.some((p) => p.entry.id === 'dep' && p.entry.version === '2.0.0'), multiPlan.map((p) => p.entry.id + '@' + p.entry.version));
 
+  const target = { tarball: 'https://example.com/plugin.tgz', sha256: sha };
+  const malformedIndex = { schemaVersion: 1, plugins: [{ id: 'bad-version', version: '1.2.3garbage', runtime: 'bad-version', ...target }] };
+  check('索引项拒绝畸形版本', errorText(() => parseIndex(malformedIndex)).includes('version 非法'));
+  check('安装计划拒绝畸形版本', errorText(() => resolveInstallPlan(malformedIndex, 'bad-version', undefined, '0.2.0')).includes('version 非法'));
+  const badPluginSrc = join(work, 'bad-plugin-src');
+  mkdirSync(badPluginSrc, { recursive: true });
+  writeFileSync(join(badPluginSrc, 'plugin.json'), JSON.stringify({ ...plugin, id: 'bad-version', runtime: 'bad-version', version: '1.2.3garbage' }));
+  check('本地插件拒绝畸形版本', errorText(() => addPlugin(join(work, 'bad-plugin-home'), badPluginSrc)).includes('version 非法'));
+
+  const staleIndex = {
+    schemaVersion: 1,
+    plugins: [
+      { id: 'stale-root', version: '1.0.0', runtime: 'stale-root', ...target, dependencies: [{ id: 'a' }, { id: 'b' }] },
+      { id: 'a', version: '2.0.0', runtime: 'a', ...target, dependencies: [{ id: 'd', version: '>=2.0.0' }] },
+      { id: 'a', version: '1.0.0', runtime: 'a', ...target, dependencies: [{ id: 'd', version: '<2.0.0' }] },
+      { id: 'b', version: '1.0.0', runtime: 'b', ...target, dependencies: [{ id: 'a', version: '<2.0.0' }] },
+      { id: 'd', version: '2.0.0', runtime: 'd', ...target },
+      { id: 'd', version: '1.0.0', runtime: 'd', ...target },
+    ],
+  };
+  const stalePlan = resolveInstallPlan(staleIndex, 'stale-root', undefined, '0.2.0', 'linux-x64');
+  check('依赖重选不保留旧版本约束', stalePlan.some((p) => p.entry.id === 'a' && p.entry.version === '1.0.0') && stalePlan.some((p) => p.entry.id === 'd' && p.entry.version === '1.0.0') && !stalePlan.some((p) => p.entry.id === 'd' && p.entry.version === '2.0.0'), stalePlan.map((p) => p.entry.id + '@' + p.entry.version));
+  const cycleIndex = {
+    schemaVersion: 1,
+    plugins: [
+      { id: 'cycle-root', version: '1.0.0', runtime: 'cycle-root', ...target, dependencies: [{ id: 'cycle-dep' }] },
+      { id: 'cycle-dep', version: '1.0.0', runtime: 'cycle-dep', ...target, dependencies: [{ id: 'cycle-root', version: '>=1.0.0' }] },
+    ],
+  };
+  check('根插件参与依赖环检测', errorText(() => resolveInstallPlan(cycleIndex, 'cycle-root', undefined, '0.2.0')).includes('成环'));
+
+  const now = Date.now();
+  const validTimes = { issuedAt: new Date(now - 1000).toISOString(), expiresAt: new Date(now + 60_000).toISOString() };
+  check('有效时间窗通过', errorText(() => validateIndexTimestamps({ schemaVersion: 1, plugins: [], ...validTimes }, now)) === '');
+  check('过期索引被拒绝', errorText(() => validateIndexTimestamps({ schemaVersion: 1, plugins: [], expiresAt: new Date(now - 1).toISOString() }, now)).includes('已过期'));
+  check('尚未生效索引被拒绝', errorText(() => validateIndexTimestamps({ schemaVersion: 1, plugins: [], issuedAt: new Date(now + 60_000).toISOString() }, now)).includes('尚未生效'));
+  check('非法时间戳被拒绝', errorText(() => validateIndexTimestamps({ schemaVersion: 1, plugins: [], expiresAt: 'not-a-date' }, now)).includes('expiresAt 非法'));
+  const expiredCacheHome = join(work, 'expired-cache-home');
+  mkdirSync(expiredCacheHome, { recursive: true });
+  writeFileSync(join(expiredCacheHome, 'plugins-index.json'), JSON.stringify({ url: 'https://example.com/index.json', fetchedAt: new Date(now).toISOString(), verified: true, index: { schemaVersion: 1, plugins: [], expiresAt: new Date(now - 1).toISOString() } }));
+  check('过期索引缓存被忽略', loadIndexCache(expiredCacheHome) === null);
+  const staleCacheHome = join(work, 'stale-cache-home');
+  mkdirSync(staleCacheHome, { recursive: true });
+  writeFileSync(join(staleCacheHome, 'plugins-index.json'), JSON.stringify({ url: 'https://example.com/index.json', fetchedAt: new Date(now - MAX_INDEX_CACHE_AGE_MS - 1000).toISOString(), verified: true, index: { schemaVersion: 1, plugins: [] } }));
+  check('超时索引缓存被忽略', loadIndexCache(staleCacheHome) === null);
+  check('安装计划拒绝过期索引', errorText(() => resolveInstallPlan({ schemaVersion: 1, plugins: [], expiresAt: new Date(now - 1).toISOString() }, 'missing', undefined, '0.2.0')).includes('已过期'));
+
+  const publicKeyPem = readFileSync(publicKeyPath, 'utf8');
+  const feedIndex = { schemaVersion: 1, plugins: [], revoked: index.revoked, revocationFeed: 'https://example.com/revocations' };
+  feedIndex.signature = { algorithm: 'ed25519', keyId: 'test-key', value: sign(null, Buffer.from(canonicalIndexPayload(feedIndex)), privateKey).toString('base64') };
+  feedIndex.verified = true;
+  check('revocationFeed 纳入签名', verifyIndexSignature(feedIndex, publicKeyPem));
+  const tamperedFeedIndex = JSON.parse(JSON.stringify(feedIndex));
+  tamperedFeedIndex.revocationFeed = 'https://example.com/attacker';
+  check('篡改 revocationFeed 导致验签失败', !verifyIndexSignature(tamperedFeedIndex, publicKeyPem));
+  const guardedCacheHome = join(work, 'guarded-cache-home');
+  saveIndexCache(guardedCacheHome, 'https://example.com/index.json', feedIndex);
+  check('未验签快照不能覆盖已验签缓存', errorText(() => saveIndexCache(guardedCacheHome, 'https://example.com/index.json', { schemaVersion: 1, plugins: [], verified: false })).includes('未验签索引不能覆盖'));
+  check('覆盖被拒后原缓存保持已验签', loadIndexCache(guardedCacheHome)?.verified === true && loadIndexCache(guardedCacheHome)?.index.verified === true);
+
+  const atomicCacheHome = join(work, 'atomic-cache-home');
+  const atomicPath = join(atomicCacheHome, 'plugins-index.json');
+  saveIndexCache(atomicCacheHome, 'https://example.com/index.json', { schemaVersion: 1, plugins: [], verified: true });
+  const firstInode = statSync(atomicPath).ino;
+  saveIndexCache(atomicCacheHome, 'https://example.com/index.json', { schemaVersion: 1, plugins: [], verified: true });
+  check('缓存写入通过替换原子更新', statSync(atomicPath).ino !== firstInode);
+  check('缓存权限为 0600', (statSync(atomicPath).mode & 0o777) === 0o600);
+  check('缓存写入不残留临时文件', readdirSync(atomicCacheHome).every((name) => !name.endsWith('.tmp')));
+
   const rotate = await run(['plugin', 'key', 'rotate', 'test-key', 'rotated-key', '--public-key', publicKeyPath, '--home', home], env);
   check('密钥轮换成功', rotate.code === 0 && rotate.out.includes('rotated-key'), rotate.out);
   const audit = await run(['plugin', 'key', 'audit', '--home', home], env);
@@ -144,6 +217,13 @@ try {
   const badHash = await run(['plugin', 'install', 'demo-index', '--home', home2], { ...env, AGENT_HUB_HOME: home2 });
   // 没有索引缓存时应提示先 index；不依赖网络
   check('无缓存时拒绝安装', badHash.code !== 0 && badHash.out.includes('索引缓存'), badHash.out);
+  const originalSignature = index.signature;
+  index.expiresAt = new Date(Date.now() - 1000).toISOString();
+  index.signature = { algorithm: 'ed25519', keyId: 'test-key', value: sign(null, Buffer.from(canonicalIndexPayload(index)), privateKey).toString('base64') };
+  const expiredIndex = await run(['plugin', 'index', base + '/index.json', '--public-key', publicKeyPath, '--home', home], env);
+  check('拉取过期签名索引被拒绝', expiredIndex.code !== 0 && expiredIndex.out.includes('已过期'), expiredIndex.out);
+  delete index.expiresAt;
+  index.signature = originalSignature;
 } finally {
   server.close();
   rmSync(work, { recursive: true, force: true });

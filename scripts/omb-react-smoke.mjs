@@ -241,6 +241,33 @@ check('项目树：Quorum 默认会话 + 新建会话', read('web/app/WorkspaceT
 check('创建项目/工作区后自动打开 Quorum 默认会话', read('web/app/App.jsx').includes('await openWorkspaceMessage') && read('web/app/App.jsx').includes("onCreateProject") && read('web/app/NewWorkspaceDialog.jsx').includes("mode = 'workspace'") && read('web/app/NewWorkspaceDialog.jsx').includes('创建项目'));
 check('Quorum 默认会话走群聊巡检且不写入后端 agentIds', read('web/app/App.jsx').includes("omb.send('@quorum ") && read('web/app/App.jsx').includes("workspacePane?.defaultAgent === 'quorum'") && read('src/http.ts').includes("a.role === 'quorum'"));
 check('项目树与 ChatView 菜单无嵌套交互按钮', read('web/app/WorkspaceTree.jsx').includes('variant="workspace-agent-item"') && read('web/app/ChatView.jsx').includes('variant="agent-menu-item"') && read('web/app/chat-theme.ts').includes("'variant:agent-menu-item'"));
+const workspaceAgentsBlock = app.match(/const workspaceAgents = useMemo\(\(\) => \{[\s\S]*?\n  \}, \[workspacePane, workspaceKey, omb\.members\]\);/)?.[0] || '';
+check('OCR M291: 受管工作区成员只按 agentIds 过滤', workspaceAgentsBlock.includes('workspaceDetail?.agentIds') && workspaceAgentsBlock.includes('memberIds.has(String(agent.id))') && workspaceAgentsBlock.includes('memberIds ? snapshot.filter'));
+
+const workspaceGroupBlock = app.match(/const workspaceGroupMessages = useMemo\(\(\) => \{[\s\S]*?\n  \}, \[omb\.messages, workspaceAgentKeys\]\);/)?.[0] || '';
+check('OCR M292: 工作区群聊保留用户消息回显', workspaceGroupBlock.includes("token.type === 'bubble-user'") && workspaceGroupBlock.includes("name: '你'"));
+
+const notificationBlock = app.match(/async function openNotification\(item\) \{[\s\S]*?\n  \}/)?.[0] || '';
+check('OCR M293: 通知打开线程前关闭覆盖层和工作区', notificationBlock.includes('closeNativeView') && notificationBlock.includes('setSettingsOpen(false)') && notificationBlock.includes('setMarketOpen(false)') && notificationBlock.includes('setWorkspacePane(null)') && notificationBlock.includes('omb.openThread'));
+
+const nativeStateBlock = app.match(/const onState = \(state\) => \{[\s\S]*?\n    \};/)?.[0] || '';
+check('OCR M294: 原生状态成功更新会清除旧错误', nativeStateBlock.includes('const nextErr = err') && nativeStateBlock.includes('Boolean(state.needsAccessibility)') && !nativeStateBlock.includes('prev.route.error && !err'));
+
+const nativeInitBlock = app.match(/useEffect\(\(\) => \{\n    if \(!native\) return undefined;\n    const slot[\s\S]*?\n  \}, \[native\]\);/)?.[0] || '';
+check('OCR M295: 原生初始化忽略过期完成', nativeInitBlock.includes('let alive = true') && nativeInitBlock.includes('if (!alive) return') && nativeInitBlock.includes('alive = false') && nativeInitBlock.includes('prev.agent.id !== native.agent.id'));
+
+const handoffHelper = app.match(/function latestHandoffThread\(threads, agentId\) \{[\s\S]*?\n\}/)?.[0] || '';
+const workspaceSendBlock = app.match(/async function sendWorkspaceMessage\(text\) \{[\s\S]*?\n  \}/)?.[0] || '';
+check('OCR M296: handoff 只路由到当前工作区 Agent', handoffHelper.includes('String(t.toAgent) === String(agentId)') && workspaceSendBlock.includes('latestHandoffThread(workspaceServerThreads, workspacePane?.focusAgent?.id || workspacePane?.defaultAgent)'));
+
+const statusBar = read('web/app/StatusBar.jsx');
+check('OCR M297: 状态栏优先使用实时 snapshot', statusBar.includes('hub.quorum_enabled ?? q.enabled') && statusBar.includes('hub.quorum_running ?? q.running'));
+
+const marketShotBlock = market.match(/function MarketShot\(\{ src \}\) \{[\s\S]*?\n  return data/)?.[0] || '';
+const shotClearAt = marketShotBlock.indexOf("setData('');");
+const shotGuardAt = marketShotBlock.indexOf('if (!src)');
+check('OCR M288: MarketShot 换图与失败都会清空旧截图', shotClearAt >= 0 && shotGuardAt > shotClearAt && marketShotBlock.includes(".catch(() => { if (alive) setData(''); })"));
+
 const dedupContext = {
   console,
   window: {

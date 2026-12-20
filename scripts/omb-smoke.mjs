@@ -7,6 +7,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
 const WEB = join(ROOT, 'web');
@@ -16,7 +17,288 @@ function check(name, cond, extra) {
   if (!cond) failures++;
 }
 
-function main() {
+async function behaviorTests({js, data}) {
+  console.log('12) MEDIUM 行为回归');
+  const quiet = {log() {}, warn() {}, error() {}};
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  const makeDataContext = (shell) => {
+    const context = {console: quiet, window: {shell}, Date, Map, Set, Promise};
+    vm.createContext(context);
+    vm.runInContext(data, context);
+    return context;
+  };
+  const shell = {
+    plugins: async () => [],
+    statusSnapshot: async () => ({agents: [], hub: {}}),
+    getHosts: async () => ({agents: [], terminals: []}),
+    snapshot: async () => ({agents: [], hub: {online: true}, groupMessages: []}),
+    threads: async () => [],
+    getThread: async () => ({messages: []}),
+  };
+
+  // M157：线程日期条必须跟随消息自己的 createdAt，而不是今天。
+  const dateContext = makeDataContext({...shell});
+  const dayAgo = (days) => {
+    const d = new Date();
+    d.setDate(d.getDate() - days);
+    d.setHours(12, 0, 0, 0);
+    return d.toISOString();
+  };
+  dateContext.window.shell.getThread = async () => ({messages: [
+    {id: 'a', from: 'human', text: 'a', createdAt: dayAgo(3)},
+    {id: 'b', from: 'worker', text: 'b', createdAt: dayAgo(2)},
+  ]});
+  const threadTokens = await dateContext.window.__ombData.loadThreadMessages('t1');
+  const threadDays = threadTokens.filter((token) => token.type === 'day').map((token) => token.text);
+  check('M157 线程按真实日期生成多个分隔条', threadDays.length === 2 && !threadDays.includes('今天'), threadDays);
+
+  // M224：聚合状态必须服从 busy > failed > waiting > done > idle。
+  const rankContext = makeDataContext({...shell});
+  const rankAgents = [
+    {id: 'claude-main', display_name: 'Claude', runtime: 'claude', state: 'waiting'},
+    {id: 'claude-consult', display_name: 'Claude Consult', runtime: 'claude', state: 'busy'},
+  ];
+  rankContext.window.shell.statusSnapshot = async () => ({agents: rankAgents, hub: {}});
+  let roster = await rankContext.window.__ombData.loadAgents();
+  check('M224 busy 聚合高于 waiting', roster.find((agent) => agent.runtime === 'claude')?.state === 'busy');
+  rankAgents[1].state = 'failed';
+  roster = await rankContext.window.__ombData.loadAgents();
+  check('M224 failed 聚合高于 waiting', roster.find((agent) => agent.runtime === 'claude')?.state === 'failed');
+
+  // M225：插件加载失败不能缓存成一个永久空 Promise。
+  const pluginContext = makeDataContext({...shell});
+  let pluginCalls = 0;
+  pluginContext.window.shell.plugins = async () => {
+    pluginCalls++;
+    if (pluginCalls === 1) throw new Error('temporary');
+    return [{id: 'plugin-a', runtime: 'plugin-a', terminal: true}];
+  };
+  const firstPlugins = await pluginContext.window.__quorumPluginMeta.load();
+  const secondPlugins = await pluginContext.window.__quorumPluginMeta.load();
+  check('M225 插件失败后下一次加载会重试', firstPlugins.length === 0 && secondPlugins.length === 1 && pluginCalls === 2);
+
+  // M303：线程列表失败返回 null，useOmb 才能保留上一次成功数据。
+  const fallbackContext = makeDataContext({...shell});
+  fallbackContext.window.shell.threads = async () => { throw new Error('offline'); };
+  check('M303 线程列表失败不伪装成合法空列表', await fallbackContext.window.__ombData.loadThreads() === null);
+
+  // M298：bridge 只把浏览器预览的缺失 API 当作空列表，运行错误必须上抛。
+  const previousWindow = globalThis.window;
+  try {
+    globalThis.window = {shell: {}, __ombData: {loadAgents: async () => { throw new Error('offline'); }}};
+    const bridge = await import('../web/app/bridge.js?medium-behavior');
+    let rejected = false;
+    try { await bridge.loadAgents(); } catch { rejected = true; }
+    check('M298 bridge 上抛运行错误而不是返回空数组', rejected);
+    globalThis.window.__ombData.loadAgents = async () => null;
+    check('M298 bridge 保留显式 null 结果', await bridge.loadAgents() === null);
+    globalThis.window = {__ombData: {}};
+    check('M298 浏览器预览缺 API 才回落空数组', JSON.stringify(await bridge.loadAgents()) === '[]');
+    globalThis.window = {shell: {}, __ombData: {}};
+    check('M298 壳内缺 API 不伪装成空数据', await bridge.loadAgents() === null);
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  }
+
+  // M153/M156/M226：直接执行 legacy omb.js 的发送与原生路由函数。
+  let instrumented = js.replace('  void boot();', '');
+  const marker = '\n})();';
+  const markerAt = instrumented.lastIndexOf(marker);
+  check('M153/M156/M226 legacy 测试注入口可用', markerAt >= 0);
+  if (markerAt >= 0) {
+    instrumented = instrumented.slice(0, markerAt) + '\n  window.__mediumTest = {send, showAgentNative, navigate: (kind) => { selectedKind = kind; if (kind !== "quorum") { currentThreadId = kind; groupLoadToken = null; } }};\n})();' + instrumented.slice(markerAt + marker.length);
+    const nodes = new Map();
+    const makeNode = () => ({
+      hidden: false, style: {}, value: '', textContent: '', className: '', children: [],
+      scrollHeight: 100, scrollTop: 0, clientHeight: 100,
+      appendChild(child) { this.children.push(child); },
+      getBoundingClientRect() { return {x: 0, y: 0, width: 100, height: 100}; },
+    });
+    const document = {
+      querySelector(selector) { if (!nodes.has(selector)) nodes.set(selector, makeNode()); return nodes.get(selector); },
+      createElement() { return makeNode(); },
+      documentElement: {dataset: {}},
+    };
+    let refreshCalls = 0;
+    const legacyWindow = {
+      shell: {openDesktopPane: async () => ({ok: true})},
+      __ombData: {send: async () => false, loadMessages: async () => { refreshCalls++; return []; }},
+      addEventListener() {},
+    };
+    const legacyContext = {console: quiet, window: legacyWindow, document, setTimeout, clearTimeout, requestAnimationFrame() {}};
+    vm.createContext(legacyContext);
+    vm.runInContext(instrumented, legacyContext);
+    const input = document.querySelector('#composerInput');
+    const column = document.querySelector('#chatColumn');
+    input.value = 'keep this draft';
+    await legacyWindow.__mediumTest.send();
+    check('M153 send false 恢复草稿并标记乐观气泡', input.value === 'keep this draft' && column.children.at(-1)?.textContent.includes('发送失败'));
+
+    let resolveSend;
+    refreshCalls = 0;
+    legacyWindow.__ombData.send = () => new Promise((resolve) => { resolveSend = resolve; });
+    input.value = 'old destination';
+    const pendingSend = legacyWindow.__mediumTest.send();
+    legacyWindow.__mediumTest.navigate('thread');
+    resolveSend(true);
+    await pendingSend;
+    check('M226 发送期间导航后旧群聊响应不刷新新视图', refreshCalls === 0 && input.value === '');
+
+    let desktopKey = '';
+    legacyWindow.shell.openDesktopPane = async (key) => { desktopKey = key; return {ok: true}; };
+    legacyWindow.__ombData.openAgentNative = async () => ({mode: 'desktop', desktopKey: 'dsh'});
+    await legacyWindow.__mediumTest.showAgentNative({id: 'dsh-main', runtime: 'dsh', display_name: 'DSH'});
+    check('M156 桌面路由使用 registry desktopKey', desktopKey === 'dsh');
+  }
+
+  // ChatView 的轻量 hook 运行时：真实执行组件状态、effect 与事件回调。
+  const {build} = await import('esbuild');
+  const bundled = await build({entryPoints: [join(ROOT, 'web/app/ChatView.jsx')], bundle: true, write: false, format: 'cjs', platform: 'node', external: ['react', '@astryxdesign/*'], logLevel: 'silent'});
+  const createChatHarness = (windowObj) => {
+    const slotsByComponent = new Map();
+    const timers = new Map();
+    let timerId = 0;
+    const React = {
+      createElement: (type, props, ...children) => ({type, props: {...props, children}}),
+      memo: (component) => component,
+      useRef: (initial) => { const i = cursor++; if (!slots[i]) slots[i] = {current: initial}; return slots[i]; },
+      useState: (initial) => {
+        const i = cursor++;
+        if (!slots[i]) slots[i] = {value: typeof initial === 'function' ? initial() : initial};
+        return [slots[i].value, (next) => {
+          const value = typeof next === 'function' ? next(slots[i].value) : next;
+          if (!Object.is(value, slots[i].value)) { slots[i].value = value; dirty = true; }
+        }];
+      },
+      useMemo: (fn) => fn(),
+      useEffect: (fn, deps) => {
+        const i = cursor++;
+        const previous = slots[i];
+        if (!previous || !deps || !previous.deps || deps.some((dep, index) => !Object.is(dep, previous.deps[index]))) {
+          slots[i] = {deps, cleanup: previous?.cleanup};
+          effects.push(() => { slots[i].cleanup?.(); slots[i].cleanup = fn(); });
+        }
+      },
+    };
+    React.default = React;
+    let slots = [], cursor = 0, dirty = false, effects = [];
+    const module = {exports: {}};
+    const context = {
+      module, exports: module.exports, console: quiet, window: windowObj, Date,
+      document: {createElement: () => ({}), addEventListener() {}, removeEventListener() {}},
+      Element: class Element {}, requestAnimationFrame() {},
+      setTimeout: (fn, ms) => { const id = ++timerId; timers.set(id, {fn, ms}); return id; },
+      clearTimeout: (id) => timers.delete(id), setInterval: () => 0, clearInterval() {},
+      require: (id) => id === 'react' ? React : new Proxy({}, {get: (_target, key) => key === '__esModule' ? true : String(key)}),
+    };
+    vm.runInNewContext(bundled.outputFiles[0].text, context);
+    const ChatView = module.exports.default;
+    const renderComponent = (Component, props) => {
+      if (!slotsByComponent.has(Component)) slotsByComponent.set(Component, []);
+      slots = slotsByComponent.get(Component);
+      let tree;
+      for (let pass = 0; pass < 10; pass++) {
+        cursor = 0; dirty = false; effects = [];
+        tree = Component(props);
+        for (const effect of effects) effect();
+        if (!dirty) break;
+      }
+      return tree;
+    };
+    return {
+      render: (props) => renderComponent(ChatView, props),
+      renderPicker: (Picker, props) => renderComponent(Picker, props),
+      timers,
+      runTimer: (ms) => { const entry = Array.from(timers.entries()).find(([, timer]) => timer.ms === ms); if (!entry) return false; timers.delete(entry[0]); entry[1].fn(); return true; },
+    };
+  };
+  const walk = (node, predicate, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (Array.isArray(node)) { for (const child of node) walk(child, predicate, out); return out; }
+    if (predicate(node)) out.push(node);
+    for (const child of node.props?.children || []) walk(child, predicate, out);
+    return out;
+  };
+  const textOf = (node) => {
+    if (node == null || typeof node === 'boolean') return '';
+    if (typeof node !== 'object') return String(node);
+    if (Array.isArray(node)) return node.map(textOf).join('');
+    return (node.props?.children || []).map(textOf).join('');
+  };
+  const baseProps = {view: {kind: 'group'}, messages: [], quorum: {snapshot: {hub: {quorum_enabled: true}}}, members: [], threads: [], send: async () => true, loading: false, model: 'model-a'};
+
+  const busyHarness = createChatHarness({shell: {}});
+  let chatTree = busyHarness.render({...baseProps, members: [{id: 'unrelated', state: 'busy'}], workspace: {key: 'ws-a', agents: [{id: 'mine', state: 'idle'}]}});
+  check('M301 工作区不受其他项目忙碌 Agent 影响', walk(chatTree, (node) => node.props?.['data-thinking-timer']).length === 0);
+  chatTree = busyHarness.render({...baseProps, view: {kind: 'thread', id: 't1'}, threads: [{id: 't1', fromAgent: 'mine', toAgent: 'peer', state: 'done'}], members: [{id: 'mine', state: 'idle'}, {id: 'peer', state: 'idle'}, {id: 'unrelated', state: 'busy'}]});
+  check('M301 线程不受无关 Agent 忙碌影响', walk(chatTree, (node) => node.props?.['data-thinking-timer']).length === 0);
+  chatTree = busyHarness.render({...baseProps, members: [{id: 'unrelated', state: 'busy'}]});
+  check('M301 群聊仍显示全局忙碌状态', walk(chatTree, (node) => node.props?.['data-thinking-timer']).length === 1);
+
+  const resetHarness = createChatHarness({shell: {}});
+  let resetProps = {...baseProps};
+  chatTree = resetHarness.render(resetProps);
+  walk(chatTree, (node) => node.props?.id === 'composerInput')[0].props.onChange('thread draft', {target: {selectionStart: 11}});
+  chatTree = resetHarness.render(resetProps);
+  check('M302 当前目的地可编辑草稿', walk(chatTree, (node) => node.props?.id === 'composerInput')[0].props.value === 'thread draft');
+  resetProps = {...resetProps, view: {kind: 'thread', id: 't2'}, threads: [{id: 't2', state: 'done'}]};
+  chatTree = resetHarness.render(resetProps);
+  check('M302 切换线程后清空上一目的地草稿', walk(chatTree, (node) => node.props?.id === 'composerInput')[0].props.value === '');
+
+  const identityHarness = createChatHarness({shell: {}});
+  let resolveIdentitySend;
+  let identityProps = {...baseProps, send: () => new Promise((resolve) => { resolveIdentitySend = resolve; })};
+  chatTree = identityHarness.render(identityProps);
+  walk(chatTree, (node) => node.props?.id === 'composerInput')[0].props.onChange('old view', {target: {selectionStart: 8}});
+  chatTree = identityHarness.render(identityProps);
+  walk(chatTree, (node) => node.props?.label === '发送')[0].props.onClick();
+  identityProps = {...identityProps, view: {kind: 'thread', id: 't3'}, threads: [{id: 't3', state: 'done'}]};
+  chatTree = identityHarness.render(identityProps);
+  resolveIdentitySend(true);
+  await flush();
+  chatTree = identityHarness.render(identityProps);
+  check('M302 旧发送完成不会锁定或污染新视图', walk(chatTree, (node) => node.props?.['data-thinking-timer']).length === 0 && walk(chatTree, (node) => node.props?.id === 'composerInput')[0].props.value === '');
+
+  const saveHarnessWindow = {shell: {quorumModels: async () => ({current: {providerId: 'hub', baseUrl: 'https://example.test', models: ['model-a']}, options: [{providerId: 'hub', value: 'model-b', label: 'Model B'}]})}};
+  const saveHarness = createChatHarness(saveHarnessWindow);
+  chatTree = saveHarness.render(baseProps);
+  const picker = walk(chatTree, (node) => typeof node.type === 'function' && node.type.name === 'ModelPickerPill')[0];
+  let pickerTree = saveHarness.renderPicker(picker.type, {model: 'model-a'});
+  await flush();
+  pickerTree = saveHarness.renderPicker(picker.type, {model: 'model-a'});
+  walk(pickerTree, (node) => node.props?.variant === 'ctl-pill')[0].props.onClick();
+  pickerTree = saveHarness.renderPicker(picker.type, {model: 'model-a'});
+  const pickModel = () => walk(pickerTree, (node) => node.props?.['data-model-row'] && node.props?.label === 'Model B')[0].props.onClick();
+  pickModel();
+  await flush();
+  pickerTree = saveHarness.renderPicker(picker.type, {model: 'model-a'});
+  check('M299 缺失 save API 不关闭模型选择器', textOf(pickerTree).includes('当前环境不支持切换模型'));
+  saveHarnessWindow.shell.saveQuorumModel = async () => ({ok: false, error: 'backend rejected'});
+  pickModel();
+  await flush();
+  pickerTree = saveHarness.renderPicker(picker.type, {model: 'model-a'});
+  check('M299 save 失败响应不关闭模型选择器', textOf(pickerTree).includes('backend rejected'));
+  saveHarnessWindow.shell.saveQuorumModel = async () => undefined;
+  pickModel();
+  await flush();
+  pickerTree = saveHarness.renderPicker(picker.type, {model: 'model-a'});
+  check('M299 缺失成功响应不关闭模型选择器', textOf(pickerTree).includes('保存失败'));
+
+  const timeoutHarness = createChatHarness({shell: {}});
+  chatTree = timeoutHarness.render(baseProps);
+  walk(chatTree, (node) => node.props?.id === 'composerInput')[0].props.onChange('hello', {target: {selectionStart: 5}});
+  chatTree = timeoutHarness.render(baseProps);
+  walk(chatTree, (node) => node.props?.label === '发送')[0].props.onClick();
+  await flush();
+  chatTree = timeoutHarness.render(baseProps);
+  for (let i = 0; i < 3; i++) chatTree = timeoutHarness.render({...baseProps, messages: [{type: 'day', text: 'poll ' + i}]});
+  const timeoutCount = Array.from(timeoutHarness.timers.values()).filter((timer) => timer.ms === 120000).length;
+  check('M300 轮询消息变化不重置 120 秒思考超时', timeoutCount === 1);
+  check('M300 超时后移除思考行', timeoutHarness.runTimer(120000) && timeoutHarness.render(baseProps) && walk(timeoutHarness.render(baseProps), (node) => node.props?.['data-thinking-timer']).length === 0);
+}
+
+async function main() {
   let src = '';
   try { src = readFileSync(join(ROOT, 'src', 'http.ts'), 'utf8'); } catch { /* x */ }
   let html = '', css = '', js = '';
@@ -74,7 +356,7 @@ function main() {
   check('statusSnapshot 失败返回 null 且合法空列表返回 []', data.includes("if (!snap) return null;") && data.includes("if (rawAgents.length === 0 && probes.length === 0) return [];"));
   check('omb.js 用适配器渲染 roster', js.includes('window.__ombData.loadAgents'));
   check('shell roster 空数组有效且失败保留缓存', js.includes("let rosterDataCache = null") && js.includes("all = rosterDataCache || rosterCache") && js.includes("if (Array.isArray(loaded))"));
-  check('omb.js 发送走 shell.sendGroupMessage', js.includes('window.__ombData.send'));
+  check('omb.js 发送走 shell.sendGroupMessage', js.includes('window.__ombData?.send'));
   let win = '';
   try { win = readFileSync(join(ROOT, 'shell/src/main/window.ts'), 'utf8'); } catch { check('读取 window.ts', false); }
   // OMB 前端已迁到 React/Astryx：壳只加载 app.html，不再保留 --view=legacy 回退。
@@ -408,7 +690,8 @@ function main() {
   check('F13 插入后补发 input 事件（@ 模板才唤起提及菜单）', /setSelectionRange\(caret, caret\)[\s\S]{0,300}dispatchEvent\(new Event\('input', \{ bubbles: true \}\)\)/.test(plusInsertBody));
   check('F13 菜单支持 Esc 关闭并把焦点还给按钮', /function closePlusMenu\(restoreFocus\)[\s\S]{0,260}if \(restoreFocus\) btn\.focus\(\)/.test(js) && /e\.key === 'Escape'[^\n]*closePlusMenu\(true\)/.test(js));
   check('F12 只有 Tab 才切回键盘焦点（点完接着打字不炸出高亮）', /addEventListener\('keydown', \(e\) => \{ if \(e\.key === 'Tab'\) paint\('key'\); \}, true\)/.test(js));
+  await behaviorTests({js, data});
   console.log(failures === 0 ? '\nomb-smoke: 全部通过' : '\nomb-smoke: ' + failures + ' 项失败');
   process.exit(failures === 0 ? 0 : 1);
 }
-main();
+main().catch((err) => { console.error(err); process.exit(1); });

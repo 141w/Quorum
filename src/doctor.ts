@@ -1,14 +1,15 @@
 /**
  * 交付前自检：把“新机器/新同事能否跑起来”需要检查的东西一次列清楚。
- * 只读为主；loadConfig 可能在配置缺失时补一份空配置（与 serve 一致）。
+ * 只读诊断：配置缺失时只报告，不创建文件。
  */
 import { spawnSync } from 'node:child_process';
 import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { configPath, HUB_VERSION, loadConfig, peekConfig, piCliPath, resolveAgent } from './config.js';
-import { fetchHealth, isPortOpen, isServiceLoaded, servicePaths } from './service.js';
-import { readQuorumModelSetup } from './quorum.js';
+import { configPath, HUB_VERSION, peekConfig, piCliPath, resolveAgent } from './config.js';
+import { fetchHealth, isPortOpen, isServiceLoaded, serviceEnvironment, servicePaths } from './service.js';
+import { PI_HUB_PROVIDER } from './quorum.js';
+import type { HubConfig } from './types.js';
 
 export type DoctorLevel = 'ok' | 'warn' | 'fail';
 
@@ -41,21 +42,70 @@ function repoRoot(): string {
   return resolve(dirname(fileURLToPath(import.meta.url)), '..');
 }
 
-function newestMtime(dir: string): number {
-  let max = 0;
-  if (!existsSync(dir)) return max;
+function sourceFiles(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  const files: string[] = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const p = join(dir, entry.name);
-    if (entry.isDirectory()) max = Math.max(max, newestMtime(p));
-    else if (entry.isFile() && /\.(ts|tsx)$/.test(entry.name)) {
-      try { max = Math.max(max, statSync(p).mtimeMs); } catch { /* 忽略 */ }
-    }
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) files.push(...sourceFiles(path));
+    else if (entry.isFile() && /\.tsx?$/.test(entry.name)) files.push(path);
   }
-  return max;
+  return files;
+}
+
+/** 每个 src 文件都必须有对应且不旧于它的 dist 输出；不能只看 main.js。 */
+export function buildFreshness(root: string): { level: DoctorLevel; message: string } {
+  const srcDir = join(root, 'src');
+  const distDir = join(root, 'dist');
+  const missing: string[] = [];
+  const stale: string[] = [];
+  for (const source of sourceFiles(srcDir)) {
+    const output = join(distDir, relative(srcDir, source).replace(/\.tsx?$/, '.js'));
+    if (!existsSync(output)) { missing.push(relative(root, output)); continue; }
+    try {
+      if (statSync(source).mtimeMs > statSync(output).mtimeMs + 1000) stale.push(relative(root, source));
+    } catch { missing.push(relative(root, output)); }
+  }
+  if (missing.length) return { level: 'fail', message: 'dist 缺少编译产物：' + missing.slice(0, 3).join('、') + (missing.length > 3 ? ' 等' : '') };
+  if (stale.length) return { level: 'warn', message: 'dist 旧于对应 src：' + stale.slice(0, 3).join('、') + (stale.length > 3 ? ' 等' : '') + '（先 npm run build）' };
+  return { level: 'ok', message: 'dist 编译产物齐全且不旧于对应 src' };
 }
 
 function safeJson(path: string): Record<string, unknown> | null {
   try { return JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>; } catch { return null; }
+}
+
+function parseEnvText(text: string): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const match = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
+    if (!match || Object.hasOwn(env, match[1])) continue;
+    let value = match[2] ?? '';
+    if (value.length >= 2 && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))) value = value.slice(1, -1);
+    env[match[1]] = value;
+  }
+  return env;
+}
+
+/** doctor 只读探测模型配置，不触发 readQuorumModelSetup 的旧格式迁移写盘。 */
+function quorumModelStatus(cfg: HubConfig): { configured: boolean; model: string; agentDir: string } {
+  const agentDir = cfg.quorum.agentDir ?? join(cfg.home, 'pi');
+  const provider = cfg.quorum.provider || PI_HUB_PROVIDER;
+  const model = cfg.quorum.model ?? '';
+  try {
+    const file = JSON.parse(readFileSync(join(agentDir, 'models.json'), 'utf8')) as { providers?: Record<string, { baseUrl?: string; apiKey?: string; apiKeyEnv?: string; models?: unknown[] }> };
+    const entry = file.providers?.[provider];
+    const rawKey = String(entry?.apiKey ?? '').trim();
+    const envMatch = /^\$\{?([A-Z][A-Z0-9_]*)\}?$/.exec(rawKey);
+    const explicitEnv = String(entry?.apiKeyEnv ?? '').trim();
+    const apiKeyEnv = envMatch?.[1] ?? (!rawKey && /^[A-Z][A-Z0-9_]*$/.test(explicitEnv) ? explicitEnv : '');
+    const models = Array.isArray(entry?.models) ? entry.models.map((item) => typeof item === 'string' ? item.trim() : (item && typeof item === 'object' ? String((item as { id?: unknown }).id ?? '').trim() : '')).filter(Boolean) : [];
+    return { configured: Boolean(entry?.baseUrl && (rawKey || apiKeyEnv) && models.includes(model)), model, agentDir };
+  } catch {
+    return { configured: false, model, agentDir };
+  }
 }
 
 export async function runDoctor(home: string, _opts: { json?: boolean } = {}): Promise<DoctorResult> {
@@ -77,16 +127,14 @@ export async function runDoctor(home: string, _opts: { json?: boolean } = {}): P
     // 打包版没有 src/ 可比对，只要入口在就算正常。
     add('dist', 'ok', '已打包布局：' + packagedMain);
   } else {
-    const srcNewest = newestMtime(join(root, 'src'));
-    const distMtime = statSync(distMain).mtimeMs;
-    if (srcNewest > distMtime + 1000) add('dist', 'warn', 'dist 比 src 旧，先 npm run build');
-    else add('dist', 'ok', 'dist/main.js 存在且不旧于 src');
+    const freshness = buildFreshness(root);
+    add('dist', freshness.level, freshness.message);
   }
 
   // 3. 配置
   // loadConfig 在文件缺失时会创建它，所以"之前是否存在"必须先记下来，
   // 否则下面的 existsSync 永远为真，未初始化 home 会被报成"权限正常"。
-  let cfg: ReturnType<typeof loadConfig> | null = null;
+  let cfg: HubConfig | null = null;
   const hadConfigFile = existsSync(configPath(home));
   try {
     // 用只读的 peekConfig：loadConfig 在文件缺失时会创建 hub.json，
@@ -147,16 +195,28 @@ export async function runDoctor(home: string, _opts: { json?: boolean } = {}): P
   // 7. 服务
   const paths = servicePaths(home);
   const loaded = isServiceLoaded(paths);
+  const serviceEnv = loaded ? serviceEnvironment(paths) : null;
   if (!existsSync(paths.plistPath)) add('service', 'warn', '未安装 LaunchAgent（agent-hub service install）');
   else if (!loaded) add('service', 'warn', 'plist 已存在但服务未加载（agent-hub service start）');
   else add('service', 'ok', 'LaunchAgent 已加载：' + paths.label);
 
   // 8. 数据目录
-  try {
-    accessSync(home, constants.W_OK);
-    add('data', 'ok', 'home 可写：' + home);
-  } catch {
-    add('data', 'fail', 'home 不可写：' + home);
+  if (!existsSync(home)) {
+    let parent = resolve(home);
+    while (!existsSync(parent) && dirname(parent) !== parent) parent = dirname(parent);
+    try {
+      accessSync(parent, constants.W_OK);
+      add('data', 'warn', 'home 尚未创建；最近已有父目录可写：' + parent);
+    } catch {
+      add('data', 'fail', 'home 尚未创建且父目录不可写：' + parent);
+    }
+  } else {
+    try {
+      accessSync(home, constants.W_OK);
+      add('data', 'ok', 'home 可写：' + home);
+    } catch {
+      add('data', 'fail', 'home 不可写：' + home);
+    }
   }
   add('db', existsSync(join(home, 'hub.db')) ? 'ok' : 'warn', existsSync(join(home, 'hub.db')) ? 'hub.db 存在' : 'hub.db 尚未创建（首次启动会自动建）');
 
@@ -172,7 +232,10 @@ export async function runDoctor(home: string, _opts: { json?: boolean } = {}): P
   }
   // pi-consult 默认走 openrouter；launchd 不继承 shell 环境，必须显式放进 env 文件。
   if (cfg) {
-    const hasEnvKey = (key: string): boolean => (typeof process.env[key] === 'string' && process.env[key] !== '') || new RegExp('^' + key + '=', 'm').test(envText);
+    const fileEnv = parseEnvText(envText);
+    const hasEnvKey = (key: string): boolean => loaded
+      ? Boolean(serviceEnv?.[key])
+      : Boolean(fileEnv[key]);
     for (const a of cfg.agents) {
       const args = a.wake?.args ?? [];
       // indexOf 未命中时返回 -1，args[-1+1] 会误读 args[0]（通常是 -p 或子命令）。
@@ -186,7 +249,7 @@ export async function runDoctor(home: string, _opts: { json?: boolean } = {}): P
 
   // 9b. Quorum 启用但模型未配置：只查 openrouter 环境变量会漏掉 pi/models.json 这条路。
   if (cfg?.quorum.enabled) {
-    const setup = readQuorumModelSetup(cfg);
+    const setup = quorumModelStatus(cfg);
     add('quorum-model', setup.configured ? 'ok' : 'warn',
       setup.configured
         ? 'Quorum 模型已配置：' + setup.model

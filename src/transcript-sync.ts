@@ -37,7 +37,12 @@ function parseCursor(raw: unknown): Cursor | null {
   const m = /^(seq|offset):(\d+)$/.exec(raw);
   if (!m) return null;
   const value = Number(m[2]);
-  return Number.isFinite(value) ? { kind: m[1] as Cursor['kind'], value } : null;
+  return Number.isSafeInteger(value) ? { kind: m[1] as Cursor['kind'], value } : null;
+}
+
+function parseDshSeq(value: unknown): number | null {
+  const candidate = typeof value === 'string' && /^[0-9]+$/.test(value) ? Number(value) : value;
+  return typeof candidate === 'number' && Number.isSafeInteger(candidate) && candidate >= 0 ? candidate : null;
 }
 
 function isToolBlock(block: unknown): boolean {
@@ -323,9 +328,9 @@ export class TranscriptSyncer {
       let record: LedgerRecord;
       try { record = JSON.parse(line); } catch { continue; }
       if (!record || typeof record !== 'object') continue;
-      const seq = Number(record.seq);
-      if (Number.isFinite(seq) && seq > maxSeq) maxSeq = seq;
-      if (!Number.isFinite(seq) || seq <= fromSeq) continue;
+      const seq = parseDshSeq(record.seq);
+      if (seq !== null && seq > maxSeq) maxSeq = seq;
+      if (seq !== null && seq <= fromSeq) continue;
       let role: Role | null = null;
       if (record.type === 'user/message') role = 'user';
       else if (record.type === 'assistant/message') role = 'assistant';
@@ -335,7 +340,11 @@ export class TranscriptSyncer {
       if (!body) continue;
       // Hub 自己的会诊包装与系统提示也会写进账本；它们不是人类在原生窗口里说的话，回采会污染气泡。
       if (role === 'user' && HUB_FRAME_RE.test(body)) continue;
-      inserted += this.insertOne(thread, role, body, createdAtFrom(record.time, fallbackCreatedAt), 'dsh:' + sessionId + ':seq:' + seq);
+      // 非数字 seq 仍可能是有效消息：用稳定行哈希导入，数字游标只跟真实 seq。
+      const key = seq === null
+        ? 'raw:' + createHash('sha256').update(line).digest('hex').slice(0, 20)
+        : 'seq:' + seq;
+      inserted += this.insertOne(thread, role, body, createdAtFrom(record.time, fallbackCreatedAt), 'dsh:' + sessionId + ':' + key);
     }
     return { inserted, nextCursor: maxSeq > fromSeq ? 'seq:' + maxSeq : null };
   }

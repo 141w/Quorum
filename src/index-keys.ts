@@ -27,7 +27,10 @@ export function indexKeysPath(home: string): string {
 }
 
 export function fingerprint(publicKey: string): string {
-  const der = createPublicKey(publicKey).export({ format: 'der', type: 'spki' });
+  const key = publicKey.includes('BEGIN PUBLIC KEY')
+    ? createPublicKey(publicKey)
+    : createPublicKey({ key: Buffer.from(publicKey, 'base64'), format: 'der', type: 'spki' });
+  const der = key.export({ format: 'der', type: 'spki' });
   return createHash('sha256').update(der).digest('hex');
 }
 

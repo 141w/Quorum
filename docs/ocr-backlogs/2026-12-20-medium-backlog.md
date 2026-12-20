@@ -767,3 +767,15 @@
 1. 先处理安全、数据丢失、进程竞态和跨平台构建问题。
 2. 测试有效性与性能/可维护性项后排。
 3. 每批清理后只跑受影响测试与 verify，不重复全量 OCR。
+
+## 第一批处理状态（2026-12-20）
+
+已处理并提交 `e7af582`：评测/CI、插件 SDK、Go 状态服务、连接器/审批/审计、测试与脚本健壮性。
+
+- 覆盖 `.gitignore`、eval 进程树/EPIPE/参数校验、release workflow 最小权限与 action pin。
+- plugin-sdk JSON-RPC 严格校验、initialize 前 status gate、FIFO 请求串行化。
+- Go sidecar last-good、parent-death、WASI 写超时、Codex/OpenCode registry、部分 snapshot、异步 registry refresh。
+- outbox 幂等/lease/并发/死信/retention；approval 原子撤销；audit/revocations 域分隔；Codex resume option/value。
+- 测试临时目录/端口、pathToFileURL、平台二进制、mcp-url-guard JSON argv、真实行为断言。
+
+剩余 medium 继续按风险分批处理。

@@ -10,6 +10,9 @@ const errPath = arg('err') || exitPath + '.err';
 const sockPath = arg('sock');
 const cwd = arg('cwd') || process.cwd();
 const promptPath = arg('prompt');
+const readyMarker = arg('ready') || process.env.QUORUM_PTY_READY || '';
+const readyTimeoutRaw = Number(arg('ready-timeout') || process.env.QUORUM_PTY_READY_TIMEOUT_MS || 5000);
+const readyTimeoutMs = Number.isFinite(readyTimeoutRaw) && readyTimeoutRaw >= 0 ? readyTimeoutRaw : 5000;
 const cols = Math.max(20, Number(arg('cols') || 80) || 80);
 const rows = Math.max(5, Number(arg('rows') || 24) || 24);
 const sep = a.indexOf('--');
@@ -30,19 +33,45 @@ try {
   fail('PTY 启动失败: ' + String(err instanceof Error ? err.message : err));
 }
 
-term.onData((d: string) => { try { appendFileSync(outPath, d); } catch {} });
+let done = false;
+let promptPending = false;
+let promptTimer: NodeJS.Timeout | undefined;
+let outputTail = '';
+let promptText = '';
 if (promptPath && existsSync(promptPath)) {
   // 空 prompt 不能发一个裸 \r：那会打到子进程 stdin 上，把脚本源码顶歪。
-  const promptText = readFileSync(promptPath, 'utf8');
-  if (promptText.length > 0) {
-    setTimeout(() => { try { term.write(promptText + '\r'); } catch {} }, 50);
-  }
+  promptText = readFileSync(promptPath, 'utf8');
 }
 
-let done = false;
+const sendPrompt = () => {
+  if (done || !promptPending) return;
+  promptPending = false;
+  if (promptTimer) clearTimeout(promptTimer);
+  promptTimer = undefined;
+  try { term.write(promptText + '\r'); } catch {}
+};
+
+term.onData((d: string) => {
+  try { appendFileSync(outPath, d); } catch {}
+  if (!promptPending) return;
+  outputTail = (outputTail + d).slice(-8192);
+  // PTY 没有统一 ready 事件：优先等显式标记，否则等首段非空输出。
+  if (readyMarker ? outputTail.includes(readyMarker) : d.trim().length > 0) sendPrompt();
+});
+
+if (promptText.length > 0) {
+  promptPending = true;
+  promptTimer = setTimeout(() => {
+    if (done || !promptPending) return;
+    try { appendFileSync(errPath, 'PTY readiness timeout; sending prompt\n'); } catch {}
+    sendPrompt();
+  }, readyTimeoutMs);
+}
+
 const finish = (code: number | null, signal: string | null, error?: string) => {
   if (done) return;
   done = true;
+  if (promptTimer) clearTimeout(promptTimer);
   try {
     writeFileSync(exitPath + '.tmp', JSON.stringify({ code, signal, error, endedAt: Date.now() }));
     renameSync(exitPath + '.tmp', exitPath);

@@ -78,8 +78,8 @@ function mergeWorkspaceThreads(prev, next) {
   });
 }
 
-function latestHandoffThread(threads) {
-  return (threads || []).filter((t) => t.handoffAt).sort((a, b) => String(b.handoffAt).localeCompare(String(a.handoffAt)))[0] || null;
+function latestHandoffThread(threads, agentId) {
+  return (threads || []).filter((t) => t.handoffAt && (agentId == null || String(t.toAgent) === String(agentId))).sort((a, b) => String(b.handoffAt).localeCompare(String(a.handoffAt)))[0] || null;
 }
 
 function latestThreadForAgent(threads, agentId) {
@@ -199,12 +199,15 @@ export default function App({skin, setSkin}) {
     if (!workspacePane) return [];
     const snapshot = workspacePane.agents || [];
     const snapshotIds = new Set(snapshot.map((a) => String(a.id)));
+    const memberIds = Array.isArray(workspaceDetail?.agentIds) ? new Set(workspaceDetail.agentIds.map(String)) : null;
     const live = (omb.members || []).filter((agent) => {
+      if (memberIds) return memberIds.has(String(agent.id));
       const cwd = String(agent.snapshot?.cwd || agent.cwd || '').replace(/\/+$/, '');
       return (workspaceKey && cwd === workspaceKey) || snapshotIds.has(String(agent.id));
     });
     // 刷新瞬间 members 可能为空：回退到打开时的快照，避免控件闪没。
-    return live.length ? live : snapshot;
+    const fallback = memberIds ? snapshot.filter((agent) => memberIds.has(String(agent.id))) : snapshot;
+    return live.length ? live : fallback;
   }, [workspacePane, workspaceKey, omb.members]);
   const workspaceAgentKeys = useMemo(() => {
     const keys = new Set();
@@ -352,13 +355,18 @@ export default function App({skin, setSkin}) {
     return found?.display_name || hit.toAgent || '';
   }, [workspaceServerThreads, workspaceAgents]);
 
-  // 群聊中属于该工作区 Agent 的发言；用户自己的消息由 workspace composer 本地回显。
+  // 群聊中属于该工作区 Agent 的发言，以及用户自己通过群聊 API 发出的消息。
   const workspaceGroupMessages = useMemo(() => {
     const tokens = [];
     let speaker = '';
     for (const token of omb.messages || []) {
       if (!token) continue;
       if (token.type === 'speaker' || token.type === 'peer-label') { speaker = token.name || ''; continue; }
+      if (token.type === 'bubble-user') {
+        tokens.push({type: 'speaker', name: '你', color: '', meta: '', mark: '●'});
+        tokens.push(token);
+        continue;
+      }
       if (token.type === 'bubble' && workspaceAgentKeys.has(speaker)) {
         tokens.push({type: 'speaker', name: speaker, color: '', meta: '', mark: '•'});
         tokens.push(token);
@@ -385,7 +393,7 @@ export default function App({skin, setSkin}) {
         if (ok) return true;
         throw new Error(omb.error || 'Quorum 会话发送失败');
       }
-      const handoff = latestHandoffThread(workspaceServerThreads);
+      const handoff = latestHandoffThread(workspaceServerThreads, workspacePane?.focusAgent?.id || workspacePane?.defaultAgent);
       const body = { text: value, wait: false, ...(handoff ? {to: handoff.toAgent, new_thread: true} : workspacePane?.defaultAgent ? {to: workspacePane.defaultAgent} : {}), ...(workspacePane?.newThread ? {new_thread: true} : {}) };
       const result = await window.shell?.postWorkspaceMessage?.(workspaceId, body);
       if (!result?.threadId) throw new Error(result?.error || '无线程返回');
@@ -616,12 +624,21 @@ export default function App({skin, setSkin}) {
     const slot = document.getElementById('nativeSlot');
     if (!slot) return undefined;
     const s = window.shell;
+    let alive = true;
     let raf = 0;
     let pending = null;
+    const setRouteError = (msg) => {
+      if (!alive) return;
+      setNative((prev) => {
+        if (!alive || !prev || prev.agent.id !== native.agent.id || prev.route !== native.route) return prev;
+        return prev.route.error === msg ? prev : {...prev, route: {...prev.route, error: msg}};
+      });
+    };
 
     /** 把当前槽位矩形同步给对应 pane；rAF 节流，拖拽时不会刷爆 IPC。 */
     const syncBounds = () => {
       raf = 0;
+      if (!alive) return;
       const current = document.getElementById('nativeSlot');
       if (!current) return;
       const r = current.getBoundingClientRect();
@@ -630,7 +647,7 @@ export default function App({skin, setSkin}) {
       else void s?.setDesktopPaneBounds?.(pending);
     };
     const schedule = () => {
-      if (raf) return;
+      if (!alive || raf) return;
       raf = window.requestAnimationFrame(syncBounds);
     };
 
@@ -640,28 +657,29 @@ export default function App({skin, setSkin}) {
         const rect = {x: r.x, y: r.y, width: r.width, height: r.height};
         if (native.route.mode === 'terminal') {
           await s?.setDesktopPaneBounds?.(rect);
+          if (!alive) return;
         } else if (native.route.mode === 'web') {
           // 先给 bounds 再显示：反过来会先闪一下旧位置。
           await s?.setWebPaneBounds?.(rect);
+          if (!alive) return;
           await s?.setWebPaneVisible?.(true);
+          if (!alive) return;
         } else if (native.route.mode === 'desktop') {
           const result = await s?.openDesktopPane?.(native.route.desktopKey || native.agent.id, rect);
+          if (!alive) return;
           // 打开失败（如缺辅助功能权限）要把原因显示出来，而不是留一块空白槽位。
           // 必须比较后再 set：effect 依赖 [native]，每次都造新对象会无限重试打开。
           if (result && result.ok === false) {
             const msg = result.error || '原生面板打开失败';
-            setNative((prev) => (prev && prev.route.error !== msg)
-              ? {...prev, route: {...prev.route, error: msg}}
-              : prev);
+            setRouteError(msg);
           }
         }
       } catch (err) {
         const msg = String(err?.message || err);
-        setNative((prev) => (prev && prev.route.error !== msg)
-          ? {...prev, route: {...prev.route, error: msg}}
-          : prev);
+        setRouteError(msg);
       }
       // 首帧布局稳定后再同步一次（字体/图标加载会轻微改变尺寸）。
+      if (!alive) return;
       schedule();
     })();
 
@@ -670,6 +688,7 @@ export default function App({skin, setSkin}) {
     observer?.observe(slot);
     window.addEventListener('resize', schedule);
     return () => {
+      alive = false;
       if (raf) window.cancelAnimationFrame(raf);
       observer?.disconnect();
       window.removeEventListener('resize', schedule);
@@ -708,9 +727,10 @@ export default function App({skin, setSkin}) {
       const err = state.error || (state.needsAccessibility ? '需要「辅助功能」权限：系统设置 → 隐私与安全性 → 辅助功能，勾选 Quorum 后重试' : '');
       setNative((prev) => {
         if (!prev) return prev;
-        const nextErr = err || (prev.route.error && !err ? prev.route.error : err);
-        if ((prev.route.error || '') === (nextErr || '')) return prev;
-        return {...prev, route: {...prev.route, error: nextErr || undefined, needsAccessibility: Boolean(state.needsAccessibility)}};
+        const nextErr = err;
+        const needsAccessibility = Boolean(state.needsAccessibility);
+        if ((prev.route.error || '') === (nextErr || '') && Boolean(prev.route.needsAccessibility) === needsAccessibility) return prev;
+        return {...prev, route: {...prev.route, error: nextErr || undefined, needsAccessibility}};
       });
     };
     const offDesktop = s?.onDesktopPaneState?.(onState);
@@ -869,9 +889,16 @@ export default function App({skin, setSkin}) {
     setNotifications([]);
   }
 
-  function openNotification(item) {
+  async function openNotification(item) {
     markNotificationsRead();
-    if (item.action?.kind === 'thread') { void omb.openThread(item.action.id); return; }
+    if (item.action?.kind === 'thread') {
+      if (native) await closeNativeView();
+      setSettingsOpen(false);
+      setMarketOpen(false);
+      setWorkspacePane(null);
+      await omb.openThread(item.action.id);
+      return;
+    }
     if (item.action?.kind === 'agent') {
       const agent = (omb.members || []).find((candidate) => candidate.id === item.action.id);
       if (agent) void selectAgentRef.current?.(agent);

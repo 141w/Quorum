@@ -73,7 +73,7 @@ async function main() {
 
   console.log('2) 小预算压限');
   const h2 = await (await fetch(URL_BASE + '/v1/threads/' + threadId + '/handoff?budget=200', { method: 'POST', headers: H })).json();
-  check('budget=200 时问答对收敛到 1 对', h2.exchanges.length === 1, h2.exchanges.length);
+  check('budget=200 时最终 token 估算不超预算', h2.tokensEstimated <= 200, h2.tokensEstimated);
   check('小预算的 token 估算显著小于默认', h2.tokensEstimated < h1.tokensEstimated, [h2.tokensEstimated, h1.tokensEstimated]);
 
   console.log('3) 原文仍可按游标取回');

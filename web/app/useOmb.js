@@ -24,14 +24,18 @@ export function useOmb() {
     try {
       const [nextAgents, nextThreads] = await Promise.all([loadAgents(), loadThreads()]);
       if (seq !== seqRef.current) return;
-      setAgents(nextAgents);
-      setThreads(nextThreads);
+      let unavailable = false;
+      if (Array.isArray(nextAgents)) setAgents(nextAgents);
+      else unavailable = true;
+      if (Array.isArray(nextThreads)) setThreads(nextThreads);
+      else unavailable = true;
       const next = selectedRef.current.kind === 'thread'
         ? await loadThread(selectedRef.current.id)
         : await loadGroup();
       if (seq !== seqRef.current) return;
-      setMessages(next);
-      setError('');
+      if (Array.isArray(next)) setMessages(next);
+      else unavailable = true;
+      setError(unavailable ? '刷新失败：部分数据暂不可用，正在显示上次结果' : '');
     } catch (err) {
       if (seq !== seqRef.current) return;
       setError('刷新失败：' + String((err && err.message) || err));
@@ -45,14 +49,18 @@ export function useOmb() {
     try {
       const [nextAgents, nextThreads] = await Promise.all([loadAgents(), loadThreads()]);
       if (seq !== seqRef.current) return;
-      setAgents(nextAgents);
-      setThreads(nextThreads);
+      let unavailable = false;
+      if (Array.isArray(nextAgents)) setAgents(nextAgents);
+      else unavailable = true;
+      if (Array.isArray(nextThreads)) setThreads(nextThreads);
+      else unavailable = true;
       const next = selectedRef.current.kind === 'thread'
         ? await loadThread(selectedRef.current.id)
         : await loadGroup();
       if (seq !== seqRef.current) return;
-      setMessages(next);
-      setError('');
+      if (Array.isArray(next)) setMessages(next);
+      else unavailable = true;
+      setError(unavailable ? '加载失败：部分数据暂不可用，正在显示上次结果' : '');
     } catch (err) {
       if (seq !== seqRef.current) return;
       setError('加载失败：' + String((err && err.message) || err));
@@ -89,8 +97,13 @@ export function useOmb() {
     selectedRef.current = {kind: 'group'};
     setView({kind: 'group'});
     const seq = ++seqRef.current;
-    const next = await loadGroup();
-    if (seq === seqRef.current) setMessages(next);
+    try {
+      const next = await loadGroup();
+      if (seq === seqRef.current && Array.isArray(next)) setMessages(next);
+      else if (seq === seqRef.current) setError('加载失败：群聊数据暂不可用，正在显示上次结果');
+    } catch (err) {
+      if (seq === seqRef.current) setError('加载失败：' + String((err && err.message) || err));
+    }
   }, []);
 
   const openThread = useCallback(async (id) => {
@@ -98,8 +111,13 @@ export function useOmb() {
     selectedRef.current = next;
     setView(next);
     const seq = ++seqRef.current;
-    const msgs = await loadThread(id);
-    if (seq === seqRef.current) setMessages(msgs);
+    try {
+      const msgs = await loadThread(id);
+      if (seq === seqRef.current && Array.isArray(msgs)) setMessages(msgs);
+      else if (seq === seqRef.current) setError('加载失败：线程数据暂不可用，正在显示上次结果');
+    } catch (err) {
+      if (seq === seqRef.current) setError('加载失败：' + String((err && err.message) || err));
+    }
   }, []);
 
   const send = useCallback(async (text) => {
