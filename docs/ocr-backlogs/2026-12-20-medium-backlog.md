@@ -779,3 +779,14 @@
 - 测试临时目录/端口、pathToFileURL、平台二进制、mcp-url-guard JSON argv、真实行为断言。
 
 剩余 medium 继续按风险分批处理。
+
+## 第二批处理状态（2026-12-20）
+
+已处理并提交 `d7725ec`：工作区 Web、聊天 Web、核心稳定性、插件索引、transcript/PTY、设计原型。
+
+- 工作区成员/用户回显/通知 overlay/native identity/handoff 路由/StatusBar/MarketShot。
+- 聊天发送失败、desktopKey、日期分隔、状态排序、插件缓存、view race、bridge 错误、模型保存、thinking timeout、scoped busy、destination reset、last-good。
+- doctor/handoff/service/semver/index-keys/MCP abort/MCP 精确 key/replay cache。
+- plugin-index 版本/约束/cycle/时间窗/revocationFeed 签名/原子缓存。
+- DSH 非数字 seq 与畸形尾行 cursor；PTY ready 检测。
+- 设计原型 runtime 说明、自适应布局、配置与 token 安全。

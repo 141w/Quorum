@@ -18,6 +18,8 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
 const HOME = mkdtempSync(join(tmpdir(), 'quorum-pi-ext-smoke-'));
 const TOKEN = 'qs1.smoke.token';
 let failures = 0;
+let markSlowCallArrived;
+const slowCallArrived = new Promise((resolve) => { markSlowCallArrived = resolve; });
 function check(name, cond, extra) {
   console.log((cond ? '  PASS ' : '  FAIL ') + name);
   if (!cond) { failures++; if (extra !== undefined) console.log('        -> ' + JSON.stringify(extra).slice(0, 300)); }
@@ -32,18 +34,26 @@ const server = createServer(async (req, res) => {
   let raw = '';
   for await (const chunk of req) raw += chunk;
   const msg = JSON.parse(raw);
-  res.writeHead(200, { 'Content-Type': 'application/json' });
+  const reply = (body) => {
+    if (res.destroyed || res.writableEnded) return;
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(body));
+  };
   if (msg.method === 'initialize') {
-    res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: '2024-11-05', serverInfo: { name: 'mock-hub' } } }));
+    reply({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: '2024-11-05', serverInfo: { name: 'mock-hub' } } });
   } else if (msg.method === 'tools/list') {
-    res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { tools: [{ name: 'smoke_echo', description: 'echo', inputSchema: { type: 'object', properties: { value: { type: 'string' } } } }] } }));
+    reply({ jsonrpc: '2.0', id: msg.id, result: { tools: [{ name: 'smoke_echo', description: 'echo', inputSchema: { type: 'object', properties: { value: { type: 'string' } } } }] } });
   } else if (msg.method === 'tools/call') {
     const value = msg.params?.arguments?.value ?? '';
-    res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: String(value) }], isError: false } }));
-  } else if (msg.method === 'smoke/cancel') {
-    setTimeout(() => { if (!res.headersSent) res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} })); }, 5000).unref();
+    const body = { jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: String(value) }], isError: false } };
+    if (value === 'slow') {
+      markSlowCallArrived();
+      setTimeout(() => reply(body), 5000).unref();
+    } else {
+      reply(body);
+    }
   } else {
-    res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { message: 'unknown method' } }));
+    reply({ jsonrpc: '2.0', id: msg.id, error: { message: 'unknown method' } });
   }
 });
 
@@ -118,27 +128,60 @@ async function main() {
   const err = await tool.execute('call-2', { value: 'x' }, AbortSignal.timeout(5000));
   check('result with normal signal is not marked error', err.isError !== true, err);
 
-  let cancelSeen = false;
+  let slowRequestSeen = false;
+  slowCallArrived.then(() => { slowRequestSeen = true; });
   const ctrl = new AbortController();
-  const pending = tool.execute('call-3', { value: 'x' }, ctrl.signal).then((r) => { cancelSeen = true; return r; }, (e) => { cancelSeen = true; return { aborted: e?.name === 'AbortError' }; });
-  ctrl.abort();
-  const cancelled = await pending;
-  check('AbortSignal cancellation propagates through fetch (no 60s wait)', cancelSeen && (cancelled.aborted === true || cancelled.isError === true), cancelled);
+  let fetchAbortName;
+  const nativeFetch = globalThis.fetch;
+  globalThis.fetch = async (...args) => {
+    try {
+      return await nativeFetch(...args);
+    } catch (error) {
+      if (args[1]?.signal === ctrl.signal) fetchAbortName = error?.name;
+      throw error;
+    }
+  };
   const started = Date.now();
-  check('cancellation observed promptly', Date.now() - started < 60_000, Date.now() - started);
+  let cancelled;
+  try {
+    const pending = tool.execute('call-3', { value: 'slow' }, ctrl.signal);
+    const arrived = await Promise.race([
+      slowCallArrived.then(() => true),
+      new Promise((resolve) => setTimeout(() => resolve(false), 1000).unref()),
+    ]);
+    if (!arrived) slowRequestSeen = false;
+    ctrl.abort();
+    cancelled = await pending;
+  } finally {
+    globalThis.fetch = nativeFetch;
+    ctrl.abort();
+  }
+  const elapsed = Date.now() - started;
+  check('delayed tools/call reached mock before abort', slowRequestSeen);
+  check('AbortSignal cancellation propagates as AbortError', fetchAbortName === 'AbortError' && cancelled?.isError === true, { fetchAbortName, cancelled });
+  check('cancellation observed promptly', elapsed < 5000, elapsed);
 
   // token 在 connect 时读入；要验证 401 必须新建一个用错 token 的实例。
   process.env.QUORUM_MCP_BEARER_TOKEN = 'revoked-token';
   const revokedRegistry = new Map();
-  await new Function('pi', js + '\nreturn quorumMcpExtension(pi);')({
-    registerTool(t) { revokedRegistry.set(t.name, t); },
-    on() {},
-  });
+  let revokedStatus;
+  const fetchBeforeRevoked = globalThis.fetch;
+  globalThis.fetch = async (...args) => {
+    const response = await fetchBeforeRevoked(...args);
+    if (args[1]?.headers?.authorization === 'Bearer revoked-token') revokedStatus = response.status;
+    return response;
+  };
+  try {
+    await new Function('pi', js + '\nreturn quorumMcpExtension(pi);')({
+      registerTool(t) { revokedRegistry.set(t.name, t); },
+      on() {},
+    });
+  } finally {
+    globalThis.fetch = fetchBeforeRevoked;
+  }
   // 401 时 connect 直接失败，因此不会注册任何工具——这本身就是要断言的「拒绝」行为。
   const revokedTool = revokedRegistry.get('mcp__quorum__smoke_echo');
-  check('revoked token is rejected before any tool registers', revokedTool === undefined, [...revokedRegistry.keys()]);
-  const revoked = revokedTool ? await revokedTool.execute('call-4', { value: 'x' }, undefined) : null;
-  check('revoked token path reports 401 when invoked', revoked === null || (revoked.isError === true && /401/.test(revoked.content?.[0]?.text ?? '')), revoked);
+  check('revoked token is rejected with 401 before any tool registers', revokedTool === undefined && revokedStatus === 401, { tools: [...revokedRegistry.keys()], status: revokedStatus });
   delete process.env.QUORUM_MCP_URL;
   delete process.env.QUORUM_MCP_BEARER_TOKEN;
 }

@@ -311,6 +311,7 @@ export class Orchestrator {
   taskStatus(taskId: string, callerId?: string): TaskStatus | null {
     const d = this.deps.store.getDelegation(taskId);
     if (!d) return null;
+    if (callerId && d.fromAgent !== callerId && d.toAgent !== callerId) return null;
     const thread = this.deps.store.getThread(d.childThreadId);
     const running = this.activeThreads.has(d.childThreadId);
     const allDelegations = this.deps.store.listDelegations();

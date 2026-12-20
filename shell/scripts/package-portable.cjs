@@ -2,10 +2,11 @@
  * 生成 Windows / Linux 便携目录（不产安装包、不签名）。
  * 暂存逻辑复用 stage-app.cjs。
  */
-const { existsSync } = require('node:fs');
+const { existsSync, rmSync, statSync } = require('node:fs');
 const { join, resolve } = require('node:path');
 
-const { stageApp, shellRoot, repoRoot, PRODUCT_NAME, pkgJson } = require('./stage-app.cjs');
+const { stageApp, shellRoot, repoRoot, PRODUCT_NAME, pkgJson, numericBuildVersion } = require('./stage-app.cjs');
+process.env.ELECTRON_CACHE = process.env.ELECTRON_CACHE || join(repoRoot, '.electron-cache');
 process.env.electron_config_cache = process.env.electron_config_cache || join(repoRoot, '.electron-cache');
 const { packager } = require('@electron/packager');
 
@@ -17,15 +18,37 @@ if (!['win32', 'linux'].includes(platform)) {
   console.error('便携目录只支持 --platform win32|linux');
   process.exit(2);
 }
+if (arch !== 'x64') {
+  console.error('便携目录当前只支持 --arch x64');
+  process.exit(2);
+}
 
 const pkg = pkgJson();
 const electronVersion = pkg.devDependencies?.electron;
 if (!electronVersion) { console.error('shell/package.json 缺少 electron 版本'); process.exit(1); }
 const electronVersionPin = String(electronVersion).replace(/^[\^~]/, '');
+const buildVersion = numericBuildVersion(pkg.version);
 const out = join(shellRoot, 'dist-portable', platform + '-' + arch);
 
 const { stage, hubResourceDir, hubInfo, statusStaged } = stageApp({ platform, arch, out });
 console.log('HUB staged: ' + hubInfo.jsCount + ' js · ' + hubInfo.depCount + ' deps · pi=' + hubInfo.piStaged + ' guard=' + hubInfo.guardStaged);
+
+function verifyPortable(appPath, statusStaged) {
+  const executable = platform === 'win32' ? 'Quorum.exe' : 'Quorum';
+  const required = [
+    join(appPath, executable),
+    join(appPath, 'resources', 'app.asar'),
+    join(appPath, 'resources', 'hub', 'main.js'),
+  ];
+  if (statusStaged) {
+    required.push(join(appPath, 'resources', 'app.asar.unpacked', 'bin', platform === 'win32' ? 'quorum-status.exe' : 'quorum-status'));
+  }
+  for (const file of required) {
+    if (!existsSync(file) || !statSync(file).isFile() || statSync(file).size === 0) {
+      throw new Error('便携产物缺少或为空: ' + file);
+    }
+  }
+}
 
 packager({
   dir: stage,
@@ -41,10 +64,14 @@ packager({
   electronVersion: electronVersionPin,
   download: { cacheRoot: join(repoRoot, '.electron-cache') },
   appVersion: pkg.version,
-  buildVersion: pkg.version,
+  buildVersion,
 }).then((result) => {
-  console.log(JSON.stringify({ ok: true, platform, arch, appPath: result[0], statusStaged, hub: { js: hubInfo.jsCount, deps: hubInfo.depCount } }, null, 2));
+  if (!Array.isArray(result) || result.length === 0) throw new Error('packager 没有产出任何便携目录');
+  const appPath = result[0];
+  verifyPortable(appPath, statusStaged);
+  console.log(JSON.stringify({ ok: true, platform, arch, appPath, statusStaged, hub: { js: hubInfo.jsCount, deps: hubInfo.depCount } }, null, 2));
 }).catch((err) => {
   console.error('PORTABLE FAILED: ' + String(err instanceof Error ? err.message : err));
+  rmSync(out, { recursive: true, force: true });
   process.exit(1);
 });

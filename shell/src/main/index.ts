@@ -1,6 +1,6 @@
 import { app, BrowserWindow, clipboard, desktopCapturer, nativeImage } from 'electron';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { HubClient } from './hub-client';
 import { createMainWindow } from './window';
@@ -34,6 +34,7 @@ process.on('uncaughtException', (error) => {
 // Finder / Dock 启动不继承 shell 环境：先把 home 解析出来写进进程环境，
 // 后续 HubClient / StatusClient / DesktopPane 都读同一份。
 process.env.AGENT_HUB_HOME = resolveHubHome();
+loadHomeEnv(process.env.AGENT_HUB_HOME);
 
 let mainWindow: BrowserWindow | null = null;
 let hub: HubClient | null = null;
@@ -45,6 +46,24 @@ let status: StatusClient | null = null;
 let statusStopped = false;
 let ipcReady = false;
 let pluginWatchTimer: NodeJS.Timeout | null = null;
+
+/** 与 Hub 的 <home>/env 规则保持一致；已有进程环境优先。 */
+function loadHomeEnv(home: string): void {
+  let text: string;
+  try { text = readFileSync(join(home, 'env'), 'utf8'); } catch { return; }
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const match = line.match(/^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
+    if (!match) continue;
+    const key = match[1] as string;
+    let value = match[2] ?? '';
+    if (value.length >= 2 && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))) {
+      value = value.slice(1, -1);
+    }
+    if (process.env[key] === undefined) process.env[key] = value;
+  }
+}
 
 function send(channel: string, payload: unknown): void {
   for (const win of BrowserWindow.getAllWindows()) {

@@ -11,15 +11,15 @@
  */
 import { spawn } from 'node:child_process';
 import { createServer as createNetServer } from 'node:net';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, copyFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const GOARCH = process.arch === 'arm64' ? 'arm64' : 'amd64';
-const binary = join(root, 'dist', 'status', 'quorum-status-darwin-' + GOARCH);
+const GOARCH = ({ x64: 'amd64', arm64: 'arm64', ia32: '386', arm: 'arm' })[process.arch] ?? process.arch;
+const binary = join(root, 'dist', 'status', 'quorum-status-' + process.platform + '-' + GOARCH + (process.platform === 'win32' ? '.exe' : ''));
 const TOKEN = 'stubtok_plugin_smoke';
 
 let failures = 0;
@@ -32,10 +32,38 @@ const sha = (p) => createHash('sha256').update(readFileSync(p)).digest('hex');
 
 function freePort() {
   return new Promise((resolve, reject) => {
-    const s = createNetServer();
-    s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); });
-    s.on('error', reject);
+    const server = createNetServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const port = server.address().port;
+      server.close((err) => err ? reject(err) : resolve(port));
+    });
   });
+}
+
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch { return false; }
+}
+
+function waitExit(child, timeoutMs) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const done = () => { clearTimeout(timer); child.off('close', done); resolve(true); };
+    const timer = setTimeout(() => { child.off('close', done); resolve(false); }, timeoutMs);
+    child.once('close', done);
+  });
+}
+
+async function stopStatus(child) {
+  if (!child) return null;
+  if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+  let exited = await waitExit(child, 3000);
+  if (!exited) {
+    child.kill('SIGKILL');
+    exited = await waitExit(child, 1000);
+  }
+  return { exited, code: child.exitCode, signal: child.signalCode };
 }
 
 async function getJson(url) {
@@ -44,16 +72,49 @@ async function getJson(url) {
   return res.json();
 }
 
+async function waitReady(base, child) {
+  for (let i = 0; i < 60; i++) {
+    if (child.exitCode !== null || child.signalCode !== null) return false;
+    try { await getJson(base + '/v1/status/snapshot'); return true; } catch { await sleep(200); }
+  }
+  return false;
+}
+
+const ADAPTER = [
+  "const fs = require('node:fs');",
+  "const path = require('node:path');",
+  "const readline = require('node:readline');",
+  "const dir = path.join(process.env.HOME, '.demo-agent');",
+  "const statePath = path.join(dir, 'session.json');",
+  "const pidPath = path.join(dir, 'sidecar.pid');",
+  "fs.mkdirSync(dir, { recursive: true });",
+  "fs.writeFileSync(pidPath, String(process.pid));",
+  "const reply = (msg, result) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }) + '\\n');",
+  "const rl = readline.createInterface({ input: process.stdin });",
+  "rl.on('line', (line) => {",
+  "  try {",
+  "    const msg = JSON.parse(line);",
+  "    if (msg.method === 'initialize') reply(msg, { protocol: 1, runtime: 'demo-agent', capabilities: ['status'] });",
+  "    else if (msg.method === 'status') {",
+  "      let state = null;",
+  "      try { state = JSON.parse(fs.readFileSync(statePath, 'utf8')); } catch {}",
+  "      const valid = state && ['busy', 'waiting', 'idle'].includes(state.status);",
+  "      reply(msg, valid ? { state: state.status, ...(state.since ? { since: state.since } : {}) } : null);",
+  "    } else if (msg.method === 'shutdown') { reply(msg, {}); setTimeout(() => process.exit(0), 20); }",
+  "  } catch {}",
+  "});",
+].join('\n');
+
 function writeDemoPlugin(home, id) {
   const dir = join(home, 'plugins', id);
   mkdirSync(dir, { recursive: true });
   const manifest = {
     schemaVersion: 1, id, runtime: id, displayName: 'Demo Agent', version: '0.1.0',
-    capabilities: ['status'], entry: { runtime: 'binary', command: './adapter' },
+    capabilities: ['status'], entry: { runtime: 'node', command: './adapter' },
     permissions: { fs: ['~/.demo-agent'], process: ['list'], network: false },
   };
   writeFileSync(join(dir, 'plugin.json'), JSON.stringify(manifest, null, 2) + '\n');
-  copyFileSync(join(root, 'examples', 'plugin-demo', 'adapter'), join(dir, 'adapter'));
+  writeFileSync(join(dir, 'adapter'), ADAPTER);
   chmodSync(join(dir, 'adapter'), 0o755);
   return dir;
 }
@@ -74,30 +135,7 @@ function writeLock(home, id) {
   chmodSync(join(home, 'plugins-lock.json'), 0o600);
 }
 
-async function main() {
-  if (!existsSync(binary)) { console.log('[plugin-smoke] 缺少 Go 二进制，跳过'); return; }
-  const home = mkdtempSync(join(tmpdir(), 'quorum-plugin-'));
-  const demoHome = mkdtempSync(join(tmpdir(), 'quorum-demo-'));
-  const port = await freePort();
-
-  // 替身 hub：只有一个 demo-agent 的 Agent
-  const hubPort = await freePort();
-  const hubSrv = (await import('node:http')).createServer((req, res) => {
-    const send = (body) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
-    if (req.url.startsWith('/v1/agents')) return send({ agents: [{ id: 'demo-agent', runtime: 'demo-agent', display_name: 'Demo Agent', wake_mode: 'consult', role: 'member' }] });
-    if (req.url.startsWith('/v1/threads')) return send({ threads: [] });
-    if (req.url.startsWith('/v1/status')) return send({ running: false, enabled: false, open_threads: 0 });
-    return send({});
-  });
-  await new Promise((r) => hubSrv.listen(hubPort, '127.0.0.1', r));
-
-  writeDemoPlugin(home, 'demo-agent');
-  writeLock(home, 'demo-agent');
-
-  const stateFile = join(demoHome, '.demo-agent', 'session.json');
-  mkdirSync(dirname(stateFile), { recursive: true });
-  writeFileSync(stateFile, JSON.stringify({ status: 'busy', since: new Date().toISOString() }));
-
+function startStatus(home, demoHome, port, hubPort) {
   const child = spawn(binary, ['-port', String(port)], {
     env: {
       ...process.env,
@@ -109,17 +147,63 @@ async function main() {
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  let stderr = '';
-  child.stderr.on('data', (c) => { stderr += c; });
+  child.stderrText = '';
+  child.stderr.on('data', (c) => { child.stderrText += c; });
+  child.on('error', (err) => { child.stderrText += String(err); });
+  return child;
+}
+
+async function closeServer(server) {
+  if (!server.listening) return;
+  await new Promise((resolve) => {
+    server.close(resolve);
+    server.closeAllConnections?.();
+  });
+}
+
+async function main() {
+  if (!existsSync(binary)) { console.log('[plugin-smoke] 缺少当前平台二进制，跳过: ' + binary); return; }
+  const port = await freePort();
+  const hubPort = await freePort();
+  const home = mkdtempSync(join(tmpdir(), 'quorum-plugin-'));
+  const demoHome = mkdtempSync(join(tmpdir(), 'quorum-demo-'));
+  let child = null;
+  let sidecarPid = null;
+  const pidPath = join(demoHome, '.demo-agent', 'sidecar.pid');
+  const killSidecar = () => {
+    try { const pid = Number(readFileSync(pidPath, 'utf8')); if (pidAlive(pid)) process.kill(pid, 'SIGKILL'); } catch {}
+  };
+
+  // 替身 hub：只有一个 demo-agent 的 Agent
+  const hubSrv = (await import('node:http')).createServer((req, res) => {
+    const send = (body) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+    if (req.url.startsWith('/v1/agents')) return send({ agents: [{ id: 'demo-agent', runtime: 'demo-agent', display_name: 'Demo Agent', wake_mode: 'consult', role: 'member' }] });
+    if (req.url.startsWith('/v1/threads')) return send({ threads: [] });
+    if (req.url.startsWith('/v1/status')) return send({ running: false, enabled: false, open_threads: 0 });
+    return send({});
+  });
 
   try {
+    await new Promise((resolve, reject) => { hubSrv.once('error', reject); hubSrv.listen(hubPort, '127.0.0.1', resolve); });
+    writeDemoPlugin(home, 'demo-agent');
+    writeLock(home, 'demo-agent');
+
+    const stateFile = join(demoHome, '.demo-agent', 'session.json');
+    mkdirSync(dirname(stateFile), { recursive: true });
+    writeFileSync(stateFile, JSON.stringify({ status: 'busy', since: new Date().toISOString() }));
+
     const base = 'http://127.0.0.1:' + port;
-    let ready = false;
-    for (let i = 0; i < 60; i++) {
-      try { await getJson(base + '/v1/status/snapshot'); ready = true; break; } catch { await sleep(200); }
-    }
+    child = startStatus(home, demoHome, port, hubPort);
+    const ready = await waitReady(base, child);
     check('状态服务已就绪', ready);
-    if (!ready) throw new Error('status service not ready: ' + stderr.slice(0, 400));
+    if (!ready) throw new Error('status service not ready: ' + child.stderrText.slice(0, 400));
+
+    for (let i = 0; i < 40; i++) {
+      try { sidecarPid = Number(readFileSync(pidPath, 'utf8')); } catch {}
+      if (pidAlive(sidecarPid)) break;
+      await sleep(200);
+    }
+    check('捕获插件 sidecar PID', pidAlive(sidecarPid), sidecarPid);
 
     let state = '';
     for (let i = 0; i < 40; i++) {
@@ -140,21 +224,43 @@ async function main() {
     }
     check('插件 idle 后回落', idle);
 
-    // 篡改 manifest 后重启必须拒载
+    const stopped = await stopStatus(child);
+    child = null;
+    check('状态服务已退出', stopped.exited, stopped);
+    const orphanDeadline = Date.now() + 2500;
+    while (pidAlive(sidecarPid) && Date.now() < orphanDeadline) await sleep(100);
+    check('插件 sidecar 无孤儿进程', !pidAlive(sidecarPid), sidecarPid);
+
+    // 篡改 manifest 后重启必须拒载；state 仍为 busy，若误载会重新覆盖快照。
     const manifestPath = join(home, 'plugins', 'demo-agent', 'plugin.json');
     writeFileSync(manifestPath, readFileSync(manifestPath, 'utf8').replace('0.1.0', '9.9.9'));
+    child = startStatus(home, demoHome, port, hubPort);
+    const restarted = await waitReady(base, child);
+    check('篡改后状态服务重启就绪', restarted);
+    if (!restarted) throw new Error('restarted status service not ready: ' + child.stderrText.slice(0, 400));
+    const rejectDeadline = Date.now() + 6000;
+    let rejected = true;
+    while (Date.now() < rejectDeadline) {
+      const snap = await getJson(base + '/v1/status/snapshot');
+      const agent = (snap.agents || []).find((a) => a.runtime === 'demo-agent');
+      if (agent?.state === 'busy') { rejected = false; break; }
+      await sleep(250);
+    }
+    check('篡改 manifest 重启后拒载', rejected);
+    let currentPid = '';
+    try { currentPid = readFileSync(pidPath, 'utf8'); } catch {}
+    check('拒载后未启动新 sidecar', currentPid === String(sidecarPid), currentPid);
   } finally {
-    child.kill('SIGTERM');
-    await new Promise((r) => child.on('exit', r));
-    hubSrv.close();
-    await sleep(300);
-    check('状态服务已退出', child.exitCode !== null || child.signalCode !== null);
+    const stopped = await stopStatus(child);
+    if (child && !stopped?.exited) check('状态服务最终退出', false, stopped);
+    killSidecar();
+    await closeServer(hubSrv);
     rmSync(home, { recursive: true, force: true });
     rmSync(demoHome, { recursive: true, force: true });
   }
 
-  if (failures > 0) { console.log('plugin-smoke: ' + failures + ' 项失败'); process.exit(1); }
+  if (failures > 0) { console.log('plugin-smoke: ' + failures + ' 项失败'); process.exitCode = 1; return; }
   console.log('plugin-smoke: 全部通过');
 }
 
-main().catch((err) => { console.error('[plugin-smoke] ' + (err && err.stack || err)); process.exit(1); });
+main().catch((err) => { console.error('[plugin-smoke] ' + (err && err.stack || err)); process.exitCode = 1; });

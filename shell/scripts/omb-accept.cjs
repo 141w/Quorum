@@ -10,14 +10,19 @@
  * 运行：npm --prefix shell run omb-accept
  */
 const { app, BrowserWindow } = require('electron');
-const { mkdirSync, writeFileSync, rmSync, existsSync } = require('node:fs');
+const { mkdirSync, writeFileSync, rmSync, existsSync, mkdtempSync, readFileSync } = require('node:fs');
 const { join } = require('node:path');
+const { pathToFileURL } = require('node:url');
 const { spawn, execFileSync } = require('node:child_process');
 const { tmpdir } = require('node:os');
+const { createServer } = require('node:net');
 
-const OUT = process.env.SHELL_ACCEPT_OUT || join(tmpdir(), 'quorum-accept');
-const PORT = Number(process.env.SHELL_ACCEPT_PORT || 7891);
-const HOME = join(tmpdir(), 'quorum-accept-home-' + process.pid);
+const OUT = process.env.SHELL_ACCEPT_OUT || mkdtempSync(join(tmpdir(), 'quorum-accept-'));
+const HOME = mkdtempSync(join(tmpdir(), 'quorum-accept-home-'));
+const APP_ENTRY = join(__dirname, '..', '..', 'web', 'app.html');
+const EXPECTED_BG = process.platform === 'darwin' ? '#000000' : '#1d2022';
+let PORT = process.env.SHELL_ACCEPT_PORT ? Number(process.env.SHELL_ACCEPT_PORT) : 0;
+if (!Number.isInteger(PORT) || PORT < 0 || PORT > 65535) throw new Error('SHELL_ACCEPT_PORT 必须是有效端口');
 
 let failures = 0;
 const results = [];
@@ -43,6 +48,26 @@ async function evalJs(win, expression) {
   }
 }
 
+/** 只走 Electron 可信鼠标事件；失败即失败，不用合成 click 兜底。 */
+async function trustedClick(selector) {
+  const rect = await evalJs(win, `(() => {
+    const el = document.querySelector(${JSON.stringify(selector)});
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return {x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2)};
+  })()`);
+  if (!rect || typeof rect.x !== 'number') return false;
+  win.webContents.sendInputEvent({ type: 'mouseMove', x: rect.x, y: rect.y });
+  win.webContents.sendInputEvent({ type: 'mouseDown', x: rect.x, y: rect.y, button: 'left', clickCount: 1 });
+  win.webContents.sendInputEvent({ type: 'mouseUp', x: rect.x, y: rect.y, button: 'left', clickCount: 1 });
+  return true;
+}
+
+function imageHasContent(img) {
+  const bitmap = img.toBitmap();
+  return bitmap.length > 0 && bitmap.some((value, index) => index > 0 && value !== bitmap[0]);
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function waitFor(fn, timeoutMs = 15000, intervalMs = 250) {
@@ -58,24 +83,60 @@ let hubProc = null;
 let statusClient = null;
 let win = null;
 let hub = null;
+let hubOutput = '';
+const statusPids = new Set();
 
-function startIsolatedHub() {
+async function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const port = server.address().port;
+      server.close((err) => err ? reject(err) : resolve(port));
+    });
+  });
+}
+
+async function startIsolatedHub() {
   const cli = join(__dirname, '..', '..', 'dist', 'main.js');
   if (!existsSync(cli)) throw new Error('缺少 ' + cli + '，先 npm run build');
+  if (!PORT) PORT = await freePort();
   mkdirSync(HOME, { recursive: true });
-  hubProc = spawn(process.execPath, [cli, 'serve', '--port', String(PORT), '--home', HOME], {
-    env: { ...process.env, AGENT_HUB_HOME: HOME, ELECTRON_RUN_AS_NODE: '1' },
+  const childEnv = { ...process.env, AGENT_HUB_HOME: HOME, ELECTRON_RUN_AS_NODE: '1' };
+  delete childEnv.AGENT_HUB_URL;
+  delete childEnv.AGENT_HUB_TOKEN;
+  const child = spawn(process.execPath, [cli, 'serve', '--port', String(PORT), '--home', HOME], {
+    env: childEnv,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  hubProc.stdout.on('data', () => {});
-  hubProc.stderr.on('data', () => {});
+  hubProc = child;
+  child.stdout.on('data', (chunk) => { hubOutput = (hubOutput + chunk.toString()).slice(-2000); });
+  child.stderr.on('data', (chunk) => { hubOutput = (hubOutput + chunk.toString()).slice(-2000); });
+  child.on('error', (err) => { hubOutput += '\nspawn error: ' + err.message; });
+}
+
+function waitForChildExit(child, timeoutMs) {
+  return new Promise((resolve) => {
+    if (child.exitCode !== null || child.signalCode !== null) return resolve(true);
+    const done = () => { clearTimeout(timer); resolve(true); };
+    const timer = setTimeout(() => {
+      child.off('exit', done);
+      child.off('close', done);
+      resolve(false);
+    }, timeoutMs);
+    child.once('exit', done);
+    child.once('close', done);
+  });
 }
 
 async function stopIsolatedHub() {
-  if (!hubProc) return;
-  try { hubProc.kill('SIGTERM'); } catch { /* ignore */ }
-  await sleep(800);
-  try { hubProc.kill('SIGKILL'); } catch { /* ignore */ }
+  const child = hubProc;
+  if (!child) return;
+  try { if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM'); } catch { /* ignore */ }
+  if (!(await waitForChildExit(child, 2000))) {
+    try { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); } catch { /* ignore */ }
+    await waitForChildExit(child, 2000);
+  }
   hubProc = null;
 }
 
@@ -83,8 +144,12 @@ async function stopIsolatedHub() {
 function assertNoOrphanStatus() {
   try {
     // 不用 shell 管道：管道会把 ps 的失败吃掉，grep 无匹配时也要靠退出码区分。
-    const out = execFileSync('ps', ['axo', 'pid,ppid,command'], { encoding: 'utf8' });
-    const mine = out.split('\n').filter((line) => line.includes('quorum-status') && line.includes(String(process.pid)));
+    const out = execFileSync('ps', ['axo', 'pid=,ppid=,command='], { encoding: 'utf8' });
+    const rows = out.split('\n').map((line) => /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line))
+      .filter(Boolean)
+      .map((m) => ({ pid: Number(m[1]), ppid: Number(m[2]), command: m[3] }));
+    const mine = rows.filter((row) => row.command.includes('quorum-status') &&
+      (row.ppid === process.pid || statusPids.has(row.pid)));
     check('退出后无残留 quorum-status 子进程', mine.length === 0, mine.slice(0, 3));
   } catch (err) {
     // 探测失败就是无法证明干净，不能算通过。
@@ -102,23 +167,39 @@ app.whenReady().then(async () => {
   const pageErrors = [];
 
   try {
-    startIsolatedHub();
-    // 等 Hub 起来
+    await startIsolatedHub();
+    // 同时验证 health 与隔离 home 签发的 token，避免端口碰撞时连到别人的 Hub。
     const ready = await waitFor(async () => {
+      if (!hubProc || hubProc.exitCode !== null || hubProc.signalCode !== null) return false;
       try {
-        const res = await fetch('http://127.0.0.1:' + PORT + '/v1/health');
-        return res.ok;
+        const base = 'http://127.0.0.1:' + PORT;
+        const healthRes = await fetch(base + '/v1/health', { signal: AbortSignal.timeout(1000) });
+        if (!healthRes.ok) return false;
+        const health = await healthRes.json();
+        const cfg = JSON.parse(readFileSync(join(HOME, 'hub.json'), 'utf8'));
+        const token = cfg.agents.find((agent) => agent.id === 'human')?.token;
+        if (!token) return false;
+        const agentsRes = await fetch(base + '/v1/agents', {
+          headers: { Authorization: 'Bearer ' + token },
+          signal: AbortSignal.timeout(1000),
+        });
+        if (!agentsRes.ok) return false;
+        const data = await agentsRes.json();
+        return health.ok === true && Array.isArray(data.agents) && data.agents.some((agent) => agent.id === 'human');
       } catch {
         return false;
       }
     }, 20000);
-    check('隔离 Hub 启动', ready);
+    check('隔离 Hub 启动', ready, { port: PORT, output: hubOutput.slice(-500) });
+    if (!ready) throw new Error('隔离 Hub 未就绪');
 
     const { HubClient } = require(join(__dirname, '..', 'dist-electron', 'main', 'hub-client.js'));
     const { registerIpc } = require(join(__dirname, '..', 'dist-electron', 'main', 'ipc.js'));
     const { StatusClient } = require(join(__dirname, '..', 'dist-electron', 'main', 'status-client.js'));
 
     process.env.AGENT_HUB_HOME = HOME;
+    delete process.env.AGENT_HUB_URL;
+    delete process.env.AGENT_HUB_TOKEN;
     hub = new HubClient({ onEvent: () => {}, onStatus: () => {} });
     hub.start();
     await sleep(1200);
@@ -129,19 +210,16 @@ app.whenReady().then(async () => {
       // 必须真显示：sendInputEvent 对隐藏窗口的鼠标事件不生效，
       // 设置页/输入框这些交互断言会全部假失败。
       show: true,
+      backgroundColor: process.platform === 'darwin' ? '#00000000' : '#1d2022',
+      ...(process.platform === 'darwin' ? { transparent: true } : {}),
       webPreferences: { preload, contextIsolation: true, nodeIntegration: false, sandbox: true },
     });
     win.focus();
 
-    // Electron 44 起 console-message 是 (event, details)，details.level 是字符串。
-    // 旧签名 (e, level, message) 下 `level >= 2` 恒为 false —— 等于没测。
-    win.webContents.on('console-message', (_e, detailsOrLevel, maybeMessage) => {
-      const level = typeof detailsOrLevel === 'object' && detailsOrLevel
-        ? String(detailsOrLevel.level || '')
-        : (Number(detailsOrLevel) >= 2 ? 'error' : 'info');
-      const message = typeof detailsOrLevel === 'object' && detailsOrLevel
-        ? String(detailsOrLevel.message || '')
-        : String(maybeMessage || '');
+    // Electron 44 起第一个参数就是 details，level/message 都在它上面。
+    win.webContents.on('console-message', (details) => {
+      const level = String(details?.level || '');
+      const message = String(details?.message || '');
       // error 与 warning 分开收：断言叫「无 console.error」，就不能被一条
       // 无害的 React key 警告弄红（否则排查方向完全错）。
       if (level === 'error') consoleErrors.push('[error] ' + message.slice(0, 300));
@@ -161,11 +239,14 @@ app.whenReady().then(async () => {
       console.log('   [diag] 状态服务不可用: ' + String((err && err.message) || err));
     }
 
-    registerIpc(hub, () => null, () => null, () => statusClient);
+    const paneStub = { listTerminals: () => [], getApps: () => ({}), getDebugState: () => ({}), close() {} };
+    registerIpc(hub, () => ({ close() {} }), () => paneStub, () => statusClient);
 
     // 真实入口：React 版 app.html
-    await win.loadFile(join(__dirname, '..', '..', 'web', 'app.html'));
+    await win.loadFile(APP_ENTRY);
     await sleep(1500);
+    check('验收加载生产 app.html', win.webContents.getURL() === pathToFileURL(APP_ENTRY).href, win.webContents.getURL());
+    check('窗口背景与生产一致', win.getBackgroundColor() === EXPECTED_BG, win.getBackgroundColor());
 
     // ---- 基础渲染 ----
     const shellReady = await waitFor(async () => {
@@ -178,18 +259,20 @@ app.whenReady().then(async () => {
     check('页面标题含 Quorum', String(domInfo.title || '').includes('Quorum'), domInfo);
     check('有输入框', domInfo.hasComposer === true, domInfo);
 
-    // ---- ⌘B rail 切换 ----
+    // ---- 平台快捷键 rail 切换 ----
+    const shortcutModifier = process.platform === 'darwin' ? 'meta' : 'ctrl';
+    const shortcutLabel = process.platform === 'darwin' ? '⌘B' : 'Ctrl+B';
     const beforeW = await evalJs(win, 'document.querySelector("[data-testid=sidebar]")?.getBoundingClientRect().width || 0');
-    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'b', modifiers: ['meta'] });
-    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'b', modifiers: ['meta'] });
-    await sleep(600);
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'b', modifiers: [shortcutModifier] });
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'b', modifiers: [shortcutModifier] });
+    await waitFor(async () => Number(await evalJs(win, 'document.querySelector("[data-testid=sidebar]")?.getBoundingClientRect().width || 0')) === 64, 5000);
     const afterW = await evalJs(win, 'document.querySelector("[data-testid=sidebar]")?.getBoundingClientRect().width || 0');
-    check('⌘B 切换到 64px rail', Number(afterW) === 64, { beforeW, afterW });
-    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'b', modifiers: ['meta'] });
-    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'b', modifiers: ['meta'] });
-    await sleep(600);
+    check(shortcutLabel + ' 切换到 64px rail', Number(afterW) === 64, { beforeW, afterW });
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'b', modifiers: [shortcutModifier] });
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'b', modifiers: [shortcutModifier] });
+    await waitFor(async () => Number(await evalJs(win, 'document.querySelector("[data-testid=sidebar]")?.getBoundingClientRect().width || 0')) > 200, 5000);
     const restoredW = await evalJs(win, 'document.querySelector("[data-testid=sidebar]")?.getBoundingClientRect().width || 0');
-    check('⌘B 恢复到展开态', Number(restoredW) > 200, { restoredW });
+    check(shortcutLabel + ' 恢复到展开态', Number(restoredW) > 200, { restoredW });
 
     // ---- @ 提及含 Quorum ----
     const mentionHasQuorum = await evalJs(win, `(async () => {
@@ -219,42 +302,54 @@ app.whenReady().then(async () => {
       mentionHasQuorum && Array.isArray(mentionHasQuorum.items) && mentionHasQuorum.items.some((t) => /quorum/i.test(String(t))),
       mentionHasQuorum);
 
-    // ---- 设置页：新建 hub-2 不锁死 ----
-    // 用真实鼠标事件点设置：直接 .click() 在部分 Astryx 按钮上不触发 onClick。
-    const btnRect = await evalJs(win, `(() => {
-      const btn = document.querySelector('[data-testid=settings-btn]');
-      if (!btn) return null;
-      const r = btn.getBoundingClientRect();
-      return {x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2)};
-    })()`);
-    // 双保险：先真实鼠标点一次，再直接派发一次 click（Astryx 按钮偶尔吃掉合成事件）。
-    if (btnRect && typeof btnRect.x === 'number') {
-      win.webContents.sendInputEvent({ type: 'mouseDown', x: btnRect.x, y: btnRect.y, button: 'left', clickCount: 1 });
-      win.webContents.sendInputEvent({ type: 'mouseUp', x: btnRect.x, y: btnRect.y, button: 'left', clickCount: 1 });
-      await sleep(600);
-    }
-    const stillClosed = await evalJs(win, '!document.body.innerText.includes("通用设置")');
-    if (stillClosed) {
-      await evalJs(win, `(() => {
-        const btn = document.querySelector('[data-testid=settings-btn]');
-        if (!btn) return false;
-        btn.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, view: window}));
-        return true;
+    // ---- 设置页：只接受可信鼠标点击 ----
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+    await waitFor(async () => (await evalJs(win, '!document.querySelector("[role=listbox]")')) === true, 3000);
+    const settingsClicked = await trustedClick('[data-testid=tool-settings-btn]');
+    const settingsReady = await waitFor(async () => {
+      const state = await evalJs(win, '({hasGeneral: document.body.innerText.includes("通用设置"), back: !!document.querySelector("[aria-label=返回]")})');
+      return state && state.hasGeneral === true && state.back === true;
+    }, 5000);
+    const settingsOpen = await evalJs(win, '({hasGeneral: document.body.innerText.includes("通用设置"), sections: document.querySelectorAll(".settings-section").length, back: !!document.querySelector("[aria-label=返回]"), head: document.body.innerText.slice(0, 60)})');
+    if (!settingsReady) {
+      const diag = await evalJs(win, `(() => {
+        const el = document.querySelector('[data-testid=tool-settings-btn]');
+        if (!el) return {missing: true};
+        const r = el.getBoundingClientRect();
+        const x = Math.round(r.x + r.width / 2), y = Math.round(r.y + r.height / 2);
+        const hit = document.elementFromPoint(x, y);
+        return {rect: {x: r.x, y: r.y, width: r.width, height: r.height}, point: {x, y}, hit: hit?.outerHTML.slice(0, 400), pointerEvents: getComputedStyle(el).pointerEvents};
       })()`);
-      await sleep(900);
+      console.log('   [diag] settings button: ' + JSON.stringify(diag));
     }
+    check('可信鼠标点击打开设置页', settingsClicked && settingsReady, settingsOpen);
+    if (!settingsReady) throw new Error('可信鼠标点击未打开设置页');
 
-    const settingsOpen = await evalJs(win, '({hasGeneral: document.body.innerText.includes("通用设置"), sections: document.querySelectorAll(".settings-section").length, back: !!document.querySelector(".settings-back, [aria-label*=返回]"), head: document.body.innerText.slice(0, 60)})');
-    check('设置页可打开', settingsOpen && settingsOpen.hasGeneral === true, settingsOpen);
-
-    // ---- 双皮肤截图 ----
-    for (const skin of ['daylight', 'midnight']) {
-      await evalJs(win, 'document.documentElement.dataset.skin = "' + skin + '"');
-      await sleep(500);
+    // ---- 通过 React 外观控件切换双皮肤 ----
+    const screenshots = [];
+    for (const spec of [{skin: 'daylight', label: '浅色', mode: 'light'}, {skin: 'midnight', label: '深色', mode: 'dark'}]) {
+      const clicked = await trustedClick('[aria-label="' + spec.label + '"]');
+      const applied = await waitFor(async () => {
+        const state = await evalJs(win, `({skin: document.documentElement.dataset.skin, theme: document.documentElement.dataset.theme, pref: localStorage.getItem('quorum.omb.skin')})`);
+        return state && state.skin === spec.skin && state.theme === spec.mode && state.pref === spec.skin;
+      }, 5000);
+      const state = await evalJs(win, `(() => {
+        const surface = document.querySelector('[data-testid=sidebar]') || document.body;
+        return {skin: document.documentElement.dataset.skin, theme: document.documentElement.dataset.theme, background: getComputedStyle(surface).backgroundColor};
+      })()`);
+      await evalJs(win, 'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
       const img = await win.webContents.capturePage();
-      writeFileSync(join(OUT, 'skin-' + skin + '.png'), img.toPNG());
+      const png = img.toPNG();
+      writeFileSync(join(OUT, 'skin-' + spec.skin + '.png'), png);
+      screenshots.push({ png, background: state && state.background, content: imageHasContent(img) });
+      check('React ' + spec.label + '皮肤切换', clicked && applied, state);
     }
-    check('双皮肤截图已保存', existsSync(join(OUT, 'skin-daylight.png')) && existsSync(join(OUT, 'skin-midnight.png')));
+    check('双皮肤截图不同且非空白', screenshots.length === 2 &&
+      screenshots.every((shot) => shot.content) &&
+      screenshots[0].background !== screenshots[1].background &&
+      !screenshots[0].png.equals(screenshots[1].png),
+      screenshots.map((shot) => ({ background: shot.background, content: shot.content })));
 
     // ---- 错误收集 ----
     check('无 console.error', consoleErrors.length === 0, consoleErrors.slice(0, 5));
@@ -270,6 +365,8 @@ app.whenReady().then(async () => {
   } catch (err) {
     check('验收脚本无异常', false, String((err && err.stack) || err).slice(0, 600));
   } finally {
+    const statusPid = statusClient?.child?.pid;
+    if (statusPid) statusPids.add(statusPid);
     try { await statusClient?.stop?.(); } catch { /* ignore */ }
     statusClient = null;
     try { hub?.stop?.(); } catch { /* ignore */ }

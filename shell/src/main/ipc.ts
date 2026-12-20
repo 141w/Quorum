@@ -274,13 +274,15 @@ export function registerIpc(
   });
   // 会话接力：Hub 仲裁 → DSH focus / 桌面深链 / CLI launcher → 原生视图。
   ipcMain.handle('shell:attachAgentSession', async (_evt, input: unknown) => {
-    const raw = (input ?? {}) as {threadId?: unknown; agentId?: unknown; surface?: unknown};
-    const threadId = String(raw.threadId ?? ''); const agentId = String(raw.agentId ?? '');
-    if (!threadId || !agentId) return {mode: 'detail', reason: '缺少 threadId / agentId'};
+    const raw = (input ?? {}) as {threadId?: unknown; surface?: unknown};
+    const threadId = String(raw.threadId ?? '');
+    if (!threadId) return {mode: 'detail', reason: '缺少 threadId'};
     const surface = raw.surface === 'terminal' || raw.surface === 'web' || raw.surface === 'desktop' ? raw.surface : undefined;
     let descriptor: Awaited<ReturnType<HubClient['getThreadAttachDescriptor']>>;
     try { descriptor = await hub.getThreadAttachDescriptor(threadId, surface); }
     catch (err) { return {mode: 'detail', reason: '查询会话接力信息失败: ' + String(err instanceof Error ? err.message : err)}; }
+    const agentId = typeof descriptor.agentId === 'string' ? descriptor.agentId : '';
+    if (!agentId) return {mode: 'detail', reason: 'Hub 未返回目标 agentId', descriptor};
     const sessionId = typeof descriptor.sessionId === 'string' ? descriptor.sessionId : '';
     const cwd = typeof descriptor.cwd === 'string' ? descriptor.cwd : '';
     const handoffText = typeof descriptor.handoffText === 'string' ? descriptor.handoffText : '';
@@ -311,9 +313,8 @@ export function registerIpc(
     }
     const runtime = String(descriptor.runtime || agentId);
     const apps = desktopPane().getApps();
-    const resolvedKey = [agentId, runtime, runtime.toLowerCase()].find((k) => k && Object.prototype.hasOwnProperty.call(apps, k));
-    if (!resolvedKey) return {mode: 'detail', reason: '没有为 ' + runtime + ' 配置桌面应用，不能走桌面接力', descriptor};
-    const desktopKey = resolvedKey;
+    const desktopKey = descriptor.desktop?.desktopKey || [agentId, runtime, runtime.toLowerCase()].find((k) => k && Object.prototype.hasOwnProperty.call(apps, k));
+    if (!desktopKey || !Object.prototype.hasOwnProperty.call(apps, desktopKey)) return {mode: 'detail', reason: '没有为 ' + runtime + ' 配置桌面应用，不能走桌面接力', descriptor};
     const deepLink = descriptor.desktop?.deepLink;
     let focusInstalledNow = false;
     if (isDshFamily(runtime) && sessionId) {

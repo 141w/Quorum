@@ -1,18 +1,19 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer as createNetServer } from 'node:net';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const ROOT = process.cwd();
-const HOME = join(ROOT, '.daemon-hub-home');
-const PORT = 7835;
+const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
+const PORT = await freePort();
+const HOME = mkdtempSync(join(tmpdir(), 'quorum-daemon-hub-'));
 const BASE = 'http://127.0.0.1:' + PORT;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (n, c, extra = '') => { console.log((c ? '  PASS ' : '  FAIL ') + n + (c || !extra ? '' : ' — ' + String(extra).slice(0, 300))); if (!c) failures++; };
 
-rmSync(HOME, { recursive: true, force: true });
-mkdirSync(HOME, { recursive: true });
 // 只回固定标记，不回显提示词：提示词里的 pending-question 说明会被 extractQuestion 误判。
 writeFileSync(join(HOME, 'worker.mjs'), "let s='';for await (const c of process.stdin) s+=c;await new Promise(r=>setTimeout(r,1500));process.stdout.write('done-ok');");
 const now = new Date().toISOString();
@@ -23,22 +24,57 @@ writeFileSync(join(HOME, 'hub.json'), JSON.stringify({ port: PORT, host: '127.0.
 let hub = null;
 let logs = '';
 function startHub() {
-  hub = spawn(process.execPath, [join(ROOT, 'dist/main.js'), 'serve'], { env: { ...process.env, AGENT_HUB_HOME: HOME }, stdio: ['ignore', 'pipe', 'pipe'] });
+  hub = spawn(process.execPath, [join(ROOT, 'dist/main.js'), 'serve', '--port', String(PORT)], { env: { ...process.env, AGENT_HUB_HOME: HOME }, stdio: ['ignore', 'pipe', 'pipe'] });
   hub.stdout.on('data', (d) => { logs += d; });
   hub.stderr.on('data', (d) => { logs += d; });
 }
 async function stopHub(sig = 'SIGKILL') {
-  if (!hub) return;
-  hub.kill(sig);
-  await sleep(500);
-  try { hub.kill('SIGKILL'); } catch {}
+  const child = hub;
   hub = null;
+  if (!child || child.exitCode !== null || child.signalCode !== null) return { code: child?.exitCode ?? null, signal: child?.signalCode ?? null, exited: true };
+  child.kill(sig);
+  let exited = await waitExit(child, 3000);
+  if (!exited) {
+    child.kill('SIGKILL');
+    exited = await waitExit(child, 1000);
+  }
+  return { code: child.exitCode, signal: child.signalCode, exited };
 }
 async function ready() {
-  for (let i = 0; i < 100; i++) { try { if ((await fetch(BASE + '/v1/health')).ok) return true; } catch {} await sleep(150); }
+  for (let i = 0; i < 100; i++) {
+    if (!hub || hub.exitCode !== null || hub.signalCode !== null) return false;
+    try { if ((await fetch(BASE + '/v1/health')).ok) return true; } catch {}
+    await sleep(150);
+  }
   return false;
 }
 const H = { 'Content-Type': 'application/json', Authorization: 'Bearer tok-human' };
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = createNetServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const port = server.address().port;
+      server.close((err) => err ? reject(err) : resolve(port));
+    });
+  });
+}
+
+function waitExit(child, timeoutMs) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const done = () => { clearTimeout(timer); child.off('close', done); resolve(true); };
+    const timer = setTimeout(() => { child.off('close', done); resolve(false); }, timeoutMs);
+    child.once('close', done);
+  });
+}
+
+async function stopSessions() {
+  const { SessionDaemon } = await import(join(ROOT, 'dist', 'session-daemon.js'));
+  const daemon = new SessionDaemon(HOME);
+  for (const rec of daemon.listRunning()) daemon.kill(rec.id);
+}
 
 try {
   startHub();
@@ -49,8 +85,9 @@ try {
   const taskId = dj.taskId, childThreadId = dj.childThreadId;
 
   await sleep(450);
-  await stopHub('SIGKILL');
-  check('Hub 已强制退出', true);
+  const forcedExit = await stopHub('SIGKILL');
+  const forceKilled = forcedExit.exited && (process.platform === 'win32' ? Number.isInteger(forcedExit.code) : forcedExit.signal === 'SIGKILL');
+  check('Hub 已强制退出', forceKilled, forcedExit);
 
   startHub();
   if (!await ready()) throw new Error('hub2 not ready: ' + logs.slice(-600));
@@ -77,8 +114,9 @@ try {
   check('任务单状态 completed', stj.status === 'completed', JSON.stringify(stj));
 } finally {
   await stopHub('SIGTERM');
+  await stopSessions().catch(() => {});
+  rmSync(HOME, { recursive: true, force: true });
 }
 
 if (failures) { console.error(failures + ' 项失败'); console.error(logs.slice(-1500)); process.exit(1); }
-rmSync(HOME, { recursive: true, force: true });
 console.log('daemon-hub-restart-test: 全部通过');

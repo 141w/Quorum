@@ -126,6 +126,9 @@ function readLock(home: string): Map<string, LockEntry> {
   const map = new Map<string, LockEntry>();
   if (!existsSync(path)) return map;
   try {
+    const stat = statSync(path);
+    if (!stat.isFile()) return map;
+    if (process.platform !== 'win32' && ((stat.mode & 0o077) !== 0 || stat.uid !== process.getuid?.())) return map;
     const parsed = JSON.parse(readFileSync(path, 'utf8')) as { plugins?: LockEntry[] };
     for (const entry of parsed.plugins ?? []) {
       if (entry && typeof entry.id === 'string') map.set(entry.installId ?? entry.id, entry);
@@ -190,8 +193,9 @@ export function loadTrustedPlugins(home: string): PluginMeta[] {
     if (revoked.has(manifest.id + '\u0000' + (manifest.version ?? '')) || revoked.has(manifest.id + '\u0000')) continue;
     if (locked.version !== manifest.version) continue;
     if (sha256File(manifestPath) !== locked.manifestSha256) continue;
-    const rel = entryRelPath(manifest);
-    if (rel) {
+    if (manifest.entry) {
+      const rel = entryRelPath(manifest);
+      if (!rel) continue;
       const entryPath = safePluginPath(dir, rel);
       if (!entryPath) continue;
       if (!existsSync(entryPath) || sha256File(entryPath) !== locked.entrySha256) continue;
@@ -241,19 +245,22 @@ export function loadTrustedPlugins(home: string): PluginMeta[] {
   return [...chosen.values()].map((row) => row.meta);
 }
 
-/** 允许打开的网页域名：内置白名单 + 已锁存插件 native.web.url 的 host。 */
-export function pluginWebHosts(plugins: PluginMeta[]): Set<string> {
-  const hosts = new Set<string>();
+/** 允许打开的网页源：已锁存插件 native.web.url 的规范化 HTTPS origin。 */
+export function pluginWebOrigins(plugins: PluginMeta[]): Set<string> {
+  const origins = new Set<string>();
   for (const plugin of plugins) {
     if (!plugin.web?.url) continue;
     try {
       const url = new URL(plugin.web.url);
-      if (url.protocol !== 'https:') continue;
-      if (url.hostname) hosts.add(url.hostname.toLowerCase());
+      if (url.protocol !== 'https:' || url.username || url.password) continue;
+      origins.add(url.origin);
     } catch { /* 忽略非法 URL */ }
   }
-  return hosts;
+  return origins;
 }
+
+/** @deprecated 保留旧导出名；返回值现在是规范化 HTTPS origin。 */
+export const pluginWebHosts = pluginWebOrigins;
 
 /** 桌面应用映射：插件 native.desktop 按 runtime 索引。 */
 export function pluginDesktopApps(plugins: PluginMeta[]): Record<string, PluginDesktopSpec> {

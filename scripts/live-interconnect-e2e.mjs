@@ -13,13 +13,15 @@
 import { spawn } from 'node:child_process';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
-const PORT = Number(process.env.E2E_LIVE_PORT ?? 7833);
-const URL_BASE = 'http://127.0.0.1:' + PORT;
+const PORT_ENV = process.env.E2E_LIVE_PORT;
+let PORT = 0;
+let URL_BASE = '';
 const DRY_RUN = process.argv.includes('--dry-run');
 const KEEP = process.argv.includes('--keep');
 const TURN_TIMEOUT_MS = Number(process.env.E2E_LIVE_TIMEOUT_MS ?? 240000);
@@ -37,6 +39,36 @@ function check(name, cond, extra) {
   }
 }
 
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const port = server.address().port;
+      server.close((err) => err ? reject(err) : resolve(port));
+    });
+  });
+}
+
+function signalChild(child, signal) {
+  try {
+    if (child.pid && process.platform !== 'win32') process.kill(-child.pid, signal);
+    else child.kill(signal);
+  } catch { /* 已退出 */ }
+}
+
+async function stopChild(child) {
+  if (child.exitCode !== null || child.signalCode !== null) {
+    signalChild(child, 'SIGKILL');
+    return;
+  }
+  const exited = new Promise((resolve) => child.once('exit', resolve));
+  signalChild(child, 'SIGTERM');
+  await Promise.race([exited, new Promise((r) => setTimeout(r, 3000))]);
+  signalChild(child, 'SIGKILL');
+  await Promise.race([exited, new Promise((r) => setTimeout(r, 1000))]);
+}
+
 function withTimeout(promise, ms, label) {
   let timer;
   const timeout = new Promise((_, reject) => {
@@ -52,28 +84,27 @@ async function startHub(home) {
     cwd: ROOT,
     env: { ...process.env, HOME: join(home, 'fake-home'), AGENT_HUB_HOME: home },
     stdio: ['ignore', 'pipe', 'pipe'],
+    detached: process.platform !== 'win32',
   });
-  let stderrTail = '';
-  proc.stderr.on('data', (b) => { stderrTail = (stderrTail + String(b)).slice(-2000); });
-  proc.stdout.on('data', () => {});
+  let logs = '';
+  proc.stdout.on('data', (b) => { logs = (logs + String(b)).slice(-4000); });
+  proc.stderr.on('data', (b) => { logs = (logs + String(b)).slice(-4000); });
+  proc.on('error', (err) => { logs += String(err); });
 
-  const stop = async () => {
-    try { proc.kill('SIGTERM'); } catch { /* 已退出 */ }
-    await new Promise((r) => { const t = setTimeout(r, 3000); proc.once('exit', () => { clearTimeout(t); r(); }); });
-  };
+  const stop = () => stopChild(proc);
 
   const t0 = Date.now();
-  // spawn 之后的任何失败都要先杀进程：否则一个 hang 住的 serve 会占着 PORT，
-  // 下次重跑直接连锁失败，而现场只剩「Hub 未就绪」这种看不出真凶的报错。
+  // 必须同时看到本子进程的启动标识和健康响应，不能把占用同一端口的外部 Hub 当成本次实例。
   try {
     for (;;) {
-      if (proc.exitCode !== null) throw new Error('Hub 提前退出：' + stderrTail);
+      if (proc.exitCode !== null || proc.signalCode !== null) throw new Error('Hub 提前退出：' + logs);
       try {
-        const res = await fetch(URL_BASE + '/v1/health');
-        if (res.ok) break;
+        const res = await fetch(URL_BASE + '/v1/health', { signal: AbortSignal.timeout(500) });
+        const json = await res.json();
+        if (res.ok && json.ok === true && json.agents === 1 && logs.includes('home=' + home)) break;
       } catch { /* 还没起来 */ }
-      if (Date.now() - t0 > 20000) throw new Error('Hub 未就绪（20s）：' + stderrTail);
-      await new Promise((r) => setTimeout(r, 250));
+      if (Date.now() - t0 > 20000) throw new Error('Hub 未就绪（20s）：' + logs);
+      await new Promise((r) => setTimeout(r, 100));
     }
 
     const hubJsonPath = join(home, 'hub.json');
@@ -81,7 +112,7 @@ async function startHub(home) {
     const hubJson = JSON.parse(readFileSync(hubJsonPath, 'utf8'));
     const human = (hubJson.agents ?? []).find((a) => a.id === 'human');
     if (!human?.token) throw new Error('hub.json 里没有 human token');
-    return { proc, home, token: human.token, stop, stderrTail: () => stderrTail };
+    return { proc, home, token: human.token, stop, logs: () => logs };
   } catch (err) {
     await stop();
     throw err;
@@ -95,11 +126,16 @@ function makeRpc(token) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(TURN_TIMEOUT_MS + 5000),
     });
     let json = null;
     try { json = await res.json(); } catch { /* 202 空体 */ }
     return { status: res.status, json };
   };
+}
+
+function isToolSuccess(rpcResult) {
+  return rpcResult?.status === 200 && !rpcResult.json?.error && rpcResult.json?.result?.isError !== true;
 }
 
 /** MCP tools/call 的 content[0].text 通常是 JSON 字符串。 */
@@ -109,7 +145,38 @@ function parseToolPayload(rpcResult) {
   try { return JSON.parse(text); } catch { return { raw: text }; }
 }
 
+async function readAllPages(rpc, threadId, limit = 2) {
+  const messages = [];
+  const seenCursors = new Set();
+  let cursor = null;
+  let thread = null;
+  let pages = 0;
+  do {
+    const res = await withTimeout(rpc('tools/call', { name: 'thread_read', arguments: { thread_id: threadId, limit, ...(cursor ? { cursor } : {}) } }), 10000, 'thread_read');
+    if (!isToolSuccess(res)) throw new Error('thread_read MCP 失败: ' + JSON.stringify(res.json));
+    const page = parseToolPayload(res);
+    if (!page || !Array.isArray(page.messages) || page.thread?.id !== threadId) throw new Error('thread_read 返回形状无效');
+    thread = page.thread;
+    messages.push(...page.messages);
+    pages++;
+    if (!page.nextCursor) break;
+    if (seenCursors.has(page.nextCursor)) throw new Error('thread_read 游标未前进');
+    seenCursors.add(page.nextCursor);
+    cursor = page.nextCursor;
+    if (pages > 100) throw new Error('thread_read 分页过多');
+  } while (cursor);
+  return { thread, messages, pages };
+}
+
 async function main() {
+  if (PORT_ENV) {
+    PORT = Number(PORT_ENV);
+    if (!Number.isInteger(PORT) || PORT <= 0 || PORT > 65535) throw new Error('E2E_LIVE_PORT 必须是 1–65535');
+  } else {
+    PORT = await freePort();
+  }
+  URL_BASE = 'http://127.0.0.1:' + PORT;
+  if (!Number.isInteger(TURN_TIMEOUT_MS) || TURN_TIMEOUT_MS <= 0) throw new Error('E2E_LIVE_TIMEOUT_MS 必须是正整数毫秒');
   const t00 = Date.now();
   const home = mkdtempSync(join(tmpdir(), 'quorum-live-e2e-'));
   const workRoot = join(home, 'work');
@@ -142,7 +209,7 @@ async function main() {
     await step('tools/list 全量', async () => {
       const list = await rpc('tools/list', {});
       const names = (list.json?.result?.tools ?? []).map((t) => t.name);
-      check('工具目录 16 个', names.length === 16, names.length);
+      check('工具目录 19 个', names.length === 19, names.length);
       for (const need of ['orchestrator_capabilities', 'delegate_task', 'thread_send', 'thread_read', 'handoff_create']) {
         check('目录含 ' + need, names.includes(need));
       }
@@ -276,7 +343,10 @@ async function runRealPath({ home, workRoot, token, rpc, installed, step }) {
       'delegate_task',
     );
     const obj = parseToolPayload(res);
+    const callOk = isToolSuccess(res);
     childThreadId = obj?.childThreadId ?? obj?.threadId ?? null;
+    check('delegate_task MCP 成功', callOk, res.json);
+    check('委派终态 completed', obj?.status === 'completed' && typeof obj?.taskId === 'string', obj);
     check('返回 childThreadId', typeof childThreadId === 'string' && childThreadId.length > 0, obj);
 
     // 隔离 worktree 建在 <agent.cwd>/.agent-hub/worktrees/<taskId>（见 src/worktree.ts）。
@@ -294,42 +364,63 @@ async function runRealPath({ home, workRoot, token, rpc, installed, step }) {
     // 主工作区保持干净
     const status = git('status', '--porcelain');
     check('主工作区 git status 干净', status.trim() === '', status);
-    turnOk = found.length > 0 && status.trim() === '';
+    turnOk = callOk && obj?.status === 'completed' && found[0]?.text.includes(marker) === true && status.trim() === '';
   });
 
   if (!turnOk) return { turnOk: false };
 
   if (childThreadId) {
-    await step('thread_send 多轮续接', async () => {
+    await step('thread_send 多轮续接（分页 + 终态）', async () => {
+      const followUp = '请在 hello.txt 追加一行：CONFIRMED';
+      const baseline = await readAllPages(rpc, childThreadId, 200);
+      const baselineIds = new Set(baseline.messages.map((m) => m.id));
       const res = await withTimeout(
         rpc('tools/call', {
           name: 'thread_send',
-          arguments: { thread_id: childThreadId, message: '请在 hello.txt 追加一行：CONFIRMED', sendMode: 'auto' },
+          arguments: { thread_id: childThreadId, message: followUp, sendMode: 'auto' },
         }),
         TURN_TIMEOUT_MS,
         'thread_send',
       );
       const obj = parseToolPayload(res);
-      check('thread_send 成功', res.json?.error === undefined && !!obj, obj ?? res.json);
-    });
+      check('thread_send MCP 成功', isToolSuccess(res) && ['sending', 'queued', 'steered', 'restarted'].includes(obj?.status), obj ?? res.json);
 
-    await step('thread_read 游标分页', async () => {
-      const first = await rpc('tools/call', { name: 'thread_read', arguments: { thread_id: childThreadId, limit: 10 } });
-      const obj = parseToolPayload(first);
-      check('thread_read 返回消息数组', Array.isArray(obj?.messages) || Array.isArray(obj), obj);
-      const msgs = Array.isArray(obj?.messages) ? obj.messages : Array.isArray(obj) ? obj : [];
-      check('消息非空', msgs.length > 0, msgs.length);
-      if (obj?.nextCursor) {
-        const next = await rpc('tools/call', { name: 'thread_read', arguments: { thread_id: childThreadId, cursor: obj.nextCursor, limit: 10 } });
-        const obj2 = parseToolPayload(next);
-        check('游标翻页可用', !!obj2, obj2);
+      let finalPage = null;
+      let lastError = null;
+      const deadline = Date.now() + TURN_TIMEOUT_MS;
+      while (Date.now() < deadline) {
+        try {
+          finalPage = await readAllPages(rpc, childThreadId, 2);
+          const messages = finalPage.messages;
+          const followUpSeen = messages.some((m) => m.type === 'question' && m.from === 'human' && m.text === followUp);
+          const newAnswer = messages.some((m) => m.type === 'answer' && !baselineIds.has(m.id));
+          const terminal = ['completed', 'failed', 'canceled', 'expired', 'superseded'].includes(finalPage.thread?.status);
+          if (terminal && (finalPage.thread.status !== 'completed' || (followUpSeen && newAnswer))) break;
+        } catch (e) {
+          lastError = e;
+        }
+        await new Promise((r) => setTimeout(r, 250));
       }
+      check('thread_read 实际跨游标分页', (finalPage?.pages ?? 0) > 1, lastError?.message ?? finalPage?.pages);
+      check('分页结果含 human 的追问原句', (finalPage?.messages ?? []).some((m) => m.type === 'question' && m.from === 'human' && m.text === followUp));
+      check('追问产生新的 answer', (finalPage?.messages ?? []).some((m) => m.type === 'answer' && !baselineIds.has(m.id)));
+      check('续接线程终态 completed', finalPage?.thread?.status === 'completed', finalPage?.thread);
+
+      const wtRoot = join(repo, '.agent-hub', 'worktrees');
+      let confirmed = false;
+      if (existsSync(wtRoot)) {
+        for (const d of readdirSync(wtRoot)) {
+          const f = join(wtRoot, d, 'hello.txt');
+          if (existsSync(f) && readFileSync(f, 'utf8').includes('CONFIRMED')) confirmed = true;
+        }
+      }
+      check('追问实际修改 worktree 的 hello.txt', confirmed);
     });
 
-    await step('handoff_create（可选）', async () => {
+    await step('handoff_create', async () => {
       const res = await rpc('tools/call', { name: 'handoff_create', arguments: { thread_id: childThreadId } });
       const obj = parseToolPayload(res);
-      check('交接包生成或明确说明不可用', !!obj, obj ?? res.json);
+      check('交接包结构有效', isToolSuccess(res) && obj?.threadId === childThreadId && typeof obj?.threadRef === 'string' && Array.isArray(obj?.exchanges), obj ?? res.json);
     });
   }
   return { turnOk: true };

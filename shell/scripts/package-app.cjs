@@ -9,6 +9,7 @@ const { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } = r
 const { join, resolve } = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { createDmg } = require('./dmg-lib.cjs');
+const { numericBuildVersion } = require('./stage-app.cjs');
 
 const shellRoot = resolve(__dirname, '..');
 const repoRoot = resolve(shellRoot, '..');
@@ -34,6 +35,7 @@ if (!electronVersion) {
 }
 // devDependencies 可能写 ^44.7.0，比对时取版本号本体
 const electronVersionPin = String(electronVersion).replace(/^[\^~]/, '');
+const buildVersion = numericBuildVersion(pkg.version);
 
 /**
  * 跨平台预检（--check）：只验证构建产物与打包元数据，不产出安装包、不下载 Electron。
@@ -66,6 +68,7 @@ if (checkRequested) {
     arch,
     supported,
     electronVersion: electronVersionPin,
+    buildVersion,
     productName: PRODUCT_NAME,
     artifacts: present,
     missing,
@@ -141,6 +144,14 @@ const stageHub = require('./hub-bundle.cjs');
 const hubResourceDir = join(out, 'hub');
 const hubInfo = stageHub(repoRoot, hubResourceDir);
 console.log('HUB staged: ' + hubInfo.jsCount + ' js · ' + hubInfo.depCount + ' deps · pi=' + hubInfo.piStaged + ' guard=' + hubInfo.guardStaged);
+for (const required of [
+  join(stage, 'dist-electron', 'main', 'index.js'),
+  join(stage, 'web', 'app.html'),
+  join(stage, 'web', 'dist', 'app.js'),
+  join(hubResourceDir, 'main.js'),
+]) {
+  if (!existsSync(required)) throw new Error('暂存产物缺少 ' + required);
+}
 
 // 3) status 守护进程二进制：不打进去，打包版的状态服务 100% 静默失效。
 const statusArch = process.arch === 'arm64' ? 'arm64' : 'amd64';
@@ -178,7 +189,7 @@ async function main() {
     asar: { unpackDir: 'bin' },
     // hub 必须落在 Resources/ 平级（asar 内的文件没法作为 Node 入口直接执行）。
     // extraResource 会按目录 basename 复制，所以目录名要直接叫 hub。
-    extraResource: existsSync(join(hubResourceDir, 'main.js')) ? [hubResourceDir] : [],
+    extraResource: [hubResourceDir],
     // 正式 bundle id + Apple Events 用途说明（面板贴合需要控制终端/桌面窗口）。
     appBundleId: 'com.quorum.app',
     extendInfo: {
@@ -191,7 +202,7 @@ async function main() {
     electronVersion: electronVersionPin,
     ...(zipDir ? { electronZipDir: zipDir } : {}),
     appVersion: pkg.version,
-    buildVersion: pkg.version,
+    buildVersion,
   });
   if (appPaths.length === 0) throw new Error('packager 没有产出任何 .app');
   console.log('PACKAGED ' + appPaths.join('\nPACKAGED '));
@@ -253,5 +264,6 @@ async function main() {
 }
 main().catch((err) => {
   console.error(err);
+  rmSync(out, { recursive: true, force: true });
   process.exit(1);
 });

@@ -7,8 +7,13 @@ import { join, resolve } from 'node:path';
 
 const argv = process.argv.slice(2);
 const arg = (n, d) => { const i = argv.indexOf('--' + n); return i >= 0 ? String(argv[i + 1] ?? d) : d; };
-const target = arg('targets', 'linux');
-const dir = resolve(arg('dir', join('shell', 'dist-installer', (target === 'win32' ? 'win32' : 'linux') + '-x64')));
+const target = arg('targets', process.platform === 'win32' ? 'win32' : 'linux');
+const arch = arg('arch', 'x64');
+if (!['linux', 'win32'].includes(target) || arch !== 'x64') {
+  console.error('安装包只支持 --targets linux|win32 --arch x64');
+  process.exit(2);
+}
+const dir = resolve(arg('dir', join('shell', 'dist-installer', target + '-' + arch)));
 
 let failures = 0;
 const check = (name, cond, extra = '') => { console.log((cond ? '  PASS ' : '  FAIL ') + name + (cond || !extra ? '' : ' — ' + String(extra).slice(0, 400))); if (!cond) failures++; };
@@ -43,6 +48,8 @@ for (const f of files) {
         check(f + ' 解包后含 resources/hub/main.js', existsSync(join(work, 'squashfs-root', 'resources', 'hub', 'main.js')));
       } catch (err) { check(f + ' AppImage 解包', false, String(err)); }
       finally { rmSync(work, { recursive: true, force: true }); }
+    } else {
+      check(f + ' AppImage 解包校验', false, '需要 Linux 原生运行环境');
     }
   } else if (f.endsWith('.deb')) {
     check(f + ' 是 ar 归档', h.toString('ascii').startsWith('!<arch>'), h.toString('ascii'));
@@ -57,10 +64,23 @@ for (const f of files) {
         check(f + ' 含可执行文件', Boolean(exeLine), exeLine || contents.slice(0, 400));
         check(f + ' 含 resources/hub/main.js', /resources\/hub\/main\.js\s*$/m.test(contents), contents.slice(-200));
       } catch (err) { check(f + ' dpkg-deb 检查', false, String(err)); }
+    } else {
+      check(f + ' dpkg-deb 内容校验', false, process.platform === 'linux' ? 'dpkg-deb 不可用' : '需要 Linux 原生运行环境');
     }
   } else if (f.endsWith('.exe')) {
     check(f + ' 是 PE', h[0] === 0x4d && h[1] === 0x5a, h.toString('hex'));
     check(f + ' 大于 20MB', size > 20 * 1024 * 1024, String(size));
+    if (process.platform === 'win32') {
+      const work = mkdtempSync(join(tmpdir(), 'quorum-install-'));
+      try {
+        execFileSync(p, ['/S', '/D=' + work], { stdio: 'ignore', timeout: 120000 });
+        check(f + ' 静默安装生成 Quorum.exe', existsSync(join(work, 'Quorum.exe')));
+        check(f + ' 静默安装包含 resources/hub/main.js', existsSync(join(work, 'resources', 'hub', 'main.js')));
+      } catch (err) { check(f + ' NSIS 静默安装', false, String(err)); }
+      finally { rmSync(work, { recursive: true, force: true }); }
+    } else {
+      check(f + ' NSIS 静默安装校验', false, '需要 Windows 原生运行环境');
+    }
   }
 }
 

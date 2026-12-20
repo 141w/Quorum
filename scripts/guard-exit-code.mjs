@@ -6,6 +6,7 @@
  * 后续步骤会拿着旧产物继续跑，看起来“通过”其实是假的。
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs';
+import assert from 'node:assert/strict';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -30,9 +31,20 @@ function walk(dir, out = []) {
 
 // 只认 shell 里的管道：管道符后紧跟命令名；正则/JS 里的 | 前面是 ( [ = , 等，排除掉。
 const PIPE_SWALLOW = /(?:^|[\s)"'`])\|\s*(?:[a-z0-9_.\/-]*\s+)?(tail|head)\b/i;
-// 放行：整行以 `|| true` 结尾的纯展示命令（后面另有真正的校验步骤）。
-const ALLOW = [/\|\|\s*true\s*$/, /grep -v grep \|\| true/];
+// 只放行明确无害的进程展示；`|| true` 不能替构建/测试管道吞掉失败。
+const ALLOW = [/grep -v grep \|\| true/, /^\s*dpkg-deb\s+-c\b.*\|\|\s*true\s*$/];
 const CATCH_TRUE = /catch\s*(\([^)]*\))?\s*\{[^}]{0,160}check\([^)]*,\s*true\)/;
+const pipeProblem = (line) => PIPE_SWALLOW.test(line) && !ALLOW.some((re) => re.test(line));
+
+if (process.argv.includes('--self-test')) {
+  assert.equal(pipeProblem('npm run build 2>&1 | tail -3 || true'), true);
+  assert.equal(pipeProblem('echo ok | head -1'), true);
+  assert.equal(pipeProblem('ps aux | grep node | grep -v grep || true'), false);
+  assert.equal(pipeProblem("dpkg-deb -c app.deb | grep -i 'hub' | head -10 || true"), false);
+  assert.equal(pipeProblem('const re = /a|b/'), false);
+  console.log('guard-exit-code: self-test OK');
+  process.exit(0);
+}
 
 const problems = [];
 let scanned = 0;
@@ -43,7 +55,7 @@ for (const dir of SCAN_DIRS) {
     try { text = readFileSync(file, 'utf8'); } catch { continue; }
     const rel = relative(ROOT, file);
     text.split('\n').forEach((line, i) => {
-      if (PIPE_SWALLOW.test(line) && !ALLOW.some((re) => re.test(line))) {
+      if (pipeProblem(line)) {
         problems.push(`${rel}:${i + 1} 管道吞退出码: ${line.trim().slice(0, 120)}`);
       }
     });

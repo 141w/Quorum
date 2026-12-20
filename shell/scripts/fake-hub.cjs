@@ -77,6 +77,7 @@ function emitGroupMessage() {
     });
   }
   for (const client of sseClients) {
+    if (client.writableEnded || client.destroyed) { sseClients.delete(client); continue; }
     try { client.write(payload); } catch { sseClients.delete(client); }
   }
   console.log('[fake-hub] SSE events sent=' + count + ', clients=' + sseClients.size);
@@ -98,7 +99,7 @@ const server = http.createServer((req, res) => {
     console.log('[fake-hub] ' + req.method + ' ' + path);
   }
 
-  if (path === '/v1/health') return json(res, 200, { ok: true, version: 'fake', agents: AGENTS.length });
+  if (path === '/v1/health') return json(res, 200, { ok: true, version: 'fake', agents: AGENTS.length, sseClients: sseClients.size });
   if (!authed(req)) return json(res, 401, { error: '未授权' });
 
   if (path === '/v1/events') {
@@ -109,7 +110,8 @@ const server = http.createServer((req, res) => {
     });
     res.write(': connected\n\n');
     sseClients.add(res);
-    req.on('close', () => sseClients.delete(res));
+    res.on('close', () => sseClients.delete(res));
+    res.on('error', () => sseClients.delete(res));
     // 等这个客户端真正连上后再推，模拟运行中的实时事件。
     setTimeout(emitGroupMessage, 500);
     return;
@@ -162,8 +164,27 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, '127.0.0.1', () => {
-  console.log('[fake-hub] listening on http://127.0.0.1:' + PORT);
+  console.log('[fake-hub] listening on http://127.0.0.1:' + server.address().port);
 });
 
-process.on('SIGTERM', () => server.close(() => process.exit(0)));
-process.on('SIGINT', () => server.close(() => process.exit(0)));
+let shuttingDown = false;
+function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  for (const res of sseClients) {
+    try { res.end(); } catch { /* ignore */ }
+  }
+  sseClients.clear();
+  const force = setTimeout(() => {
+    server.closeAllConnections?.();
+    process.exit(0);
+  }, 1000);
+  force.unref?.();
+  server.close(() => {
+    clearTimeout(force);
+    process.exit(0);
+  });
+}
+
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);

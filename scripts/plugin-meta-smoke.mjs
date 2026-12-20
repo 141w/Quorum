@@ -62,8 +62,20 @@ if (plugins.length === 1) {
   check('ui 字段合并', plugins[0].ui.displayName === 'Demo Meta' && plugins[0].ui.color === '#123456' && plugins[0].ui.mark === 'D');
   check('PNG 图标转 data URL', typeof plugins[0].ui.iconDataUrl === 'string' && plugins[0].ui.iconDataUrl.startsWith('data:image/png;base64,'));
   check('native.desktop 索引到 runtime', meta.pluginDesktopApps(plugins)['demo-meta']?.bundleId === 'com.example.demo');
-  check('native.web 域名放行', meta.pluginWebHosts(plugins).has('app.example.com'));
+check('native.web origin 放行', meta.pluginWebOrigins(plugins).has('https://app.example.com'));
+  const webOrigins = meta.pluginWebOrigins([
+    { web: { url: 'https://example.com:8443/chat' } },
+    { web: { url: 'https://user:pass@example.com/chat' } },
+    { web: { url: 'http://example.com/chat' } },
+  ]);
+  check('native.web 保留非默认端口并拒绝凭据/明文', webOrigins.has('https://example.com:8443') && !webOrigins.has('https://example.com') && webOrigins.size === 1);
 }
+
+// 锁文件是可信任根：组/其它用户可读时必须拒载。
+chmodSync(join(home, 'plugins-lock.json'), 0o644);
+check('0644 锁文件拒载', meta.loadTrustedPlugins(home).length === 0);
+chmodSync(join(home, 'plugins-lock.json'), 0o600);
+check('0600 锁文件恢复加载', meta.loadTrustedPlugins(home).length === 1);
 
 // 篡改 manifest 后必须不可信
 writeFileSync(join(dir, 'plugin.json'), JSON.stringify({ ...manifest, version: '9.9.9' }, null, 2) + '\n');
@@ -81,7 +93,8 @@ check('篡改后拒载', tampered.length === 0, tampered);
     writeFileSync(revManifestPath, JSON.stringify(revManifest))
     writeFileSync(join(revHome, 'plugins-lock.json'), JSON.stringify({ version: 1, plugins: [{
       id: 'revoke-demo', version: '0.1.0', manifestSha256: sha(revManifestPath), entrySha256: '', permissions: {}, webUrl: '', order: 0,
-    }] }))
+    }] }), { mode: 0o600 })
+    chmodSync(join(revHome, 'plugins-lock.json'), 0o600)
     writeFileSync(join(revHome, 'plugins-index.json'), JSON.stringify({ verified: false, index: { revoked: [{ id: 'revoke-demo' }] } }))
     check('未验证索引不撤回插件', meta.loadTrustedPlugins(revHome).length === 1)
     writeFileSync(join(revHome, 'plugins-index.json'), JSON.stringify({ verified: true, index: { revoked: [{ id: 'revoke-demo' }] } }))
@@ -121,13 +134,22 @@ check('篡改后拒载', tampered.length === 0, tampered);
       writeFileSync(manifestPath, JSON.stringify(pathManifest))
       writeFileSync(lockPath, JSON.stringify({ version: 1, plugins: [{
         id: 'path-demo', version: '0.1.0', manifestSha256: sha(manifestPath), entrySha256: entryHash, permissions: {}, webUrl: '', order: 0,
-      }] }))
+      }] }), { mode: 0o600 })
+      chmodSync(lockPath, 0o600)
       return meta.loadTrustedPlugins(pathHome)
     }
     check('entry 安全相对路径可加载', loadEntry('entry.txt', sha(join(pathDir, 'entry.txt'))).length === 1)
     check('entry 绝对路径被拒', loadEntry(outsideEntry, sha(outsideEntry)).length === 0)
     check('entry .. 路径被拒', loadEntry('../outside.txt', sha(outsideEntry)).length === 0)
     check('entry symlink 逃逸被拒', loadEntry('entry-escape.txt', sha(outsideEntry)).length === 0)
+
+    pathManifest.entry = { runtime: 'node', targets: { ['other-' + process.platform]: 'entry.txt' } }
+    writeFileSync(manifestPath, JSON.stringify(pathManifest))
+    writeFileSync(lockPath, JSON.stringify({ version: 1, plugins: [{
+      id: 'path-demo', version: '0.1.0', manifestSha256: sha(manifestPath), entrySha256: sha(join(pathDir, 'entry.txt')), permissions: {}, webUrl: '', order: 0,
+    }] }), { mode: 0o600 })
+    chmodSync(lockPath, 0o600)
+    check('entry 缺少当前平台目标被拒', meta.loadTrustedPlugins(pathHome).length === 0)
   } finally {
     rmSync(pathHome, { recursive: true, force: true })
   }

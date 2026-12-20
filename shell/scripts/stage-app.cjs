@@ -10,69 +10,100 @@ const shellRoot = resolve(__dirname, '..');
 const repoRoot = resolve(shellRoot, '..');
 const PRODUCT_NAME = 'Quorum';
 const WEB_WHITELIST = ['app.html', 'dist', 'omb-data.js', 'omb-brand.js', 'omb-markdown.js', 'assets', 'vendor'];
+const SUPPORTED_PLATFORMS = new Set(['darwin', 'linux', 'win32']);
+const SUPPORTED_ARCHES = new Set(['x64', 'arm64']);
 
 function pkgJson() {
   return JSON.parse(readFileSync(join(shellRoot, 'package.json'), 'utf8'));
 }
 
-function stageApp({ platform, arch, out }) {
+function numericBuildVersion(version) {
+  const match = String(version).match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?/);
+  if (!match) throw new Error('无法从版本号生成数字 buildVersion: ' + version);
+  return [match[1], match[2] || '0', match[3] || '0'].join('.');
+}
+
+function assertPackageTarget(platform, arch) {
+  if (!SUPPORTED_PLATFORMS.has(platform) || !SUPPORTED_ARCHES.has(arch)) {
+    throw new Error('不支持的打包目标: ' + platform + '-' + arch);
+  }
+}
+
+function stageApp({ platform, arch, out, requireStatus = false }) {
+  assertPackageTarget(platform, arch);
   const pkg = pkgJson();
   const stage = join(out, 'stage');
   rmSync(out, { recursive: true, force: true });
-  mkdirSync(join(stage, 'node_modules'), { recursive: true });
+  try {
+    mkdirSync(join(stage, 'node_modules'), { recursive: true });
 
-  if (!existsSync(join(shellRoot, 'dist-electron', 'main', 'index.js'))) {
-    throw new Error('缺少 shell/dist-electron/main/index.js，先跑 npm --prefix shell run build');
+    if (!existsSync(join(shellRoot, 'dist-electron', 'main', 'index.js'))) {
+      throw new Error('缺少 shell/dist-electron/main/index.js，先跑 npm --prefix shell run build');
+    }
+    cpSync(join(shellRoot, 'dist-electron'), join(stage, 'dist-electron'), { recursive: true });
+
+    const webBuild = spawnSync(process.execPath, [join(repoRoot, 'scripts', 'build-web.mjs')], { cwd: repoRoot, stdio: 'inherit' });
+    if (webBuild.error) throw webBuild.error;
+    if (webBuild.status !== 0) throw new Error('web 前端构建失败');
+    const webStage = join(stage, 'web');
+    mkdirSync(webStage, { recursive: true });
+    for (const name of WEB_WHITELIST) {
+      const from = join(repoRoot, 'web', name);
+      if (existsSync(from)) cpSync(from, join(webStage, name), { recursive: true });
+    }
+    for (const legacy of ['omb.html', 'omb.js', 'omb.css', 'app']) {
+      rmSync(join(webStage, legacy), { recursive: true, force: true });
+    }
+    for (const required of ['app.html', join('dist', 'app.js')]) {
+      if (!existsSync(join(webStage, required))) throw new Error('web 构建产物缺少 ' + required);
+    }
+
+    const hubResourceDir = join(out, 'hub');
+    const hubInfo = require('./hub-bundle.cjs')(repoRoot, hubResourceDir);
+    if (!existsSync(join(hubResourceDir, 'main.js'))) throw new Error('Hub 构建产物缺少 main.js');
+
+    const binDir = join(stage, 'bin');
+    mkdirSync(binDir, { recursive: true });
+    const statusName = platform === 'win32'
+      ? 'quorum-status-windows-' + arch + '.exe'
+      : platform === 'darwin'
+        ? 'quorum-status-darwin-' + (arch === 'arm64' ? 'arm64' : 'amd64')
+        : 'quorum-status-linux-' + arch;
+    const statusBin = join(repoRoot, 'dist', 'status', statusName);
+    let statusStaged = false;
+    if (existsSync(statusBin)) {
+      const stagedName = platform === 'win32' ? 'quorum-status.exe' : 'quorum-status';
+      cpSync(statusBin, join(binDir, stagedName));
+      // Windows 的壳按无扩展名路径探测，便携验收则优先认 .exe。
+      if (platform === 'win32') cpSync(statusBin, join(binDir, 'quorum-status'));
+      statusStaged = true;
+      const versionFile = join(repoRoot, 'dist', 'status', 'version.txt');
+      if (existsSync(versionFile)) cpSync(versionFile, join(binDir, 'version.txt'));
+    } else if (requireStatus) {
+      throw new Error('缺少 ' + statusBin + '，先跑 npm run build:status');
+    } else {
+      console.warn('STATUS 跳过：缺少 ' + statusBin + '（安装包仍可用，状态服务降级）');
+    }
+
+    const minimal = {
+      name: pkg.name,
+      productName: PRODUCT_NAME,
+      version: pkg.version,
+      description: pkg.description || 'Quorum',
+      author: { name: 'Quorum', email: 'maintainers@quorum.local' },
+      homepage: pkg.homepage || 'https://github.com/141w/Quorum',
+      license: pkg.license || 'MIT',
+      main: pkg.main,
+      private: true,
+    };
+    writeFileSync(join(stage, 'package.json'), JSON.stringify(minimal, null, 2) + '\n');
+    if (!existsSync(join(stage, pkg.main))) throw new Error('暂存产物缺少主入口 ' + pkg.main);
+
+    return { stage, hubResourceDir, hubInfo, statusStaged, pkg };
+  } catch (err) {
+    rmSync(out, { recursive: true, force: true });
+    throw err;
   }
-  cpSync(join(shellRoot, 'dist-electron'), join(stage, 'dist-electron'), { recursive: true });
-
-  const webBuild = spawnSync(process.execPath, [join(repoRoot, 'scripts', 'build-web.mjs')], { cwd: repoRoot, stdio: 'inherit' });
-  if (webBuild.status !== 0) throw new Error('web 前端构建失败');
-  const webStage = join(stage, 'web');
-  mkdirSync(webStage, { recursive: true });
-  for (const name of WEB_WHITELIST) {
-    const from = join(repoRoot, 'web', name);
-    if (existsSync(from)) cpSync(from, join(webStage, name), { recursive: true });
-  }
-  for (const legacy of ['omb.html', 'omb.js', 'omb.css', 'app']) {
-    rmSync(join(webStage, legacy), { recursive: true, force: true });
-  }
-
-  const hubResourceDir = join(out, 'hub');
-  const hubInfo = require('./hub-bundle.cjs')(repoRoot, hubResourceDir);
-
-  const binDir = join(stage, 'bin');
-  mkdirSync(binDir, { recursive: true });
-  const statusName = platform === 'win32'
-    ? 'quorum-status-windows-' + arch + '.exe'
-    : platform === 'darwin'
-      ? 'quorum-status-darwin-' + (arch === 'arm64' ? 'arm64' : 'amd64')
-      : 'quorum-status-linux-' + arch;
-  const statusBin = join(repoRoot, 'dist', 'status', statusName);
-  let statusStaged = false;
-  if (existsSync(statusBin)) {
-    cpSync(statusBin, join(binDir, platform === 'win32' ? 'quorum-status.exe' : 'quorum-status'));
-    statusStaged = true;
-    const versionFile = join(repoRoot, 'dist', 'status', 'version.txt');
-    if (existsSync(versionFile)) cpSync(versionFile, join(binDir, 'version.txt'));
-  } else {
-    console.warn('STATUS 跳过：缺少 ' + statusBin + '（安装包仍可用，状态服务降级）');
-  }
-
-  const minimal = {
-    name: pkg.name,
-    productName: PRODUCT_NAME,
-    version: pkg.version,
-    description: pkg.description || 'Quorum',
-    author: { name: 'Quorum', email: 'maintainers@quorum.local' },
-    homepage: pkg.homepage || 'https://github.com/141w/Quorum',
-    license: pkg.license || 'MIT',
-    main: pkg.main,
-    private: true,
-  };
-  writeFileSync(join(stage, 'package.json'), JSON.stringify(minimal, null, 2) + '\n');
-
-  return { stage, hubResourceDir, hubInfo, statusStaged, pkg };
 }
 
-module.exports = { stageApp, shellRoot, repoRoot, PRODUCT_NAME, pkgJson };
+module.exports = { stageApp, shellRoot, repoRoot, PRODUCT_NAME, pkgJson, numericBuildVersion, assertPackageTarget };

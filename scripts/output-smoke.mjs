@@ -4,20 +4,58 @@
  * 运行：node scripts/output-smoke.mjs
  */
 import { spawn } from 'node:child_process';
-import { mkdirSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { createServer as createNetServer } from 'node:net';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
-const HOME = join(ROOT, '.output-smoke-home');
-const PORT = 7797;
+const PORT = await freePort();
+const HOME = mkdtempSync(join(tmpdir(), 'quorum-output-smoke-'));
 const URL_BASE = 'http://127.0.0.1:' + PORT;
 const FIX = join(ROOT, 'scripts', 'fixtures');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let failures = 0;
 function check(name, cond, extra) {
   console.log((cond ? '  PASS ' : '  FAIL ') + name);
   if (!cond) { failures++; if (extra !== undefined) console.log('        -> ' + JSON.stringify(extra).slice(0, 300)); }
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = createNetServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const port = server.address().port;
+      server.close((err) => err ? reject(err) : resolve(port));
+    });
+  });
+}
+
+function waitExit(child, timeoutMs) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const done = () => { clearTimeout(timer); child.off('close', done); resolve(true); };
+    const timer = setTimeout(() => { child.off('close', done); resolve(false); }, timeoutMs);
+    child.once('close', done);
+  });
+}
+
+async function stopHub(child) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  child.kill('SIGTERM');
+  if (!await waitExit(child, 3000)) {
+    child.kill('SIGKILL');
+    await waitExit(child, 1000);
+  }
+}
+
+async function stopSessions() {
+  const { SessionDaemon } = await import(join(ROOT, 'dist', 'session-daemon.js'));
+  const daemon = new SessionDaemon(HOME);
+  for (const rec of daemon.listRunning()) daemon.kill(rec.id);
 }
 
 const SCHEMA = {
@@ -38,18 +76,17 @@ const SCHEMA = {
 };
 
 async function main() {
-  rmSync(HOME, { recursive: true, force: true });
-  mkdirSync(HOME, { recursive: true });
-
-  const serve = spawn(process.execPath, [join(ROOT, 'dist', 'main.js'), 'serve', '--port', String(PORT)],
-    { cwd: ROOT, env: { ...process.env, AGENT_HUB_HOME: HOME }, stdio: ['ignore', 'pipe', 'pipe'] });
-  serve.stderr.on('data', () => {});
-  const t0 = Date.now();
-  for (;;) {
-    try { if ((await fetch(URL_BASE + '/v1/health')).ok) break; } catch { /* retry */ }
-    if (Date.now() - t0 > 15000) throw new Error('Hub 未就绪');
-    await new Promise((r) => setTimeout(r, 300));
-  }
+  let serve;
+  try {
+    serve = spawn(process.execPath, [join(ROOT, 'dist', 'main.js'), 'serve', '--port', String(PORT)],
+      { cwd: ROOT, env: { ...process.env, AGENT_HUB_HOME: HOME }, stdio: ['ignore', 'pipe', 'pipe'] });
+    serve.stderr.on('data', () => {});
+    const t0 = Date.now();
+    for (;;) {
+      try { if ((await fetch(URL_BASE + '/v1/health')).ok) break; } catch { /* retry */ }
+      if (Date.now() - t0 > 15000) throw new Error('Hub 未就绪');
+      await sleep(300);
+    }
   const hubJson = JSON.parse(readFileSync(join(HOME, 'hub.json'), 'utf8'));
   const token = hubJson.agents.find((a) => a.id === 'human').token;
   const H = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token };
@@ -141,9 +178,13 @@ async function main() {
   // 5 条 = 任务 question + 待决 answer + 代答 answer + 续接 question + 最终 answer
   check('翻页覆盖全部消息（5 条）', ids.length === 5, ids.length);
 
-  serve.kill('SIGTERM');
+  } finally {
+    await stopSessions().catch(() => {});
+    await stopHub(serve);
+    rmSync(HOME, { recursive: true, force: true });
+  }
   console.log(failures === 0 ? '\noutput-smoke: 全部通过' : '\noutput-smoke: ' + failures + ' 项失败');
-  process.exit(failures === 0 ? 0 : 1);
+  process.exitCode = failures === 0 ? 0 : 1;
 }
 
-main().catch((err) => { console.error(err); process.exit(1); });
+main().catch((err) => { console.error(err); process.exitCode = 1; });

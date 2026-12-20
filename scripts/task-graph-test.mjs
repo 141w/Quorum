@@ -62,6 +62,15 @@ check('callerId 过滤只返回自己参与的任务', () => {
   assert.equal(g.tasks[0].taskId, 'mine');
 });
 
+check('callerId 拒绝无关任务详情', () => {
+  storeData = [
+    d('mine', 'thr-mine', null, 'me', 'other'),
+    d('theirs', 'thr-theirs', null, 'x', 'y'),
+  ];
+  assert.equal(orch.taskStatus('theirs', 'me'), null);
+  assert.equal(orch.taskStatus('mine', 'me')?.taskId, 'mine');
+});
+
 check('未知 root 返回空图', () => {
   storeData = [d('task-root', 'thr-root', null)];
   const g = orch.taskGraph(undefined, 'nope');

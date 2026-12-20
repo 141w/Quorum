@@ -5,16 +5,14 @@
  * 从而在不依赖网络的情况下真实走通 delegate_task(host=ssh) → Waker → ssh 包装 → 远端 cwd/env → 回传。
  * 关键：假 ssh 若把 "--"（放错位置）当远端命令首 token，sh 会失败 —— 真实暴露历史 bug。
  */
-import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync, readFileSync, chmodSync } from 'node:fs';
-import { join } from 'node:path';
+import { spawn } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
-const HOME = join(ROOT, '.host-remote-exec-home');
-const BIN = join(HOME, 'bin');
-const PORT = 7813;
-const BASE = 'http://127.0.0.1:' + PORT;
 
 let failures = 0;
 function check(name, cond, extra = '') {
@@ -23,76 +21,124 @@ function check(name, cond, extra = '') {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function setup() {
-  rmSync(HOME, { recursive: true, force: true });
-  mkdirSync(BIN, { recursive: true });
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const port = server.address().port;
+      server.close((err) => err ? reject(err) : resolve(port));
+    });
+  });
+}
+
+function signalChild(child, signal) {
+  try {
+    if (child.pid && process.platform !== 'win32') process.kill(-child.pid, signal);
+    else child.kill(signal);
+  } catch { /* 已退出 */ }
+}
+
+async function stopChild(child) {
+  if (child.exitCode !== null || child.signalCode !== null) {
+    signalChild(child, 'SIGKILL');
+    return;
+  }
+  const exited = new Promise((resolve) => child.once('exit', resolve));
+  signalChild(child, 'SIGTERM');
+  await Promise.race([exited, sleep(3000)]);
+  signalChild(child, 'SIGKILL');
+  await Promise.race([exited, sleep(1000)]);
+}
+
+async function waitForReady(child, base, home, logs) {
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null || child.signalCode !== null) throw new Error('Hub 提前退出: ' + logs().slice(-800));
+    try {
+      const res = await fetch(base + '/v1/health', { signal: AbortSignal.timeout(500) });
+      const json = await res.json();
+      if (res.ok && json.ok === true && json.agents === 1 && logs().includes('home=' + home)) return json;
+    } catch { /* 还没起来 */ }
+    await sleep(100);
+  }
+  throw new Error('Hub 未就绪（15s）: ' + logs().slice(-800));
+}
+
+function setup(home, port) {
+  const bin = join(home, 'bin');
+  mkdirSync(bin, { recursive: true });
   // 可执行的 ssh shim：转发到 fake-ssh.mjs（用绝对 node 路径）
   const shim = '#!/bin/sh\nexec "' + process.execPath + '" "' + join(ROOT, 'scripts/fixtures/fake-ssh.mjs') + '" "$@"\n';
-  writeFileSync(join(BIN, 'ssh'), shim);
-  chmodSync(join(BIN, 'ssh'), 0o755);
+  writeFileSync(join(bin, 'ssh'), shim);
+  chmodSync(join(bin, 'ssh'), 0o755);
   // 远端 worker：回显 stdin 的摘要（含是否收到任务原文，证明 stdin 真的经 ssh 到了远端 worker）
-  writeFileSync(join(HOME, 'echo-worker.mjs'), `
+  writeFileSync(join(home, 'echo-worker.mjs'), `
 let input = '';
 for await (const c of process.stdin) input += c;
 process.stdout.write('remote-echo:len=' + input.length + ';hasTask=' + input.includes('remote-ping-42'));
 `);
-  const token = 'p0-secret-remote-exec-' + Date.now();
-  const human = { id: 'human', runtime: 'human', displayName: '人类观察员', cwd: ROOT, skills: [], wakeMode: 'manual', wake: { command: '', args: [], stdinPrompt: true, parse: 'raw' }, role: 'human', dispatchable: false, token, createdAt: new Date().toISOString() };
-  writeFileSync(join(HOME, 'hub.json'), JSON.stringify({ port: PORT, host: '127.0.0.1', agents: [human] }, null, 2));
-  return token;
+  writeFileSync(join(home, 'hub.json'), JSON.stringify({ port, host: '127.0.0.1', agents: [] }, null, 2));
+  return bin;
 }
 
 async function main() {
-  const token = setup();
-  const hub = spawn(process.execPath, [join(ROOT, 'dist/main.js'), 'serve'], {
-    env: { ...process.env, AGENT_HUB_HOME: HOME, PATH: BIN + ':' + process.env.PATH, FAKE_SSH_LOG: join(HOME, 'ssh-invocations.log') },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  const HOME = mkdtempSync(join(tmpdir(), 'quorum-host-remote-exec-'));
+  const PORT = await freePort();
+  const BASE = 'http://127.0.0.1:' + PORT;
+  let hub = null;
   let hubOut = '';
-  hub.stdout.on('data', (d) => { hubOut += d.toString(); });
-  hub.stderr.on('data', (d) => { hubOut += d.toString(); });
-
-  const H = { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' };
-  const api = async (path, init = {}) => {
-    const res = await fetch(BASE + path, { ...init, headers: { ...H, ...(init.headers ?? {}) } });
-    const text = await res.text();
-    let json = null; try { json = JSON.parse(text); } catch {}
-    return { status: res.status, json, text };
-  };
-  const mcp = (name, args) => api('/mcp', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) });
-
-  let ready = false;
-  for (let i = 0; i < 80; i++) { try { const r = await fetch(BASE + '/v1/health'); if (r.ok) { ready = true; break; } } catch {} await sleep(200); }
-  if (!ready) { console.error('Hub 未在预期时间内启动（端口 ' + PORT + ' 可能被占用或 dist 缺失）'); console.error(hubOut.slice(-1500)); try { hub.kill('SIGKILL'); } catch {} process.exit(1); }
-
   try {
+    const bin = setup(HOME, PORT);
+    hub = spawn(process.execPath, [join(ROOT, 'dist', 'main.js'), 'serve', '--port', String(PORT)], {
+      env: { ...process.env, AGENT_HUB_HOME: HOME, PATH: bin + delimiter + (process.env.PATH ?? ''), FAKE_SSH_LOG: join(HOME, 'ssh-invocations.log') },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
+    });
+    hub.stdout.on('data', (d) => { hubOut += d.toString(); });
+    hub.stderr.on('data', (d) => { hubOut += d.toString(); });
+    hub.on('error', (err) => { hubOut += String(err); });
+
+    await waitForReady(hub, BASE, HOME, () => hubOut);
+    const cfgPath = join(HOME, 'hub.json');
+    const token = JSON.parse(readFileSync(cfgPath, 'utf8')).agents.find((a) => a.id === 'human').token;
+    const H = { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' };
+    const api = async (path, init = {}) => {
+      const res = await fetch(BASE + path, { ...init, headers: { ...H, ...(init.headers ?? {}) }, signal: AbortSignal.timeout(45000) });
+      const text = await res.text();
+      let json = null; try { json = JSON.parse(text); } catch {}
+      return { status: res.status, json, text };
+    };
+    const mcp = (name, args) => api('/mcp', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) });
+
     const add = await api('/v1/agents', { method: 'POST', body: JSON.stringify({
       id: 'echo-worker', runtime: 'generic', cwd: ROOT, skills: ['echo'], wake_mode: 'consult',
       wake: { command: process.execPath, args: [join(HOME, 'echo-worker.mjs')], stdinPrompt: true, parse: 'raw' },
     }) });
     check('注册本地 Agent 成功', add.status === 200 || add.status === 201, add.text.slice(0, 200));
 
-    const cfgPath = join(HOME, 'hub.json');
     const cfg = JSON.parse(readFileSync(cfgPath, 'utf8'));
     cfg.hosts = [{ id: 'loopback', kind: 'ssh', target: 'localhost', cwd: ROOT }];
     writeFileSync(cfgPath, JSON.stringify(cfg, null, 2));
     await sleep(500);
 
     const r = await mcp('delegate_task', { to: 'echo-worker', task: 'remote-ping-42', mode: 'wait', timeout_s: 30, host: 'loopback' });
-    const t = r.json?.result?.content?.[0]?.text ?? r.text;
-    // 三重证据证明「真的走了 ssh 到远端 worker」而非本地回退：
-    // 1) worker 回显 remote-echo 且 hasTask=true（stdin 提示词经 ssh 到达远端）
-    // 2) 假 ssh 记录到了 localhost 调用（命令确实经过 ssh）
-    check('远端 worker 收到经 ssh 转发的 stdin 任务', t.includes('remote-echo') && t.includes('hasTask=true'), String(t).slice(0, 400));
+    let result = null;
+    try { result = JSON.parse(r.json?.result?.content?.[0]?.text ?? ''); } catch { /* 非 JSON 失败 */ }
+    check('远端委派 MCP 成功', r.status === 200 && !r.json?.error && r.json?.result?.isError !== true, r.text.slice(0, 300));
+    check('远端委派终态 completed', result?.status === 'completed' && typeof result?.taskId === 'string', result);
+    check('远端 answer 含 stdin 回显', typeof result?.answer === 'string' && result.answer.includes('remote-echo') && result.answer.includes('hasTask=true'), result?.answer);
+    check('远端任务记录 host=loopback', result?.host === 'loopback', result?.host);
     let invocations = '';
     try { invocations = readFileSync(join(HOME, 'ssh-invocations.log'), 'utf8'); } catch {}
     check('命令确实经 ssh（记录到 localhost 调用）', invocations.includes('localhost'), JSON.stringify(invocations.slice(0, 120)));
-    check('远端任务记录 host=loopback', t.includes('loopback'), String(t).slice(0, 400));
   } finally {
-    hub.kill('SIGTERM'); await sleep(300); try { hub.kill('SIGKILL'); } catch {}
+    if (hub) await stopChild(hub);
+    rmSync(HOME, { recursive: true, force: true });
   }
 
-  if (failures) { console.error(failures + ' 项失败'); console.error(hubOut.slice(-2000)); process.exit(1); }
+  if (failures) { console.error(failures + ' 项失败'); console.error(hubOut.slice(-2000)); process.exitCode = 1; return; }
   console.log('host-remote-exec-test: 全部通过');
 }
-main().catch((e) => { console.error(e); process.exit(1); });
+
+main().catch((e) => { console.error(e); process.exitCode = 1; });
