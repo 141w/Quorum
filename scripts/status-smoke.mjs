@@ -25,8 +25,8 @@ import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const STUB_TOKEN = 'stubtok_status_smoke';
-const GOARCH = process.arch === 'arm64' ? 'arm64' : 'amd64';
-const binary = join(root, 'dist', 'status', `quorum-status-darwin-${GOARCH}`);
+const GOARCH = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'amd64' : process.arch;
+const binary = join(root, 'dist', 'status', `quorum-status-${process.platform}-${GOARCH}${process.platform === 'win32' ? '.exe' : ''}`);
 
 let failures = 0;
 function check(name, cond, extra) {
@@ -135,10 +135,7 @@ function agentState(snap, id) {
 
 async function main() {
   const { existsSync } = await import('node:fs');
-  if (!existsSync(binary)) {
-    console.warn('[status-smoke] 未找到 ' + binary + '，跳过（先 npm run build:status，需 Go 工具链）');
-    return;
-  }
+  if (!existsSync(binary)) throw new Error('未找到当前平台的状态服务二进制 ' + binary + '，请先 npm run build:status');
 
   const stubPort = await freePort();
   const statusPort = await freePort();

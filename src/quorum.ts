@@ -1483,7 +1483,7 @@ function browseServerEntry(browse: QuorumBrowseConfig, enabled: boolean, auditPa
     command: 'node',
     args: [browseGuardPath()],
     env: {
-      GUARD_TARGET: target.join(','),
+      GUARD_TARGET: JSON.stringify(target),
       GUARD_ALLOWED_HOSTS: browse.allowHosts.join(','),
       GUARD_DENY_TOOLS: BROWSE_DENY_TOOLS.join(','),
       GUARD_ALLOW_TOOLS: BROWSE_TOOLS.join(','),

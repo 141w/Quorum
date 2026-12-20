@@ -94,6 +94,26 @@ await firstDrain;
 assert.equal(sharedCalls, 1);
 console.log('PASS 所有 drain 共用 in-flight Promise 且 stop 等待');
 
+const starvationHome = mkdtempSync(join(tmpdir(), 'quorum-effect-starvation-'));
+try {
+  const starvationStore = new Store(join(starvationHome, 'hub.db'));
+  const starvationSink = new EventSink(starvationStore);
+  const insert = starvationStore.db.prepare('INSERT INTO effect_outbox (id, event_seq, kind, payload_json, attempts, created_at) VALUES (?, 0, ?, ?, ?, ?)');
+  for (let i = 0; i < 10; i++) {
+    insert.run('eff_starve_' + i, i % 2 === 0 ? 'wake.run' : 'unknown.kind', '{}', i % 2 === 0 ? MAX_EFFECT_ATTEMPTS : 0, new Date(Date.now() + i).toISOString());
+  }
+  insert.run('eff_starve_valid', 'wake.run', '{}', 0, new Date(Date.now() + 1000).toISOString());
+  let starvationCalls = 0;
+  const starvation = await drainOnce(starvationSink, { 'wake.run': () => { starvationCalls++; } }, 10);
+  assert.equal(starvationCalls, 1);
+  assert.equal(starvation.done, 1);
+  assert.equal(starvationSink.listPendingEffects().length, 10);
+  console.log('PASS 终态与未知意图不会占满批次饿死后续有效效果');
+  starvationStore.close();
+} finally {
+  rmSync(starvationHome, { recursive: true, force: true });
+}
+
 store.close();
 rmSync(home, { recursive: true, force: true });
 console.log('effect-worker-test: all passed');

@@ -23,6 +23,9 @@ import (
 var version = "dev"
 
 func main() {
+	if status.RunPluginSupervisorIfRequested() {
+		return
+	}
 	log.SetPrefix("[quorum-status] ")
 	log.SetFlags(log.LstdFlags)
 
@@ -52,12 +55,7 @@ func main() {
 		cfg.DoneWindowS = defaultDoneWindow
 	}
 
-	if requireSignedPlugins {
-		_ = os.Setenv("QUORUM_REQUIRE_SIGNED_PLUGINS", "1")
-	}
-	if requireNotarizedPlugins {
-		_ = os.Setenv("QUORUM_REQUIRE_NOTARIZED_PLUGINS", "1")
-	}
+	applyPluginSigningFlags(requireSignedPlugins, requireNotarizedPlugins)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	watchParent(ctx, stop, standalone)
@@ -100,6 +98,15 @@ func main() {
 		version, listen, base, cfg.HubHome, cfg.DoneWindowS)
 	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("serve: %v", err)
+	}
+}
+
+func applyPluginSigningFlags(requireSigned, requireNotarized bool) {
+	if requireSigned || requireNotarized {
+		_ = os.Setenv("QUORUM_REQUIRE_SIGNED_PLUGINS", "1")
+	}
+	if requireNotarized {
+		_ = os.Setenv("QUORUM_REQUIRE_NOTARIZED_PLUGINS", "1")
 	}
 }
 

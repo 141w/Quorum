@@ -75,6 +75,18 @@ export interface PluginDefinition {
 
 const PROTOCOL = 1;
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function validId(value: unknown): value is JsonRpcId {
+  return value === null || typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value));
+}
+
+function requestId(msg: unknown): JsonRpcId {
+  return isRecord(msg) && validId(msg.id) ? msg.id : null;
+}
+
 function validState(value: unknown): value is AgentState {
   return value === 'busy' || value === 'waiting' || value === 'idle';
 }
@@ -98,14 +110,18 @@ function errorResponse(id: JsonRpcId, code: number, message: string): JsonRpcRes
 }
 
 /** 纯函数：处理一条 JSON-RPC 消息，便于单测与自定义宿主复用。 */
-export async function handleMessage(def: PluginDefinition, msg: JsonRpcRequest): Promise<JsonRpcResponse | null> {
-  const id = msg.id ?? null;
-  if (msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
+export async function handleMessage(def: PluginDefinition, msg: unknown): Promise<JsonRpcResponse | null> {
+  if (!isRecord(msg)) return errorResponse(null, -32600, 'invalid request');
+  const id = validId(msg.id) ? msg.id : null;
+  if (msg.jsonrpc !== '2.0' || typeof msg.method !== 'string' || (msg.id !== undefined && !validId(msg.id))) {
     return errorResponse(id, -32600, 'invalid request');
+  }
+  if (msg.params !== undefined && !isRecord(msg.params)) {
+    return errorResponse(id, -32602, 'params must be an object');
   }
   try {
     if (msg.method === 'initialize') {
-      const params = (msg.params ?? {}) as InitializeParams;
+      const params = (msg.params ?? {}) as unknown as InitializeParams;
       if (Number(params.protocol) !== PROTOCOL) {
         return errorResponse(id, -32602, 'protocol mismatch: expected ' + PROTOCOL);
       }
@@ -121,7 +137,7 @@ export async function handleMessage(def: PluginDefinition, msg: JsonRpcRequest):
       return { jsonrpc: '2.0', id, result };
     }
     if (msg.method === 'status') {
-      const params = (msg.params ?? {}) as StatusParams;
+      const params = (msg.params ?? {}) as unknown as StatusParams;
       const result = validateResult(await def.status({
         now: typeof params.now === 'string' ? params.now : new Date().toISOString(),
         agents: Array.isArray(params.agents) ? params.agents : [],
@@ -154,6 +170,9 @@ function write(message: JsonRpcResponse): void {
 export function runPlugin(def: PluginDefinition): void {
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   let closed = false;
+  let initialized = false;
+  let shuttingDown = false;
+  let queue: Promise<void> = Promise.resolve();
   const stop = (): void => {
     if (closed) return;
     closed = true;
@@ -161,21 +180,40 @@ export function runPlugin(def: PluginDefinition): void {
     setTimeout(() => process.exit(0), 10);
   };
   rl.on('line', (line) => {
+    if (shuttingDown) return;
     const trimmed = line.trim();
     if (!trimmed) return;
-    let msg: JsonRpcRequest;
+    let msg: unknown;
+    let parseError = false;
     try {
-      msg = JSON.parse(trimmed) as JsonRpcRequest;
+      msg = JSON.parse(trimmed);
     } catch {
-      write(errorResponse(null, -32700, 'parse error'));
-      return;
+      parseError = true;
     }
-    void handleMessage(def, msg).then((response) => {
+    // The host has one pending call: execute and write replies in arrival order.
+    queue = queue.then(async () => {
+      if (shuttingDown) return;
+      if (parseError) {
+        write(errorResponse(null, -32700, 'parse error'));
+        return;
+      }
+      if (!initialized && isRecord(msg) && msg.jsonrpc === '2.0' && msg.method === 'status' && (msg.id === undefined || validId(msg.id))) {
+        write(errorResponse(requestId(msg), -32002, 'server not initialized'));
+        return;
+      }
+      let response: JsonRpcResponse | null;
+      try {
+        response = await handleMessage(def, msg);
+      } catch (err) {
+        response = errorResponse(requestId(msg), -32000, err instanceof Error ? err.message : String(err));
+      }
       if (!response) return;
       write(response);
-      if (msg.method === 'shutdown') stop();
-    }).catch((err) => {
-      write(errorResponse(msg.id ?? null, -32000, err instanceof Error ? err.message : String(err)));
+      if (isRecord(msg) && msg.method === 'initialize' && response.result !== undefined) initialized = true;
+      if (isRecord(msg) && msg.method === 'shutdown' && response.result !== undefined) {
+        shuttingDown = true;
+        stop();
+      }
     });
   });
   rl.on('close', stop);

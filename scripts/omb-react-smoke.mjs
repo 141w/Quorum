@@ -2,6 +2,7 @@
 /** React/Astryx OMB 迁移的静态守护：入口、IconButton、Grid、窄侧栏、主题、构建链路。 */
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
+import vm from 'node:vm';
 
 const ROOT = join(import.meta.dirname, '..');
 let pass = 0;
@@ -240,7 +241,30 @@ check('项目树：Quorum 默认会话 + 新建会话', read('web/app/WorkspaceT
 check('创建项目/工作区后自动打开 Quorum 默认会话', read('web/app/App.jsx').includes('await openWorkspaceMessage') && read('web/app/App.jsx').includes("onCreateProject") && read('web/app/NewWorkspaceDialog.jsx').includes("mode = 'workspace'") && read('web/app/NewWorkspaceDialog.jsx').includes('创建项目'));
 check('Quorum 默认会话走群聊巡检且不写入后端 agentIds', read('web/app/App.jsx').includes("omb.send('@quorum ") && read('web/app/App.jsx').includes("workspacePane?.defaultAgent === 'quorum'") && read('src/http.ts').includes("a.role === 'quorum'"));
 check('项目树与 ChatView 菜单无嵌套交互按钮', read('web/app/WorkspaceTree.jsx').includes('variant="workspace-agent-item"') && read('web/app/ChatView.jsx').includes('variant="agent-menu-item"') && read('web/app/chat-theme.ts').includes("'variant:agent-menu-item'"));
-check('群聊仅对重复 Agent 回复显示去重', ombData.includes('seenAgentReplies') && ombData.includes("if (m.from !== 'human')") && ombData.includes('JSON.stringify([m.from, text])'));
+const dedupContext = {
+  console,
+  window: {
+    shell: {
+      plugins: async () => [],
+      statusSnapshot: async () => ({ agents: [{ id: 'worker', display_name: 'Worker', runtime: 'generic', state: 'idle' }], hub: {} }),
+      getHosts: async () => ({ agents: [], terminals: [] }),
+      snapshot: async () => ({
+        agents: [],
+        hub: { online: true },
+        groupMessages: [
+          { id: 'm1', from: 'worker', text: 'same', createdAt: '2026-01-01T00:00:00.000Z' },
+          { id: 'm1', from: 'worker', text: 'same', createdAt: '2026-01-01T00:00:00.000Z' },
+          { id: 'm2', from: 'worker', text: 'same', createdAt: '2026-01-01T00:00:01.000Z' },
+        ],
+      }),
+    },
+  },
+};
+vm.createContext(dedupContext);
+vm.runInContext(read('web/omb-data.js'), dedupContext);
+const dedupOutput = await dedupContext.window.__ombData.loadMessages();
+const dedupBubbles = dedupOutput.filter((item) => item.type === 'bubble').map((item) => item.text);
+check('群聊按消息 ID 去重且保留同文不同 ID', JSON.stringify(dedupBubbles) === JSON.stringify(['same', 'same']), dedupBubbles);
 check('omb-data 参与 Web 内容哈希避免旧缓存', read('scripts/build-web.mjs').includes("['app.js', 'omb-data.js']") && read('scripts/build-web.mjs').includes('omb-data\\.js') && /omb-data\.js\?v=[a-f0-9]{8}/.test(read('web/app.html')));
 console.log('\nomb-react-smoke: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

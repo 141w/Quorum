@@ -9,7 +9,8 @@ const dist = pathToFileURL(join(process.cwd(), 'dist') + '/');
 const { Store } = await import(new URL('store.js', dist));
 const { EventSink } = await import(new URL('event-sink.js', dist));
 const { archiveDecisionEvents, replayArchiveFile, verifyArchiveFile } = await import(new URL('event-archive.js', dist));
-const { delegateCreatedEvent } = await import(new URL('event-kernel.js', dist));
+const { delegateCreatedEvent, delegateStatusEvent } = await import(new URL('event-kernel.js', dist));
+const { rebuildProjections } = await import(new URL('projection.js', dist));
 
 const home = mkdtempSync(join(tmpdir(), 'quorum-archive-'));
 const store = new Store(join(home, 'hub.db'));
@@ -70,6 +71,44 @@ const replayedAgain = replayArchiveFile(store, sink, out);
 assert.equal(replayedAgain.inserted, 0);
 assert.equal(sink.countDecisionEvents(), 3);
 console.log('PASS 归档可幂等回放到决策日志');
+
+const boundaryHome = mkdtempSync(join(tmpdir(), 'quorum-archive-boundary-'));
+let boundaryStore;
+try {
+  boundaryStore = new Store(join(boundaryHome, 'hub.db'));
+  const boundarySink = new EventSink(boundaryStore);
+  const insert = boundaryStore.db.prepare('INSERT INTO decision_events (seq, kind, aggregate_id, payload_json, created_at) VALUES (?, ?, ?, ?, ?)');
+  for (let i = 1; i <= 1001; i++) {
+    const id = 'task_boundary_' + i;
+    const event = delegateCreatedEvent({
+      id, threadId: id, childThreadId: 'thr_' + id, parentThreadId: null,
+      fromAgent: 'human', toAgent: 'worker', role: 'general', isolation: 'shared', status: 'queued',
+      clientRequestId: 'req_' + id, sessionId: null, outputJson: null, outputError: null, worktreePath: null,
+      pendingQuestionJson: null, host: null, worktreeBase: null, outputSchemaJson: null, tokensUsed: 0,
+      createdAt: '2020-01-01T00:00:00.000Z', updatedAt: '2020-01-01T00:00:00.000Z',
+    });
+    insert.run(i, event.kind, event.aggregateId, JSON.stringify(event.payload), '2020-01-01T00:00:00.000Z');
+  }
+  const boundaryArchive = join(boundaryHome, 'archives', 'boundary.jsonl');
+  assert.equal(archiveDecisionEvents(boundaryStore, boundarySink, { home: boundaryHome, keepDays: 7, out: boundaryArchive, apply: true }).events, 1001);
+  assert.equal(replayArchiveFile(boundaryStore, boundarySink, boundaryArchive).inserted, 1001);
+  boundarySink.commit(
+    { commandId: 'cmd_boundary_live', kind: 'delegate_task', aggregateId: 'task_boundary_1', payload: {} },
+    [delegateStatusEvent('delegate.completed', 'task_boundary_1', { status: 'completed', tokensUsed: 7, updatedAt: '2026-01-01T00:00:00.000Z' })],
+  );
+  assert.equal(rebuildProjections(boundaryStore, boundarySink, { reset: true }).replayed, 1002);
+  boundaryStore.updateDelegation('task_boundary_1', { status: 'queued' });
+  boundaryStore.db.exec("DELETE FROM delegations WHERE id = 'task_boundary_2'");
+  const boundaryRebuild = rebuildProjections(boundaryStore, boundarySink, { reset: true });
+  assert.equal(boundaryRebuild.replayed, 1002);
+  assert.equal(boundaryRebuild.delegations, 1001);
+  assert.equal(boundaryStore.getDelegation('task_boundary_1').status, 'completed');
+  assert.equal(boundaryStore.getDelegation('task_boundary_2').status, 'queued');
+  console.log('PASS 归档基线加实时事件可跨 1000 条分页重建投影');
+} finally {
+  boundaryStore?.close();
+  rmSync(boundaryHome, { recursive: true, force: true });
+}
 
 store.close();
 rmSync(home, { recursive: true, force: true });

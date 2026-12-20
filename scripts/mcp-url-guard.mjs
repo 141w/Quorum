@@ -24,11 +24,33 @@ const NL = String.fromCharCode(10);
 const env = (k, d = '') => (process.env[k] ?? d).trim();
 const splitList = (v) => v.split(',').map((s) => s.trim()).filter(Boolean);
 
-const targetArgv = splitList(env('GUARD_TARGET'));
+function parseTarget(value) {
+  if (!value) return [];
+  if (!value.startsWith('[')) return splitList(value);
+  let parsed;
+  try { parsed = JSON.parse(value); }
+  catch { throw new Error('GUARD_TARGET 不是合法 JSON argv'); }
+  if (!Array.isArray(parsed) || parsed.length === 0 || parsed.some((item) => typeof item !== 'string') || !parsed[0]) {
+    throw new Error('GUARD_TARGET 必须是字符串数组且首项非空');
+  }
+  return parsed;
+}
+
+let targetArgv;
+try { targetArgv = parseTarget(env('GUARD_TARGET')); }
+catch (err) {
+  process.stderr.write('[url-guard] ' + err.message + '，拒绝启动' + NL);
+  process.exit(2);
+}
 const allowedHosts = splitList(env('GUARD_ALLOWED_HOSTS')).map((h) => h.toLowerCase());
 const denyTools = new Set(splitList(env('GUARD_DENY_TOOLS')));
 const allowTools = new Set(splitList(env('GUARD_ALLOW_TOOLS')));
-const maxCalls = Number(env('GUARD_MAX_CALLS', '0')) || 0;
+const maxCallsRaw = env('GUARD_MAX_CALLS', '0');
+const maxCalls = Number(maxCallsRaw);
+if (!/^(0|[1-9]\d*)$/.test(maxCallsRaw) || !Number.isSafeInteger(maxCalls)) {
+  process.stderr.write('[url-guard] GUARD_MAX_CALLS 必须是非负整数，拒绝启动' + NL);
+  process.exit(2);
+}
 const auditFile = env('GUARD_AUDIT');
 
 if (targetArgv.length === 0) {
@@ -38,6 +60,12 @@ if (targetArgv.length === 0) {
 
 const [command, ...args] = targetArgv;
 const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+let spawnFailed = false;
+child.on('error', (err) => {
+  spawnFailed = true;
+  process.stderr.write('[url-guard] 启动目标失败: ' + String(err) + NL);
+  process.exit(1);
+});
 
 let calls = 0;
 const stamp = () => new Date().toISOString();
@@ -185,6 +213,7 @@ child.stdout.on('data', (chunk) => {
 
 child.stderr.on('data', (d) => process.stderr.write('[chrome-devtools] ' + d.toString()));
 child.on('exit', (code) => {
+  if (spawnFailed) return;
   process.stderr.write('[url-guard] target exited code=' + code + ' calls=' + calls + NL);
   process.exit(code ?? 0);
 });

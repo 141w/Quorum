@@ -17,6 +17,61 @@ function check(name, cond, extra) {
   else { failures++; console.log('  FAIL ' + name + (extra !== undefined ? ' → ' + JSON.stringify(extra) : '')); }
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const children = new Set();
+
+function startPlugin(args, cwd) {
+  const child = spawn(process.execPath, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+  children.add(child);
+  child.once('exit', () => children.delete(child));
+  const responses = [];
+  let buffered = '';
+  let stderr = '';
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (chunk) => {
+    buffered += chunk;
+    let newline;
+    while ((newline = buffered.indexOf('\n')) >= 0) {
+      const line = buffered.slice(0, newline).trim();
+      buffered = buffered.slice(newline + 1);
+      if (!line) continue;
+      try { responses.push(JSON.parse(line)); } catch { responses.push(null); }
+    }
+  });
+  child.stderr.on('data', (chunk) => { stderr += chunk; });
+  child.stdin.on('error', () => {});
+  const exited = new Promise((resolve) => child.once('exit', (code, signal) => resolve({ code, signal })));
+  return {
+    child,
+    responses,
+    exited,
+    get stderr() { return stderr; },
+    send(message) { child.stdin.write(JSON.stringify(message) + '\n'); },
+    raw(line) { child.stdin.write(line + '\n'); },
+  };
+}
+
+async function waitFor(plugin, predicate, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const found = plugin.responses.find(predicate);
+    if (found) return found;
+    if (plugin.child.exitCode !== null || plugin.child.signalCode !== null) return null;
+    await sleep(10);
+  }
+  plugin.child.kill('SIGKILL');
+  return null;
+}
+
+async function waitForExit(plugin, timeoutMs = 3000) {
+  let timer;
+  const result = await Promise.race([
+    plugin.exited,
+    new Promise((resolve) => { timer = setTimeout(() => resolve(null), timeoutMs); }),
+  ]);
+  clearTimeout(timer);
+  if (!result) plugin.child.kill('SIGKILL');
+  return result;
+}
 
 function runCli(args, cliPath = cli) {
   return new Promise((resolve) => {
@@ -49,20 +104,54 @@ try {
     env: { ...process.env, npm_config_allow_scripts: '' },
   });
   check('本地 SDK file 依赖可 npm install', install.status === 0, install.stderr || install.stdout);
-  const child = spawn(process.execPath, ['index.js'], { cwd: statusDir, stdio: ['pipe', 'pipe', 'pipe'] });
-  const exited = new Promise((resolve) => child.once('exit', resolve));
-  const lines = [];
-  child.stdout.on('data', (c) => { lines.push(...String(c).split('\n').filter(Boolean)); });
-  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocol: 1, runtime: 'status-demo' } }) + '\n');
-  await sleep(250);
-  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'status', params: { now: new Date().toISOString(), agents: [] } }) + '\n');
-  await sleep(250);
-  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'shutdown' }) + '\n');
-  await exited;
-  const parsed = lines.map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
-  check('SDK 真实 initialize 握手', parsed.some((m) => m.id === 1 && m.result?.protocol === 1 && m.result?.runtime === 'status-demo'), parsed);
-  check('SDK status 默认返回 null', parsed.some((m) => m.id === 2 && m.result === null), parsed);
-  check('SDK shutdown 后退出', parsed.some((m) => m.id === 3), parsed);
+  const plugin = startPlugin(['index.js'], statusDir);
+  plugin.send({ jsonrpc: '2.0', id: 90, method: 'status', params: { agents: [] } });
+  const beforeInitialize = await waitFor(plugin, (m) => m?.id === 90);
+  check('SDK initialize 前拒绝 status', beforeInitialize?.error?.code === -32002, beforeInitialize);
+
+  for (const [raw, code] of [['not-json', -32700], ['null', -32600], ['42', -32600], ['"text"', -32600], ['[]', -32600]]) {
+    const count = plugin.responses.length + 1;
+    plugin.raw(raw);
+    await waitFor(plugin, () => plugin.responses.length >= count);
+    const response = plugin.responses[count - 1];
+    check('SDK 畸形输入返回 ' + code + ': ' + raw, response?.error?.code === code, response);
+  }
+
+  plugin.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocol: 1, runtime: 'status-demo' } });
+  const initialized = await waitFor(plugin, (m) => m?.id === 1);
+  check('SDK 真实 initialize 握手', initialized?.result?.protocol === 1 && initialized?.result?.runtime === 'status-demo', initialized);
+  plugin.send({ jsonrpc: '2.0', id: 91, method: 'status', params: 42 });
+  const invalidParams = await waitFor(plugin, (m) => m?.id === 91);
+  check('SDK 拒绝 primitive params', invalidParams?.error?.code === -32602, invalidParams);
+  plugin.send({ jsonrpc: '2.0', id: 2, method: 'status', params: { now: new Date().toISOString(), agents: [] } });
+  const status = await waitFor(plugin, (m) => m?.id === 2);
+  check('SDK status 默认返回 null', status?.result === null, status);
+  plugin.send({ jsonrpc: '2.0', id: 3, method: 'shutdown' });
+  const shutdown = await waitFor(plugin, (m) => m?.id === 3);
+  const exit = await waitForExit(plugin);
+  check('SDK shutdown 后退出', shutdown?.result !== undefined && exit?.code === 0, { shutdown, exit, stderr: plugin.stderr });
+
+  const orderingPath = join(statusDir, 'ordering.js');
+  writeFileSync(orderingPath, [
+    "import { runPlugin } from '@quorum/plugin-sdk';",
+    'runPlugin({',
+    "  runtime: 'ordering',",
+    '  async status({ agents }) {',
+    "    if (agents.some((agent) => agent.id === 'slow')) await new Promise((resolve) => setTimeout(resolve, 150));",
+    "    return { state: agents.some((agent) => agent.id === 'slow') ? 'busy' : 'idle' };",
+    '  },',
+    '});',
+    '',
+  ].join('\n'));
+  const ordered = startPlugin(['ordering.js'], statusDir);
+  ordered.send({ jsonrpc: '2.0', id: 10, method: 'initialize', params: { protocol: 1, runtime: 'ordering' } });
+  ordered.send({ jsonrpc: '2.0', id: 11, method: 'status', params: { agents: [{ id: 'slow' }] } });
+  ordered.send({ jsonrpc: '2.0', id: 12, method: 'status', params: { agents: [] } });
+  ordered.send({ jsonrpc: '2.0', id: 13, method: 'shutdown' });
+  for (const id of [10, 11, 12, 13]) await waitFor(ordered, (m) => m?.id === id);
+  const orderedExit = await waitForExit(ordered);
+  check('SDK 按到达顺序串行处理并排出响应', JSON.stringify(ordered.responses.map((m) => m?.id)) === JSON.stringify([10, 11, 12, 13]), ordered.responses);
+  check('SDK shutdown 前排空慢 status', ordered.responses.find((m) => m?.id === 11)?.result?.state === 'busy' && orderedExit?.code === 0, { responses: ordered.responses, exit: orderedExit, stderr: ordered.stderr });
 
   const probeDir = join(dir, 'probe-demo');
   const r2 = await runCli([probeDir, '--id', 'probe-demo', '--template', 'probe']);
@@ -102,6 +191,7 @@ try {
   const publishedPkg = JSON.parse(readFileSync(join(publishedDir, 'package.json'), 'utf8'));
   check('发布布局保留 registry SDK 依赖', publishedPkg.dependencies?.['@quorum/plugin-sdk'] === '^0.1.0', publishedPkg.dependencies);
 } finally {
+  for (const child of children) child.kill('SIGKILL');
   rmSync(dir, { recursive: true, force: true });
 }
 

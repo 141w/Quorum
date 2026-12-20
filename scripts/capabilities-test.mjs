@@ -2,11 +2,11 @@
 /** 能力驱动 Provider 声明测试：验证默认值推断、显式覆盖、目录声明与向后兼容。 */
 import assert from 'node:assert/strict';
 import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dist = join(here, '..', 'dist');
-const { makeAgent, resolveCapabilities } = await import('file://' + join(dist, 'config.js'));
+const { makeAgent, resolveCapabilities } = await import(pathToFileURL(join(dist, 'config.js')));
 
 let failures = 0;
 function check(name, fn) {

@@ -6,11 +6,21 @@
  * ESM 要求显式扩展名。每次重跑 tsc 后都要执行本脚本：
  *   node fix-extensions.mjs
  */
-import { readdirSync, statSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readdirSync, statSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, extname, join, resolve } from 'node:path';
 
-const FIX = /(from\s+)(["'])([^"']+)(["'])/g;
+const FIX = /(\bfrom\s*|\bimport\s*(?:\(\s*)?)(["'])([^"']+)\2/g;
 let patched = 0;
+
+function rewriteSpecifier(spec, file) {
+  if (!spec.startsWith('.')) return spec;
+  const match = spec.match(/^([^?#]*)([?#].*)?$/);
+  if (!match) return spec;
+  const [, pathname, suffix = ''] = match;
+  if (!pathname || extname(pathname)) return spec;
+  const target = resolve(dirname(file), pathname + '.js');
+  return existsSync(target) ? pathname + '.js' + suffix : spec;
+}
 
 function walk(dir) {
   for (const name of readdirSync(dir)) {
@@ -18,10 +28,10 @@ function walk(dir) {
     if (statSync(p).isDirectory()) { walk(p); continue; }
     if (!name.endsWith('.js')) continue;
     const before = readFileSync(p, 'utf8');
-    const after = before.replace(FIX, (m, lead, q, path) =>
-      path.startsWith('.') && !path.endsWith('.js') && !path.endsWith('.json')
-        ? lead + q + path + '.js' + q
-        : m);
+    const after = before.replace(FIX, (m, lead, q, spec) => {
+      const rewritten = rewriteSpecifier(spec, p);
+      return rewritten === spec ? m : lead + q + rewritten + q;
+    });
     if (after !== before) { writeFileSync(p, after); patched++; }
   }
 }

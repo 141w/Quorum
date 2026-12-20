@@ -22,7 +22,7 @@ import { clamp, estimateTokens, nowIso, shortId } from './util.js';
 import { issueSession, revokeSession, type Cap } from './session.js';
 import { ensurePiMcpExtension } from './pi-mcp-extension.js';
 import { decisionCommandId, delegateCreatedEvent, delegateStatusEvent } from './event-kernel.js';
-import { createApproval as issueApproval, revokeApprovals } from './approvals.js';
+import { createApproval as issueApproval, peekApproval, redeemApproval as redeemApprovalToken, revokeApprovals } from './approvals.js';
 
 export interface OrchestratorDeps {
   home: string;
@@ -402,6 +402,7 @@ export class Orchestrator {
     this.queues.delete(d.childThreadId);
     this.draining.delete(d.childThreadId);
     this.deps.store.updateDelegation(taskId, { status: 'canceled', updatedAt: nowIso() });
+    revokeApprovals(this.deps.store, taskId);
     const thread = this.deps.store.getThread(d.childThreadId);
     if (thread && (thread.status === 'working' || thread.status === 'submitted')) {
       this.deps.store.updateThread(d.childThreadId, { status: 'canceled', resolution: 'task_canceled', updatedAt: nowIso() });
@@ -530,23 +531,57 @@ export class Orchestrator {
       const ap = issueApproval(this.deps.store, taskId, pendingQuestion);
       return { ok: true, taskId, pendingQuestion, approval_token: ap.token, approval_expires_at: ap.expiresAt };
     }
-    const body = (text ?? '').trim();
+    const committed = this.deps.store.transaction(() => {
+      const context = this.pendingAnswerContext(taskId, text ?? '', fromAgentId);
+      this.commitPendingAnswer(context);
+      return context;
+    });
+    this.deps.emit('task.question_answered', committed.thread.id, committed.fromAgentId, { taskId });
+    await this.startTurn(committed.thread, committed.target, '【对上一轮提问的答复】' + committed.body, committed.fromAgentId, { respondedBy: committed.fromAgentId });
+    return { ok: true, taskId, resumed: true };
+  }
+
+  /** 外部审批页：token 校验、代答落库和 pending 清理必须同一事务提交。 */
+  async redeemApproval(token: string, answer: string, answeredBy = 'approval'): Promise<Record<string, unknown>> {
+    const preview = peekApproval(this.deps.store, token);
+    const committed = this.deps.store.transaction(() => {
+      const context = this.pendingAnswerContext(preview.taskId, answer, answeredBy);
+      redeemApprovalToken(this.deps.store, token, answer, answeredBy);
+      this.commitPendingAnswer(context);
+      return context;
+    });
+    this.deps.emit('task.question_answered', committed.thread.id, committed.fromAgentId, { taskId: preview.taskId });
+    await this.startTurn(committed.thread, committed.target, '【对上一轮提问的答复】' + committed.body, committed.fromAgentId, { respondedBy: committed.fromAgentId });
+    return { ok: true, taskId: preview.taskId, resumed: true };
+  }
+
+  private pendingAnswerContext(taskId: string, text: string, fromAgentId: string): { taskId: string; thread: Thread; target: Agent; body: string; fromAgentId: string } {
+    const body = text.trim();
     if (!body) throw new HubError('respond 需要 text（代答内容）', 'empty_text', 400);
+    const d = this.deps.store.getDelegation(taskId);
+    if (!d) throw new HubError('任务不存在: ' + taskId, 'task_not_found', 404);
+    if (['canceled', 'completed', 'failed'].includes(d.status) || !d.pendingQuestionJson) {
+      throw new HubError('任务没有待回答问题', 'no_pending_question', 409);
+    }
     const thread = this.deps.store.getThread(d.childThreadId);
     if (!thread) throw new HubError('子线程不存在: ' + d.childThreadId, 'thread_not_found', 404);
+    if (thread.status === 'canceled' || thread.status === 'failed') {
+      throw new HubError('线程已结束（' + thread.status + '），不能代答', 'thread_closed', 400);
+    }
     const cfg = this.deps.getConfig();
     const target = resolveAgent(cfg, thread.toAgent);
     if (!target) throw new HubError('线程目标 Agent 已不存在: ' + thread.toAgent, 'agent_not_found', 404);
+    return { taskId, thread, target, body: clamp(body, cfg.limits.maxReplyChars), fromAgentId };
+  }
+
+  private commitPendingAnswer(context: { taskId: string; thread: Thread; body: string; fromAgentId: string }): void {
     this.deps.store.insertMessage({
-      id: shortId('msg'), threadId: d.childThreadId, from: fromAgentId, to: [thread.toAgent],
-      type: 'answer', text: clamp(body, cfg.limits.maxReplyChars), context: null,
-      hop: thread.hop, status: 'answered', createdAt: nowIso(),
+      id: shortId('msg'), threadId: context.thread.id, from: context.fromAgentId, to: [context.thread.toAgent],
+      type: 'answer', text: context.body, context: null,
+      hop: context.thread.hop, status: 'answered', createdAt: nowIso(),
     });
-    this.deps.store.updateDelegation(taskId, { pendingQuestionJson: null, updatedAt: nowIso() });
-    revokeApprovals(this.deps.store, taskId);
-    this.deps.emit('task.question_answered', d.childThreadId, fromAgentId, { taskId });
-    await this.startTurn(thread, target, '【对上一轮提问的答复】' + body, fromAgentId, { respondedBy: fromAgentId });
-    return { ok: true, taskId, resumed: true };
+    this.deps.store.updateDelegation(context.taskId, { pendingQuestionJson: null, updatedAt: nowIso() });
+    revokeApprovals(this.deps.store, context.taskId);
   }
 
   // ---------------------------------------------------------------- thread_read 分页

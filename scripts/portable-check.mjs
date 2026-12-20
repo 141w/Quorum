@@ -13,8 +13,11 @@ const requireFromShell = createRequire(pathToFileURL(join(ROOT, 'shell/package.j
 const asar = requireFromShell('@electron/asar');
 const argv = process.argv.slice(2);
 const dirArg = argv.indexOf('--dir');
-const dir = resolve(dirArg >= 0 ? argv[dirArg + 1] : join(ROOT, 'shell/dist-portable/linux-x64'));
-const exe = argv.includes('--win32') ? 'Quorum.exe' : 'Quorum';
+const win32 = argv.includes('--win32');
+const platform = win32 ? 'win32' : 'linux';
+const defaultDir = join(ROOT, 'shell', 'dist-portable', platform + '-x64', 'Quorum-' + platform + '-x64');
+const dir = resolve(dirArg >= 0 ? argv[dirArg + 1] : defaultDir);
+const exe = win32 ? 'Quorum.exe' : 'Quorum';
 
 const app = resolve(dir, exe);
 const resources = resolve(dir, 'resources');

@@ -42,18 +42,15 @@ await build({
 const assets = ['app.js', 'omb-data.js'];
 const hash = createHash('sha256');
 for (const name of assets) {
-  try {
-    hash.update(readFileSync(join(outdir, name)));
-  } catch {
-    // 产物缺失时跳过，不让版本戳生成失败挡住构建
-  }
+  const path = name === 'omb-data.js' ? join(root, 'web', name) : join(outdir, name);
+  hash.update(readFileSync(path));
 }
 const stamp = hash.digest('hex').slice(0, 8);
 
 const htmlPath = join(root, 'web', 'app.html');
 let html = readFileSync(htmlPath, 'utf8');
 const before = html;
-// 覆盖 app.js；其它脚本（omb-data.js 等）保持原样。
+// 覆盖 app.js 与 omb-data.js 的版本戳。
   html = html.replace(/(\.\/dist\/app\.(?:css|js))\?v=[^"']*/g, '$1?v=' + stamp);
   html = html.replace(/(\.\/omb-data\.js)\?v=[^"']*/g, '$1?v=' + stamp);
 if (html !== before) {

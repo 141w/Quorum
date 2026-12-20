@@ -49,7 +49,17 @@ export function buildHeadlessResumeArgs(agent: Pick<Agent, 'runtime' | 'wake'>, 
     return [...args, '--resume', sessionId];
   }
   if (family === 'codex') {
-    const extra = rawArgs.filter((a) => a !== 'exec' && a !== '--json' && a !== 'resume');
+    const valueOptions = new Set(['-c', '--config', '--enable', '--disable', '--image', '-i', '--model', '-m', '--sandbox', '-s', '--profile', '-p', '--cd', '--color', '--output-schema', '--output-last-message']);
+    const extra: string[] = [];
+    for (let i = 0; i < rawArgs.length; i++) {
+      const arg = rawArgs[i];
+      if (valueOptions.has(arg)) {
+        extra.push(arg);
+        if (i + 1 < rawArgs.length) extra.push(rawArgs[++i]);
+      } else if (arg.startsWith('-') && arg !== '--json') {
+        extra.push(arg);
+      }
+    }
     return ['exec', 'resume', '--json', ...extra, sessionId];
   }
   if (family === 'opencode') {

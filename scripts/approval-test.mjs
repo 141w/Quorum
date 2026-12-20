@@ -9,6 +9,16 @@ const dist = pathToFileURL(join(process.cwd(), 'dist') + '/');
 const { Store } = await import(new URL('store.js', dist));
 const { createApproval, peekApproval, redeemApproval, revokeApprovals } = await import(new URL('approvals.js', dist));
 
+const now = new Date().toISOString();
+const delegation = (id, status = 'running') => ({
+  id, threadId: id, childThreadId: id + '-child', parentThreadId: null,
+  fromAgent: 'human', toAgent: 'worker', role: 'general', isolation: 'shared', status,
+  clientRequestId: null, sessionId: null, outputJson: null, outputError: null,
+  worktreePath: null, pendingQuestionJson: JSON.stringify({ question: '继续吗？' }),
+  outputSchemaJson: null, host: null, worktreeBase: null, tokensUsed: 0,
+  createdAt: now, updatedAt: now,
+});
+
 const home = mkdtempSync(join(tmpdir(), 'quorum-approval-'));
 const store = new Store(join(home, 'hub.db'));
 
@@ -45,6 +55,51 @@ const ap5 = createApproval(store, 'task_4', { q: 4 });
 assert.throws(() => redeemApproval(store, ap4.token, 'x'), (e) => e.code === 'approval_revoked');
 assert.equal(peekApproval(store, ap5.token).status, 'pending');
 console.log('PASS 同一任务新建令牌会吊销旧令牌');
+
+const apExpiryRace = createApproval(store, 'task_expiry_race', { q: 1 });
+const expires = Date.now() + 60_000;
+store.db.prepare("UPDATE approvals SET expires_at = ? WHERE task_id = 'task_expiry_race'").run(new Date(expires).toISOString());
+const RealDate = Date;
+let clock = 0;
+globalThis.Date = class extends RealDate {
+  constructor(...args) {
+    if (args.length) super(...args);
+    else super(clock++ === 0 ? expires - 1 : expires + 1);
+  }
+  static now() { return clock++ === 0 ? expires - 1 : expires + 1; }
+};
+try {
+  assert.throws(() => redeemApproval(store, apExpiryRace.token, 'x'), (e) => e.code === 'approval_expired');
+  assert.equal(peekApproval(store, apExpiryRace.token).status, 'expired');
+} finally {
+  globalThis.Date = RealDate;
+}
+console.log('PASS peek 后跨过期边界仍被原子 UPDATE 拒绝');
+
+store.insertDelegation(delegation('task_atomic'));
+const apAtomic = createApproval(store, 'task_atomic', { question: '继续吗？' });
+assert.equal(store.getDelegation('task_atomic').pendingQuestionJson !== null, true);
+redeemApproval(store, apAtomic.token, '继续', 'phone');
+assert.equal(store.getDelegation('task_atomic').pendingQuestionJson, null);
+assert.throws(() => createApproval(store, 'task_atomic', { question: '继续吗？' }), (e) => e.code === 'no_pending_question');
+console.log('PASS token 回答与 pending 清理原子提交，清空后不能签发新 token');
+
+store.insertDelegation(delegation('task_rollback'));
+const apRollback = createApproval(store, 'task_rollback', { question: '继续吗？' });
+assert.throws(() => store.transaction(() => {
+  redeemApproval(store, apRollback.token, '继续', 'phone');
+  throw new Error('force rollback');
+}), /force rollback/);
+assert.equal(peekApproval(store, apRollback.token).status, 'pending');
+assert.equal(store.getDelegation('task_rollback').pendingQuestionJson !== null, true);
+console.log('PASS token 与 pending 的原子更新随事务一起回滚');
+
+store.insertDelegation(delegation('task_cancel'));
+const apCancel = createApproval(store, 'task_cancel', { question: '继续吗？' });
+store.updateDelegation('task_cancel', { status: 'canceled' });
+assert.equal(peekApproval(store, apCancel.token).status, 'revoked');
+assert.throws(() => redeemApproval(store, apCancel.token, 'x'), (e) => e.code === 'approval_revoked');
+console.log('PASS 任务取消立即撤销审批 token');
 
 store.close();
 rmSync(home, { recursive: true, force: true });

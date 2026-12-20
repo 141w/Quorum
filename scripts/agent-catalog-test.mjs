@@ -5,11 +5,11 @@
  */
 import assert from 'node:assert/strict';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dist = join(here, '..', 'dist', 'agent-catalog.js');
-const { AGENT_CATALOG, findCatalogEntry, detectCommand } = await import('file://' + dist);
+const { AGENT_CATALOG, findCatalogEntry, detectCommand } = await import(pathToFileURL(dist));
 
 let failures = 0;
 function check(name, fn) {

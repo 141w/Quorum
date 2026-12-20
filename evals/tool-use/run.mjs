@@ -67,20 +67,52 @@ function extractJson(text) {
   return null;
 }
 
+function isObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function killTree(child) {
+  if (!child.pid) return;
+  if (process.platform === 'win32') {
+    const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+    killer.on('error', () => child.kill('SIGKILL'));
+    return;
+  }
+  try { process.kill(-child.pid, 'SIGKILL'); }
+  catch { child.kill('SIGKILL'); }
+}
+
 function runModel(prompt) {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, { shell: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(cmd, {
+      shell: true,
+      detached: process.platform !== 'win32',
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
     let out = '';
     let err = '';
-    const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('模型命令超时')); }, 120_000);
+    let settled = false;
+    let timedOut = false;
+    const finish = (error, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (error) reject(error);
+      else resolve(value);
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killTree(child);
+    }, 120_000);
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { err += d; });
-    child.on('error', (e) => { clearTimeout(timer); reject(e); });
+    child.on('error', (e) => finish(e));
     child.on('close', (code) => {
-      clearTimeout(timer);
-      if (code !== 0) reject(new Error('模型命令退出码 ' + code + ': ' + err.slice(-300)));
-      else resolve(out);
+      if (timedOut) finish(new Error('模型命令超时'));
+      else if (code !== 0) finish(new Error('模型命令退出码 ' + code + ': ' + err.slice(-300)));
+      else finish(null, out);
     });
+    child.stdin.on('error', (e) => { killTree(child); finish(e); });
     child.stdin.end(prompt);
   });
 }
@@ -100,7 +132,10 @@ for (const c of cases) {
     output = c.recordedOutput;
   }
   const parsed = extractJson(output);
-  const ok = parsed && parsed.tool === c.expectedTool;
+  const ok = isObject(parsed)
+    && typeof parsed.tool === 'string'
+    && isObject(parsed.arguments)
+    && parsed.tool === c.expectedTool;
   console.log((ok ? 'PASS ' : 'FAIL ') + c.id + (ok ? '' : ' — got ' + JSON.stringify(parsed && parsed.tool)));
   if (!ok) failed++;
 }

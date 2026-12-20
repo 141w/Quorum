@@ -10,7 +10,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -25,6 +27,7 @@ const (
 	pluginLineLimit     = 64 * 1024
 	pluginNullGrace     = 4 * time.Second
 	pluginFailureTTL    = 6 * time.Second
+	pluginHealthyMin    = 5 * time.Second
 )
 
 type PluginAgent struct {
@@ -60,6 +63,7 @@ type PluginHost struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
 	signature string
+	reloadMu  sync.Mutex
 	mu        sync.RWMutex
 	wg        sync.WaitGroup
 }
@@ -148,15 +152,34 @@ func (h *PluginHost) Start(ctx context.Context) {
 }
 
 // SetActiveRuntimes updates which runtime sidecars should run. Called from
-// Engine.Apply; it only starts/stops goroutines and never waits on I/O.
+// Engine.Apply; discovery I/O runs without h.mu so snapshots stay responsive.
 func (h *PluginHost) SetActiveRuntimes(wanted map[string]bool, agents map[string][]PluginAgent) {
+	h.mu.RLock()
+	started := h.ctx != nil
+	h.mu.RUnlock()
+	if !started {
+		return
+	}
+
+	h.reloadMu.Lock()
+	h.mu.RLock()
+	signature := h.signature
+	h.mu.RUnlock()
+	if current := pluginSignature(h.home); current != signature {
+		records, err := discoverPluginRecordsVersion(h.home, h.allowDev, h.version)
+		nextSignature := pluginSignature(h.home)
+		h.mu.Lock()
+		if h.ctx != nil && nextSignature != h.signature {
+			h.reloadRecordsLocked(records, err, nextSignature)
+		}
+		h.mu.Unlock()
+	}
+	h.reloadMu.Unlock()
+
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.ctx == nil {
 		return
-	}
-	if sig := pluginSignature(h.home); sig != h.signature {
-		h.reloadLocked()
 	}
 	h.wanted = make(map[string]bool, len(wanted))
 	for k, v := range wanted {
@@ -198,20 +221,24 @@ func pluginSignature(home string) string {
 	return b.String()
 }
 
-// reloadLocked 重新发现插件；旧 runner 取消后用 generation 避免误删新 runner。
-func (h *PluginHost) reloadLocked() {
+// reloadRecordsLocked 只在持锁交换记录；发现和签名 I/O 由调用方在锁外完成。
+func (h *PluginHost) reloadRecordsLocked(records []PluginRecord, err error, signature string) {
 	for id, cancel := range h.runners {
 		cancel()
 		delete(h.runners, id)
 	}
 	h.states = map[string]pluginCached{}
-	records, err := discoverPluginRecordsVersion(h.home, h.allowDev, h.version)
+	h.records = nil
+	h.byID = map[string]PluginRecord{}
+	h.overrides = map[string]bool{}
+	h.disabled = map[string]string{}
+	h.runnerGen = map[string]uint64{}
 	if err == nil {
 		h.buildRecordsLocked(records)
 	} else {
 		h.disabled = map[string]string{"*": err.Error()}
 	}
-	h.signature = pluginSignature(h.home)
+	h.signature = signature
 }
 
 func (h *PluginHost) startRunnerLocked(id string, rec PluginRecord) {
@@ -273,7 +300,7 @@ func (h *PluginHost) runLoop(ctx context.Context, rec PluginRecord) {
 		if started {
 			backoff = time.Second
 		}
-		h.clearRuntime(rec.Manifest.Runtime)
+		h.applyResult(rec.Manifest.Runtime, nil, err, time.Now())
 		select {
 		case <-ctx.Done():
 			return
@@ -314,6 +341,7 @@ func (h *PluginHost) runOnce(ctx context.Context, rec PluginRecord) (bool, error
 	if !h.isWanted(rec.Manifest.Runtime) {
 		return true, nil
 	}
+	startedAt := time.Now()
 	h.applyResult(rec.Manifest.Runtime, nil, nil, time.Now()) // no-op, keeps cache
 	ticker := time.NewTicker(pluginPollInterval)
 	defer ticker.Stop()
@@ -329,7 +357,9 @@ func (h *PluginHost) runOnce(ctx context.Context, rec PluginRecord) (bool, error
 			proc.shutdown(pluginShutdownWait)
 			return true, nil
 		case <-proc.done:
-			return true, fmt.Errorf("plugin exited")
+			return time.Since(startedAt) >= pluginHealthyMin, fmt.Errorf("plugin exited")
+		case <-proc.readerDoneChan():
+			return time.Since(startedAt) >= pluginHealthyMin, proc.readError()
 		case <-ticker.C:
 			if !h.isWanted(rec.Manifest.Runtime) {
 				proc.shutdown(pluginShutdownWait)
@@ -386,17 +416,16 @@ func (h *PluginHost) applyResult(runtimeID string, state *ProcessState, err erro
 	h.states[runtimeID] = cur
 }
 
-func (h *PluginHost) clearRuntime(runtimeID string) {
-	h.mu.Lock()
-	delete(h.states, runtimeID)
-	h.mu.Unlock()
-}
-
 func (h *PluginHost) Snapshot() map[string]ProcessState {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	out := make(map[string]ProcessState, len(h.states))
+	now := time.Now()
 	for k, v := range h.states {
+		if now.Sub(v.lastOK) > pluginFailureTTL {
+			delete(h.states, k)
+			continue
+		}
 		out[k] = v.state
 	}
 	return out
@@ -444,16 +473,17 @@ type rpcResponse struct {
 }
 
 type pluginProcess struct {
-	cmd     *exec.Cmd
-	stdin   io.WriteCloser
-	done    chan struct{}
-	kill    func()
-	exitErr error
-	mu      sync.Mutex
-	pending map[int64]chan rpcResponse
-	nextID  int64
-	fatal   error
-	stderr  ringBuffer
+	cmd        *exec.Cmd
+	stdin      io.WriteCloser
+	done       chan struct{}
+	kill       func()
+	exitErr    error
+	mu         sync.Mutex
+	pending    map[int64]chan rpcResponse
+	nextID     int64
+	fatal      error
+	stderr     ringBuffer
+	readerDone chan struct{}
 }
 
 type ringBuffer struct {
@@ -477,6 +507,7 @@ func startPluginProcess(rec PluginRecord) (*pluginProcess, error) {
 		return startWasiProcess(rec)
 	}
 	var cmd *exec.Cmd
+	var err error
 	if rec.EntryRun == "node" {
 		nodeBin := strings.TrimSpace(os.Getenv("QUORUM_PLUGIN_NODE_BIN"))
 		if nodeBin == "" {
@@ -488,9 +519,12 @@ func startPluginProcess(rec PluginRecord) (*pluginProcess, error) {
 			return nil, errors.New("node runtime unavailable (QUORUM_PLUGIN_NODE_BIN)")
 		}
 		args := append([]string{rec.Entry}, rec.EntryArgs...)
-		cmd = exec.Command(nodeBin, args...)
+		cmd, err = newPluginCommand(nodeBin, args)
 	} else {
-		cmd = exec.Command(rec.Entry, rec.EntryArgs...)
+		cmd, err = newPluginCommand(rec.Entry, rec.EntryArgs)
+	}
+	if err != nil {
+		return nil, err
 	}
 	env := cleanPluginEnv()
 	// 壳用 Electron 内置 Node 跑脚本时必须显式打开 ELECTRON_RUN_AS_NODE，
@@ -501,6 +535,8 @@ func startPluginProcess(rec PluginRecord) (*pluginProcess, error) {
 	}
 	cmd.Env = env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	configurePluginParentDeath(cmd)
+	parentPID := os.Getpid()
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -515,6 +551,11 @@ func startPluginProcess(rec PluginRecord) (*pluginProcess, error) {
 	}
 	if err := cmd.Start(); err != nil {
 		return nil, err
+	}
+	if !pluginParentRunning(parentPID) {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = cmd.Wait()
+		return nil, errors.New("parent exited before plugin start completed")
 	}
 	p := &pluginProcess{cmd: cmd, stdin: stdin, done: make(chan struct{}), pending: map[int64]chan rpcResponse{}}
 	go p.readLoop(stdout)
@@ -560,6 +601,13 @@ func cleanPluginEnv() []string {
 }
 
 func (p *pluginProcess) readLoop(r io.Reader) {
+	p.mu.Lock()
+	if p.readerDone == nil {
+		p.readerDone = make(chan struct{})
+	}
+	readerDone := p.readerDone
+	p.mu.Unlock()
+	defer close(readerDone)
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 4096), pluginLineLimit)
 	for scanner.Scan() {
@@ -590,7 +638,56 @@ func (p *pluginProcess) readLoop(r io.Reader) {
 	p.mu.Unlock()
 }
 
+func (p *pluginProcess) readerDoneChan() chan struct{} {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.readerDone == nil {
+		p.readerDone = make(chan struct{})
+	}
+	return p.readerDone
+}
+
+func (p *pluginProcess) readError() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.fatal != nil {
+		return p.fatal
+	}
+	return errors.New("plugin stdout closed")
+}
+
+func (p *pluginProcess) write(raw []byte, timeout time.Duration) error {
+	if timeout <= 0 {
+		return errors.New("stdin write timeout")
+	}
+	written := make(chan error, 1)
+	go func() {
+		p.mu.Lock()
+		_, err := p.stdin.Write(raw)
+		p.mu.Unlock()
+		written <- err
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case err := <-written:
+		return err
+	case <-timer.C:
+		_ = p.stdin.Close()
+		p.terminate()
+		return errors.New("stdin write timeout")
+	case <-p.done:
+		_ = p.stdin.Close()
+		return errors.New("plugin exited")
+	}
+}
+
 func (p *pluginProcess) call(method string, params any, timeout time.Duration) (json.RawMessage, error) {
+	select {
+	case <-p.readerDoneChan():
+		return nil, p.readError()
+	default:
+	}
 	p.mu.Lock()
 	p.nextID++
 	id := p.nextID
@@ -598,30 +695,38 @@ func (p *pluginProcess) call(method string, params any, timeout time.Duration) (
 	p.pending[id] = ch
 	p.mu.Unlock()
 	payload := map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}
+	defer func() {
+		p.mu.Lock()
+		delete(p.pending, id)
+		p.mu.Unlock()
+	}()
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
 	}
 	raw = append(raw, byte(10))
-	p.mu.Lock()
-	_, werr := p.stdin.Write(raw)
-	p.mu.Unlock()
-	if werr != nil {
-		return nil, werr
+	deadline := time.Now().Add(timeout)
+	if err := p.write(raw, time.Until(deadline)); err != nil {
+		return nil, err
 	}
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return nil, fmt.Errorf("%s timeout", method)
+	}
+	timer := time.NewTimer(remaining)
+	defer timer.Stop()
 	select {
 	case resp := <-ch:
 		if resp.Error != nil {
 			return nil, fmt.Errorf("%s: %s", method, resp.Error.Message)
 		}
 		return resp.Result, nil
-	case <-time.After(timeout):
-		p.mu.Lock()
-		delete(p.pending, id)
-		p.mu.Unlock()
+	case <-timer.C:
 		return nil, fmt.Errorf("%s timeout", method)
 	case <-p.done:
 		return nil, fmt.Errorf("%s: plugin exited", method)
+	case <-p.readerDoneChan():
+		return nil, p.readError()
 	}
 }
 
@@ -713,4 +818,54 @@ func (p *pluginProcess) killGroup() {
 	}
 	pid := p.cmd.Process.Pid
 	_ = syscall.Kill(-pid, syscall.SIGKILL)
+}
+
+const pluginSupervisorFlag = "--quorum-plugin-supervisor"
+
+// RunPluginSupervisorIfRequested 让当前二进制以监督进程身份运行，供无 PDEATHSIG 的平台复用。
+func RunPluginSupervisorIfRequested() bool {
+	if len(os.Args) < 4 || os.Args[1] != pluginSupervisorFlag {
+		return false
+	}
+	if err := runPluginSupervisor(os.Args[2:]); err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	return true
+}
+
+func runPluginSupervisor(args []string) error {
+	if len(args) < 2 {
+		return errors.New("plugin supervisor arguments invalid")
+	}
+	parentPID, err := strconv.Atoi(args[0])
+	if err != nil || parentPID <= 0 {
+		return errors.New("plugin supervisor parent pid invalid")
+	}
+	child := exec.Command(args[1], args[2:]...)
+	child.Env = cleanPluginEnv()
+	if os.Getenv("ELECTRON_RUN_AS_NODE") == "1" {
+		child.Env = append(child.Env, "ELECTRON_RUN_AS_NODE=1")
+	}
+	child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := child.Start(); err != nil {
+		return err
+	}
+	signal.Ignore(syscall.SIGTERM)
+	done := make(chan error, 1)
+	go func() { done <- child.Wait() }()
+	parentGone := make(chan struct{})
+	go watchParentPID(parentPID, parentGone)
+	select {
+	case err := <-done:
+		return err
+	case <-parentGone:
+		if syscall.Getpgrp() == os.Getpid() {
+			_ = syscall.Kill(-os.Getpid(), syscall.SIGTERM)
+			time.Sleep(250 * time.Millisecond)
+			_ = syscall.Kill(-os.Getpid(), syscall.SIGKILL)
+		}
+		_ = child.Process.Kill()
+		return errors.New("plugin parent exited")
+	}
 }

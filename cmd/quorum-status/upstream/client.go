@@ -125,8 +125,9 @@ func (c *Client) FetchSnapshot(ctx context.Context) (Snapshot, error) {
 	go get("/v1/group/messages?limit=200", &gr, 2)
 	go get("/v1/quorum/status", &quorum, 3)
 	wg.Wait()
-	for _, e := range errs {
-		if e != nil {
+	for i, e := range errs {
+		// Group messages are optional; agent/thread/quorum status must remain usable.
+		if i != 2 && e != nil {
 			return Snapshot{}, e
 		}
 	}

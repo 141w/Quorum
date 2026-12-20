@@ -35,14 +35,23 @@ sink.commit(
 assert.equal(store.getDelegation('task_p1'), null, '事件写入不应自动投影');
 console.log('PASS 事件写入不隐式建投影行');
 
+store.insertThread({ id: 'thr_p1', fromAgent: 'human', toAgent: 'worker', title: 'stale', status: 'failed', hop: 1, tokensUsed: 0, resolution: '', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' });
+sink.commit(
+  { commandId: 'cmd_msg_roundtrip', kind: 'thread.message', aggregateId: 'thr_p1', payload: {} },
+  [k.threadMessageEvent({ id: 'msg_roundtrip', threadId: 'thr_p1', from: 'human', to: ['worker'], type: 'question', text: 'roundtrip', hop: 1, status: 'pending', externalId: 'ext_roundtrip', source: 'mcp-sync', createdAt: '2026-01-03T00:00:00.000Z' })],
+);
+
 let hookCalls = 0;
 store.onMessageInserted = () => { hookCalls++; };
 const r1 = rebuildProjections(store, sink, { reset: true });
 assert.equal(hookCalls, 0, '重建期间不得触发消息埋点');
 assert.equal(typeof store.onMessageInserted, 'function', '重建后必须恢复埋点');
 console.log('PASS 重建期间抑制消息埋点且结束后恢复');
-assert.equal(r1.replayed, 2);
+assert.equal(r1.replayed, 3);
 assert.equal(r1.delegations, 1);
+assert.equal(store.listMessages('thr_p1').some((message) => message.id === 'msg_roundtrip'), true);
+assert.equal(store.getThread('thr_p1').status, 'completed');
+console.log('PASS reset 恢复既有线程状态并重放消息');
 const got = store.getDelegation('task_p1');
 assert.equal(got.status, 'completed');
 assert.equal(got.tokensUsed, 42);
@@ -59,10 +68,6 @@ assert.equal(keptThread.parentThreadId, 'thr_parent');
 assert.equal(keptThread.workspaceId, 'ws_keep');
 console.log('PASS reset 保留线程元数据');
 
-sink.commit(
-  { commandId: 'cmd_msg_roundtrip', kind: 'thread.message', aggregateId: 'thr_p1', payload: {} },
-  [k.threadMessageEvent({ id: 'msg_roundtrip', threadId: 'thr_p1', from: 'human', to: ['worker'], type: 'question', text: 'roundtrip', hop: 1, status: 'pending', externalId: 'ext_roundtrip', source: 'mcp-sync', createdAt: '2026-01-03T00:00:00.000Z' })],
-);
 rebuildProjections(store, sink, { reset: true });
 const roundtrip = store.listMessages('thr_p1').find((message) => message.id === 'msg_roundtrip');
 assert.equal(roundtrip.status, 'pending');

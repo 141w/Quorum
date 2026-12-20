@@ -18,10 +18,13 @@ import (
 //
 // 这样用户在终端里直接对话时，HUD 也能显示「进行中」，而不是一直空闲。
 type ProcessRegistry struct {
-	mu   sync.RWMutex
-	last map[string]ProcessState
-	at   time.Time
+	mu     sync.RWMutex
+	last   map[string]ProcessState
+	lastOK map[string]time.Time
+	at     time.Time
 }
+
+const registryStaleTTL = 30 * time.Second
 
 // ProcessState 是一个 runtime 的实时状态。
 type ProcessState struct {
@@ -32,7 +35,7 @@ type ProcessState struct {
 
 // NewProcessRegistry 构造注册表读取器。
 func NewProcessRegistry() *ProcessRegistry {
-	return &ProcessRegistry{last: map[string]ProcessState{}}
+	return &ProcessRegistry{last: map[string]ProcessState{}, lastOK: map[string]time.Time{}}
 }
 
 type claudeSessionFile struct {
@@ -56,28 +59,55 @@ func (r *ProcessRegistry) Snapshot() map[string]ProcessState {
 
 // Refresh 重新扫描各 CLI 的注册表。失败时保留上一次结果，不清空。
 func (r *ProcessRegistry) Refresh(now time.Time, runtimes map[string]bool) {
+	r.mu.RLock()
+	previous := make(map[string]ProcessState, len(r.last))
+	for id, state := range r.last {
+		previous[id] = state
+	}
+	previousOK := make(map[string]time.Time, len(r.lastOK))
+	for id, at := range r.lastOK {
+		previousOK[id] = at
+	}
+	previousAt := r.at
+	r.mu.RUnlock()
 	next := map[string]ProcessState{}
+	lastOK := map[string]time.Time{}
+	read := func(id string, state ProcessState, ok bool) {
+		if ok {
+			next[id] = state
+			lastOK[id] = now
+			return
+		}
+		if state, exists := previous[id]; exists {
+			at, seen := previousOK[id]
+			if !seen {
+				at = previousAt
+			}
+			if !at.IsZero() && now.Sub(at) <= registryStaleTTL {
+				next[id] = state
+				lastOK[id] = at
+			}
+		}
+	}
 	// 只为当前注册的 runtime 扫描，避免每 2s 都去打开无关的数据库/日志。
 	// Claude Code：~/.claude/sessions/<pid>.json
 	if runtimes["claude"] {
-		if state, ok := readClaudeRegistry(now); ok {
-			next["claude"] = state
-		}
+		state, ok := readClaudeRegistry(now)
+		read("claude", state, ok)
 	}
 	// Codex：~/.codex/sessions/**/rollout-*.jsonl 的 turn 事件
 	if runtimes["codex"] {
-		if state, ok := readCodexRegistry(now); ok {
-			next["codex"] = state
-		}
+		state, ok := readCodexRegistry(now)
+		read("codex", state, ok)
 	}
 	// OpenCode：~/.local/share/opencode/opencode.db 的最近 assistant 消息
 	if runtimes["opencode"] {
-		if state, ok := readOpenCodeRegistry(now); ok {
-			next["opencode"] = state
-		}
+		state, ok := readOpenCodeRegistry(now)
+		read("opencode", state, ok)
 	}
 	r.mu.Lock()
 	r.last = next
+	r.lastOK = lastOK
 	r.at = now
 	r.mu.Unlock()
 }

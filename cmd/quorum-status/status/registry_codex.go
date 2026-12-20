@@ -67,12 +67,25 @@ func codexLastTurnState(path string) (string, bool) {
 		return "", false
 	}
 	const tail = int64(4 << 20)
+	seeked := false
 	if info.Size() > tail {
-		if _, err := file.Seek(info.Size()-tail, io.SeekStart); err != nil {
+		offset := info.Size() - tail
+		previous := []byte{0}
+		if _, err := file.ReadAt(previous, offset-1); err != nil {
+			return "", false
+		}
+		if _, err := file.Seek(offset, io.SeekStart); err != nil {
+			return "", false
+		}
+		seeked = previous[0] != '\n'
+	}
+	reader := bufio.NewReader(file)
+	if seeked {
+		if _, err := reader.ReadBytes('\n'); err != nil {
 			return "", false
 		}
 	}
-	scanner := bufio.NewScanner(file)
+	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 64*1024), 2*1024*1024)
 	last := ""
 	for scanner.Scan() {
@@ -98,6 +111,9 @@ func codexLastTurnState(path string) (string, bool) {
 		case "task_complete", "turn_aborted":
 			last = StateIdle
 		}
+	}
+	if scanner.Err() != nil {
+		return "", false
 	}
 	if last == "" {
 		return "", false

@@ -9,6 +9,8 @@ import (
 	"time"
 )
 
+const opencodeBusyTTL = 10 * time.Minute
+
 // readOpenCodeRegistry 读取 OpenCode 的 SQLite 会话库，判断最近一条 assistant
 // 消息是否还没完成。OpenCode 1/2 的表名不同（message / session_message），
 // 两者 data 列都是 JSON。
@@ -44,6 +46,9 @@ func readOpenCodeRegistry(now time.Time) (ProcessState, bool) {
 			return ProcessState{State: StateIdle, Since: timeFromMillis(latest.Created)}, true
 		}
 		if latest.Role == "assistant" {
+			if now.Sub(timeFromMillis(latest.Created)) > opencodeBusyTTL {
+				return ProcessState{}, false
+			}
 			return ProcessState{State: StateBusy, Since: timeFromMillis(latest.Created)}, true
 		}
 		return ProcessState{}, false

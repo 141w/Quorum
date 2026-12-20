@@ -1,20 +1,30 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer as createNetServer } from 'node:net';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { signConnectorBody } from '../dist/connectors.js';
 
 const ROOT = process.cwd();
-const HOME = join(ROOT, '.connector-home');
-const PORT = 7833;
+const HOME = mkdtempSync(join(tmpdir(), 'quorum-connector-'));
+const PORT = await freePort();
 const BASE = 'http://127.0.0.1:' + PORT;
 const SECRET = 'test-connector-secret-0123456789';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = createNetServer();
+    server.listen(0, '127.0.0.1', () => {
+      const port = server.address().port;
+      server.close(() => resolve(port));
+    });
+    server.on('error', reject);
+  });
+}
 let failures = 0;
 const check = (n, c, extra = '') => { console.log((c ? '  PASS ' : '  FAIL ') + n + (c || !extra ? '' : ' — ' + String(extra).slice(0, 300))); if (!c) failures++; };
 
-rmSync(HOME, { recursive: true, force: true });
-mkdirSync(HOME, { recursive: true });
 writeFileSync(join(HOME, 'echo.mjs'), "let s='';for await (const c of process.stdin) s+=c;process.stdout.write('echo:'+s.trim().slice(0,40));");
 const now = new Date().toISOString();
 const mk = (id, runtime, role, wakeMode, wake, token) => ({
@@ -37,14 +47,35 @@ function startHub() {
   hub.stderr.on('data', (d) => { out += d; });
 }
 async function stopHub() {
-  if (!hub) return;
-  hub.kill('SIGTERM');
-  await sleep(600);
-  try { hub.kill('SIGKILL'); } catch {}
+  const child = hub;
   hub = null;
+  if (!child) return;
+  const exited = () => child.exitCode !== null || child.signalCode !== null;
+  const waitExit = (timeoutMs) => {
+    if (exited()) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        child.off('exit', onExit);
+        reject(new Error('Hub 退出超时'));
+      }, timeoutMs);
+      const onExit = () => { clearTimeout(timer); resolve(); };
+      child.once('exit', onExit);
+    });
+  };
+  if (!exited()) child.kill('SIGTERM');
+  try { await waitExit(3000); }
+  catch {
+    try { child.kill('SIGKILL'); } catch {}
+    await waitExit(2000);
+  }
 }
 async function waitReady() {
-  for (let i = 0; i < 80; i++) { try { if ((await fetch(BASE + '/v1/health')).ok) return true; } catch {} await sleep(200); }
+  const child = hub;
+  for (let i = 0; i < 80; i++) {
+    if (!child || child.exitCode !== null || child.signalCode !== null) return false;
+    try { if ((await fetch(BASE + '/v1/health')).ok) return true; } catch {}
+    await sleep(200);
+  }
   return false;
 }
 
@@ -100,8 +131,8 @@ try {
   check('Hub 重启后仍拒绝重放 409', replayAfterRestart.status === 409, replayAfterRestart.text);
 } finally {
   await stopHub();
+  rmSync(HOME, { recursive: true, force: true });
 }
 
 if (failures) { console.error(failures + ' 项失败'); console.error(out.slice(-1200)); process.exit(1); }
-rmSync(HOME, { recursive: true, force: true });
 console.log('connector-test: 全部通过');

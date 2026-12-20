@@ -43,13 +43,13 @@ func startWasiProcess(rec PluginRecord) (*pluginProcess, error) {
 		pending: map[int64]chan rpcResponse{},
 		kill: func() {
 			cancel()
-			_ = runtime.Close(ctx)
 		},
 	}
 	go p.readLoop(stdoutR)
 	go func() { _, _ = io.Copy(&p.stderr, stderrR) }()
 	go func() {
 		_, runErr := runtime.InstantiateWithConfig(ctx, wasm, config)
+		_ = runtime.Close(context.Background())
 		_ = stdoutW.Close()
 		_ = stderrW.Close()
 		_ = stdinR.Close()

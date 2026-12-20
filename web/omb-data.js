@@ -270,14 +270,14 @@
         const snap = await s.snapshot();
         const gm = (snap && snap.groupMessages) || [];
         const out = [];
-        const seenAgentReplies = new Set();
+        const seenMessageIds = new Set();
         let lastDay = '';
         for (const m of gm) {
           const text = String(m.text || '');
-          if (m.from !== 'human') {
-            const replyKey = JSON.stringify([m.from, text]);
-            if (seenAgentReplies.has(replyKey)) continue;
-            seenAgentReplies.add(replyKey);
+          if (m.id !== undefined && m.id !== null && m.id !== '') {
+            const messageId = String(m.id);
+            if (seenMessageIds.has(messageId)) continue;
+            seenMessageIds.add(messageId);
           }
           const label = dayLabel(m.createdAt);
           if (label && label !== lastDay) { out.push({ type: 'day', text: label }); lastDay = label; }

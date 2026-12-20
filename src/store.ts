@@ -180,6 +180,10 @@ export class Store {
     this.ensureColumn('threads', 'parent_thread_id', 'TEXT');
     this.ensureColumn('messages', 'external_id', 'TEXT');
     this.ensureColumn('messages', 'source', 'TEXT');
+    this.ensureColumn('delegations', 'output_schema_json', 'TEXT');
+    this.ensureColumn('delegations', 'host', 'TEXT');
+    this.ensureColumn('delegations', 'worktree_base', 'TEXT');
+    this.ensureColumn('delegations', 'tokens_used', 'INTEGER DEFAULT 0');
     this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_external ON messages(thread_id, external_id) WHERE external_id IS NOT NULL');
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_threads_workspace ON threads(workspace_id, created_at)');
     this.syncSchemaReady = true;
@@ -405,10 +409,6 @@ export class Store {
 
   // ---- delegations（delegate_task 任务单） ----
   insertDelegation(d: Delegation): void {
-    this.ensureColumn('delegations', 'output_schema_json', 'TEXT');
-    this.ensureColumn('delegations', 'host', 'TEXT');
-    this.ensureColumn('delegations', 'worktree_base', 'TEXT');
-    this.ensureColumn('delegations', 'tokens_used', 'INTEGER DEFAULT 0');
     this.db.prepare('INSERT INTO delegations ' +
       '(id, thread_id, child_thread_id, parent_thread_id, from_agent, to_agent, role, isolation, status, client_request_id, session_id, output_json, output_error, worktree_path, pending_question_json, output_schema_json, host, worktree_base, tokens_used, created_at, updated_at) ' +
       'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(

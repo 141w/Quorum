@@ -68,7 +68,7 @@ try {
     await sleep(200);
   }
   check('回答后线程继续并完成', thread?.thread?.status === 'completed', JSON.stringify(thread?.thread));
-  const answers = (thread?.messages ?? []).filter((m) => m.type === 'answer');
+  const answers = (thread?.messages ?? []).filter((m) => m.type === 'answer' && m.from === 'worker');
   check('最终答复包含 resolved-ok', String(answers.at(-1)?.text ?? '').includes('resolved-ok'), JSON.stringify(answers.at(-1)));
 } finally {
   hub.kill('SIGTERM');

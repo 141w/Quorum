@@ -32,7 +32,9 @@ async function main() {
     CREATE TABLE messages (id TEXT PRIMARY KEY, thread_id TEXT, sender TEXT, recipients TEXT, type TEXT, text TEXT, context_json TEXT, hop INTEGER, status TEXT, created_at TEXT);
     CREATE TABLE events (seq INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT, kind TEXT, thread_id TEXT, agent_id TEXT, detail_json TEXT);
     CREATE TABLE group_messages (id TEXT PRIMARY KEY, sender TEXT, text TEXT, created_at TEXT);
+    CREATE TABLE delegations (id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, child_thread_id TEXT NOT NULL, parent_thread_id TEXT, from_agent TEXT NOT NULL, to_agent TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'general', isolation TEXT NOT NULL DEFAULT 'shared', status TEXT NOT NULL DEFAULT 'queued', client_request_id TEXT, session_id TEXT, output_json TEXT, output_error TEXT, worktree_path TEXT, pending_question_json TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
     INSERT INTO threads VALUES ('thr_old','a','b','老线程','completed',1,10,'ok','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z');
+    INSERT INTO delegations VALUES ('task_old','task_old','thr_old',NULL,'a','b','general','shared','queued','req-old',NULL,NULL,NULL,NULL,NULL,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z');
   `);
   old.close();
 
@@ -40,6 +42,10 @@ async function main() {
   const oldThread = store.getThread('thr_old');
   check('老线程可读', oldThread !== null && oldThread.id === 'thr_old');
   check('老线程 sessionId 为 undefined（未写列）', oldThread.sessionId === undefined, oldThread.sessionId);
+  const oldDelegation = store.getDelegation('task_old');
+  check('老委派可读且新列使用默认值', oldDelegation?.id === 'task_old' && oldDelegation.outputSchemaJson === null && oldDelegation.host === null && oldDelegation.worktreeBase === null && oldDelegation.tokensUsed === 0, oldDelegation);
+  const delegationColumns = store.db.prepare('PRAGMA table_info(delegations)').all().map((row) => row.name);
+  check('老 delegations 表自动补齐新增列', ['output_schema_json', 'host', 'worktree_base', 'tokens_used'].every((column) => delegationColumns.includes(column)), delegationColumns);
 
   console.log('2) thread 新列可写可读');
   const t = { id: 'thr_new', fromAgent: 'a', toAgent: 'b', title: '新线程', status: 'working', hop: 1, tokensUsed: 0, resolution: '', createdAt: '2026-01-02T00:00:00Z', updatedAt: '2026-01-02T00:00:00Z', sessionId: 'sess_123', parentThreadId: 'thr_old' };
@@ -71,7 +77,7 @@ async function main() {
   check('同一 (fromAgent, clientRequestId) 唯一索引拒绝重复', dupRejected);
 
   console.log('4) listDelegations');
-  check('列表含 1 条', store.listDelegations().length === 1);
+  check('列表含新旧 2 条', store.listDelegations().length === 2);
 
   console.log('5) transaction 提交与回滚');
   const committed = store.transaction(() => {

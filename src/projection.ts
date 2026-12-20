@@ -147,10 +147,15 @@ export function rebuildProjections(store: Store, sink: EventSink, opts: { fromSe
   // 线程投影：委派子线程若缺失则补一条最小可读行，保证 task_status 能查到线程。
   for (const id of seen) {
     const d = store.getDelegation(id);
-    if (!d || store.getThread(d.childThreadId)) continue;
+    if (!d) continue;
+    const status: Thread['status'] = d.status === 'queued' ? 'submitted' : d.status === 'running' ? 'working' : d.status;
+    if (store.getThread(d.childThreadId)) {
+      if (opts.reset) store.updateThread(d.childThreadId, { status });
+      continue;
+    }
     const t: Thread = {
       id: d.childThreadId, fromAgent: d.fromAgent, toAgent: d.toAgent,
-      title: d.id, status: 'submitted', hop: 1, tokensUsed: d.tokensUsed ?? 0,
+      title: d.id, status, hop: 1, tokensUsed: d.tokensUsed ?? 0,
       resolution: '', createdAt: d.createdAt, updatedAt: d.updatedAt,
       parentThreadId: d.parentThreadId ?? undefined,
     };

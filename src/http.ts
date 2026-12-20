@@ -35,7 +35,7 @@ import { chainHash, merkleProof, merkleRoot, sha256Hex } from './audit-merkle.js
 import { signRevocations } from './revocations.js';
 import { deleteRating, reviewRating, submitRating, summarizeRatings, updateRating } from './plugin-ratings.js';
 import { verifyConnectorRequest, type ReplayGuard } from './connectors.js';
-import { peekApproval, redeemApproval } from './approvals.js';
+import { peekApproval } from './approvals.js';
 import { bindReplyRef, enqueueExistingReplies } from './connector-outbound.js';
 
 /** 一次请求的鉴权结果：静态 token → 全 cap；会话令牌 → claims.caps。 */
@@ -352,6 +352,14 @@ async function handle(
       const name = String(params.name ?? '');
       const tool = toolByName(name);
       if (!tool) { rpcError(-32602, '未知工具: ' + name); return; }
+      const profile = url.searchParams.get('profile');
+      if (profile && profile !== 'full') {
+        if (profile !== 'standard' && profile !== 'direct') { rpcError(-32602, '未知 MCP profile: ' + profile); return; }
+        if ((profile === 'standard' && DIRECT_TOOLS.has(name)) || (profile === 'direct' && !DIRECT_TOOLS.has(name))) {
+          rpcError(-32602, 'MCP profile ' + profile + ' 不允许调用 ' + name);
+          return;
+        }
+      }
       try {
         requireCap(auth, requiredToolCap(tool, toolArgs));
         enforceMcpBinding(svc, auth, name, toolArgs);
@@ -405,9 +413,8 @@ async function handle(
     }
     const body = await readJson(req);
     try {
-      const r = redeemApproval(svc.store, token, String(body.text ?? ''), String(body.by ?? 'approval'));
-      const out = await svc.orchestrator.pendingRequest(r.taskId, 'respond', String(body.text), 'approval');
-      sendJson(res, 200, { ok: true, ...out });
+      const out = await svc.orchestrator.redeemApproval(token, String(body.text ?? ''), String(body.by ?? 'approval'));
+      sendJson(res, 200, out);
     } catch (err) {
       const e = err as HubError;
       sendJson(res, e.status ?? 500, { error: e.message, code: e.code });

@@ -76,12 +76,12 @@ function waitForHealth(serve) {
 
 async function checkProfiles(token) {
   console.log('5) /mcp?profile=standard|direct 过滤');
-  const rpc = async (profile, method = 'tools/list') => {
+  const rpc = async (profile, method = 'tools/list', params = {}) => {
     const suffix = profile ? '?profile=' + profile : '';
     const res = await fetch(URL_BASE + '/mcp' + suffix, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
     });
     return res.json();
   };
@@ -97,6 +97,10 @@ async function checkProfiles(token) {
     names(direct).sort().join(',') === 'delegate_task,thread_wait', names(direct));
   const bad = await rpc('bogus');
   check('未知 profile → -32602', bad.error?.code === -32602, bad.error);
+  const standardCall = await rpc('standard', 'tools/call', { name: 'delegate_task', arguments: { to: 'human', task: 'profile check' } });
+  check('standard profile 拒绝 delegate_task 调用', standardCall.error?.code === -32602, standardCall.error);
+  const directCall = await rpc('direct', 'tools/call', { name: 'ask_agent', arguments: { to: 'human', question: 'profile check' } });
+  check('direct profile 拒绝非直连工具调用', directCall.error?.code === -32602, directCall.error);
 }
 
 async function main() {

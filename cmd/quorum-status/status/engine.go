@@ -21,20 +21,24 @@ type agentPrev struct {
 	since time.Time
 }
 
+const workingThreadTTL = 10 * time.Minute
+
 // Engine 持有当前状态、订阅者与 diff 所需的上一帧记忆。
 type Engine struct {
-	mu        sync.RWMutex
-	snap      StatusSnapshot
-	ready     bool
-	seq       int
-	agents    map[string]agentPrev
-	attn      map[string]bool
-	lastEvt   map[string]time.Time
-	hubOnline bool
-	subs      map[chan StatusEvent]struct{}
-	lastRev   time.Time
-	proc      *ProcessRegistry
-	plugins   *PluginHost
+	mu          sync.RWMutex
+	snap        StatusSnapshot
+	ready       bool
+	seq         int
+	agents      map[string]agentPrev
+	attn        map[string]bool
+	lastEvt     map[string]time.Time
+	hubOnline   bool
+	subs        map[chan StatusEvent]struct{}
+	lastRev     time.Time
+	proc        *ProcessRegistry
+	plugins     *PluginHost
+	procMu      sync.Mutex
+	procRunning bool
 
 	// 缓存上一帧上游事实：CLI 进程状态变化时不必重新拉 hub，
 	// 直接复用这些输入重跑推导即可。
@@ -86,7 +90,7 @@ func (e *Engine) Apply(snap upstream.Snapshot, hubOnline bool, meta Meta, now ti
 			agentsByRuntime[a.Runtime] = append(agentsByRuntime[a.Runtime], PluginAgent{ID: a.ID, CWD: a.CWD})
 		}
 	}
-	e.proc.Refresh(now, wanted)
+	e.scheduleProcessRefresh(now, wanted)
 	if e.plugins != nil {
 		e.plugins.SetActiveRuntimes(wanted, agentsByRuntime)
 	}
@@ -101,7 +105,7 @@ func (e *Engine) Apply(snap upstream.Snapshot, hubOnline bool, meta Meta, now ti
 	}
 	e.mu.Lock()
 	in := DeriveInput{
-		Agents: snap.Agents, Threads: snap.Threads, Quorum: snap.Quorum,
+		Agents: snap.Agents, Threads: boundWorkingThreads(snap.Threads, now), Quorum: snap.Quorum,
 		Now: now, DoneWindow: meta.DoneWindow, LastEventAt: e.lastEvt,
 		ProcessStates: states,
 	}
@@ -206,6 +210,43 @@ func (e *Engine) Apply(snap upstream.Snapshot, hubOnline bool, meta Meta, now ti
 		}
 	}
 	return out
+}
+
+func boundWorkingThreads(threads []upstream.Thread, now time.Time) []upstream.Thread {
+	bounded := make([]upstream.Thread, 0, len(threads))
+	for _, thread := range threads {
+		if thread.Status == "working" {
+			updated, ok := parseTS(thread.UpdatedAt)
+			// 无有效更新时间或超过 router 的最大 consult timeout，不再推断 busy。
+			if !ok || now.Sub(updated) > workingThreadTTL {
+				continue
+			}
+		}
+		bounded = append(bounded, thread)
+	}
+	return bounded
+}
+
+func (e *Engine) scheduleProcessRefresh(now time.Time, wanted map[string]bool) {
+	e.procMu.Lock()
+	if e.procRunning {
+		e.procMu.Unlock()
+		return
+	}
+	e.procRunning = true
+	runtimes := make(map[string]bool, len(wanted))
+	for id, enabled := range wanted {
+		runtimes[id] = enabled
+	}
+	e.procMu.Unlock()
+	go func() {
+		defer func() {
+			e.procMu.Lock()
+			e.procRunning = false
+			e.procMu.Unlock()
+		}()
+		e.proc.Refresh(now, runtimes)
+	}()
 }
 
 // RefreshProcesses 只用缓存的 hub 事实重跑推导，让 CLI 进程状态变化
