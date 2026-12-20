@@ -6,6 +6,10 @@
   let selectedId = 'quorum';
   let selectedKind = 'quorum';
   let rosterCache = [];
+  let rosterDataCache = null;
+  let dataErrorEl = null;
+  let dataErrorSource = '';
+  const threadMessageCache = new Map();
   let rosterRenderToken = null;
   /** 当前主视图跟随的线程 id；null = 群聊频道 */
   let currentThreadId = null;
@@ -233,10 +237,26 @@
 
   async function renderRoster(filter) {
     const q = (filter || '').toLowerCase();
-    let all = AGENTS;
+    let all = window.shell ? [] : AGENTS;
     if (window.__ombData && window.__ombData.loadAgents) {
-      const loaded = await window.__ombData.loadAgents();
-      if (Array.isArray(loaded) && loaded.length) all = loaded;
+      try {
+        const loaded = await window.__ombData.loadAgents();
+        if (Array.isArray(loaded)) {
+          if (window.shell || loaded.length) all = loaded;
+          if (window.shell) rosterDataCache = loaded;
+          clearDataError('roster');
+        } else if (window.shell) {
+          throw new Error('Agent 数据不可用');
+        }
+      } catch (err) {
+        console.error('[omb] Agent 列表加载失败:', err);
+        if (window.shell) {
+          all = rosterDataCache || rosterCache;
+          showDataError('Agent 数据加载失败，正在显示上次结果', 'roster');
+        }
+      }
+    } else if (window.shell) {
+      showDataError('Agent 数据桥不可用，正在显示上次结果', 'roster');
     }
     const list = all.filter(a => {
       const name = a.display_name || a.name || '';
@@ -435,10 +455,25 @@
     try {
       const live = await window.__ombData.loadThreadMessages(threadId);
       if (threadLoadToken !== token || currentThreadId !== threadId) return;
-      if (live) { renderMessages(live); } else { renderMessages(MOCK_MESSAGES); }
+      if (Array.isArray(live)) {
+        threadMessageCache.set(threadId, live);
+        clearDataError('thread');
+        renderMessages(live);
+      } else if (window.shell) {
+        showThreadLoadError(threadId);
+      } else {
+        renderMessages(MOCK_MESSAGES);
+      }
     } catch (err) {
-      console.error('[omb] 线程消息加载失败:', err);
+      showThreadLoadError(threadId, err);
     }
+  }
+
+  function showThreadLoadError(threadId, err) {
+    console.error('[omb] 线程消息加载失败:', err);
+    const cached = threadMessageCache.get(threadId);
+    if (cached) renderMessages(cached);
+    showDataError('线程消息加载失败，正在显示上次结果', 'thread');
   }
 
   async function showGroup() {
@@ -453,9 +488,14 @@
       try {
         const live = await window.__ombData.loadMessages();
         if (groupLoadToken !== token || currentThreadId !== null) return;
-        if (live) { groupFallback = live; renderMessages(live); }
-      } catch (err) { console.error('[omb] 群聊消息加载失败:', err); }
+        if (Array.isArray(live)) { groupFallback = live; clearDataError('group'); renderMessages(live); }
+        else if (window.shell) showDataError('群聊消息加载失败，正在显示上次结果', 'group');
+      } catch (err) {
+        console.error('[omb] 群聊消息加载失败:', err);
+        showDataError('群聊消息加载失败，正在显示上次结果', 'group');
+      }
     }
+    else if (window.shell) showDataError('群聊消息桥不可用，正在显示上次结果', 'group');
   }
 
   async function selectAgent(id, kind) {
@@ -653,6 +693,26 @@
     hint.appendChild(a); hint.appendChild(b);
     box.appendChild(hint);
     return box;
+  }
+
+  function clearDataError(source) {
+    if (source && dataErrorSource !== source) return;
+    if (dataErrorEl) dataErrorEl.remove();
+    dataErrorEl = null;
+    dataErrorSource = '';
+  }
+
+  function showDataError(message, source = 'data') {
+    const col = $('#chatColumn');
+    if (!col) return;
+    dataErrorSource = source;
+    if (!dataErrorEl || !dataErrorEl.isConnected) {
+      dataErrorEl = el('div', 'chat-empty');
+      dataErrorEl.setAttribute('role', 'alert');
+      dataErrorEl.dataset.kind = 'error';
+      col.prepend(dataErrorEl);
+    }
+    dataErrorEl.textContent = message;
   }
 
   function renderMessages(list) {
@@ -1163,10 +1223,16 @@
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
     try {
       if (window.__ombData && window.__ombData.send) {
-        const ok = await window.__ombData.send(text);
-        if (ok && window.__ombData.loadMessages) {
-          const live = await window.__ombData.loadMessages();
-          if (live) renderMessages(live);
+          const ok = await window.__ombData.send(text);
+          if (ok && window.__ombData.loadMessages) {
+          try {
+            const live = await window.__ombData.loadMessages();
+            if (Array.isArray(live)) { groupFallback = live; clearDataError('group'); renderMessages(live); }
+            else if (window.shell) showDataError('群聊消息刷新失败，正在显示上次结果', 'group');
+          } catch (err) {
+            console.error('[omb] 群聊消息刷新失败:', err);
+            showDataError('群聊消息刷新失败，正在显示上次结果', 'group');
+          }
         }
       }
     } catch (err) {
@@ -1980,10 +2046,18 @@
     await renderRoster('');
     renderFaces();
     if (window.__ombData && window.__ombData.loadMessages) {
-      const live = await window.__ombData.loadMessages();
-      if (live) { renderMessages(live); } else { renderMessages(MOCK_MESSAGES); }
+      try {
+        const live = await window.__ombData.loadMessages();
+        if (Array.isArray(live)) { groupFallback = live; clearDataError('group'); renderMessages(live); }
+        else if (window.shell) showDataError('群聊消息加载失败，正在显示上次结果', 'group');
+        else renderMessages(MOCK_MESSAGES);
+      } catch (err) {
+        console.error('[omb] 群聊消息加载失败:', err);
+        showDataError('群聊消息加载失败，正在显示上次结果', 'group');
+      }
     } else {
-      renderMessages(MOCK_MESSAGES);
+      if (window.shell) showDataError('群聊消息桥不可用，正在显示上次结果', 'group');
+      else renderMessages(MOCK_MESSAGES);
     }
     bind();
     if (window.__ombData && window.__ombData.subscribe) {
@@ -1995,8 +2069,12 @@
           const token = Symbol();
           threadLoadToken = token;
           window.__ombData.loadThreadMessages(followed)
-            .then((live) => { if (threadLoadToken === token && live) renderMessages(live); })
-            .catch((err) => console.error('[omb] 跟随线程刷新失败:', err));
+            .then((live) => {
+              if (threadLoadToken !== token) return;
+              if (Array.isArray(live)) { threadMessageCache.set(followed, live); clearDataError('thread'); renderMessages(live); }
+              else if (window.shell) showDataError('线程消息刷新失败，正在显示上次结果', 'thread');
+           })
+            .catch((err) => showThreadLoadError(followed, err));
         } else if (followed === null && window.__ombData.loadMessages) {
           // 停在群聊频道：SSE 新消息要主动重载并上屏（此前只清 fallback，不重拉）。
           const token = Symbol();
@@ -2004,15 +2082,15 @@
           window.__ombData.loadMessages()
             .then((live) => {
               if (groupLoadToken !== token || currentThreadId !== null) return;
-              groupFallback = live || groupFallback;
-              if (live) renderMessages(live);
+              if (Array.isArray(live)) { groupFallback = live; clearDataError('group'); renderMessages(live); }
+              else if (window.shell) showDataError('群聊消息刷新失败，正在显示上次结果', 'group');
             })
-            .catch((err) => console.error('[omb] 群聊刷新失败:', err));
+            .catch((err) => { console.error('[omb] 群聊刷新失败:', err); showDataError('群聊消息刷新失败，正在显示上次结果', 'group'); });
         }
       });
     }
     window.__ombReady = true;
-    } catch (err) { console.error('[omb] 启动失败:', err); }
+    } catch (err) { console.error('[omb] 启动失败:', err); showDataError('启动失败：' + String((err && err.message) || err), 'boot'); }
   }
   window.addEventListener('pagehide', () => {
     disposeAllHudBots();

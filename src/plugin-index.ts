@@ -13,10 +13,15 @@
  * }
  */
 import { createHash, createPublicKey, verify as cryptoVerify } from 'node:crypto';
-import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { lookup as dnsLookup } from 'node:dns/promises';
+import { createWriteStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type RequestOptions } from 'node:http';
+import { request as httpsRequest } from 'node:https';
+import { BlockList, isIP, type LookupFunction } from 'node:net';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
+import { gunzipSync } from 'node:zlib';
 import { satisfies, validateRange } from './semver.js';
 
 export interface IndexTarget {
@@ -76,7 +81,23 @@ export interface PluginIndex {
 
 
 const ID_PATTERN = /^[a-zA-Z0-9._-]+$/;
-const MAX_INDEX_BYTES = 2 * 1024 * 1024;
+export const MAX_INDEX_BYTES = 2 * 1024 * 1024;
+export const MAX_TARBALL_BYTES = 50 * 1024 * 1024;
+export const MAX_TAR_EXTRACT_BYTES = 200 * 1024 * 1024;
+export const MAX_TAR_MEMBERS = 10_000;
+export const MAX_INDEX_REDIRECTS = 5;
+const FETCH_TIMEOUT_MS = 30_000;
+
+const NON_PUBLIC_NETS = new BlockList();
+for (const [addr, prefix] of [
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8],
+  ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16], ['192.0.0.0', 24],
+  ['192.0.2.0', 24], ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24],
+  ['224.0.0.0', 4], ['240.0.0.0', 4],
+] as Array<[string, number]>) NON_PUBLIC_NETS.addSubnet(addr, prefix, 'ipv4');
+for (const [addr, prefix] of [
+  ['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8], ['2001:db8::', 32],
+] as Array<[string, number]>) NON_PUBLIC_NETS.addSubnet(addr, prefix, 'ipv6');
 
 const TARGET_KEY = /^[a-z0-9]+-(arm64|x64|amd64|armv7|universal)$/;
 
@@ -294,6 +315,117 @@ function isSecureUrl(url: string): boolean {
   return process.env.QUORUM_PLUGIN_INDEX_INSECURE === '1' && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//i.test(url);
 }
 
+function isPublicAddress(address: string): boolean {
+  const family = isIP(address);
+  if (family === 4) return !NON_PUBLIC_NETS.check(address, 'ipv4');
+  if (family === 6) return !address.toLowerCase().startsWith('::ffff:') && !NON_PUBLIC_NETS.check(address, 'ipv6');
+  return false;
+}
+
+function isLoopbackAddress(address: string): boolean {
+  const family = isIP(address);
+  if (family === 4) return /^127\./.test(address);
+  return family === 6 && (address.toLowerCase() === '::1' || address.toLowerCase().startsWith('::ffff:127.'));
+}
+
+export interface PinnedTarget {
+  url: URL;
+  address: string;
+  family: number;
+}
+
+/** 每一跳都解析并校验全部 A/AAAA；连接时固定到首个已校验地址，避免 DNS rebinding。 */
+export async function resolvePinnedTarget(rawUrl: string): Promise<PinnedTarget> {
+  if (!isSecureUrl(rawUrl)) throw new Error('地址必须是 https（本地测试除外）');
+  const url = new URL(rawUrl);
+  if (url.username || url.password) throw new Error('URL 不允许包含凭据');
+  const insecure = url.protocol === 'http:';
+  const hostname = url.hostname.replace(/^\[|\]$/g, '');
+  const literalFamily = isIP(hostname);
+  const addresses = literalFamily
+    ? [{ address: hostname, family: literalFamily }]
+    : await dnsLookup(hostname, { all: true, verbatim: true });
+  if (!addresses.length) throw new Error('DNS 未返回地址: ' + hostname);
+  for (const entry of addresses) {
+    if (insecure ? !isLoopbackAddress(entry.address) : !isPublicAddress(entry.address)) {
+      throw new Error('地址不是公网 IP: ' + entry.address);
+    }
+  }
+  return { url, address: addresses[0].address, family: addresses[0].family };
+}
+
+function readLimitedResponse(res: IncomingMessage, maxBytes: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    res.on('data', (chunk: Buffer) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        reject(new Error('响应超过大小限制: ' + maxBytes));
+        res.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    res.on('end', () => resolve(Buffer.concat(chunks)));
+    res.on('error', reject);
+  });
+}
+
+function requestPinned(target: PinnedTarget, maxBytes: number): Promise<{ status: number; headers: IncomingHttpHeaders; body: Buffer }> {
+  return new Promise((resolve, reject) => {
+    const lookup = ((_hostname: string, options: { all?: boolean }, callback: (err: null, address: string | Array<{ address: string; family: number }>, family?: number) => void) => {
+      if (options?.all) callback(null, [{ address: target.address, family: target.family }]);
+      else callback(null, target.address, target.family);
+    }) as LookupFunction;
+    const options: RequestOptions = {
+      protocol: target.url.protocol,
+      hostname: target.url.hostname.replace(/^\[|\]$/g, ''),
+      port: target.url.port ? Number(target.url.port) : undefined,
+      path: target.url.pathname + target.url.search,
+      method: 'GET',
+      headers: { 'Accept-Encoding': 'identity', 'User-Agent': 'Quorum-Plugin-Index/1' },
+      family: target.family,
+      lookup,
+      timeout: FETCH_TIMEOUT_MS,
+    };
+    const onResponse = (res: IncomingMessage): void => {
+      const encoding = String(res.headers['content-encoding'] ?? 'identity').toLowerCase();
+      if (encoding !== 'identity') {
+        res.resume();
+        reject(new Error('不允许 HTTP 内容编码: ' + encoding));
+        return;
+      }
+      void readLimitedResponse(res, maxBytes).then(
+        (body) => resolve({ status: res.statusCode ?? 0, headers: res.headers, body }),
+        reject,
+      );
+    };
+    const req = target.url.protocol === 'https:' ? httpsRequest(options, onResponse) : httpRequest(options, onResponse);
+    req.on('timeout', () => req.destroy(new Error('请求超时')));
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+async function fetchLimited(rawUrl: string, maxBytes: number): Promise<Buffer> {
+  let current = rawUrl;
+  for (let hop = 0; hop <= MAX_INDEX_REDIRECTS; hop++) {
+    const target = await resolvePinnedTarget(current);
+    const response = await requestPinned(target, maxBytes);
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      const location = response.headers.location;
+      if (!location) throw new Error('重定向缺少 Location');
+      if (hop === MAX_INDEX_REDIRECTS) throw new Error('重定向次数超过限制');
+      current = new URL(Array.isArray(location) ? location[0] : location, target.url).toString();
+      continue;
+    }
+    if (response.status < 200 || response.status >= 300) throw new Error('HTTP ' + response.status);
+    return response.body;
+  }
+  throw new Error('重定向次数超过限制');
+}
+
 export function indexKeyFingerprint(publicKeyPem: string): string {
   try {
     const der = createPublicKey(publicKeyPem).export({ format: 'der', type: 'spki' });
@@ -313,11 +445,10 @@ export function verifyIndexSignature(index: PluginIndex, publicKeyPem: string): 
 }
 
 export async function fetchIndex(url: string, options: { publicKey?: string; keys?: Map<string, string> } = {}): Promise<PluginIndex> {
-  if (!isSecureUrl(url)) throw new Error('索引地址必须是 https');
-  const res = await fetch(url, { redirect: 'follow' });
-  if (!res.ok) throw new Error('拉取索引失败: HTTP ' + res.status);
-  const text = await res.text();
-  if (text.length > MAX_INDEX_BYTES) throw new Error('索引超过 2 MiB');
+  let buffer: Buffer;
+  try { buffer = await fetchLimited(url, MAX_INDEX_BYTES); }
+  catch (err) { throw new Error('拉取索引失败: ' + String((err as Error).message || err)); }
+  const text = buffer.toString('utf8');
   let parsed: unknown;
   try { parsed = JSON.parse(text); } catch { throw new Error('索引不是合法 JSON'); }
   const index = parseIndex(parsed);
@@ -353,12 +484,133 @@ export function loadIndexCache(home: string): { url: string; fetchedAt: string; 
   } catch { return null; }
 }
 
+function assertConfined(root: string, candidate: string): void {
+  const rel = relative(resolve(root), resolve(candidate));
+  if (!rel || rel === '.' || isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep)) {
+    throw new Error('tar 成员越界: ' + candidate);
+  }
+}
+
+function tarNumber(field: Buffer): number {
+  if (field[0] & 0x80) {
+    let value = field[0] & 0x7f;
+    for (let i = 1; i < field.length; i++) value = value * 256 + field[i];
+    return value;
+  }
+  const text = field.toString('ascii').replace(/[\0 ]/g, '');
+  if (!text) return 0;
+  if (!/^[0-7]+$/.test(text)) throw new Error('tar 数字字段非法');
+  return parseInt(text, 8);
+}
+
+function paxRecords(data: Buffer): Map<string, string> {
+  const records = new Map<string, string>();
+  let offset = 0;
+  while (offset < data.length) {
+    const space = data.indexOf(0x20, offset);
+    if (space < 0) throw new Error('tar PAX 记录非法');
+    const length = Number(data.subarray(offset, space).toString('ascii'));
+    if (!Number.isSafeInteger(length) || length <= space - offset + 1 || offset + length > data.length) throw new Error('tar PAX 记录长度非法');
+    const record = data.subarray(space + 1, offset + length);
+    const eq = record.indexOf(0x3d);
+    if (eq <= 0) throw new Error('tar PAX 记录缺少键值');
+    records.set(record.subarray(0, eq).toString('utf8'), record.subarray(eq + 1).toString('utf8').replace(/\n$/, ''));
+    offset += length;
+  }
+  return records;
+}
+
+/** 解包前直接检查 tar 头，拒绝绝对路径、父目录跳转、链接和特殊文件。 */
+export function validateTarball(
+  tarball: string,
+  extractDir: string,
+  limits: { maxExtractBytes?: number; maxMembers?: number } = {},
+): void {
+  const maxExtractBytes = limits.maxExtractBytes ?? MAX_TAR_EXTRACT_BYTES;
+  const maxMembers = limits.maxMembers ?? MAX_TAR_MEMBERS;
+  const tar = gunzipSync(readFileSync(tarball), { maxOutputLength: maxExtractBytes });
+  const globalPax = new Map<string, string>();
+  let pendingPax = new Map<string, string>();
+  let longName: string | undefined;
+  let offset = 0;
+  let members = 0;
+  while (offset + 512 <= tar.length) {
+    if (++members > maxMembers) throw new Error('tar 成员数超过限制: ' + maxMembers);
+    const header = tar.subarray(offset, offset + 512);
+    if (header.every((byte) => byte === 0)) break;
+    const storedSum = tarNumber(header.subarray(148, 156));
+    let actualSum = 0;
+    for (let i = 0; i < header.length; i++) actualSum += i >= 148 && i < 156 ? 32 : header[i];
+    if (storedSum !== actualSum) throw new Error('tar 校验和错误');
+
+    const type = String.fromCharCode(header[156] || 0);
+    const headerSize = tarNumber(header.subarray(124, 136));
+    if (!Number.isSafeInteger(headerSize) || headerSize < 0) throw new Error('tar 成员大小非法');
+    const dataStart = offset + 512;
+    const dataEnd = dataStart + headerSize;
+    if (dataEnd > tar.length) throw new Error('tar 成员数据不完整');
+    const data = tar.subarray(dataStart, dataEnd);
+
+    if (type === 'x' || type === 'g') {
+      const records = paxRecords(data);
+      if (type === 'g') for (const [key, value] of records) globalPax.set(key, value);
+      else pendingPax = new Map([...pendingPax, ...records]);
+      offset = dataStart + Math.ceil(headerSize / 512) * 512;
+      continue;
+    }
+    if (type === 'L' || type === 'K') {
+      const value = data.toString('utf8');
+      const end = value.indexOf('\0');
+      if (type === 'L') longName = end < 0 ? value : value.slice(0, end);
+      offset = dataStart + Math.ceil(headerSize / 512) * 512;
+      continue;
+    }
+
+    const pax = new Map([...globalPax, ...pendingPax]);
+    pendingPax.clear();
+    const size = pax.has('size') ? Number(pax.get('size')) : headerSize;
+    if (!Number.isSafeInteger(size) || size < 0) throw new Error('tar 成员大小非法');
+    const effectiveEnd = dataStart + size;
+    if (effectiveEnd > tar.length) throw new Error('tar 成员数据不完整');
+
+    const normalizedType = type === '\0' ? '0' : type;
+    if (normalizedType !== '0' && normalizedType !== '5') throw new Error('tar 包含不受支持的链接或特殊文件');
+    const magic = header.subarray(257, 263).toString('ascii').replace(/\0/g, '');
+    const prefix = magic === 'ustar' ? header.subarray(345, 500).toString('utf8').replace(/\0.*$/s, '') : '';
+    const baseName = header.subarray(0, 100).toString('utf8').replace(/\0.*$/s, '');
+    const name = (pax.get('path') ?? longName ?? (prefix ? prefix + '/' + baseName : baseName)).replace(/\/+$/, '');
+    longName = undefined;
+    if (!name || name === '.') {
+      if (normalizedType !== '5') throw new Error('tar 成员路径非法: ' + name);
+    } else {
+      if (name.includes('\0') || isAbsolute(name) || /^[a-zA-Z]:[\\/]/.test(name)) throw new Error('tar 成员路径非法: ' + name);
+      assertConfined(extractDir, join(extractDir, name));
+    }
+    offset = dataStart + Math.ceil(size / 512) * 512;
+  }
+}
+
+/** 解包后再做一次真实路径检查，拒绝任何越过 extractDir 的链接。 */
+function assertExtractedTreeConfined(root: string): void {
+  const realRoot = realpathSync(root);
+  const visit = (dir: string): void => {
+    for (const ent of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, ent.name);
+      if (ent.isSymbolicLink()) throw new Error('tar 解包结果包含链接: ' + ent.name);
+      const real = realpathSync(path);
+      const rel = relative(realRoot, real);
+      if (rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel)) throw new Error('tar 解包结果越界: ' + ent.name);
+      if (lstatSync(path).isDirectory()) visit(path);
+    }
+  };
+  visit(root);
+}
+
 /** 下载并校验 sha256，返回解包后的临时目录。 */
 export async function downloadPluginTarball(entry: IndexEntry, target = selectIndexTarget(entry)): Promise<string> {
-  if (!isSecureUrl(target.tarball)) throw new Error('tarball 必须是 https');
-  const res = await fetch(target.tarball, { redirect: 'follow' });
-  if (!res.ok) throw new Error('下载失败: HTTP ' + res.status);
-  const buffer = Buffer.from(await res.arrayBuffer());
+  let buffer: Buffer;
+  try { buffer = await fetchLimited(target.tarball, MAX_TARBALL_BYTES); }
+  catch (err) { throw new Error('下载失败: ' + String((err as Error).message || err)); }
   const digest = createHash('sha256').update(buffer).digest('hex');
   if (digest.toLowerCase() !== target.sha256.toLowerCase()) {
     throw new Error('tarball sha256 不匹配: 期望 ' + target.sha256 + '，实际 ' + digest);
@@ -374,10 +626,16 @@ export async function downloadPluginTarball(entry: IndexEntry, target = selectIn
   });
   const extractDir = join(dir, 'extract');
   mkdirSync(extractDir, { recursive: true });
-  const tar = spawnSync('/usr/bin/tar', ['-xzf', tarball, '-C', extractDir], { encoding: 'utf8', timeout: 30000 });
-  if (tar.status !== 0) {
+  try {
+    validateTarball(tarball, extractDir);
+    const tar = spawnSync('/usr/bin/tar', ['-xzf', tarball, '-C', extractDir], { encoding: 'utf8', timeout: 30000 });
+    if (tar.status !== 0) {
+      throw new Error('解包失败: ' + String(tar.stderr || tar.stdout || '').trim());
+    }
+    assertExtractedTreeConfined(extractDir);
+  } catch (err) {
     rmSync(dir, { recursive: true, force: true });
-    throw new Error('解包失败: ' + String(tar.stderr || tar.stdout || '').trim());
+    throw err;
   }
   rmSync(tarball, { force: true });
   return extractDir;

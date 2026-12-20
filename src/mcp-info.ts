@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { BEGIN_MARK, agentMcpKey, dshPluginId, shimPath, type InstallTransport } from './installers.js';
+import { BEGIN_MARK, agentMcpKey, dshPluginId, shimPath, tomlKey, type InstallTransport } from './installers.js';
 import { canonicalRuntime } from './desktop-runtime.js';
 
 export type McpTarget = 'dsh' | 'claude' | 'codex' | 'opencode' | 'pi';
@@ -160,11 +160,11 @@ export function buildMcpSnippet(target: McpTarget, port: number, transport: Inst
   }
   if (target === 'codex') {
     return [
-      '[mcp_servers.' + key + ']',
+      '[mcp_servers.' + tomlKey(key) + ']',
       'url = "' + url + '/mcp?profile=standard"',
       'headers = { Authorization = "Bearer ' + token + '" }',
       '',
-      '[mcp_servers.' + key + '-direct]',
+      '[mcp_servers.' + tomlKey(key + '-direct') + ']',
       'url = "' + url + '/mcp?profile=direct"',
       'headers = { Authorization = "Bearer ' + token + '" }',
       'omit_tools_from = ["code_mode", "deferred"]',
@@ -180,16 +180,16 @@ export function buildMcpSnippet(target: McpTarget, port: number, transport: Inst
   return [
     BEGIN_MARK,
     '- insert:',
-    '    - id: ' + dshPluginId(key),
-    "      name: '@deepseek-ai/dsh-mcp-client'",
+    '    - id: ' + JSON.stringify(dshPluginId(key)),
+    '      name: ' + JSON.stringify('@deepseek-ai/dsh-mcp-client'),
     '      config:',
-    '        serverName: ' + key,
-    '        transport: stdio',
-    "        command: '" + process.execPath + "'",
-    "        args: ['" + shim + "']",
-    '        env:',
-    "          AGENT_HUB_URL: '" + url + "'",
-    "          AGENT_HUB_TOKEN: '" + token + "'",
+    '        serverName: ' + JSON.stringify(key),
+    '        transport: ' + JSON.stringify('stdio'),
+    '        command: ' + JSON.stringify(process.execPath),
+    '        args: [' + JSON.stringify(shim) + ']',
+    '      env:',
+    '          AGENT_HUB_URL: ' + JSON.stringify(url),
+    '          AGENT_HUB_TOKEN: ' + JSON.stringify(token),
     '# <<< agent-hub — managed block <<<',
   ].join('\n');
 }

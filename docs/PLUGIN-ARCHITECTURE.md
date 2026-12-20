@@ -236,12 +236,12 @@ $AGENT_HUB_HOME/plugins/*/plugin.json + plugins-lock.json
 | :--- | :--- | :--- |
 | `json` | 整个 JSON 文件 | `path`, `fields` |
 | `jsonl` | 尾部事件行，取最后一条有效 JSON | `path`, `tailBytes`, `fields` |
-| `sqlite` | `sqlite3 -readonly -json` 单条 SELECT/WITH | `path`, `query`, `fields` |
+| `sqlite` | `sqlite3 -readonly -json` 固定模板 `SELECT * FROM <table> [LIMIT 1]` | `path`, `query`, `fields` |
 
 约束：
 
 - `path` 必须是绝对路径或 `~` 前缀，且落在 `permissions.fs` 声明范围内；
-- `sqlite.query` 只允许单条 `SELECT` / `WITH`，不允许分号多语句；
+- `sqlite.query` 只允许 `SELECT * FROM <table>` 或 `SELECT * FROM <table> LIMIT 1`；`WITH`、函数、`JOIN`、`WHERE`、注释、多语句与扩展加载均拒绝；
 - 状态默认识别 `busy|running|working` → busy、`waiting|blocked|needs_input` → waiting、`idle|done|completed` → idle，可用 `map` 覆盖；
 - 无法判断时返回 `null`，宿主按现有宽限/TTL 规则处理；
 - 只读探针不启动进程（sqlite 只调用系统 `sqlite3 -readonly`），因此没有 sidecar 退出/孤儿风险。

@@ -3,7 +3,7 @@
  * 纯本地扫描，不连 Hub；结果内存缓存 30s（设置页与 CLI 都会调）。
  * 设计边界：只做"存在性 + 版本"探测，不读取任何 Agent 的凭据或会话内容。
  */
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir, platform } from 'node:os';
 import { join } from 'node:path';
@@ -23,6 +23,7 @@ export interface TerminalInfo {
 
 export interface AgentProbe {
   id: string;
+  runtime: string;
   command: string;
   installed: boolean;
   version?: string;
@@ -37,7 +38,7 @@ export interface AgentCandidate {
   appPath?: string;
   bundleId?: string;
   version?: string;
-  /** 插件候选：注册时应使用该 runtime，而不是候选 id。 */
+  /** 注册时使用该 runtime；桌面候选映射到核心引擎，插件候选使用 manifest runtime。 */
   runtime?: string;
 }
 
@@ -71,6 +72,7 @@ const TERMINAL_CATALOG: Array<{ id: TerminalId; name: string; apps: string[] }> 
 /** Agent CLI 探测项：从声明式目录派生，探测参数由 detectCommand 决定。 */
 const AGENT_PROBES = AGENT_CATALOG.map((e) => ({
   id: e.id,
+  runtime: e.runtime,
   command: e.command,
   detectArgs: detectCommand(e).slice(1),
 }));
@@ -99,18 +101,74 @@ function probeCommandArgs(command: string, args: string[]): { installed: boolean
   return { installed: true, ...(out ? { version: out.slice(0, 60) } : {}) };
 }
 
+interface CommandResult {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+function runCommandAsync(command: string, args: string[], timeout = 3000): Promise<CommandResult> {
+  return new Promise((resolve) => {
+    let settled = false;
+    let stdout = '';
+    let stderr = '';
+    let child: ReturnType<typeof spawn> | undefined;
+    const finish = (result: CommandResult): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = setTimeout(() => {
+      child?.kill('SIGKILL');
+      finish({ code: null, stdout, stderr });
+    }, timeout);
+    try {
+      child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch {
+      finish({ code: null, stdout, stderr });
+      return;
+    }
+    child.stdout?.on('data', (chunk) => { stdout += chunk; });
+    child.stderr?.on('data', (chunk) => { stderr += chunk; });
+    child.on('error', () => finish({ code: null, stdout, stderr }));
+    child.on('close', (code) => finish({ code, stdout, stderr }));
+  });
+}
+
+async function probeCommandArgsAsync(command: string, args: string[]): Promise<{ installed: boolean; version?: string }> {
+  const r = await runCommandAsync(command, args);
+  if (r.code === null) return { installed: false };
+  const out = (r.stdout + '\n' + r.stderr).split('\n').map((l) => l.trim()).find(Boolean);
+  return { installed: true, ...(out ? { version: out.slice(0, 60) } : {}) };
+}
+
 /** 兼容旧调用：插件 detect.cli 没有目录条目，沿用 --version。 */
 export function probeAgentCommand(command: string): { installed: boolean; version?: string } {
   return probeCommandArgs(command, ['--version']);
 }
 
+export async function probeAgentCommandAsync(command: string): Promise<{ installed: boolean; version?: string }> {
+  return probeCommandArgsAsync(command, ['--version']);
+}
+
 export function scanAgents(): AgentProbe[] {
-  return AGENT_PROBES.map((a) => ({ id: a.id, command: a.command, ...probeCommandArgs(a.command, a.detectArgs) }));
+  return AGENT_PROBES.map((a) => ({ id: a.id, runtime: a.runtime, command: a.command, ...probeCommandArgs(a.command, a.detectArgs) }));
+}
+
+export async function scanAgentsAsync(): Promise<AgentProbe[]> {
+  return Promise.all(AGENT_PROBES.map(async (a) => ({
+    id: a.id,
+    runtime: a.runtime,
+    command: a.command,
+    ...await probeCommandArgsAsync(a.command, a.detectArgs),
+  })));
 }
 
 /** 桌面应用探测目录：只读检查 bundle id / app bundle / 配置目录，不启动进程、不读凭据。 */
 const DESKTOP_CANDIDATES: Array<{
   id: string;
+  runtime: string;
   name: string;
   apps: string[];
   bundleIds: string[];
@@ -119,6 +177,7 @@ const DESKTOP_CANDIDATES: Array<{
 }> = [
   {
     id: 'qoder',
+    runtime: 'qoder',
     name: 'Qoder',
     apps: ['Qoder.app', 'Qoder CN.app'],
     bundleIds: ['com.qoder.desktop', 'com.alibaba.qoder', 'com.qodercn.app'],
@@ -127,6 +186,7 @@ const DESKTOP_CANDIDATES: Array<{
   },
   {
     id: 'dsh-desktop',
+    runtime: 'dsh',
     name: 'DSH Desktop',
     apps: ['DeepSeek Harness.app'],
     bundleIds: ['com.deepseek.dsh'],
@@ -135,6 +195,7 @@ const DESKTOP_CANDIDATES: Array<{
   },
   {
     id: 'codex-desktop',
+    runtime: 'codex',
     name: 'Codex Desktop',
     apps: ['Codex.app'],
     bundleIds: ['com.openai.codex'],
@@ -152,6 +213,17 @@ function runningProcessNames(): Set<string> {
   const r = spawnSync('/bin/ps', ['-axo', 'comm='], { timeout: 3000, encoding: 'utf8' });
   if (r.error || r.status !== 0) return new Set();
   return new Set(String(r.stdout ?? '')
+    .split('\n')
+    .map((line) => line.trim().split('/').pop() ?? '')
+    .filter(Boolean)
+    .map((name) => name.toLowerCase()));
+}
+
+async function runningProcessNamesAsync(): Promise<Set<string>> {
+  if (platform() === 'win32') return new Set();
+  const r = await runCommandAsync('/bin/ps', ['-axo', 'comm=']);
+  if (r.code !== 0) return new Set();
+  return new Set(r.stdout
     .split('\n')
     .map((line) => line.trim().split('/').pop() ?? '')
     .filter(Boolean)
@@ -195,32 +267,53 @@ function desktopEvidence(
   return {};
 }
 
+function desktopCandidate(
+  c: (typeof DESKTOP_CANDIDATES)[number],
+  running: Set<string>,
+): AgentCandidate {
+  const evidence = desktopEvidence(c, running);
+  return {
+    id: c.id,
+    runtime: c.runtime,
+    name: c.name,
+    kind: 'desktop' as const,
+    installed: Object.keys(evidence).length > 0,
+    ...evidence,
+  };
+}
+
 export function scanDesktopCandidates(): AgentCandidate[] {
   const running = runningProcessNames();
-  return DESKTOP_CANDIDATES.map((c) => {
-    const evidence = desktopEvidence(c, running);
-    return {
-      id: c.id,
-      name: c.name,
-      kind: 'desktop' as const,
-      installed: Object.keys(evidence).length > 0,
-      ...evidence,
-    };
-  });
+  return DESKTOP_CANDIDATES.map((c) => desktopCandidate(c, running));
+}
+
+export async function scanDesktopCandidatesAsync(): Promise<AgentCandidate[]> {
+  const running = await runningProcessNamesAsync();
+  return DESKTOP_CANDIDATES.map((c) => desktopCandidate(c, running));
+}
+
+function cliCandidates(agents: AgentProbe[]): AgentCandidate[] {
+  return agents.map((a) => ({
+    id: a.id,
+    runtime: a.runtime,
+    name: a.id,
+    kind: 'cli' as const,
+    installed: a.installed,
+    ...(a.version ? { version: a.version } : {}),
+  }));
 }
 
 export function scanCandidates(): AgentCandidate[] {
   const agents = scanAgents();
   return [
-    ...agents.map((a) => ({
-      id: a.id,
-      name: a.id,
-      kind: 'cli' as const,
-      installed: a.installed,
-      ...(a.version ? { version: a.version } : {}),
-    })),
+    ...cliCandidates(agents),
     ...scanDesktopCandidates(),
   ];
+}
+
+export async function scanCandidatesAsync(): Promise<AgentCandidate[]> {
+  const [agents, desktop] = await Promise.all([scanAgentsAsync(), scanDesktopCandidatesAsync()]);
+  return [...cliCandidates(agents), ...desktop];
 }
 
 function hubHome(home?: string): string {
@@ -265,7 +358,45 @@ function pluginDetectCandidates(home?: string): AgentCandidate[] {
   return out;
 }
 
+async function pluginDetectCandidatesAsync(home?: string): Promise<AgentCandidate[]> {
+  let plugins: ReturnType<typeof loadTrustedPlugins>;
+  try { plugins = loadTrustedPlugins(hubHome(home)); } catch { return []; }
+  const out: AgentCandidate[] = [];
+  for (const plugin of plugins) {
+    const detect = plugin.manifest.detect;
+    if (!detect) continue;
+    const id = plugin.manifest.id;
+    const name = plugin.manifest.displayName || id;
+    const runtime = plugin.manifest.runtime;
+    if (typeof detect.cli === 'string' && detect.cli.trim()) {
+      const probe = await probeAgentCommandAsync(detect.cli.trim());
+      out.push({ id, name, kind: 'cli', installed: probe.installed, ...(probe.version ? { version: probe.version } : {}), runtime });
+      continue;
+    }
+    const apps = Array.isArray(detect.apps) ? detect.apps : [];
+    const configDirs = Array.isArray(detect.configDirs) ? detect.configDirs : [];
+    const appPath = platform() === 'darwin'
+      ? appDirs().flatMap((d) => apps.map((app) => join(d, app))).find((p) => existsSync(p))
+      : undefined;
+    const configDir = configDirs.map((d) => join(homedir(), d)).find((p) => existsSync(p));
+    if (!appPath && !configDir) {
+      out.push({ id, name, kind: 'desktop', installed: false, runtime });
+      continue;
+    }
+    const nativeDesktop = (plugin.manifest.native as { desktop?: { bundleId?: string } } | undefined)?.desktop;
+    const meta = appPath ? readBundleMeta(appPath) : {};
+    out.push({
+      id, name, kind: 'desktop', installed: true, runtime,
+      ...(appPath ? { appPath } : {}),
+      ...(meta.bundleId ?? nativeDesktop?.bundleId ? { bundleId: meta.bundleId ?? nativeDesktop?.bundleId } : {}),
+      ...(meta.version ? { version: meta.version } : {}),
+    });
+  }
+  return out;
+}
+
 let cache: { at: number; home: string; scan: Omit<HostScan, 'defaultTerminal'> } | null = null;
+let pending: { home: string; promise: Promise<Omit<HostScan, 'defaultTerminal'>> } | null = null;
 
 /** 全量扫描（带 30s 缓存）。defaultTerminal 由调用方按配置注入。 */
 export function scanHostsBase(home?: string): Omit<HostScan, 'defaultTerminal'> {
@@ -273,16 +404,7 @@ export function scanHostsBase(home?: string): Omit<HostScan, 'defaultTerminal'> 
   const homeKey = hubHome(home);
   if (cache && cache.home === homeKey && now - cache.at < 30_000) return cache.scan;
   const agents = scanAgents();
-  const builtInCandidates: AgentCandidate[] = [
-    ...agents.map((a) => ({
-      id: a.id,
-      name: a.id,
-      kind: 'cli' as const,
-      installed: a.installed,
-      ...(a.version ? { version: a.version } : {}),
-    })),
-    ...scanDesktopCandidates(),
-  ];
+  const builtInCandidates: AgentCandidate[] = [...cliCandidates(agents), ...scanDesktopCandidates()];
   const seen = new Set(builtInCandidates.map((c) => c.id));
   const candidates = [
     ...builtInCandidates,
@@ -298,6 +420,41 @@ export function scanHostsBase(home?: string): Omit<HostScan, 'defaultTerminal'> 
   return scan;
 }
 
+/** 异步全量扫描：并发探测 CLI，并合并并发请求，避免阻塞 Hub 事件循环。 */
+export async function scanHostsBaseAsync(home?: string): Promise<Omit<HostScan, 'defaultTerminal'>> {
+  const homeKey = hubHome(home);
+  const now = Date.now();
+  if (cache && cache.home === homeKey && now - cache.at < 30_000) return cache.scan;
+  if (pending?.home === homeKey) return pending.promise;
+  const promise = (async () => {
+    const [agents, desktop, plugins] = await Promise.all([
+      scanAgentsAsync(),
+      scanDesktopCandidatesAsync(),
+      pluginDetectCandidatesAsync(home),
+    ]);
+    const builtInCandidates: AgentCandidate[] = [...cliCandidates(agents), ...desktop];
+    const seen = new Set(builtInCandidates.map((c) => c.id));
+    const scan = {
+      platform: process.platform,
+      terminals: scanTerminals(),
+      agents,
+      candidates: [...builtInCandidates, ...plugins.filter((c) => !seen.has(c.id))],
+    };
+    cache = { at: Date.now(), home: homeKey, scan };
+    return scan;
+  })();
+  pending = { home: homeKey, promise };
+  try {
+    return await promise;
+  } finally {
+    if (pending?.promise === promise) pending = null;
+  }
+}
+
 export function scanHosts(defaultTerminal: TerminalId, home?: string): HostScan {
   return { ...scanHostsBase(home), defaultTerminal };
+}
+
+export async function scanHostsAsync(defaultTerminal: TerminalId, home?: string): Promise<HostScan> {
+  return { ...await scanHostsBaseAsync(home), defaultTerminal };
 }

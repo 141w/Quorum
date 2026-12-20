@@ -75,6 +75,11 @@ const server = createServer((socket) => {
     }
   });
 });
+server.once('error', (err) => {
+  if (done) return;
+  try { term.kill(); } catch {}
+  fail('socket 启动失败: ' + String(err instanceof Error ? err.message : err));
+});
 try { server.listen(sockPath); }
 catch (err) { term.kill(); fail('socket 启动失败: ' + String(err instanceof Error ? err.message : err)); }
 

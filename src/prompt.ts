@@ -22,11 +22,11 @@ export function wakeDisablesTools(agent: Agent): boolean {
   const args = agent.wake?.args ?? [];
   const has = (...names: string[]) => names.some((n) => args.includes(n));
   if (has('--no-tools', '-nt')) return true;
-  // --tools <列表>：列表为空（或无值）等同于禁用全部工具
+  // -t/--tools <列表>：列表为空（或无值）等同于禁用全部工具
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--tools') {
+    if (args[i] === '--tools' || args[i] === '-t') {
       const value = args[i + 1];
-      if (value === undefined || value.trim() === '') return true;
+      if (value === undefined || value.split(',').every((name) => name.trim() === '')) return true;
     }
   }
   // 内置工具与 MCP 工具都关掉时，实际可用工具集为空

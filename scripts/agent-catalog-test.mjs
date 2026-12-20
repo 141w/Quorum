@@ -43,9 +43,9 @@ check("detectCommand(claude) 返回 ['claude', '--version']", () => {
   assert.deepEqual(detectCommand(findCatalogEntry('claude')), ['claude', '--version']);
 });
 
-check('AGENT_CATALOG 恰有 8 条且 id 唯一', () => {
-  assert.equal(AGENT_CATALOG.length, 8);
+check('AGENT_CATALOG 仅包含已支持 runtime 且 id 唯一', () => {
   const ids = AGENT_CATALOG.map((e) => e.id);
+  assert.deepEqual(ids, ['claude', 'codex', 'opencode', 'pi', 'dsh']);
   assert.equal(new Set(ids).size, ids.length);
 });
 

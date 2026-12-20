@@ -223,12 +223,19 @@ func (e *Engine) RefreshProcesses(now time.Time) {
 	e.Apply(snap, online, meta, now)
 }
 
-// SetHubOnline 在上游拉取失败时把 hub 置离线，并同步快照里的 online 字段。
+// SetHubOnline 用缓存事实重算离线帧，避免后续进程刷新把 hub 错误恢复为在线。
 func (e *Engine) SetHubOnline(online bool) {
 	e.mu.Lock()
-	e.hubOnline = online
-	e.snap.Hub.Online = online
+	if !e.ready {
+		e.hubOnline = online
+		e.lastOnline = online
+		e.snap.Hub.Online = online
+		e.mu.Unlock()
+		return
+	}
+	snap, meta := e.lastUpstream, e.lastMeta
 	e.mu.Unlock()
+	e.Apply(snap, online, meta, time.Now())
 }
 
 // Ready 在首次 Apply 落库后为 true——壳必须等它再拉快照，

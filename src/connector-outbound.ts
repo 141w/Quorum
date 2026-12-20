@@ -44,17 +44,27 @@ function ensureTables(store: Store): void {
   CREATE INDEX IF NOT EXISTS idx_connector_outbox_pending ON connector_outbox(done_at, created_at);`);
 }
 
-/** 记录「这条线程的答复要回到哪个连接器 / 哪个引用」。 */
-export function bindReplyRef(store: Store, threadId: string, connectorId: string, replyRef: string): void {
+/** 记录「这条线程的答复要回到哪个连接器 / 哪个引用」；绑定后不可改绑。 */
+export function bindReplyRef(
+  store: Store,
+  threadId: string,
+  connectorId: string,
+  replyRef: string,
+  since = new Date().toISOString(),
+): boolean {
   ensureTables(store);
-  store.db.prepare('INSERT OR REPLACE INTO connector_reply_refs (thread_id, connector_id, reply_ref, created_at) VALUES (?, ?, ?, ?)')
-    .run(threadId, connectorId, replyRef, new Date().toISOString());
+  const info = store.db.prepare('INSERT OR IGNORE INTO connector_reply_refs (thread_id, connector_id, reply_ref, created_at) VALUES (?, ?, ?, ?)')
+    .run(threadId, connectorId, replyRef, since);
+  if (Number(info.changes) > 0) return true;
+  const existing = getReplyRef(store, threadId);
+  if (existing && existing.connectorId !== connectorId) throw new Error('线程已绑定到另一个连接器: ' + threadId);
+  return false;
 }
 
-export function getReplyRef(store: Store, threadId: string): { connectorId: string; replyRef: string } | null {
+export function getReplyRef(store: Store, threadId: string): { connectorId: string; replyRef: string; createdAt: string } | null {
   ensureTables(store);
-  const r = store.db.prepare('SELECT connector_id, reply_ref FROM connector_reply_refs WHERE thread_id = ?').get(threadId) as { connector_id: string; reply_ref: string } | undefined;
-  return r ? { connectorId: String(r.connector_id), replyRef: String(r.reply_ref) } : null;
+  const r = store.db.prepare('SELECT connector_id, reply_ref, created_at FROM connector_reply_refs WHERE thread_id = ?').get(threadId) as { connector_id: string; reply_ref: string; created_at: string } | undefined;
+  return r ? { connectorId: String(r.connector_id), replyRef: String(r.reply_ref), createdAt: String(r.created_at) } : null;
 }
 
 /** 签名出站请求体，接收方用同一 secret 校验。 */
@@ -133,8 +143,12 @@ export async function flushOutbound(store: Store, connectors: ConnectorConfig[],
  * 那样答案在绑定之前就已落库，钩子当时看不到绑定。
  */
 export function enqueueExistingReplies(store: Store, connectors: ConnectorConfig[], threadId: string): number {
+  const binding = getReplyRef(store, threadId);
+  if (!binding) return 0;
   let n = 0;
   for (const m of store.listMessages(threadId)) {
+    // 只补发本次入站之后产生的答复；不能把线程历史泄露给新 reply_ref。
+    if (m.createdAt < binding.createdAt) continue;
     if (enqueueMessageReply(store, connectors, m)) n++;
   }
   return n;

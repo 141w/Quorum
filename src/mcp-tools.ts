@@ -22,17 +22,49 @@ export interface ToolDef {
   cap: 'read' | 'orchestrate' | 'submit' | 'write';
 }
 
+/** pending_request 的 read 与 respond 权限不同；目录仍声明 read，分发时按参数提权。 */
+export function requiredToolCap(tool: ToolDef, args: Record<string, unknown>): ToolDef['cap'] {
+  if (tool.name === 'pending_request' && args.action === 'respond') return 'submit';
+  return tool.cap;
+}
+
 export interface McpContext {
   cfg: HubConfig;
   store: Store;
   router: Router;
   orchestrator: Orchestrator;
   agent: Agent;
+  /** 会话令牌绑定的线程；任务图按此收窄，其余标识符由 HTTP 层统一校验。 */
+  boundThread?: string | null;
 }
 
 export interface ToolOutcome {
   text: string;
   isError?: boolean;
+}
+
+/** 任务是否属于绑定线程本身或其委派子树。 */
+export function taskInThreadScope(store: Store, taskId: string, threadId: string): boolean {
+  const seen = new Set<string>();
+  let delegation = store.getDelegation(taskId);
+  while (delegation && !seen.has(delegation.id)) {
+    if (delegation.childThreadId === threadId || delegation.parentThreadId === threadId) return true;
+    seen.add(delegation.id);
+    if (!delegation.parentThreadId) return false;
+    delegation = store.getDelegationByChildThreadId(delegation.parentThreadId);
+  }
+  return false;
+}
+
+/** 收紧任务图，避免线程级会话令牌通过无 root 的查询看到其它任务。 */
+export function scopeTaskGraph(
+  store: Store,
+  graph: { tasks: Array<Record<string, unknown>>; edges: Array<{ from: string; to: string; type: string }> },
+  threadId: string,
+): { tasks: Array<Record<string, unknown>>; edges: Array<{ from: string; to: string; type: string }> } {
+  const tasks = graph.tasks.filter((task) => typeof task.taskId === 'string' && taskInThreadScope(store, task.taskId, threadId));
+  const ids = new Set(tasks.map((task) => String(task.taskId)));
+  return { tasks, edges: graph.edges.filter((edge) => ids.has(edge.from) && ids.has(edge.to)) };
 }
 
 const obj = (props: Record<string, unknown>, required: string[] = []): Record<string, unknown> => ({
@@ -211,7 +243,7 @@ export const MCP_TOOLS: ToolDef[] = [
   {
     name: 'pending_request',
     description:
-      '子任务反向提问的处理：read 取子任务卡住的问题；respond 代答并唤醒子任务续跑。',
+      '子任务反向提问的处理：read 取子任务卡住的问题；respond 代答并唤醒子任务续跑（需要 submit 能力）。',
     inputSchema: obj({
       task_id: { type: 'string' },
       action: { type: 'string', enum: ['read', 'respond'] },
@@ -364,8 +396,11 @@ export async function callMcpTool(ctx: McpContext, name: string, args: Record<st
       }
       case 'task_cancel':
         return { text: JSON.stringify(orchestrator.taskCancel(str(args.task_id)), null, 2) };
-      case 'task_graph':
-        return { text: JSON.stringify(orchestrator.taskGraph(agent.id, str(args.root_task_id) || undefined), null, 2) };
+      case 'task_graph': {
+        const graph = orchestrator.taskGraph(agent.id, str(args.root_task_id) || undefined);
+        const scoped = ctx.boundThread ? scopeTaskGraph(ctx.store, graph, ctx.boundThread) : graph;
+        return { text: JSON.stringify(scoped, null, 2) };
+      }
       case 'thread_send': {
         const mode = str(args.sendMode, 'auto');
         const sendMode = mode === 'queue' || mode === 'steer' || mode === 'restart' ? mode : 'auto';

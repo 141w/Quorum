@@ -20,6 +20,8 @@ async function main() {
   rmSync(HOME, { recursive: true, force: true });
   mkdirSync(HOME, { recursive: true });
   const { Store } = await import(join(ROOT, 'dist', 'store.js'));
+  const { EventSink } = await import(join(ROOT, 'dist', 'event-sink.js'));
+  const { delegateCreatedEvent, decisionCommandId, threadMessageEvent } = await import(join(ROOT, 'dist', 'event-kernel.js'));
 
   console.log('1) 老库（无新列）打开不炸并自动迁移');
   // 先按老 schema 建库：只用 threads/messages/events/group_messages 四张表
@@ -85,6 +87,65 @@ async function main() {
     });
   } catch { rolledBack = true; }
   check('transaction 异常时回滚', rolledBack && store.getThread('thr_new').sessionId === 'sess_committed');
+
+  console.log('6) message observer 在最外层提交后执行');
+  const sink = new EventSink(store);
+  const observed = [];
+  store.onMessageInserted = (message) => {
+    observed.push(message.id);
+    sink.commit(
+      { commandId: decisionCommandId('thread.message', message.threadId, message.id), kind: 'thread.message', aggregateId: message.threadId, payload: { id: message.id } },
+      [threadMessageEvent(message)],
+    );
+  };
+  const committedMessage = { id: 'msg_commit', threadId: 'thr_new', from: 'a', to: ['b'], type: 'note', text: 'commit', context: null, hop: 1, status: 'answered', createdAt: '2026-01-04T00:00:00Z' };
+  store.transaction(() => {
+    store.insertMessage(committedMessage);
+    check('事务内 observer 未执行', observed.length === 0, observed);
+  });
+  check('外层提交后 observer 执行且事件落库', observed.length === 1 && sink.countDecisionEvents() === 1, observed);
+  const nestedMessage = { ...committedMessage, id: 'msg_nested', text: 'nested' };
+  store.transaction(() => {
+    store.transaction(() => store.insertMessage(nestedMessage));
+    check('嵌套事务内 observer 仍未执行', observed.length === 1, observed);
+  });
+  check('嵌套事务统一在最外层提交后执行', observed.length === 2 && sink.countDecisionEvents() === 2, observed);
+  const rolledBackMessage = { ...committedMessage, id: 'msg_rollback', text: 'rollback' };
+  let observerRolledBack = false;
+  try {
+    store.transaction(() => {
+      store.insertMessage(rolledBackMessage);
+      throw new Error('rollback observer');
+    });
+  } catch { observerRolledBack = true; }
+  check('回滚丢弃 observer 且不写事件', observerRolledBack && observed.length === 2 && sink.countDecisionEvents() === 2, observed);
+  const nestedRollback = { ...committedMessage, id: 'msg_nested_rollback', text: 'nested rollback' };
+  let nestedRolledBack = false;
+  try {
+    store.transaction(() => {
+      store.insertMessage(nestedRollback);
+      store.transaction(() => { throw new Error('nested rollback'); });
+    });
+  } catch { nestedRolledBack = true; }
+  check('嵌套回滚丢弃后续 observer 与消息', nestedRolledBack && observed.length === 2 && store.listMessages('thr_new').every((message) => message.id !== 'msg_nested_rollback'), observed);
+  store.onMessageInserted = null;
+
+  console.log('7) deleteThread 级联决策事件与回执');
+  store.insertThread({ id: 'thr_delete', fromAgent: 'a', toAgent: 'b', title: 'delete', status: 'completed', hop: 1, tokensUsed: 0, resolution: '', createdAt: '2026-01-05T00:00:00Z', updatedAt: '2026-01-05T00:00:00Z' });
+  const deleteDelegation = { ...d, id: 'task_delete', threadId: 'task_delete', childThreadId: 'thr_delete', clientRequestId: 'req-delete' };
+  store.insertDelegation(deleteDelegation);
+  sink.commit(
+    { commandId: decisionCommandId('delegate_task', 'task_delete', 'req-delete'), kind: 'delegate_task', aggregateId: 'task_delete', payload: {} },
+    [delegateCreatedEvent(deleteDelegation)],
+  );
+  sink.commit(
+    { commandId: decisionCommandId('thread.message', 'thr_delete', 'msg_delete'), kind: 'thread.message', aggregateId: 'thr_delete', payload: { id: 'msg_delete' } },
+    [threadMessageEvent({ ...committedMessage, id: 'msg_delete', threadId: 'thr_delete', text: 'delete' })],
+  );
+  check('删除前决策事件存在', sink.countDecisionEvents() === 4);
+  check('deleteThread 返回 true', store.deleteThread('thr_delete') === true);
+  check('决策事件与回执已级联删除', sink.countDecisionEvents() === 2 && sink.getReceipt(decisionCommandId('delegate_task', 'task_delete', 'req-delete')) === null);
+  check('派生任务已删除', store.getDelegation('task_delete') === null);
 
   store.close();
   console.log(failures === 0 ? '\nstore-smoke: 全部通过' : '\nstore-smoke: ' + failures + ' 项失败');

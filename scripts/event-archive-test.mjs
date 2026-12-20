@@ -8,16 +8,25 @@ import { pathToFileURL } from 'node:url';
 const dist = pathToFileURL(join(process.cwd(), 'dist') + '/');
 const { Store } = await import(new URL('store.js', dist));
 const { EventSink } = await import(new URL('event-sink.js', dist));
-const { archiveDecisionEvents } = await import(new URL('event-archive.js', dist));
+const { archiveDecisionEvents, replayArchiveFile, verifyArchiveFile } = await import(new URL('event-archive.js', dist));
+const { delegateCreatedEvent } = await import(new URL('event-kernel.js', dist));
 
 const home = mkdtempSync(join(tmpdir(), 'quorum-archive-'));
 const store = new Store(join(home, 'hub.db'));
 const sink = new EventSink(store);
 
+const delegationEvent = (id) => delegateCreatedEvent({
+  id, threadId: id, childThreadId: 'thr_' + id, parentThreadId: null,
+  fromAgent: 'human', toAgent: 'worker', role: 'general', isolation: 'shared', status: 'queued',
+  clientRequestId: 'req_' + id, sessionId: null, outputJson: null, outputError: null, worktreePath: null,
+  pendingQuestionJson: null, host: null, worktreeBase: null, outputSchemaJson: null, tokensUsed: 0,
+  createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+});
+
 for (let i = 1; i <= 3; i++) {
   sink.commit(
     { commandId: 'cmd_a' + i, kind: 'delegate_task', aggregateId: 'task_a' + i, payload: {} },
-    [{ kind: 'delegate.created', aggregateId: 'task_a' + i, payload: { id: 'task_a' + i } }],
+    [delegationEvent('task_a' + i)],
   );
 }
 // 人为把前两条改成 10 天前，第三条保持现在。
@@ -51,6 +60,16 @@ console.log('PASS 归档保留 command_receipts');
 const again = archiveDecisionEvents(store, sink, { home, keepDays: 7, out: join(home, 'archives', 'again.jsonl'), apply: true });
 assert.equal(again.events, 0);
 console.log('PASS 再次归档无事件可归档');
+
+assert.equal(verifyArchiveFile(out).lines, 2);
+const replayed = replayArchiveFile(store, sink, out);
+assert.equal(replayed.events, 2);
+assert.equal(replayed.inserted, 2);
+assert.equal(sink.countDecisionEvents(), 3);
+const replayedAgain = replayArchiveFile(store, sink, out);
+assert.equal(replayedAgain.inserted, 0);
+assert.equal(sink.countDecisionEvents(), 3);
+console.log('PASS 归档可幂等回放到决策日志');
 
 store.close();
 rmSync(home, { recursive: true, force: true });

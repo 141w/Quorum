@@ -120,18 +120,26 @@ export class Waker {
    */
   async resume(agent: Agent, record: SessionRecord): Promise<ConsultResult> {
     if (!this.daemon) throw new Error('Waker 未启用持久会话');
-    const prompt = existsSync(record.promptPath) ? readFileSync(record.promptPath, 'utf8') : '';
-    const remaining = Math.max(1, record.timeoutS - (Date.now() - record.startedAt) / 1000);
-    const sr = await this.daemon.wait(record.id, remaining);
-    const text = parseOutput(agent.wake, sr.stdout);
-    const failed = text.startsWith('执行失败：');
-    this.daemon.finalize(record.id);
-    return {
-      ok: !sr.timedOut && sr.exitCode === 0 && text.length > 0 && !failed,
-      text, timedOut: sr.timedOut, exitCode: sr.exitCode, elapsedMs: sr.elapsedMs,
-      stderrTail: sr.stderr.slice(-2000), tokensEstimated: estimateTokens(prompt) + estimateTokens(text),
-      rawStdout: sr.stdout,
-    };
+    let key = agent.id + ':' + record.threadId;
+    for (let n = 2; this.running.has(key); n++) key = agent.id + ':' + record.threadId + '#' + n;
+    const entry: Running = { agentId: agent.id, threadId: record.threadId, startedAt: record.startedAt, steerable: record.pty === true, sessionId: record.id, pty: record.pty };
+    this.running.set(key, entry);
+    try {
+      const prompt = existsSync(record.promptPath) ? readFileSync(record.promptPath, 'utf8') : '';
+      const remaining = Math.max(1, record.timeoutS - (Date.now() - record.startedAt) / 1000);
+      const sr = await this.daemon.wait(record.id, remaining);
+      const text = parseOutput(agent.wake, sr.stdout);
+      const failed = text.startsWith('执行失败：');
+      this.daemon.finalize(record.id);
+      return {
+        ok: !sr.timedOut && sr.exitCode === 0 && text.length > 0 && !failed,
+        text, timedOut: sr.timedOut, exitCode: sr.exitCode, elapsedMs: sr.elapsedMs,
+        stderrTail: sr.stderr.slice(-2000), tokensEstimated: estimateTokens(prompt) + estimateTokens(text),
+        rawStdout: sr.stdout,
+      };
+    } finally {
+      this.running.delete(key);
+    }
   }
 
   private killTree(r: Running): void {
@@ -358,13 +366,13 @@ export function parseOutput(spec: WakeSpec, stdout: string): string {
         num_turns?: number;
         total_cost_usd?: number;
       };
-      if (typeof obj.result === 'string' && obj.result.trim()) return obj.result;
       if (obj.is_error || obj.subtype || (obj.errors && obj.errors.length)) {
         const reason = (obj.errors && obj.errors[0]) || obj.subtype || obj.terminal_reason || '执行失败';
         const cost = typeof obj.total_cost_usd === 'number' ? '（已花费 $' + obj.total_cost_usd.toFixed(3) + '）' : '';
         const turns = typeof obj.num_turns === 'number' ? '，' + obj.num_turns + ' 轮' : '';
         return '执行失败：' + reason + cost + turns;
       }
+      if (typeof obj.result === 'string' && obj.result.trim()) return obj.result;
     } catch { /* 非 JSON：落到 raw */ }
   }
   if (spec.parse === 'jsonl') {

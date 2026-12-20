@@ -8,17 +8,52 @@ import type { Delegation, GroupMessage, HubEvent, Message, MessageSource, Thread
 export class Store {
   readonly db: DatabaseSync;
   private activeAttached = new Map<string, string>();
+  private transactionDepth = 0;
+  private savepointSeq = 0;
+  private pendingMessageObservers: Array<() => void> = [];
 
   transaction<T>(fn: () => T): T {
-    this.db.exec('BEGIN');
+    const outermost = this.transactionDepth === 0;
+    const savepoint = 'quorum_sp_' + (++this.savepointSeq);
+    this.db.exec(outermost ? 'BEGIN' : 'SAVEPOINT ' + savepoint);
+    this.transactionDepth++;
+    const observerMark = this.pendingMessageObservers.length;
     try {
       const result = fn();
-      this.db.exec('COMMIT');
+      this.transactionDepth--;
+      this.db.exec(outermost ? 'COMMIT' : 'RELEASE SAVEPOINT ' + savepoint);
+      if (outermost) this.flushMessageObservers();
       return result;
     } catch (err) {
-      this.db.exec('ROLLBACK');
+      this.transactionDepth--;
+      if (outermost) {
+        try { this.db.exec('ROLLBACK'); } catch { /* 保留原异常 */ }
+        this.pendingMessageObservers = [];
+      } else {
+        try {
+          this.db.exec('ROLLBACK TO SAVEPOINT ' + savepoint);
+          this.db.exec('RELEASE SAVEPOINT ' + savepoint);
+        } catch { /* 保留原异常 */ }
+        this.pendingMessageObservers.length = observerMark;
+      }
       throw err;
     }
+  }
+
+  private flushMessageObservers(): void {
+    const pending = this.pendingMessageObservers;
+    this.pendingMessageObservers = [];
+    for (const notify of pending) {
+      try { notify(); } catch { /* 观察者失败不影响已提交消息 */ }
+    }
+  }
+
+  private notifyMessageInserted(message: Message): void {
+    const observer = this.onMessageInserted;
+    if (!observer) return;
+    const notify = () => observer(message);
+    if (this.transactionDepth > 0) this.pendingMessageObservers.push(notify);
+    else { try { notify(); } catch { /* 事件写入失败不影响消息落库 */ } }
   }
 
   constructor(path: string) {
@@ -141,6 +176,8 @@ export class Store {
     this.ensureColumn('threads', 'external_url', 'TEXT');
     this.ensureColumn('threads', 'attached_at', 'TEXT');
     this.ensureColumn('threads', 'handoff_at', 'TEXT');
+    this.ensureColumn('threads', 'session_id', 'TEXT');
+    this.ensureColumn('threads', 'parent_thread_id', 'TEXT');
     this.ensureColumn('messages', 'external_id', 'TEXT');
     this.ensureColumn('messages', 'source', 'TEXT');
     this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_external ON messages(thread_id, external_id) WHERE external_id IS NOT NULL');
@@ -227,12 +264,47 @@ export class Store {
     return row ? rowToThread(row) : null;
   }
 
-  /** 删除线程及其消息、相关事件（不可恢复）。返回是否真的删掉了线程行。 */
+  /** 删除线程及其消息、决策事件/回执和派生任务（不可恢复）。 */
   deleteThread(id: string): boolean {
-    const info = this.db.prepare('DELETE FROM threads WHERE id = ?').run(id);
-    this.db.prepare('DELETE FROM messages WHERE thread_id = ?').run(id);
-    this.db.prepare('DELETE FROM events WHERE thread_id = ?').run(id);
-    return Number(info.changes) > 0;
+    return this.transaction(() => {
+      const hasTable = (name: string): boolean => Boolean(
+        this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name),
+      );
+      const taskIds = new Set<string>(
+        (this.db.prepare('SELECT id FROM delegations WHERE child_thread_id = ?').all(id) as Array<{ id: string }>).map((row) => String(row.id)),
+      );
+      if (hasTable('decision_events')) {
+        const rows = this.db.prepare(`
+          SELECT DISTINCT aggregate_id FROM decision_events
+          WHERE aggregate_id = ?
+             OR (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.childThreadId') END) = ?
+             OR (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.threadId') END) = ?
+        `).all(id, id, id) as Array<{ aggregate_id: string }>;
+        for (const row of rows) taskIds.add(String(row.aggregate_id));
+      }
+      const aggregateIds = [id, ...taskIds];
+      const marks = aggregateIds.map(() => '?').join(', ');
+      if (hasTable('effect_outbox') && hasTable('decision_events')) {
+        this.db.prepare('DELETE FROM effect_outbox WHERE event_seq IN (SELECT seq FROM decision_events WHERE aggregate_id IN (' + marks + '))').run(...aggregateIds);
+      }
+      if (hasTable('quorum_actions')) {
+        this.db.prepare('DELETE FROM quorum_actions WHERE thread_id = ?').run(id);
+        if (hasTable('decision_events')) {
+          this.db.prepare('DELETE FROM quorum_actions WHERE event_seq IN (SELECT seq FROM decision_events WHERE aggregate_id IN (' + marks + '))').run(...aggregateIds);
+        }
+      }
+      if (hasTable('decision_events')) {
+        this.db.prepare('DELETE FROM decision_events WHERE aggregate_id IN (' + marks + ')').run(...aggregateIds);
+      }
+      if (hasTable('command_receipts')) {
+        this.db.prepare('DELETE FROM command_receipts WHERE aggregate_id IN (' + marks + ')').run(...aggregateIds);
+      }
+      this.db.prepare('DELETE FROM delegations WHERE child_thread_id = ?').run(id);
+      this.db.prepare('DELETE FROM messages WHERE thread_id = ?').run(id);
+      this.db.prepare('DELETE FROM events WHERE thread_id = ?').run(id);
+      const info = this.db.prepare('DELETE FROM threads WHERE id = ?').run(id);
+      return Number(info.changes) > 0;
+    });
   }
 
   // ---- messages ----
@@ -243,6 +315,7 @@ export class Store {
   onMessageInserted: ((m: Message) => void) | null = null;
 
   insertMessage(m: Message): void {
+    this.ensureSyncSchema();
     const nm = (s: string) => s.replace(/\s+/g, ' ').trim();
     const targetNorm = nm(m.text);
     if (targetNorm) {
@@ -250,11 +323,11 @@ export class Store {
       if (dup.some((r) => nm(r.text) === targetNorm)) return;
     }
     this.db.prepare('INSERT INTO messages ' +
-      '(id, thread_id, sender, recipients, type, text, context_json, hop, status, created_at) ' +
-      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+      '(id, thread_id, sender, recipients, type, text, context_json, hop, status, created_at, external_id, source) ' +
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
       m.id, m.threadId, m.from, JSON.stringify(m.to), m.type, m.text,
-      m.context ? JSON.stringify(m.context) : null, m.hop, m.status, m.createdAt);
-    try { this.onMessageInserted?.(m); } catch { /* 事件写入失败不影响消息落库 */ }
+      m.context ? JSON.stringify(m.context) : null, m.hop, m.status, m.createdAt, m.externalId ?? null, m.source ?? null);
+    this.notifyMessageInserted(m);
   }
 
   /**
@@ -275,7 +348,7 @@ export class Store {
       m.id, m.threadId, m.from, JSON.stringify(m.to), m.type, m.text,
       m.context ? JSON.stringify(m.context) : null, m.hop, m.status, m.createdAt, m.externalId, m.source);
     const inserted = Number(info.changes) > 0;
-    if (inserted) { try { this.onMessageInserted?.(m); } catch { /* ignore */ } }
+    if (inserted) this.notifyMessageInserted(m);
     return inserted;
   }
 

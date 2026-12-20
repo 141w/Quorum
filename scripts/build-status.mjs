@@ -55,7 +55,7 @@ for (const t of targets) {
   execFileSync('go', ['build', '-ldflags', `-X main.version=${version}`, '-o', out, '.'], {
     cwd: cmdDir,
     stdio: 'inherit',
-    env,
+    env: { ...env, GOOS: t.goos, GOARCH: t.goarch },
   });
   if (!existsSync(out)) throw new Error('构建产物缺失: ' + out);
 }

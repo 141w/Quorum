@@ -42,6 +42,8 @@ const MAX_TTL_S = 3600;
 
 /** 进程内瞬时吊销集：只存哈希，不存 token 明文；重启后 secret 变化，旧 token 自然失效。 */
 const revokedTokenHashes = new Set<string>();
+/** secret 文件不可用时按 home 缓存，避免同进程刚签发的令牌立即失效。 */
+const fallbackSecrets = new Map<string, Buffer>();
 
 export function isCap(v: unknown): v is Cap {
   return typeof v === 'string' && (ALL_CAPS as string[]).includes(v);
@@ -61,7 +63,11 @@ export function sessionSecret(home: string): Buffer {
     try { chmodSync(p, 0o600); } catch { /* 文件系统不支持 */ }
     return Buffer.from(fresh, 'utf8');
   } catch {
-    return randomBytes(32);
+    const cached = fallbackSecrets.get(home);
+    if (cached) return Buffer.from(cached);
+    const secret = randomBytes(32);
+    fallbackSecrets.set(home, secret);
+    return Buffer.from(secret);
   }
 }
 
@@ -118,11 +124,18 @@ export function verifySession(home: string, token: string): SessionClaims | null
   if (revokedTokenHashes.has(createHash('sha256').update(token, 'utf8').digest('hex'))) return null;
   let claims: SessionClaims;
   try {
-    claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as SessionClaims;
+    const parsed = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    claims = parsed as SessionClaims;
   } catch {
     return null;
   }
-  if (typeof claims.sub !== 'string' || !Array.isArray(claims.caps)) return null;
+  if (typeof claims.sub !== 'string' ||
+      (claims.thread !== null && typeof claims.thread !== 'string') ||
+      !Array.isArray(claims.caps) || !claims.caps.every(isCap) ||
+      typeof claims.iat !== 'number' || !Number.isFinite(claims.iat) ||
+      typeof claims.exp !== 'number' || !Number.isFinite(claims.exp) ||
+      typeof claims.jti !== 'string') return null;
   if (claims.exp * 1000 <= Date.now()) return null;
   return claims;
 }

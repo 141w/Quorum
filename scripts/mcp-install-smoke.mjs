@@ -146,7 +146,7 @@ async function main() {
       const text = readConfig(target);
       check(target + ' 配置不含真实 token 之外的展示泄漏', text.includes(token), 'token 应仅写入目标配置文件');
       if (target === 'dsh') {
-        check('dsh managed block 完整', text.includes('# >>> agent-hub') && text.includes('serverName: ' + KEY), text.slice(0, 200));
+        check('dsh managed block 完整', text.includes('# >>> agent-hub') && text.includes('serverName: ' + JSON.stringify(KEY)), text.slice(0, 200));
       } else if (target === 'codex') {
         check('codex 双入口 + profile + omit_tools_from',
           text.includes('[mcp_servers.' + KEY + ']') && text.includes('profile=standard') &&

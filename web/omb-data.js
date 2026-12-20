@@ -160,8 +160,8 @@
   async function loadAgents() {
     await loadPluginMeta();
     const s = shell();
-    // 有 shell 就说明是真实环境：断连时返回空列表并保留断连状态，
-    // 回落假 Agent 会让用户以为本机真的装了 6 个。
+    // 有 shell 就说明是真实环境：断连时返回 null，让渲染层保留上次数据；
+    // 合法空列表仍返回 []，回落假 Agent 会让用户以为本机真的装了 6 个。
     if (!s) return [];
     const needCwd = Date.now() - cwdCacheAt > CWD_CACHE_TTL_MS;
     const [snap, hosts, hubSnap] = await Promise.all([
@@ -170,6 +170,7 @@
       // statusSnapshot 的 AgentStatus 没有 cwd；工作区视图需要它，从 Hub snapshot 合并（15s TTL）。
       needCwd ? shellCall(s, 'snapshot', { optional: true }) : Promise.resolve(null),
     ]);
+    if (!snap) return null;
     if (needCwd) {
       if (hubSnap) {
         cwdCacheAt = Date.now();
@@ -185,7 +186,7 @@
     const rawAgents = (snap && Array.isArray(snap.agents) ? snap.agents : [])
       .map((a) => (a && a.id && cwdById.has(String(a.id)) ? {...a, cwd: cwdById.get(String(a.id))} : a));
     const probes = hosts && Array.isArray(hosts.agents) ? hosts.agents.filter((p) => p && p.installed === true && p.id) : [];
-    if ((!snap || rawAgents.length === 0) && probes.length === 0) return [];
+    if (rawAgents.length === 0 && probes.length === 0) return [];
 
     const openThreads = Number(snap && snap.hub && snap.hub.open_threads) || 0;
     const quorum = {

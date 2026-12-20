@@ -13,8 +13,16 @@ const home = mkdtempSync(join(tmpdir(), 'quorum-eventsink-'));
 const store = new Store(join(home, 'hub.db'));
 const sink = new EventSink(store);
 
+const createdEvent = (id) => ({
+  kind: 'delegate.created', aggregateId: id, payload: {
+    id, threadId: id, childThreadId: 'thr_' + id, fromAgent: 'human', toAgent: 'worker',
+    role: 'general', isolation: 'shared', status: 'queued',
+    createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+});
+
 const cmd = { commandId: 'cmd_test_1', kind: 'delegate_task', aggregateId: 'task_1', payload: {} };
-const ev = [{ kind: 'delegate.created', aggregateId: 'task_1', payload: { id: 'task_1' } }];
+const ev = [createdEvent('task_1')];
 
 const first = sink.commit(cmd, ev);
 assert.equal(first.receipt.status, 'accepted');
@@ -27,16 +35,29 @@ assert.equal(again.seqs.length, 0);
 assert.equal(sink.countDecisionEvents(), 1);
 console.log('PASS 重复 commandId 返回原回执且不重复追加');
 
+assert.throws(() => sink.commit(
+  { ...cmd, aggregateId: 'task_other' },
+  [createdEvent('task_other')],
+), /commandId 冲突/);
+assert.equal(sink.countDecisionEvents(), 1);
+console.log('PASS 复用 commandId 提交不同请求时拒绝冲突');
+
+const orderedCmd = { commandId: 'cmd_ordered', kind: 'x', aggregateId: 'task_ordered', payload: { b: 2, a: 1 } };
+sink.commit(orderedCmd, [createdEvent('task_ordered')]);
+const orderedReplay = sink.commit({ ...orderedCmd, payload: { a: 1, b: 2 } }, [createdEvent('task_ordered')]);
+assert.equal(orderedReplay.receipt.status, 'replayed');
+console.log('PASS fingerprint 不受对象键顺序影响');
+
 const badCmd = { commandId: 'cmd_test_2', kind: 'delegate_task', aggregateId: 'task_2', payload: {} };
-assert.throws(() => sink.commit(badCmd, [{ kind: 'delegate.created', aggregateId: 'task_2', payload: {} }], {
+assert.throws(() => sink.commit(badCmd, [createdEvent('task_2')], {
   project: () => { throw new Error('projection boom'); },
 }), /projection boom/);
 assert.equal(sink.getReceipt('cmd_test_2'), null);
-assert.equal(sink.countDecisionEvents(), 1);
+assert.equal(sink.countDecisionEvents(), 2);
 console.log('PASS 投影失败回滚事件与回执');
 
 const effCmd = { commandId: 'cmd_test_3', kind: 'delegate_task', aggregateId: 'task_3', payload: {} };
-const withEff = sink.commit(effCmd, [{ kind: 'delegate.assigned', aggregateId: 'task_3', payload: {} }], {
+const withEff = sink.commit(effCmd, [createdEvent('task_3')], {
   effects: [{ kind: 'wake.run', payload: { taskId: 'task_3' } }],
 });
 assert.equal(withEff.seqs.length, 1);

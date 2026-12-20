@@ -195,10 +195,10 @@ async function main(): Promise<number> {
     console.log('[agent-hub] Quorum: ' + (cfg.quorum.enabled ? '已启用（' + cfg.quorum.agentId + ' / ' + cfg.quorum.mode + '）' : '未启用'));
     console.log('[agent-hub] 日志: agent-hub log --follow   群聊: agent-hub chat   急停: agent-hub stop');
 
-    const shutdown = () => {
+    const shutdown = async () => {
       console.log('\n[agent-hub] 正在退出…');
       stopAuditSync();
-      effectWorker.stop();
+      await effectWorker.stop();
       clearInterval(replyTimer);
       clearInterval(syncTimer);
       quorum?.stop();

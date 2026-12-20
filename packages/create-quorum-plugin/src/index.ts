@@ -1,8 +1,10 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const FENCE = String.fromCharCode(96, 96, 96);
+const QUOTE = String.fromCharCode(39);
 
 interface Options {
   dir: string;
@@ -18,6 +20,10 @@ function usage(): void {
   console.log('用法: create-quorum-plugin <dir> [--id <id>] [--runtime <runtime>] [--name <name>] [--template status|probe] [--force]');
 }
 
+function validIdentifier(value: string): boolean {
+  return /^[a-zA-Z0-9._-]+$/.test(value) && value !== '.' && value !== '..';
+}
+
 function parse(argv: string[]): Options {
   const positional: string[] = [];
   const flags: Record<string, string | boolean> = {};
@@ -30,18 +36,27 @@ function parse(argv: string[]): Options {
     else { flags[key] = next; i++; }
   }
   if (flags.help) { usage(); process.exit(0); }
+  if (flags.id !== undefined && typeof flags.id !== 'string') throw new Error('--id 需要值');
+  if (flags.runtime !== undefined && typeof flags.runtime !== 'string') throw new Error('--runtime 需要值');
   const dir = resolve(positional[0] || 'my-agent-plugin');
-  const rawId = typeof flags.id === 'string' ? flags.id : basename(dir);
-  const id = rawId.replace(/[^a-zA-Z0-9._-]/g, '-');
-  if (!/^[a-zA-Z0-9._-]+$/.test(id)) throw new Error('id 只能包含字母数字 . _ -');
+  const id = typeof flags.id === 'string' ? flags.id : basename(dir);
+  if (!validIdentifier(id)) throw new Error('id 只能包含字母数字 . _ -，且不能为 . 或 ..');
+  const runtime = typeof flags.runtime === 'string' ? flags.runtime : id;
+  if (!validIdentifier(runtime)) throw new Error('runtime 只能包含字母数字 . _ -，且不能为 . 或 ..');
   return {
     dir,
     id,
-    runtime: typeof flags.runtime === 'string' ? flags.runtime : id,
+    runtime,
     name: typeof flags.name === 'string' ? flags.name : id,
     template: flags.template === 'probe' ? 'probe' : 'status',
     force: flags.force === true || flags.force === 'true',
   };
+}
+
+function sdkDependency(dir: string): string {
+  const sdk = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'plugin-sdk');
+  if (!existsSync(join(sdk, 'package.json'))) return '^0.1.0';
+  return 'file:' + (relative(realpathSync(dir), realpathSync(sdk)).replaceAll('\\', '/') || '.');
 }
 
 function statusFiles(o: Options): Record<string, string> {
@@ -61,7 +76,7 @@ function statusFiles(o: Options): Record<string, string> {
     private: true,
     type: 'module',
     scripts: { start: 'node index.js' },
-    dependencies: { '@quorum/plugin-sdk': '^0.1.0' },
+    dependencies: { '@quorum/plugin-sdk': sdkDependency(o.dir) },
   };
   const index = [
     "import { runPlugin } from '@quorum/plugin-sdk';",
@@ -122,7 +137,7 @@ function probeFiles(o: Options): Record<string, string> {
     FENCE + 'bash',
     'agent-hub plugin add .',
     'mkdir -p ' + base,
-    'echo status > ' + base + '/session.json',
+    'echo ' + QUOTE + JSON.stringify({ status: 'busy' }) + QUOTE + ' > ' + base + '/session.json',
     FENCE,
     '',
     'The status service reads session.json every 2 seconds.',
@@ -141,7 +156,6 @@ function main(): void {
     const entries = readdirSync(options.dir);
     if (entries.length > 0) throw new Error('目录非空: ' + options.dir + '（用 --force 覆盖）');
   }
-  if (options.force) rmSync(options.dir, { recursive: true, force: true });
   mkdirSync(options.dir, { recursive: true });
   const files = options.template === 'probe' ? probeFiles(options) : statusFiles(options);
   for (const [name, content] of Object.entries(files)) {

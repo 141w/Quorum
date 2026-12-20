@@ -21,6 +21,9 @@ func readProbeState(p PluginProbe, now time.Time) (*ProcessState, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(p.allowedPaths) == 0 || !probePathAllowed(path, p.allowedPaths) {
+		return nil, fmt.Errorf("probe.path 超出 permissions.fs 声明范围")
+	}
 	if _, err := os.Stat(path); err != nil {
 		return nil, nil
 	}
@@ -118,6 +121,10 @@ func readProbeJSONL(path string, tailBytes int) (map[string]any, error) {
 }
 
 func readProbeSQLite(path, query string) (map[string]any, error) {
+	query, err := normalizePluginSQLiteQuery(query)
+	if err != nil {
+		return nil, err
+	}
 	sqlite, err := exec.LookPath("sqlite3")
 	if err != nil {
 		return nil, nil

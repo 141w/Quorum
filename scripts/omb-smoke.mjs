@@ -71,7 +71,9 @@ function main() {
   for (const kw of ['loadAgents','loadMessages','sendGroupMessage','statusSnapshot','window.shell']) check('适配器含 ' + kw, data.includes(kw));
   // T5 收紧：有 shell 时绝不回落 Mock（断连就是断连，不能伪造 6 个本机 Agent）。
   check('有 shell 时不回落 mock Agent', !data.includes('return [...MOCK_AGENTS]'));
+  check('statusSnapshot 失败返回 null 且合法空列表返回 []', data.includes("if (!snap) return null;") && data.includes("if (rawAgents.length === 0 && probes.length === 0) return [];"));
   check('omb.js 用适配器渲染 roster', js.includes('window.__ombData.loadAgents'));
+  check('shell roster 空数组有效且失败保留缓存', js.includes("let rosterDataCache = null") && js.includes("all = rosterDataCache || rosterCache") && js.includes("if (Array.isArray(loaded))"));
   check('omb.js 发送走 shell.sendGroupMessage', js.includes('window.__ombData.send'));
   let win = '';
   try { win = readFileSync(join(ROOT, 'shell/src/main/window.ts'), 'utf8'); } catch { check('读取 window.ts', false); }
@@ -124,6 +126,8 @@ function main() {
   check('peer 抽屉用 threadId 拉真实线程', /openDrawer[\s\S]{0,600}shell\.getThread\(m\.threadId\)/.test(js));
   check('子成员查找遍历聚合 members', /rosterCache\.find\([\s\S]{0,200}flatMap\(a => Array\.isArray\(a\.members\)/.test(js));
   check('群聊频道 SSE 事件主动重载', /followed === null && window\.__ombData\.loadMessages[\s\S]{0,300}loadMessages\(\)/.test(js));
+  check('消息 bridge 失败不用空数组覆盖', !js.includes("else if (window.shell) { renderMessages([]); }") && js.includes("function showThreadLoadError") && js.includes("if (cached) renderMessages(cached);"));
+  check('数据错误提示可访问且按来源恢复后清除', js.includes("dataErrorEl.setAttribute") && js.includes("dataErrorEl.dataset.kind = 'error'") && js.includes("if (source && dataErrorSource !== source) return;"));
 
   console.log('4.8) 安全 Markdown 与 @Agent 提及');
   let md = '';

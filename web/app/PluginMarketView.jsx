@@ -86,7 +86,7 @@ export default function PluginMarketView({ onBack }) {
       window.shell?.plugins?.().catch(() => []),
     ]);
     setPlugins(Array.isArray(rows) ? rows : []);
-    setInstalled(new Set((Array.isArray(local) ? local : []).map((plugin) => plugin.id)));
+    setInstalled(new Set((Array.isArray(local) ? local : []).map((plugin) => plugin?.id || plugin?.manifest?.id || plugin?.lock?.id).filter(Boolean)));
   }, []);
 
   useEffect(() => { void refresh(); }, [refresh]);
@@ -118,6 +118,7 @@ export default function PluginMarketView({ onBack }) {
   }, [plugins, query]);
 
   async function install(plugin) {
+    if (busy) return;
     setBusy(plugin.id);
     setStatus('正在安装 ' + plugin.id + '…');
     try {
@@ -177,7 +178,7 @@ export default function PluginMarketView({ onBack }) {
                     {isInstalled ? (
                       <Text type="market-installed" color="success">已安装</Text>
                     ) : (
-                      <NativeMarketButton label={'安装 ' + plugin.id} isDisabled={busy === plugin.id} onClick={() => void install(plugin)}>{busy === plugin.id ? '安装中…' : '安装'}</NativeMarketButton>
+                      <NativeMarketButton label={'安装 ' + plugin.id} isDisabled={Boolean(busy)} onClick={() => void install(plugin)}>{busy === plugin.id ? '安装中…' : '安装'}</NativeMarketButton>
                     )}
                     <Text type="settings-hint" color="disabled">agent-hub plugin install {plugin.id}</Text>
                   </Card>

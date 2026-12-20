@@ -24,12 +24,12 @@ import { HubError } from './router.js';
 import { shortId } from './util.js';
 import { mcpInfoForAgent, mcpTargetForRuntime, isMcpInstalled, mcpEntryUrlConflict } from './mcp-info.js';
 import { installMcp, uninstallMcp, agentMcpKey } from './installers.js';
-import { isTerminalId, scanHosts, scanHostsBase, type AgentCandidate } from './host-discovery.js';
+import { isTerminalId, scanHostsAsync, scanHostsBase, type AgentCandidate } from './host-discovery.js';
 import { loadTrustedPlugins, pluginWakeFor } from './plugins.js';
 import { normalizeShell } from './config.js';
 import { isCap, issueSession, looksLikeSessionToken, verifySession, type Cap } from './session.js';
 import type { DelegateInput, Orchestrator } from './orchestration.js';
-import { MCP_TOOLS, callMcpTool, toolByName } from './mcp-tools.js';
+import { MCP_TOOLS, callMcpTool, requiredToolCap, taskInThreadScope, toolByName } from './mcp-tools.js';
 import { auditEventId, verifyAuditBatch, withAuditIds, type AuditSignature } from './audit.js';
 import { chainHash, merkleProof, merkleRoot, sha256Hex } from './audit-merkle.js';
 import { signRevocations } from './revocations.js';
@@ -87,6 +87,104 @@ function threadBindingError(auth: { sessionClaims?: { thread: string | null } | 
   const bound = auth.sessionClaims?.thread ?? null;
   if (!bound) return null;
   return id === bound ? null : '会话令牌绑定线程 ' + bound + '，不能操作 ' + id;
+}
+
+function requireThreadBinding(auth: AuthContext, id: string): void {
+  const binding = threadBindingError(auth, id);
+  if (binding) throw new HubError(binding, 'thread_bound', 403);
+}
+
+function requireTaskBinding(svc: HubServices, auth: AuthContext, taskId: string): void {
+  const bound = auth.sessionClaims?.thread ?? null;
+  if (!bound || !taskId || !svc.store.getDelegation(taskId)) return;
+  if (!taskInThreadScope(svc.store, taskId, bound)) {
+    throw new HubError('会话令牌绑定线程 ' + bound + '，不能操作任务 ' + taskId, 'thread_bound', 403);
+  }
+}
+
+function threadInScope(svc: HubServices, bound: string | null, threadId: string | null): boolean {
+  if (!bound) return true;
+  if (!threadId) return false;
+  if (threadId === bound) return true;
+  const seen = new Set<string>();
+  let thread = svc.store.getThread(threadId);
+  while (thread && !seen.has(thread.id)) {
+    if (thread.id === bound) return true;
+    seen.add(thread.id);
+    if (!thread.parentThreadId) return false;
+    thread = svc.store.getThread(thread.parentThreadId);
+  }
+  return false;
+}
+
+function eventInScope(
+  svc: HubServices,
+  bound: string | null,
+  event: { threadId: string | null; detail?: Record<string, unknown> },
+): boolean {
+  if (!bound) return true;
+  const detailThread = typeof event.detail?.threadId === 'string' ? event.detail.threadId : null;
+  return threadInScope(svc, bound, event.threadId ?? detailThread);
+}
+
+/** main.ts 会直接写所有 SSE 连接；在线路级过滤绑定令牌，避免改广播器。 */
+function scopeSseResponse(res: ServerResponse, svc: HubServices, bound: string | null): void {
+  if (!bound) return;
+  const write = res.write.bind(res);
+  res.write = ((chunk: unknown, encoding?: unknown, callback?: unknown) => {
+    const text = typeof chunk === 'string'
+      ? chunk
+      : chunk instanceof Uint8Array
+        ? Buffer.from(chunk).toString(typeof encoding === 'string' ? encoding as BufferEncoding : 'utf8')
+        : '';
+    if (text.startsWith('data: ')) {
+      try {
+        const event = JSON.parse(text.slice(6)) as { threadId: string | null; detail?: Record<string, unknown> };
+        if (!eventInScope(svc, bound, event)) {
+          if (typeof callback === 'function') callback();
+          return true;
+        }
+      } catch {
+        if (typeof callback === 'function') callback();
+        return true;
+      }
+    }
+    return write(chunk as never, encoding as never, callback as never);
+  }) as typeof res.write;
+}
+
+/** MCP/REST 共用的标识符守卫：任何线程/任务字段都不能绕过会话绑定。 */
+function enforceIdentifierBindings(svc: HubServices, auth: AuthContext, args: Record<string, unknown>): void {
+  const normalize = (key: string): string | undefined => {
+    const value = args[key];
+    if (value === undefined || value === null) return undefined;
+    if (typeof value === 'string') { args[key] = value; return value; }
+    if (typeof value === 'number' && Number.isFinite(value)) { const text = String(value); args[key] = text; return text; }
+    throw new HubError(key + ' 必须是字符串或数字', 'invalid_identifier', 400);
+  };
+  for (const key of ['thread_id', 'threadId', 'parentThreadId', 'parent_thread_id']) {
+    const value = normalize(key);
+    if (value) requireThreadBinding(auth, value);
+  }
+  for (const key of ['task_id', 'taskId', 'root_task_id', 'rootTaskId']) {
+    const value = normalize(key);
+    if (value) requireTaskBinding(svc, auth, value);
+  }
+}
+
+function enforceMcpBinding(svc: HubServices, auth: AuthContext, name: string, args: Record<string, unknown>): void {
+  enforceIdentifierBindings(svc, auth, args);
+  const bound = auth.sessionClaims?.thread ?? null;
+  if (!bound) return;
+  if (name === 'delegate_task' && !args.parentThreadId) args.parentThreadId = bound;
+  if ((name === 'ask_agent' || name === 'session_bind' || name === 'session_sync_turn') && !args.thread_id) args.thread_id = bound;
+  const scopedThread = args.thread_id ?? args.parentThreadId;
+  if (scopedThread && args.workspace_id) {
+    const thread = svc.store.getThread(String(scopedThread));
+    if (!thread || String(thread.workspaceId || '') !== String(args.workspace_id)) {
+      throw new HubError('会话令牌绑定线程不属于工作区 ' + String(args.workspace_id), 'thread_bound', 403);
+    }
+  }
 }
 
 function validWorkspaceCwd(raw: string): boolean {
@@ -165,11 +263,14 @@ async function handle(
     const action = String(payload.action ?? 'ask');
     // 出站回帖：入站显式带 reply_ref 时，记住这条线程的答复要回到哪。
     const replyRef = typeof payload.reply_ref === 'string' ? payload.reply_ref.trim() : '';
+    const requestStartedAt = new Date().toISOString();
+    let replyBound = false;
     const bindRef = (threadId: string) => {
       if (!replyRef) return;
       if (!connector.replyUrl) { console.warn('[agent-hub] 连接器 ' + connector.id + ' 未配置 replyUrl，reply_ref 已忽略'); return; }
-      bindReplyRef(svc.store, threadId, connector.id, replyRef);
-      enqueueExistingReplies(svc.store, svc.cfg.connectors ?? [], threadId);
+      try { replyBound = bindReplyRef(svc.store, threadId, connector.id, replyRef, requestStartedAt); }
+      catch (err) { throw new HubError(String((err as Error).message || err), 'reply_ref_conflict', 409); }
+      if (replyBound) enqueueExistingReplies(svc.store, svc.cfg.connectors ?? [], threadId);
     };
     try {
       if (action === 'ask') {
@@ -182,7 +283,7 @@ async function handle(
           timeoutS: typeof payload.timeout_s === 'number' ? payload.timeout_s : undefined,
         });
         bindRef(r.threadId);
-        sendJson(res, 200, { ok: true, action, thread_id: r.threadId, status: r.status, answer: r.answer, reply_bound: Boolean(replyRef && connector.replyUrl) });
+        sendJson(res, 200, { ok: true, action, thread_id: r.threadId, status: r.status, answer: r.answer, reply_bound: replyBound });
         return;
       }
       if (action === 'delegate') {
@@ -198,7 +299,7 @@ async function handle(
           clientRequestId: typeof payload.client_request_id === 'string' ? payload.client_request_id : undefined,
         });
         bindRef(r.childThreadId);
-        sendJson(res, 200, { ok: true, action, task_id: r.taskId, child_thread_id: r.childThreadId, status: r.status, reply_bound: Boolean(replyRef && connector.replyUrl) });
+        sendJson(res, 200, { ok: true, action, task_id: r.taskId, child_thread_id: r.childThreadId, status: r.status, reply_bound: replyBound });
         return;
       }
       sendJson(res, 400, { error: '不支持的动作: ' + action + '（可用 ask / delegate）' });
@@ -252,39 +353,14 @@ async function handle(
       const tool = toolByName(name);
       if (!tool) { rpcError(-32602, '未知工具: ' + name); return; }
       try {
-        requireCap(auth, tool.cap);
-        // pending_request 的 read/respond 权限不同：respond 是写操作，
-        // 静态只声明 cap:'read' 会让只读 token 也能代答，必须按 action 提权。
-        const args = toolArgs as { action?: unknown; thread_id?: unknown };
-        if (name === 'pending_request' && String(args.action ?? '') === 'respond') {
-          requireCap(auth, 'submit');
-        }
-        // 会话令牌绑定了线程：跨线程调 thread_send / delegate_task 必须拒绝，
-        // 否则一个子任务的令牌能操作别人的线程。
-        const boundThread = auth.sessionClaims?.thread ?? null;
-        if (boundThread && (name === 'thread_send' || name === 'delegate_task' || name === 'session_bind' || name === 'session_sync_turn')) {
-          const scopeKey = name === 'delegate_task' ? 'parentThreadId' : 'thread_id';
-          const argsAny = args as Record<string, unknown>;
-          const rawTarget = argsAny[scopeKey];
-          if (!rawTarget) argsAny[scopeKey] = boundThread;
-          else if (String(rawTarget) !== boundThread) {
-            rpcError(-32000, '会话令牌绑定线程 ' + boundThread + '，不能操作 ' + String(rawTarget));
-            return;
-          }
-          if (argsAny.workspace_id) {
-            const bound = svc.store.getThread(boundThread);
-            if (!bound || String(bound.workspaceId || '') !== String(argsAny.workspace_id)) {
-              rpcError(-32000, '会话令牌绑定线程不属于工作区 ' + String(argsAny.workspace_id));
-              return;
-            }
-          }
-        }
+        requireCap(auth, requiredToolCap(tool, toolArgs));
+        enforceMcpBinding(svc, auth, name, toolArgs);
       } catch (err) {
         rpcError(-32000, (err as HubError).message);
         return;
       }
       const out = await callMcpTool(
-        { cfg: svc.cfg, store: svc.store, router: svc.router, orchestrator: svc.orchestrator, agent: auth.agent },
+        { cfg: svc.cfg, store: svc.store, router: svc.router, orchestrator: svc.orchestrator, agent: auth.agent, boundThread: auth.sessionClaims?.thread ?? null },
         name,
         toolArgs,
       );
@@ -307,6 +383,7 @@ async function handle(
     try { requireCap(auth, 'read'); } catch (err) {
       return sendJson(res, (err as HubError).status, { error: (err as HubError).message, code: (err as HubError).code });
     }
+    scopeSseResponse(res, svc, auth.sessionClaims?.thread ?? null);
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache',
@@ -380,6 +457,7 @@ async function handle(
     requireCap(auth, 'read');
     requireHuman(agent);
     const body = await readJson(req);
+    enforceIdentifierBindings(svc, auth, body);
     try {
       const r = svc.orchestrator.createApproval(String(body.task_id ?? ''));
       sendJson(res, 200, r);
@@ -396,6 +474,7 @@ async function handle(
       return sendJson(res, 403, { error: '会话令牌不能再次签发会话令牌（请使用该 Agent 的静态 token）', code: 'forbidden' });
     }
     const body = await readJson(req);
+    enforceIdentifierBindings(svc, auth, body);
     const requested: Cap[] = Array.isArray(body.capabilities) ? body.capabilities.filter((c): c is Cap => isCap(c)) : ['read'];
     const issued = issueSession(svc.cfg.home, {
       sub: agent.id,
@@ -439,7 +518,7 @@ async function handle(
   if (req.method === 'GET' && path === '/v1/hosts') {
     requireCap(auth, 'read');
     requireHuman(agent);
-    const scan = scanHosts(svc.cfg.shell?.defaultTerminal ?? 'warp', svc.cfg.home);
+    const scan = await scanHostsAsync(svc.cfg.shell?.defaultTerminal ?? 'warp', svc.cfg.home);
     // 已配置执行宿主的元信息（不探活，避免 HTTP 请求被 ssh 超时拖住；探活走 CLI hosts）。
     const configuredHosts = (svc.cfg.hosts ?? []).map((h) => ({
       id: h.id, kind: h.kind, target: h.target ?? null, cwd: h.cwd ?? null, displayName: h.displayName ?? h.id,
@@ -485,7 +564,8 @@ async function handle(
       if (!rating) return sendJson(res, 404, { error: '评分不存在' });
       return sendJson(res, 200, { ok: true, rating });
     } catch (err) {
-      return sendJson(res, 400, { error: String((err as Error)?.message || err) });
+      const message = String((err as Error)?.message || err);
+      return sendJson(res, message.includes('无权') ? 403 : 400, { error: message });
     }
   }
 
@@ -493,9 +573,14 @@ async function handle(
     requireCap(auth, 'orchestrate');
     requireHuman(agent);
     const ratingId = decodeURIComponent(path.slice('/v1/plugins/ratings/'.length));
-    const rating = deleteRating(svc.cfg.home, ratingId);
-    if (!rating) return sendJson(res, 404, { error: '评分不存在' });
-    return sendJson(res, 200, { ok: true, rating });
+    try {
+      const rating = deleteRating(svc.cfg.home, ratingId, agent.id);
+      if (!rating) return sendJson(res, 404, { error: '评分不存在' });
+      return sendJson(res, 200, { ok: true, rating });
+    } catch (err) {
+      const message = String((err as Error)?.message || err);
+      return sendJson(res, message.includes('无权') ? 403 : 400, { error: message });
+    }
   }
 
   if (req.method === 'POST' && path === '/v1/plugins/ratings/review') {
@@ -793,7 +878,7 @@ async function handle(
     }
     saveConfig(svc.cfg);
     svc.router.setConfig(svc.cfg);
-    sendJson(res, 200, { ok: true, shell: svc.cfg.shell, limits: svc.cfg.limits, hosts: scanHosts(svc.cfg.shell.defaultTerminal, svc.cfg.home) });
+    sendJson(res, 200, { ok: true, shell: svc.cfg.shell, limits: svc.cfg.limits, hosts: await scanHostsAsync(svc.cfg.shell.defaultTerminal, svc.cfg.home) });
     return;
   }
 
@@ -826,7 +911,7 @@ async function handle(
     requireHuman(agent);
     const setup = readQuorumModelSetup(svc.cfg);
     sendJson(res, 200, {
-      options: PI_PROVIDERS.map((p) => ({ value: p.model, label: p.label + ' · ' + p.model })),
+      options: PI_PROVIDERS.map((p) => ({ value: p.model, label: p.label + ' · ' + p.model, providerId: p.id })),
       providers: listQuorumProviders(svc.cfg),
       current: {
         providerId: setup.providerId,
@@ -944,11 +1029,13 @@ async function handle(
     const workspace = svc.store.getWorkspace(id);
     if (!workspace) { sendJson(res, 404, { error: 'workspace 不存在', code: 'not_found' }); return; }
     if (req.method === 'GET') {
-      const threads = svc.store.listWorkspaceThreads(id, 500);
+      const bound = auth.sessionClaims?.thread ?? null;
+      const threads = svc.store.listWorkspaceThreads(id, 500).filter((thread) => threadInScope(svc, bound, thread.id));
       sendJson(res, 200, { threads });
       return;
     }
     const body = await readJson(req);
+    enforceIdentifierBindings(svc, auth, body);
     const text = String(body.text ?? '').trim();
     if (!text) { sendJson(res, 400, { error: 'text 不能为空', code: 'empty_text' }); return; }
     const members = workspace.agentIds
@@ -959,6 +1046,13 @@ async function handle(
       ? members.find((a) => a.id === requested || a.runtime === requested)
       : members.find((a) => a.dispatchable) || members[0];
     if (!target) { sendJson(res, 400, { error: '工作区里没有可参与的 Agent', code: 'no_workspace_agent' }); return; }
+    const boundThread = auth.sessionClaims?.thread ?? null;
+    if (boundThread) {
+      const bound = svc.store.getThread(boundThread);
+      if (!bound || bound.workspaceId !== id || body.new_thread === true) {
+        return sendJson(res, 403, { error: '会话令牌只能操作绑定线程所在工作区', code: 'thread_bound' });
+      }
+    }
     const result = await svc.router.ask(agent, {
       to: target.id,
       question: text,
@@ -967,10 +1061,10 @@ async function handle(
       humanMention: true,
       timeoutS: typeof body.timeout_s === 'number' ? body.timeout_s : undefined,
       cwd: workspace.cwd || undefined,
-      threadId: body.new_thread === true ? undefined : (() => {
+      threadId: boundThread || (body.new_thread === true ? undefined : (() => {
         const latest = svc.store.findLatestThreadForAgent(target.id, id);
         return latest && latest.workspaceId === id ? latest.id : undefined;
-      })(),
+      })()),
     });
     sendJson(res, 200, { ...result, workspace_id: id });
     return;
@@ -1043,9 +1137,10 @@ async function handle(
   if (req.method === 'GET' && path === '/v1/group/messages') {
     requireCap(auth, 'read');
     const limit = Math.max(1, Math.min(500, Number(url.searchParams.get('limit') ?? 100)));
+    const bound = auth.sessionClaims?.thread ?? null;
     sendJson(res, 200, {
-      group_messages: svc.store.listGroupMessages(limit),
-      messages: svc.store.listRecentMessages(limit),
+      group_messages: svc.store.listGroupMessages(limit).filter((message) => threadInScope(svc, bound, message.threadId ?? null)),
+      messages: svc.store.listRecentMessages(limit).filter((message) => threadInScope(svc, bound, message.threadId)),
     });
     return;
   }
@@ -1053,7 +1148,8 @@ async function handle(
   if (req.method === 'POST' && path === '/v1/group/messages') {
     requireCap(auth, 'write');
     const body = await readJson(req);
-    const msg = svc.router.postGroupMessage(agent, String(body.text ?? ''));
+    enforceIdentifierBindings(svc, auth, body);
+    const msg = svc.router.postGroupMessage(agent, String(body.text ?? ''), auth.sessionClaims?.thread ?? null);
     sendJson(res, 201, { message: msg });
     return;
   }
@@ -1061,6 +1157,9 @@ async function handle(
   if (req.method === 'POST' && path === '/v1/ask') {
     requireCap(auth, 'orchestrate');
     const body = await readJson(req);
+    enforceIdentifierBindings(svc, auth, body);
+    const boundThread = auth.sessionClaims?.thread ?? null;
+    if (boundThread && !body.thread_id) body.thread_id = boundThread;
     const result = await svc.router.ask(agent, {
       to: String(body.to ?? ''),
       question: String(body.question ?? ''),
@@ -1076,6 +1175,7 @@ async function handle(
   if (req.method === 'POST' && path === '/v1/reply') {
     requireCap(auth, 'submit');
     const body = await readJson(req);
+    enforceIdentifierBindings(svc, auth, body);
     const r = svc.router.reply(agent, String(body.thread_id ?? ''), String(body.text ?? ''));
     sendJson(res, 200, { ...r, message_id: r.messageId });
     return;
@@ -1086,7 +1186,7 @@ async function handle(
   if (req.method === 'GET' && path.startsWith('/v1/threads/') && path.endsWith('/resume')) {
     requireCap(auth, 'write');
     const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/resume'.length));
-    const binding = threadBindingError(auth, id); if (binding) { sendJson(res, 403, {error: binding, code: 'thread_bound'}); return; }
+    requireThreadBinding(auth, id);
     const thread = svc.store.getThread(id);
     if (!thread) { sendJson(res, 404, {supported: false, reason: '线程不存在', code: 'thread_not_found'}); return; }
     const target = svc.cfg.agents.find((a) => a.id === thread.toAgent);
@@ -1122,7 +1222,7 @@ async function handle(
   if (req.method === 'POST' && path.startsWith('/v1/threads/') && path.endsWith('/handoff-confirm')) {
     requireCap(auth, 'write');
     const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/handoff-confirm'.length));
-    const binding = threadBindingError(auth, id); if (binding) { sendJson(res, 403, {error: binding, code: 'thread_bound'}); return; }
+    requireThreadBinding(auth, id);
     const thread = svc.store.getThread(id);
     if (!thread) { sendJson(res, 404, {error: '线程不存在', code: 'thread_not_found'}); return; }
     const at = thread.handoffAt || new Date().toISOString();
@@ -1135,7 +1235,7 @@ async function handle(
     // POST：会写 attached_at 并触发同步，避开浏览器预取/爬虫的 GET 副作用。
     requireCap(auth, 'write');
     const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/attach'.length));
-    const binding = threadBindingError(auth, id); if (binding) { sendJson(res, 403, {error: binding, code: 'thread_bound'}); return; }
+    requireThreadBinding(auth, id);
     const thread = svc.store.getThread(id);
     if (!thread) { sendJson(res, 404, { error: '线程不存在', code: 'thread_not_found' }); return; }
     const target = svc.cfg.agents.find((a) => a.id === thread.toAgent);
@@ -1180,7 +1280,7 @@ async function handle(
   if (path.startsWith('/v1/threads/') && path.endsWith('/sync-turn') && req.method === 'POST') {
     requireCap(auth, 'write');
     const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/sync-turn'.length));
-    const binding = threadBindingError(auth, id); if (binding) { sendJson(res, 403, {error: binding, code: 'thread_bound'}); return; }
+    requireThreadBinding(auth, id);
     const thread = svc.store.getThread(id);
     if (!thread) { sendJson(res, 404, { error: '线程不存在', code: 'thread_not_found' }); return; }
     const body = await readJson(req);
@@ -1197,7 +1297,7 @@ async function handle(
   if (path.startsWith('/v1/threads/') && path.endsWith('/external-url') && req.method === 'PATCH') {
     requireCap(auth, 'write');
     const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/external-url'.length));
-    const binding = threadBindingError(auth, id); if (binding) { sendJson(res, 403, {error: binding, code: 'thread_bound'}); return; }
+    requireThreadBinding(auth, id);
     const thread = svc.store.getThread(id);
     if (!thread) { sendJson(res, 404, { error: '线程不存在', code: 'thread_not_found' }); return; }
     const body = await readJson(req);
@@ -1211,6 +1311,7 @@ async function handle(
   if (req.method === 'POST' && path.startsWith('/v1/threads/') && path.endsWith('/close')) {
     requireCap(auth, 'write');
     const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/close'.length));
+    requireThreadBinding(auth, id);
     const body = await readJson(req);
     const r = svc.router.closeThread(agent, id, String(body.resolution ?? 'closed'));
     sendJson(res, 200, r);
@@ -1220,6 +1321,7 @@ async function handle(
   if (req.method === 'POST' && path.startsWith('/v1/threads/') && path.endsWith('/cancel')) {
     requireCap(auth, 'write');
     const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/cancel'.length));
+    requireThreadBinding(auth, id);
     const r = svc.router.cancelThread(agent, id);
     sendJson(res, 200, r);
     return;
@@ -1228,13 +1330,16 @@ async function handle(
   if (req.method === 'GET' && path === '/v1/threads') {
     requireCap(auth, 'read');
     const limit = Number(url.searchParams.get('limit') ?? 50);
-    sendJson(res, 200, { threads: svc.store.listThreads(limit) });
+    const bound = auth.sessionClaims?.thread ?? null;
+    const threads = bound ? svc.store.listThreads(limit).filter((thread) => thread.id === bound) : svc.store.listThreads(limit);
+    sendJson(res, 200, { threads });
     return;
   }
 
   if (req.method === 'POST' && path.startsWith('/v1/threads/') && path.endsWith('/note')) {
     requireCap(auth, 'write');
     const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/note'.length));
+    requireThreadBinding(auth, id);
     const body = await readJson(req);
     const r = svc.router.postNote(agent, id, String(body.text ?? ''));
     sendJson(res, 200, r);
@@ -1244,6 +1349,7 @@ async function handle(
   if (req.method === 'GET' && path.startsWith('/v1/threads/')) {
     requireCap(auth, 'read');
     const id = decodeURIComponent(path.slice('/v1/threads/'.length));
+    requireThreadBinding(auth, id);
     const cursor = url.searchParams.get('cursor');
     const rawLimit = Number(url.searchParams.get('limit') ?? 0);
     if (cursor !== null || Number.isFinite(rawLimit) && rawLimit > 0) {
@@ -1273,7 +1379,8 @@ async function handle(
   if (req.method === 'GET' && path === '/v1/events/history') {
     requireCap(auth, 'read');
     const since = Number(url.searchParams.get('since') ?? 0);
-    sendJson(res, 200, { events: svc.store.listEvents(since, 500) });
+    const bound = auth.sessionClaims?.thread ?? null;
+    sendJson(res, 200, { events: svc.store.listEvents(since, 500).filter((event) => eventInScope(svc, bound, event)) });
     return;
   }
 
@@ -1403,6 +1510,7 @@ async function handle(
   if (req.method === 'DELETE' && path.startsWith('/v1/threads/')) {
     requireCap(auth, 'write');
     const id = decodeURIComponent(path.slice('/v1/threads/'.length));
+    requireThreadBinding(auth, id);
     const r = svc.router.deleteThread(agent, id);
     sendJson(res, 200, r);
     return;
@@ -1499,12 +1607,9 @@ async function handle(
   if (req.method === 'POST' && path === '/v1/delegate') {
     requireCap(auth, 'orchestrate');
     const body = await readJson(req);
-    // 会话令牌绑定了父线程时，委派必须挂在同一父线程下（T3 的 scoped credential 语义）
+    enforceIdentifierBindings(svc, auth, body);
     const boundThread = auth.sessionClaims?.thread ?? null;
-    const wantParent = typeof body.parentThreadId === 'string' && body.parentThreadId.trim() ? body.parentThreadId.trim() : null;
-    if (boundThread && wantParent && wantParent !== boundThread) {
-      return sendJson(res, 403, { error: '会话令牌绑定在父线程 ' + boundThread + '，不能委派到 ' + wantParent, code: 'thread_bound' });
-    }
+    if (boundThread && !body.parentThreadId) body.parentThreadId = boundThread;
     const result = await svc.orchestrator.delegate(agent, {
       to: String(body.to ?? ''),
       task: String(body.task ?? ''),
@@ -1524,7 +1629,11 @@ async function handle(
   if (req.method === 'GET' && path === '/v1/tasks') {
     requireCap(auth, 'read');
     const limit = Math.max(1, Math.min(200, Number(url.searchParams.get('limit') ?? 50)));
-    sendJson(res, 200, { tasks: svc.store.listDelegations(limit).map((d) => svc.orchestrator.taskStatus(d.id)) });
+    const bound = auth.sessionClaims?.thread ?? null;
+    const delegations = svc.store.listDelegations(bound ? 1000 : limit)
+      .filter((d) => !bound || taskInThreadScope(svc.store, d.id, bound))
+      .slice(0, limit);
+    sendJson(res, 200, { tasks: delegations.map((d) => svc.orchestrator.taskStatus(d.id)) });
     return;
   }
 
@@ -1533,6 +1642,7 @@ async function handle(
     const slash = rest.indexOf('/');
     const taskId = slash > 0 ? rest.slice(0, slash) : rest;
     const action = slash > 0 ? rest.slice(slash + 1) : '';
+    requireTaskBinding(svc, auth, taskId);
     if (req.method === 'GET' && action === '') {
       requireCap(auth, 'read');
       const st = svc.orchestrator.taskStatus(taskId);
@@ -1551,6 +1661,7 @@ async function handle(
       if (req.method !== 'POST') return sendJson(res, 405, { error: 'output 只接受 POST' });
       requireCap(auth, 'submit');
       const body = await readJson(req);
+      enforceIdentifierBindings(svc, auth, body);
       const r = svc.orchestrator.submitOutput(taskId, body.output ?? body);
       sendJson(res, r.ok ? 200 : 400, r);
       return;
@@ -1558,6 +1669,7 @@ async function handle(
     if (action === 'pending') {
       if (req.method !== 'POST') return sendJson(res, 405, { error: 'pending 只接受 POST' });
       const body = await readJson(req);
+      enforceIdentifierBindings(svc, auth, body);
       const act = body.action === 'respond' ? 'respond' : 'read';
       requireCap(auth, act === 'respond' ? 'submit' : 'read');
       const r = await svc.orchestrator.pendingRequest(taskId, act, typeof body.text === 'string' ? body.text : undefined, agent.id);
@@ -1570,6 +1682,7 @@ async function handle(
   if (req.method === 'POST' && path.startsWith('/v1/threads/') && path.endsWith('/handoff')) {
     requireCap(auth, 'read');
     const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/handoff'.length));
+    requireThreadBinding(auth, id);
     const budget = Number(url.searchParams.get('budget') ?? 0);
     sendJson(res, 200, svc.orchestrator.createHandoff(id, Number.isFinite(budget) && budget > 0 ? budget : undefined));
     return;
@@ -1578,11 +1691,9 @@ async function handle(
   if (req.method === 'POST' && path.startsWith('/v1/threads/') && path.endsWith('/send')) {
     requireCap(auth, 'orchestrate');
     const id = decodeURIComponent(path.slice('/v1/threads/'.length, -'/send'.length));
-    const boundThread = auth.sessionClaims?.thread ?? null;
-    if (boundThread && id !== boundThread) {
-      return sendJson(res, 403, { error: '会话令牌绑定在线程 ' + boundThread + '，不能操作 ' + id, code: 'thread_bound' });
-    }
+    requireThreadBinding(auth, id);
     const body = await readJson(req);
+    enforceIdentifierBindings(svc, auth, body);
     const mode = (body.sendMode ?? body.send_mode ?? body.mode ?? 'auto') as string;
     const sendMode = mode === 'queue' || mode === 'steer' || mode === 'restart' ? mode : 'auto';
     const r = await svc.orchestrator.threadSend(id, String(body.message ?? ''), sendMode, agent.id);
@@ -1670,7 +1781,8 @@ function signedRevocations(home: string): { schemaVersion: 1; plugins: unknown[]
 function readPluginRevocations(home: string): { plugins: unknown[]; keys: unknown[] } {
   const result = { plugins: [] as unknown[], keys: [] as unknown[] };
   try {
-    const cache = JSON.parse(readFileSync(join(home, 'plugins-index.json'), 'utf8')) as { index?: { revoked?: unknown[] } };
+    const cache = JSON.parse(readFileSync(join(home, 'plugins-index.json'), 'utf8')) as { verified?: boolean; index?: { revoked?: unknown[] } };
+    if (cache.verified !== true) throw new Error('忽略未验证索引缓存');
     result.plugins = cache.index?.revoked ?? [];
   } catch { /* 无索引缓存 */ }
   try {

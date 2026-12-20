@@ -4,7 +4,7 @@
  * 用隔离 HOME，不碰真实配置。运行：node scripts/mcp-per-agent-smoke.mjs（需先 npm run build）
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
@@ -13,7 +13,7 @@ rmSync(FAKE, { recursive: true, force: true });
 mkdirSync(FAKE, { recursive: true });
 process.env.HOME = FAKE;
 
-const { installMcp, uninstallMcp, agentMcpKey } = await import('../dist/installers.js');
+const { installMcp, uninstallMcp, agentMcpKey, shimPath } = await import('../dist/installers.js');
 const { isMcpInstalled } = await import('../dist/mcp-info.js');
 
 let failures = 0;
@@ -32,6 +32,7 @@ const claudePath = join(FAKE, '.claude.json');
 const opencodePath = join(FAKE, '.config', 'opencode', 'opencode.json');
 const codexPath = join(FAKE, '.codex', 'config.toml');
 const dshPath = join(FAKE, '.dsh', 'profiles', 'desktop', 'cordis.patch.yml');
+const dshServerName = (key) => 'serverName: ' + JSON.stringify(key);
 
 console.log('1) claude：同 runtime 两个 Agent 独立 key');
 installMcp({ target: 'claude', agent: mk('claude-a', 'claude'), hubUrl: HUB });
@@ -86,12 +87,12 @@ console.log('6) dsh：两个 Agent 共存（merge 而非覆盖）');
 installMcp({ target: 'dsh', agent: mk('dsh-a', 'dsh'), hubUrl: HUB });
 installMcp({ target: 'dsh', agent: mk('dsh-b', 'dsh'), hubUrl: HUB });
 const d1 = existsSync(dshPath) ? readFileSync(dshPath, 'utf8') : '';
-check('dsh A serverName 存在', d1.includes('serverName: ' + agentMcpKey('dsh-a')));
-check('dsh B serverName 存在', d1.includes('serverName: ' + agentMcpKey('dsh-b')));
+check('dsh A serverName 存在', d1.includes(dshServerName(agentMcpKey('dsh-a'))));
+check('dsh B serverName 存在', d1.includes(dshServerName(agentMcpKey('dsh-b'))));
 check('dsh A token 未被子安装覆盖', d1.includes('tok-dsh-a'));
 uninstallMcp('dsh', 'desktop', undefined, 'dsh-a');
 const d2 = existsSync(dshPath) ? readFileSync(dshPath, 'utf8') : '';
-check('dsh 卸载 A 后 B 仍在', !d2.includes('serverName: ' + agentMcpKey('dsh-a')) && d2.includes('serverName: ' + agentMcpKey('dsh-b')));
+check('dsh 卸载 A 后 B 仍在', !d2.includes(dshServerName(agentMcpKey('dsh-a'))) && d2.includes(dshServerName(agentMcpKey('dsh-b'))));
 
 console.log('7) 迁移：旧版共享键按 token 归属清理');
 writeFileSync(claudePath, JSON.stringify({
@@ -132,9 +133,9 @@ writeFileSync(dshPath, [
 ].join('\n'));
 installMcp({ target: 'dsh', agent: mk('dsh-a', 'dsh'), hubUrl: HUB });
 const d3 = readFileSync(dshPath, 'utf8');
-check('dsh 去重后只剩一个 agent-hub 项', (d3.match(/- id: agent-hub/g) || []).length === 1);
+check('dsh 去重后只剩一个 agent-hub 项', (d3.match(/- id:\s*["']?agent-hub/g) || []).length === 1);
 check('dsh 保留非托管插件', d3.includes('- id: other-plugin'));
-check('dsh 去重后 serverName 正确', d3.includes('serverName: quorum-dsh-a'));
+check('dsh 去重后 serverName 正确', d3.includes(dshServerName('quorum-dsh-a')));
 
 console.log('9) dsh：同块用户插件不被误删 / 无归属项不丢');
 writeFileSync(dshPath, [
@@ -152,11 +153,71 @@ writeFileSync(dshPath, [
 installMcp({ target: 'dsh', agent: mk('dsh-a', 'dsh'), hubUrl: HUB });
 const d4 = readFileSync(dshPath, 'utf8');
 check('同块用户插件保留', d4.includes('- id: user-plugin'));
-check('本 Agent 项已写入', d4.includes('serverName: quorum-dsh-a'));
+check('本 Agent 项已写入', d4.includes(dshServerName('quorum-dsh-a')));
 check('无 serverName 的项未被丢弃', d4.includes('- id: agent-hub-unknown'));
 const { buildMcpSnippet } = await import('../dist/mcp-info.js');
 const snip = buildMcpSnippet('dsh', 7676, 'http');
 check('无 agentId 的 dsh 片段 id 不为空', !/agent-hub-\s*$/m.test(snip) && !snip.includes('- id: agent-hub-\n'));
+const codexSnippet = buildMcpSnippet('codex', 7676, 'http', 'codex.dot');
+check('Codex snippet 与 installer key/转义一致', codexSnippet.includes('[mcp_servers.' + JSON.stringify(agentMcpKey('codex.dot')) + ']'));
+const dshSnippet = buildMcpSnippet('dsh', 7676, 'http', 'dsh.special');
+check('DSH snippet 与 installer YAML 字符串规则一致', dshSnippet.includes('serverName: ' + JSON.stringify(agentMcpKey('dsh.special'))) && dshSnippet.includes('command: ' + JSON.stringify(process.execPath)) && dshSnippet.includes('args: [' + JSON.stringify(shimPath()) + ']'));
+
+console.log('10) MCP key 编码单射 / 安全 id 兼容');
+check('安全 id 保持原 key', agentMcpKey('claude-a') === 'quorum-claude-a');
+check('点号与连字符不再碰撞', agentMcpKey('a.b') !== agentMcpKey('a-b'));
+check('不同非法字符序列不再碰撞', agentMcpKey('a/b') !== agentMcpKey('a?b') && agentMcpKey('a b') !== agentMcpKey('a  b'));
+check('UTF-8 编码稳定且单射', agentMcpKey('代理.1') === 'quorum-%E4%BB%A3%E7%90%86%2E1' && agentMcpKey('代理.1') !== agentMcpKey('代理-1'));
+check('空 id 明确拒绝', (() => { try { agentMcpKey(''); return false; } catch { return true; } })());
+installMcp({ target: 'opencode', agent: mk('oc-session', 'opencode'), hubUrl: HUB, sessionKey: 'alpha.beta' });
+check('OpenCode session key 复用单射编码', Boolean(readJson(opencodePath).mcp[agentMcpKey('alpha.beta')]));
+uninstallMcp('opencode', undefined, 'alpha.beta');
+
+console.log('11) Codex 转义 key 的 TOML 表名与重装');
+installMcp({ target: 'codex', agent: mk('codex.dot', 'codex'), hubUrl: HUB });
+const quotedTable = '[mcp_servers.' + JSON.stringify(agentMcpKey('codex.dot')) + ']';
+check('转义 key 使用 quoted TOML table', readFileSync(codexPath, 'utf8').includes(quotedTable));
+installMcp({ target: 'codex', agent: mk('codex.dot', 'codex'), hubUrl: HUB });
+check('quoted TOML table 重装后不重复', readFileSync(codexPath, 'utf8').split(quotedTable).length - 1 === 1);
+uninstallMcp('codex', undefined, undefined, 'codex.dot');
+check('quoted TOML table 可按 Agent 卸载', !readFileSync(codexPath, 'utf8').includes(quotedTable));
+
+console.log('12) DSH YAML 字符串转义');
+const specialToken = "tok-'\"\\\nline";
+const specialUrl = HUB + "/a'b\\c";
+installMcp({ target: 'dsh', agent: { ...mk('dsh.special', 'dsh'), token: specialToken }, hubUrl: specialUrl });
+const d5 = readFileSync(dshPath, 'utf8');
+check('token 以 JSON/YAML 字符串写入', d5.includes('AGENT_HUB_TOKEN: ' + JSON.stringify(specialToken)));
+check('URL 以 JSON/YAML 字符串写入', d5.includes('AGENT_HUB_URL: ' + JSON.stringify(specialUrl)));
+check('command/args 以 JSON/YAML 字符串写入', d5.includes('command: ' + JSON.stringify(process.execPath)) && d5.includes('args: [' + JSON.stringify(shimPath()) + ']'));
+uninstallMcp('dsh', 'desktop', undefined, 'dsh.special');
+
+console.log('13) DSH 只切顶层 list item');
+writeFileSync(dshPath, [
+  '- insert:',
+  '    - id: user-plugin',
+  '      config:',
+  '        nested:',
+  '          - id: agent-hub-nested',
+  '            serverName: quorum-nested',
+  '    - name: name-first-plugin',
+  '      id: agent-hub-name-first',
+  '      config:',
+  '        serverName: quorum-name-first',
+  '    - id: agent-hub-dsh-a',
+  '      config:',
+  '        serverName: quorum-dsh-a',
+  '',
+].join('\n'));
+installMcp({ target: 'dsh', agent: mk('dsh-a', 'dsh'), hubUrl: HUB });
+const d6 = readFileSync(dshPath, 'utf8');
+check('嵌套 list item 原样保留', d6.includes('          - id: agent-hub-nested\n            serverName: quorum-nested'));
+check('非 id 开头的顶层 list item 原样保留', d6.includes('    - name: name-first-plugin\n      id: agent-hub-name-first\n      config:\n        serverName: quorum-name-first'));
+check('顶层 managed item 仍被替换', d6.includes(dshServerName('quorum-dsh-a')) && d6.includes('- id: "agent-hub-dsh-a"'));
+
+console.log('14) 路径辅助跨平台');
+const expectedShim = join(dirname(fileURLToPath(new URL('../dist/installers.js', import.meta.url))), 'mcp-shim.js');
+check('shimPath 与 fileURLToPath 结果一致', shimPath() === expectedShim);
 
 rmSync(FAKE, { recursive: true, force: true });
 console.log('');

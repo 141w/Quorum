@@ -19,7 +19,8 @@ const d = {
   id: 'task_p1', threadId: 'task_p1', childThreadId: 'thr_p1', parentThreadId: null,
   fromAgent: 'human', toAgent: 'worker', role: 'general', isolation: 'shared', status: 'queued',
   clientRequestId: 'req-p1', sessionId: null, outputJson: null, outputError: null, worktreePath: null,
-  pendingQuestionJson: null, host: 'local', worktreeBase: null, tokensUsed: 0,
+  pendingQuestionJson: '{"question":"continue?"}', host: 'local', worktreeBase: null, tokensUsed: 0,
+  outputSchemaJson: '{"type":"object"}',
   createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
 };
 sink.commit(
@@ -45,14 +46,35 @@ assert.equal(r1.delegations, 1);
 const got = store.getDelegation('task_p1');
 assert.equal(got.status, 'completed');
 assert.equal(got.tokensUsed, 42);
+assert.equal(got.pendingQuestionJson, d.pendingQuestionJson);
+assert.equal(got.outputSchemaJson, d.outputSchemaJson);
 assert.equal(store.getThread('thr_p1') !== null, true);
 console.log('PASS 重放后委派状态与线程投影被还原');
+
+store.updateThread('thr_p1', { sessionId: 'sess_keep', parentThreadId: 'thr_parent', workspaceId: 'ws_keep' });
+rebuildProjections(store, sink, { reset: true });
+const keptThread = store.getThread('thr_p1');
+assert.equal(keptThread.sessionId, 'sess_keep');
+assert.equal(keptThread.parentThreadId, 'thr_parent');
+assert.equal(keptThread.workspaceId, 'ws_keep');
+console.log('PASS reset 保留线程元数据');
+
+sink.commit(
+  { commandId: 'cmd_msg_roundtrip', kind: 'thread.message', aggregateId: 'thr_p1', payload: {} },
+  [k.threadMessageEvent({ id: 'msg_roundtrip', threadId: 'thr_p1', from: 'human', to: ['worker'], type: 'question', text: 'roundtrip', hop: 1, status: 'pending', externalId: 'ext_roundtrip', source: 'mcp-sync', createdAt: '2026-01-03T00:00:00.000Z' })],
+);
+rebuildProjections(store, sink, { reset: true });
+const roundtrip = store.listMessages('thr_p1').find((message) => message.id === 'msg_roundtrip');
+assert.equal(roundtrip.status, 'pending');
+assert.equal(roundtrip.externalId, 'ext_roundtrip');
+assert.equal(roundtrip.source, 'mcp-sync');
+console.log('PASS 消息重放保留 status/externalId/source');
 
 store.db.exec('DELETE FROM delegations; DELETE FROM threads;');
 assert.equal(store.getDelegation('task_p1'), null);
 const r2 = rebuildProjections(store, sink, { reset: false });
 assert.equal(store.getDelegation('task_p1').status, 'completed');
-assert.equal(r2.replayed, 2);
+assert.equal(r2.replayed, 3);
 console.log('PASS 删除投影后可重建出同样结果');
 
 const r3 = rebuildProjections(store, sink, { fromSeq: 9999 });
@@ -71,6 +93,29 @@ console.log('PASS quorum.action 纳入投影并可查询');
 const againA = rebuildProjections(store, sink, { reset: false });
 assert.equal(sink.listQuorumActions(10).length, 1, '重复重建不得重复动作');
 console.log('PASS 重复重建群主动作不重复');
+
+const fromSeq = sink.listDecisionEvents().at(-1)?.seq ?? 0;
+sink.commit(
+  { commandId: 'cmd_msg_atomic', kind: 'thread.message', aggregateId: 'thr_atomic', payload: {} },
+  [
+    k.threadMessageEvent({ id: 'msg_atomic_1', threadId: 'thr_atomic', from: 'human', to: ['worker'], type: 'note', text: 'one', hop: 1, status: 'answered', createdAt: '2026-01-04T00:00:00.000Z' }),
+    k.threadMessageEvent({ id: 'msg_atomic_2', threadId: 'thr_atomic', from: 'human', to: ['worker'], type: 'note', text: 'two', hop: 1, status: 'answered', createdAt: '2026-01-04T00:00:01.000Z' }),
+  ],
+);
+const realInsertMessage = store.insertMessage.bind(store);
+let insertCalls = 0;
+store.insertMessage = (message) => {
+  insertCalls++;
+  if (insertCalls === 2) throw new Error('message replay boom');
+  realInsertMessage(message);
+};
+const hook = () => {};
+store.onMessageInserted = hook;
+assert.throws(() => rebuildProjections(store, sink, { fromSeq }), /message replay boom/);
+assert.equal(store.onMessageInserted, hook);
+assert.equal(store.listMessages('thr_atomic').length, 0);
+store.insertMessage = realInsertMessage;
+console.log('PASS 消息重放失败时事务回滚并恢复 hook');
 
 store.close();
 rmSync(home, { recursive: true, force: true });

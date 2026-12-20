@@ -6,9 +6,12 @@
  * 不写死 7676 或某个固定 home。
  */
 import { readFileSync } from 'node:fs';
+import type { LookupAddress } from 'node:dns';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { resolveHubHome } from './hub-home';
 // 与 web-pane / ipc 共用同一份判定，避免三处实现漂移。
-import { isBlockedHost as isBlockedProbeHost } from './host-guard';
+import { isBlockedHost as isBlockedProbeHost, pinnedLookup, resolvePublicHost } from './host-guard';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -164,6 +167,31 @@ export class HubRequestError extends Error {
 
 const MAX_EVENTS = 500;
 const REPLAY_BATCH = 500;
+
+function requestPinned(
+  url: URL,
+  addresses: LookupAddress[],
+  init: { headers?: Record<string, string>; redirect: 'manual'; signal: AbortSignal },
+): Promise<{ status: number; text: string }> {
+  if (init.redirect !== 'manual') throw new Error('仅允许手动处理重定向');
+  const transport = url.protocol === 'https:' ? httpsRequest : httpRequest;
+  return new Promise((resolve, reject) => {
+    const req = transport(url, {
+      method: 'GET',
+      headers: init.headers,
+      agent: false,
+      lookup: pinnedLookup(addresses),
+      signal: init.signal,
+    }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (chunk: Buffer) => chunks.push(chunk));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') }));
+      res.on('error', reject);
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
 
 
 /** 系统敏感变量：绝不用于模型探测，避免把宿主机密钥发给第三方。 */
@@ -544,7 +572,10 @@ export class HubClient {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), 12000);
     try {
-      const res = await fetch(base + '/models', {
+      const target = new URL(base + '/models');
+      if (target.username || target.password) throw new Error('提供商地址不能包含凭据');
+      const addresses = await resolvePublicHost(target.hostname);
+      const res = await requestPinned(target, addresses, {
         headers: resolvedKey ? { Authorization: 'Bearer ' + resolvedKey } : {},
         // 不跟随重定向：否则 302 能把 Authorization 带到任意主机。
         redirect: 'manual',
@@ -553,8 +584,10 @@ export class HubClient {
       if (res.status >= 300 && res.status < 400) {
         throw new Error('上游返回重定向（HTTP ' + res.status + '），已拒绝跟随以免凭据外泄');
       }
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const data = (await res.json()) as { data?: Array<{ id?: string }> };
+      if (res.status < 200 || res.status >= 300) throw new Error('HTTP ' + res.status);
+      let data: { data?: Array<{ id?: string }> };
+      try { data = JSON.parse(res.text) as { data?: Array<{ id?: string }> }; }
+      catch { throw new Error('上游模型响应不是合法 JSON'); }
       return (Array.isArray(data.data) ? data.data : [])
         .map((m) => (m && typeof m.id === 'string' ? m.id : ''))
         .filter(Boolean);

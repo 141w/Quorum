@@ -16,7 +16,7 @@ echo '{"status":"busy","since":"2026-12-06T05:00:00Z"}' > ~/.probe-demo/session.
 
 - `kind: json`：读一个 JSON 文件，用 `fields` 提取状态
 - `kind: jsonl`：读尾部事件行，取最后一条有效 JSON
-- `kind: sqlite`：用 `sqlite3 -readonly` 执行白名单 SELECT 查询
+- `kind: sqlite`：用 `sqlite3 -readonly` 执行固定模板 `SELECT * FROM <table> [LIMIT 1]`
 
 所有路径必须在 `permissions.fs` 声明范围内。
 

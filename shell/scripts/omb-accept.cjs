@@ -56,6 +56,8 @@ async function waitFor(fn, timeoutMs = 15000, intervalMs = 250) {
 
 let hubProc = null;
 let statusClient = null;
+let win = null;
+let hub = null;
 
 function startIsolatedHub() {
   const cli = join(__dirname, '..', '..', 'dist', 'main.js');
@@ -90,6 +92,9 @@ function assertNoOrphanStatus() {
   }
 }
 
+// 验收脚本要等 finally 收尾并写汇总，不能因最后一个窗口关闭而提前退出。
+app.on('window-all-closed', (event) => event.preventDefault());
+
 app.whenReady().then(async () => {
   mkdirSync(OUT, { recursive: true });
   const consoleErrors = [];
@@ -114,12 +119,12 @@ app.whenReady().then(async () => {
     const { StatusClient } = require(join(__dirname, '..', 'dist-electron', 'main', 'status-client.js'));
 
     process.env.AGENT_HUB_HOME = HOME;
-    const hub = new HubClient({ onEvent: () => {}, onStatus: () => {} });
+    hub = new HubClient({ onEvent: () => {}, onStatus: () => {} });
     hub.start();
     await sleep(1200);
 
     const preload = join(__dirname, '..', 'dist-electron', 'preload', 'index.js');
-    const win = new BrowserWindow({
+    win = new BrowserWindow({
       width: 1440, height: 900,
       // 必须真显示：sendInputEvent 对隐藏窗口的鼠标事件不生效，
       // 设置页/输入框这些交互断言会全部假失败。
@@ -262,13 +267,15 @@ app.whenReady().then(async () => {
       writeFileSync(join(OUT, 'final.png'), finalShot.toPNG());
     } catch { /* 截图失败不影响结论 */ }
 
-    if (!win.isDestroyed()) win.destroy();
-    try { await statusClient?.stop?.(); } catch { /* ignore */ }
-    statusClient = null;
-    try { hub.stop?.(); } catch { /* ignore */ }
   } catch (err) {
     check('验收脚本无异常', false, String((err && err.stack) || err).slice(0, 600));
   } finally {
+    try { await statusClient?.stop?.(); } catch { /* ignore */ }
+    statusClient = null;
+    try { hub?.stop?.(); } catch { /* ignore */ }
+    hub = null;
+    try { if (win && !win.isDestroyed()) win.destroy(); } catch { /* ignore */ }
+    win = null;
     await stopIsolatedHub();
     assertNoOrphanStatus();
     try { rmSync(HOME, { recursive: true, force: true }); } catch { /* ignore */ }

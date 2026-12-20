@@ -778,16 +778,6 @@ export class Orchestrator {
         status: hasPendingQuestion ? 'running' : (res.ok ? 'completed' : 'failed'),
         sessionId, tokensUsed: res.tokensEstimated, updatedAt: nowIso(),
       });
-      try {
-        const kind = hasPendingQuestion ? 'delegate.assigned' : (res.ok ? 'delegate.completed' : 'delegate.failed');
-        this.deps.decisionSink?.commit(
-          { commandId: decisionCommandId(kind, opts.taskId, String(opts.generation ?? 0)), kind, aggregateId: opts.taskId, payload: {} },
-          [delegateStatusEvent(kind, opts.taskId, {
-            status: hasPendingQuestion ? 'running' : (res.ok ? 'completed' : 'failed'),
-            sessionId, tokensUsed: res.tokensEstimated, updatedAt: nowIso(),
-          })],
-        );
-      } catch { /* 事件日志失败不改变任务结果 */ }
     }
 
     let worktree: DelegateResult['worktree'] = null;
@@ -821,6 +811,26 @@ export class Orchestrator {
           store.updateDelegation(opts.taskId, { outputError: firstError, updatedAt: nowIso() });
         }
       }
+    }
+
+    if (opts.taskId) {
+      try {
+        const kind = hasPendingQuestion ? 'delegate.assigned' : (res.ok ? 'delegate.completed' : 'delegate.failed');
+        const latest = store.getDelegation(opts.taskId);
+        this.deps.decisionSink?.commit(
+          { commandId: decisionCommandId(kind, opts.taskId, String(opts.generation ?? 0)), kind, aggregateId: opts.taskId, payload: {} },
+          [delegateStatusEvent(kind, opts.taskId, {
+            status: latest?.status ?? (hasPendingQuestion ? 'running' : (res.ok ? 'completed' : 'failed')),
+            sessionId: latest?.sessionId ?? sessionId,
+            tokensUsed: latest?.tokensUsed ?? res.tokensEstimated,
+            outputJson: latest?.outputJson ?? null,
+            outputError: latest?.outputError ?? null,
+            pendingQuestionJson: latest?.pendingQuestionJson ?? null,
+            outputSchemaJson: latest?.outputSchemaJson ?? null,
+            updatedAt: latest?.updatedAt ?? nowIso(),
+          })],
+        );
+      } catch { /* 事件日志失败不改变任务结果 */ }
     }
 
     this.deps.emit('consult.finished', opts.childThreadId, opts.target.id, {

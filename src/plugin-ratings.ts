@@ -84,23 +84,24 @@ export function updateRating(home: string, ratingId: string, agentId: string, in
   const rows = loadRatings(home);
   const rating = rows.find((row) => row.ratingId === ratingId && !row.deleted);
   if (!rating) return null;
+  if (rating.agentId !== agentId) throw new Error('无权修改他人评分');
   if (!Number.isInteger(input.rating) || input.rating < 1 || input.rating > 5) throw new Error('rating 必须是 1..5 的整数');
   const next: PluginRating = {
     ...rating,
     rating: input.rating,
     comment: input.comment?.slice(0, 1000),
     status: 'pending',
-    agentId,
     updatedAt: new Date().toISOString(),
   };
   saveRating(home, next);
   return next;
 }
 
-export function deleteRating(home: string, ratingId: string): PluginRating | null {
+export function deleteRating(home: string, ratingId: string, agentId: string): PluginRating | null {
   const rows = loadRatings(home);
   const rating = rows.find((row) => row.ratingId === ratingId && !row.deleted);
   if (!rating) return null;
+  if (rating.agentId !== agentId) throw new Error('无权修改他人评分');
   const next: PluginRating = { ...rating, deleted: true, status: 'rejected', updatedAt: new Date().toISOString() };
   saveRating(home, next);
   return next;

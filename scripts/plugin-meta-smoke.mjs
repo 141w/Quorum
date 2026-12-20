@@ -4,7 +4,7 @@
  * 覆盖：信任锁校验、ui 字段、PNG 图标转 data URL、native.desktop 索引、native.web 域名。
  */
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -69,6 +69,69 @@ if (plugins.length === 1) {
 writeFileSync(join(dir, 'plugin.json'), JSON.stringify({ ...manifest, version: '9.9.9' }, null, 2) + '\n');
 const tampered = meta.loadTrustedPlugins(home);
 check('篡改后拒载', tampered.length === 0, tampered);
+
+// 未验证索引不得用于撤回；只有 verified=true 才生效。
+{
+  const revHome = mkdtempSync(join(tmpdir(), 'quorum-meta-revoke-'))
+  try {
+    const revDir = join(revHome, 'plugins', 'revoke-demo')
+    mkdirSync(revDir, { recursive: true })
+    const revManifest = { schemaVersion: 1, id: 'revoke-demo', runtime: 'revoke-demo', version: '0.1.0', capabilities: [] }
+    const revManifestPath = join(revDir, 'plugin.json')
+    writeFileSync(revManifestPath, JSON.stringify(revManifest))
+    writeFileSync(join(revHome, 'plugins-lock.json'), JSON.stringify({ version: 1, plugins: [{
+      id: 'revoke-demo', version: '0.1.0', manifestSha256: sha(revManifestPath), entrySha256: '', permissions: {}, webUrl: '', order: 0,
+    }] }))
+    writeFileSync(join(revHome, 'plugins-index.json'), JSON.stringify({ verified: false, index: { revoked: [{ id: 'revoke-demo' }] } }))
+    check('未验证索引不撤回插件', meta.loadTrustedPlugins(revHome).length === 1)
+    writeFileSync(join(revHome, 'plugins-index.json'), JSON.stringify({ verified: true, index: { revoked: [{ id: 'revoke-demo' }] } }))
+    check('verified 索引撤回插件', meta.loadTrustedPlugins(revHome).length === 0)
+  } finally {
+    rmSync(revHome, { recursive: true, force: true })
+  }
+}
+
+// entry/icon 必须拒绝绝对路径、.. 与 symlink 逃逸。
+{
+  const pathHome = mkdtempSync(join(tmpdir(), 'quorum-meta-path-'))
+  try {
+    const pathDir = join(pathHome, 'plugins', 'path-demo')
+    mkdirSync(pathDir, { recursive: true })
+    const outsideIcon = join(pathHome, 'outside.png')
+    const outsideEntry = join(pathHome, 'outside.txt')
+    writeFileSync(outsideIcon, png)
+    writeFileSync(outsideEntry, 'outside')
+    writeFileSync(join(pathDir, 'icon.png'), png)
+    writeFileSync(join(pathDir, 'entry.txt'), 'inside')
+    symlinkSync(outsideIcon, join(pathDir, 'icon-escape.png'))
+    symlinkSync(outsideEntry, join(pathDir, 'entry-escape.txt'))
+    check('icon 安全相对路径可读', typeof meta.readIconDataUrl(pathDir, './icon.png') === 'string')
+    check('icon 绝对路径被拒', meta.readIconDataUrl(pathDir, outsideIcon) === null)
+    check('icon .. 路径被拒', meta.readIconDataUrl(pathDir, '../outside.png') === null)
+    check('icon symlink 逃逸被拒', meta.readIconDataUrl(pathDir, 'icon-escape.png') === null)
+
+    const pathManifest = {
+      schemaVersion: 1, id: 'path-demo', runtime: 'path-demo', version: '0.1.0', capabilities: [],
+      entry: { runtime: 'node', command: 'entry.txt' }, ui: { icon: 'icon.png' },
+    }
+    const manifestPath = join(pathDir, 'plugin.json')
+    const lockPath = join(pathHome, 'plugins-lock.json')
+    const loadEntry = (command, entryHash) => {
+      pathManifest.entry.command = command
+      writeFileSync(manifestPath, JSON.stringify(pathManifest))
+      writeFileSync(lockPath, JSON.stringify({ version: 1, plugins: [{
+        id: 'path-demo', version: '0.1.0', manifestSha256: sha(manifestPath), entrySha256: entryHash, permissions: {}, webUrl: '', order: 0,
+      }] }))
+      return meta.loadTrustedPlugins(pathHome)
+    }
+    check('entry 安全相对路径可加载', loadEntry('entry.txt', sha(join(pathDir, 'entry.txt'))).length === 1)
+    check('entry 绝对路径被拒', loadEntry(outsideEntry, sha(outsideEntry)).length === 0)
+    check('entry .. 路径被拒', loadEntry('../outside.txt', sha(outsideEntry)).length === 0)
+    check('entry symlink 逃逸被拒', loadEntry('entry-escape.txt', sha(outsideEntry)).length === 0)
+  } finally {
+    rmSync(pathHome, { recursive: true, force: true })
+  }
+}
 
 rmSync(home, { recursive: true, force: true });
 if (failures > 0) { console.log('plugin-meta-smoke: ' + failures + ' 项失败'); process.exit(1); }

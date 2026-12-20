@@ -1,4 +1,10 @@
-import { isIP } from 'node:net';
+import type { LookupAddress } from 'node:dns';
+import { lookup } from 'node:dns/promises';
+import { isIP, type LookupFunction } from 'node:net';
+
+const PUBLIC_HOST_TTL_MS = 1000;
+const PUBLIC_HOST_CACHE_MAX = 128;
+const publicHostCache = new Map<string, { expiresAt: number; addresses: LookupAddress[] }>();
 
 /**
  * 主机黑白名单判定 —— 不依赖 Electron，纯 Node 可加载。
@@ -34,10 +40,18 @@ export function isBlockedHost(rawHost: string): boolean {
   if (ipv4) {
     const a = Number(ipv4[1]);
     const b = Number(ipv4[2]);
+    const c = Number(ipv4[3]);
     if (a === 127 || a === 10 || a === 0) return true;
     if (a === 192 && b === 168) return true;
     if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
     if (a === 169 && b === 254) return true;
+    if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+    if (a === 192 && b === 88 && c === 99) return true;
+    if (a === 198 && (b === 18 || b === 19)) return true;
+    if (a === 198 && b === 51 && c === 100) return true;
+    if (a === 203 && b === 0 && c === 113) return true;
+    if (a >= 224) return true;
     return false;
   }
 
@@ -45,6 +59,7 @@ export function isBlockedHost(rawHost: string): boolean {
   // 链路本地 fe80::/10、唯一本地 fc00::/7
   if (/^fe[89ab][0-9a-f]:/.test(host)) return true;
   if (/^f[cd][0-9a-f]{2}:/.test(host)) return true;
+  if (/^ff[0-9a-f]{2}:/.test(host) || host.startsWith('2001:db8:')) return true;
   // IPv4-mapped IPv6：点分（::ffff:127.0.0.1）与 hex（::ffff:7f00:1）两种形态。
   if (host.startsWith('::ffff:')) {
     const mapped = host.slice('::ffff:'.length);
@@ -61,4 +76,46 @@ export function isBlockedHost(rawHost: string): boolean {
     return true;
   }
   return false;
+}
+
+/** 解析主机并校验全部 A/AAAA；任一私网/保留地址都拒绝整个主机。 */
+export async function resolvePublicHost(rawHost: string): Promise<LookupAddress[]> {
+  const host = stripIpv6Brackets(rawHost);
+  if (isBlockedHost(host)) throw new Error('禁止访问内网或保留地址: ' + rawHost);
+
+  const literalFamily = isIP(host);
+  if (literalFamily) return [{ address: host, family: literalFamily }];
+
+  const cached = publicHostCache.get(host);
+  if (cached && cached.expiresAt > Date.now()) return cached.addresses.map((entry) => ({ ...entry }));
+  if (cached) publicHostCache.delete(host);
+
+  const addresses = await lookup(host, { all: true, verbatim: true });
+  if (addresses.length === 0) throw new Error('DNS 未解析出地址: ' + rawHost);
+  for (const entry of addresses) {
+    if (!isIP(entry.address) || isBlockedHost(entry.address)) {
+      throw new Error('DNS 解析到内网或保留地址: ' + rawHost + ' -> ' + entry.address);
+    }
+  }
+  if (publicHostCache.size >= PUBLIC_HOST_CACHE_MAX) {
+    const oldest = publicHostCache.keys().next().value;
+    if (oldest) publicHostCache.delete(oldest);
+  }
+  publicHostCache.set(host, { expiresAt: Date.now() + PUBLIC_HOST_TTL_MS, addresses: addresses.map((entry) => ({ ...entry })) });
+  return addresses;
+}
+
+/** 把已校验地址固定给连接层，避免校验后再次 DNS 解析造成 rebinding。 */
+export function pinnedLookup(addresses: readonly LookupAddress[]): LookupFunction {
+  const pinned = addresses.map((entry) => ({ address: entry.address, family: entry.family }));
+  return (_hostname, options, callback) => {
+    const family = typeof options.family === 'number' ? options.family : 0;
+    const matches = family === 0 ? pinned : pinned.filter((entry) => entry.family === family);
+    if (matches.length === 0) {
+      callback(Object.assign(new Error('没有匹配的已校验地址'), { code: 'ENOTFOUND' }), '');
+      return;
+    }
+    if (options.all) callback(null, matches);
+    else callback(null, matches[0]!.address, matches[0]!.family);
+  };
 }

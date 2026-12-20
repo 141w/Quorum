@@ -124,6 +124,7 @@ export class TranscriptSyncer {
     }
     const thread = this.store.getThread(threadId);
     if (!thread) return { inserted: 0, sessionId: null, matched: false };
+    if (thread.handoffAt != null) return { inserted: 0, sessionId: thread.sessionId ?? null, matched: false };
 
     let cursor = parseCursor(thread.syncCursor);
     const fallbackCreatedAt = thread.updatedAt || new Date().toISOString();
@@ -185,24 +186,39 @@ export class TranscriptSyncer {
     const claimed = this.claimedSessionIds();
     const cwd = String(thread.cwd || '');
     const candidates: Array<{ sessionId: string; path: string; mtimeMs: number }> = [];
-    const dshRoot = join(this.dshHome, 'sessions', encodeDshCwdDir(cwd));
-    if (existsSync(dshRoot)) {
-      for (const entry of readdirSync(dshRoot, { withFileTypes: true })) {
-        if (!entry.isDirectory()) continue;
-        const p = join(dshRoot, entry.name, 'session.v4.jsonl.zstd');
-        if (!existsSync(p)) continue;
-        try { const st = statSync(p); if (st.mtimeMs < cutoff) continue; const sessionId = entry.name.startsWith('session-') ? entry.name.slice('session-'.length) : entry.name; if (!isSafeProviderSessionId(sessionId) || claimed.has(sessionId)) continue; candidates.push({ sessionId, path: p, mtimeMs: st.mtimeMs }); } catch { /* continue */ }
+    if (!hint || hint === 'dsh') {
+      const dshRoot = join(this.dshHome, 'sessions', encodeDshCwdDir(cwd));
+      if (existsSync(dshRoot)) {
+        for (const entry of readdirSync(dshRoot, { withFileTypes: true })) {
+          if (!entry.isDirectory()) continue;
+          const p = join(dshRoot, entry.name, 'session.v4.jsonl.zstd');
+          if (!existsSync(p)) continue;
+          try { const st = statSync(p); if (st.mtimeMs < cutoff) continue; const sessionId = entry.name.startsWith('session-') ? entry.name.slice('session-'.length) : entry.name; if (!isSafeProviderSessionId(sessionId) || claimed.has(sessionId)) continue; candidates.push({ sessionId, path: p, mtimeMs: st.mtimeMs }); } catch { /* continue */ }
+        }
       }
     }
-    const encoded = encodeClaudeCwd(cwd);
-    const roots = [join(this.claudeHome, 'projects'), join(homedir(), '.qoder', 'projects'), join(homedir(), '.qoder-cn', 'projects')];
-    for (const root of roots) {
-      const dir = join(root, encoded);
-      if (!existsSync(dir)) continue;
-      for (const entry of readdirSync(dir, { withFileTypes: true })) {
-        if (!entry.isFile() || !entry.name.endsWith('.jsonl')) continue;
-        const p = join(dir, entry.name);
-        try { const st = statSync(p); if (st.mtimeMs < cutoff) continue; const sessionId = entry.name.slice(0, -'.jsonl'.length); if (!isSafeProviderSessionId(sessionId) || claimed.has(sessionId)) continue; candidates.push({ sessionId, path: p, mtimeMs: st.mtimeMs }); } catch { /* continue */ }
+    if (!hint || hint === 'claude' || hint === 'qoder') {
+      const encoded = encodeClaudeCwd(cwd);
+      const roots = !hint
+        ? [
+            join(this.claudeHome, 'projects'),
+            join(homedir(), '.qoder', 'projects'),
+            join(homedir(), '.qoder-cn', 'projects'),
+          ]
+        : hint === 'claude'
+          ? [join(this.claudeHome, 'projects')]
+          : [
+              join(homedir(), '.qoder', 'projects'),
+              join(homedir(), '.qoder-cn', 'projects'),
+           ];
+      for (const root of roots) {
+        const dir = join(root, encoded);
+        if (!existsSync(dir)) continue;
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+          if (!entry.isFile() || !entry.name.endsWith('.jsonl')) continue;
+          const p = join(dir, entry.name);
+          try { const st = statSync(p); if (st.mtimeMs < cutoff) continue; const sessionId = entry.name.slice(0, -'.jsonl'.length); if (!isSafeProviderSessionId(sessionId) || claimed.has(sessionId)) continue; candidates.push({ sessionId, path: p, mtimeMs: st.mtimeMs }); } catch { /* continue */ }
+        }
       }
     }
     return candidates.sort((a, b) => b.mtimeMs - a.mtimeMs)[0] ?? null;

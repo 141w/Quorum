@@ -122,9 +122,10 @@ function ModelPickerPill({model, onOpenSettings, onModelSaved}) {
     try {
       const data = await window.shell?.quorumModels?.();
       const current = data?.current || {};
+      const providerId = current.providerId || current.provider;
       const configured = (Array.isArray(current.models) ? current.models : []).filter(Boolean).map((value) => ({value, label: value}));
       const options = (Array.isArray(data?.options) ? data.options : [])
-        .filter((option) => option && typeof option.value === 'string')
+        .filter((option) => option && providerId && (option.providerId || option.provider) === providerId && typeof option.value === 'string')
         .map((option) => ({value: option.value, label: option.label || option.value}));
       const merged = [];
       const seen = new Set();
@@ -158,7 +159,7 @@ function ModelPickerPill({model, onOpenSettings, onModelSaved}) {
     setBusy(true); setError('');
     try {
       const result = await window.shell?.saveQuorumModel?.({
-        providerId: current.providerId || 'hub',
+        providerId: current.providerId || current.provider || 'hub',
         baseUrl: current.baseUrl || '',
         apiKey: '',
         ...(current.apiKeyEnv ? {apiKeyEnv: current.apiKeyEnv} : {}),

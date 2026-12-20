@@ -5,9 +5,11 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync,
 import { createHash } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
+import type { LookupAddress } from 'node:dns';
+import { request as httpsRequest } from 'node:https';
 import { homedir } from 'node:os';
 import type { HubClient } from './hub-client';
-import { isBlockedHost } from './host-guard';
+import { isBlockedHost, pinnedLookup, resolvePublicHost } from './host-guard';
 import type { WebPaneHost } from './web-pane';
 import type { DesktopPaneHost } from './desktop-pane';
 import type { StatusClient } from './status-client';
@@ -35,6 +37,36 @@ function safeLaunchCwd(cwd: string): boolean {
 }
 function safeLaunchArgs(args: string[]): boolean {
   return Array.isArray(args) && args.every((a) => typeof a === 'string' && SAFE_ARG_RE.test(a));
+}
+
+function fetchPinnedHttps(url: URL, addresses: LookupAddress[], signal: AbortSignal): Promise<{ status: number; contentType: string; body: Buffer }> {
+  return new Promise((resolve, reject) => {
+    const req = httpsRequest(url, {
+      method: 'GET',
+      agent: false,
+      lookup: pinnedLookup(addresses),
+      signal,
+    }, (res) => {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      res.on('data', (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > 2 * 1024 * 1024) {
+          req.destroy(new Error('图片超过 2 MiB'));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      res.on('end', () => resolve({
+        status: res.statusCode ?? 0,
+        contentType: String(res.headers['content-type'] ?? ''),
+        body: Buffer.concat(chunks),
+      }));
+      res.on('error', reject);
+    });
+    req.on('error', reject);
+    req.end();
+  });
 }
 
 const isDshFamily = (runtime: string) => /^dsh($|-)/i.test(runtime) || String(runtime).toLowerCase() === 'deepseek-harness';
@@ -112,8 +144,10 @@ export function registerIpc(
     const url = String(rawUrl ?? '');
     if (!/^https:\/\//i.test(url)) return '';
     // 只拦重定向是不够的：直连内网地址同样能打通（SSRF）。这里校验主机。
+    let target: URL;
     try {
-      if (isBlockedHost(new URL(url).hostname)) return '';
+      target = new URL(url);
+      if (target.username || target.password || isBlockedHost(target.hostname)) return '';
     } catch {
       return '';
     }
@@ -127,12 +161,13 @@ export function registerIpc(
         return 'data:image/*;base64,' + bytes.toString('base64');
       }
       // 不跟随重定向：否则 302 能把请求带到内网地址（SSRF）。
-      const res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
+      const addresses = await resolvePublicHost(target.hostname);
+      const res = await fetchPinnedHttps(target, addresses, AbortSignal.timeout(5000));
       if (res.status >= 300 && res.status < 400) return '';
-      if (!res.ok) return '';
-      const type = res.headers.get('content-type') || '';
+      if (res.status < 200 || res.status >= 300) return '';
+      const type = res.contentType;
       if (!/^image\//i.test(type)) return '';
-      const bytes = Buffer.from(await res.arrayBuffer());
+      const bytes = res.body;
       if (bytes.length > 2 * 1024 * 1024) return '';
       mkdirSync(dir, { recursive: true });
       writeFileSync(path, bytes, { mode: 0o600 });

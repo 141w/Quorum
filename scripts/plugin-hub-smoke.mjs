@@ -38,9 +38,18 @@ const { activatePlugin, addPlugin, loadTrustedPlugins, pluginWakeFor } = await i
 const { signAuditBatch, withAuditIds } = await import(join(dist, 'audit.js'));
 const { verifyRevocations } = await import(join(dist, 'revocations.js'));
 const { verifyMerkleProof } = await import(join(dist, 'audit-merkle.js'));
-const { scanHostsBase } = await import(join(dist, 'host-discovery.js'));
+const { scanHostsBase, scanHostsAsync, probeAgentCommandAsync } = await import(join(dist, 'host-discovery.js'));
 
 const home = mkdtempSync(join(tmpdir(), 'quorum-hub-'));
+const slowCli = join(home, 'slow-cli');
+writeFileSync(slowCli, '#!/bin/sh\nsleep 0.4\nprintf "slow-v1\\n"\n', { mode: 0o755 });
+chmodSync(slowCli, 0o755);
+let probeSettled = false;
+const pendingProbe = probeAgentCommandAsync(slowCli).then((result) => { probeSettled = true; return result; });
+await new Promise((resolve) => setImmediate(resolve));
+const settledBeforeTick = probeSettled;
+const slowProbe = await pendingProbe;
+check('异步 CLI 探测不阻塞事件循环', !settledBeforeTick && slowProbe.installed && slowProbe.version === 'slow-v1', { settledBeforeTick, slowProbe });
 const dir = join(home, 'plugins', 'demo-hub');
 mkdirSync(dir, { recursive: true });
 const manifest = {
@@ -78,10 +87,16 @@ const wake = pluginWakeFor(home, 'demo-hub');
 check('wake 模板可用于注册', wake && wake.command === 'demo-hub' && wake.args[0] === '--headless' && wake.stdinPrompt === true, wake);
 check('未知 runtime 无 wake', pluginWakeFor(home, 'nope') === undefined);
 
-const scan = scanHostsBase(home);
+const [scan, concurrentScan] = await Promise.all([
+  scanHostsAsync('warp', home),
+  scanHostsAsync('warp', home),
+]);
 const candidate = (scan.candidates || []).find((c) => c.id === 'demo-hub');
 check('detect 进入候选列表', Boolean(candidate), scan.candidates.map((c) => c.id));
 check('未安装候选带 runtime', candidate && candidate.runtime === 'demo-hub' && candidate.installed === false, candidate);
+check('并发异步扫描复用进行中的探测', scan.agents === concurrentScan.agents && scan.candidates === concurrentScan.candidates);
+const syncScan = scanHostsBase(home);
+check('同步包装复用异步缓存', JSON.stringify(syncScan) === JSON.stringify({ ...scan, defaultTerminal: undefined }));
 
 // ---- HTTP 端到端 ----
 const revocationKeypair = generateKeyPairSync('ed25519');

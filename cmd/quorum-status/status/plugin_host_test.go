@@ -216,14 +216,90 @@ func writeProbePlugin(t *testing.T, home, id, runtimeID, statePath string) {
 func TestReadProbeJSON(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "session.json")
 	writeProbeState(t, path, "busy")
-	state, err := readProbeState(PluginProbe{Kind: "json", Path: path, Fields: PluginProbeFields{State: "$.status", Since: "$.since", Pid: "$.pid"}}, time.Now())
+	probe := PluginProbe{Kind: "json", Path: path, Fields: PluginProbeFields{State: "$.status", Since: "$.since", Pid: "$.pid"}}
+	if err := validatePluginProbe(&probe, []string{filepath.Dir(path)}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := readProbeState(probe, time.Now())
 	if err != nil || state == nil || state.State != StateBusy || state.Pid != 42 {
 		t.Fatalf("unexpected: %+v err=%v", state, err)
 	}
 	writeProbeState(t, path, "idle")
-	state, err = readProbeState(PluginProbe{Kind: "json", Path: path, Fields: PluginProbeFields{State: "$.status"}}, time.Now())
+	probe = PluginProbe{Kind: "json", Path: path, Fields: PluginProbeFields{State: "$.status"}}
+	if err := validatePluginProbe(&probe, []string{filepath.Dir(path)}); err != nil {
+		t.Fatal(err)
+	}
+	state, err = readProbeState(probe, time.Now())
 	if err != nil || state == nil || state.State != StateIdle {
 		t.Fatalf("unexpected idle: %+v err=%v", state, err)
+	}
+}
+
+func TestProbeSymlinkSwapRejectedAtRuntime(t *testing.T) {
+	home := t.TempDir()
+	allowed := filepath.Join(home, "allowed")
+	outside := filepath.Join(home, "outside")
+	if err := os.MkdirAll(allowed, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(allowed, "session.json")
+	writeProbeState(t, path, "busy")
+	secret := filepath.Join(outside, "secret.json")
+	writeProbeState(t, secret, "busy")
+	probe := PluginProbe{Kind: "json", Path: path, Fields: PluginProbeFields{State: "$.status"}}
+	if err := validatePluginProbe(&probe, []string{allowed}); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := readProbeState(probe, time.Now()); err != nil || state == nil || state.State != StateBusy {
+		t.Fatalf("initial probe failed: state=%+v err=%v", state, err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, path); err != nil {
+		t.Skipf("无法创建符号链接：%v", err)
+	}
+	state, err := readProbeState(probe, time.Now())
+	if err == nil || state != nil || !strings.Contains(err.Error(), "permissions.fs") {
+		t.Fatalf("symlink swap must be rejected at runtime: state=%+v err=%v", state, err)
+	}
+}
+
+func TestProbeAllowedRootSymlinkSwapRejectedAtRuntime(t *testing.T) {
+	home := t.TempDir()
+	allowed := filepath.Join(home, "allowed")
+	outside := filepath.Join(home, "outside")
+	if err := os.MkdirAll(allowed, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeProbeState(t, filepath.Join(allowed, "session.json"), "busy")
+	writeProbeState(t, filepath.Join(outside, "session.json"), "busy")
+	rootLink := filepath.Join(home, "allowed-link")
+	if err := os.Symlink(allowed, rootLink); err != nil {
+		t.Skipf("无法创建符号链接：%v", err)
+	}
+	probe := PluginProbe{Kind: "json", Path: filepath.Join(rootLink, "session.json"), Fields: PluginProbeFields{State: "$.status"}}
+	if err := validatePluginProbe(&probe, []string{rootLink}); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := readProbeState(probe, time.Now()); err != nil || state == nil || state.State != StateBusy {
+		t.Fatalf("initial probe failed: state=%+v err=%v", state, err)
+	}
+	if err := os.Remove(rootLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, rootLink); err != nil {
+		t.Fatal(err)
+	}
+	state, err := readProbeState(probe, time.Now())
+	if err == nil || state != nil || !strings.Contains(err.Error(), "permissions.fs") {
+		t.Fatalf("allowed-root symlink swap must be rejected: state=%+v err=%v", state, err)
 	}
 }
 
@@ -282,6 +358,29 @@ func TestPluginHostDeclarativeProbe(t *testing.T) {
 	cancel()
 	host.Close()
 }
+
+func TestNodeEntryArgsSecurityBoundaries(t *testing.T) {
+	for _, arg := range []string{
+		"-e", "-p", "-r", "-pe",
+		"--eval", "--eval=console.log(1)", "--print", "--print=console.log(1)",
+		"--require", "--require=fs", "--import", "--import=./preload.mjs",
+		"--loader", "--loader=./loader.mjs", "--experimental-loader", "--experimental-loader=./loader.mjs",
+		"--env-file", "--env-file=.env", "--env-file-if-exists", "--env-file-if-exists=.env",
+	} {
+		if err := validateNodeEntryArgs([]string{arg}); err == nil {
+			t.Errorf("expected Node option %q to be rejected", arg)
+		}
+	}
+	for _, arg := range []string{"--no-warnings", "--conditions=development", "--report", "-runtime", "--required", "--env-fileless"} {
+		if err := validateNodeEntryArgs([]string{arg}); err != nil {
+			t.Errorf("ordinary script arg %q rejected: %v", arg, err)
+		}
+	}
+	if err := validateNodeEntryArgs([]string{"--", "--env-file", "-r", "--import"}); err != nil {
+		t.Fatalf("script args after -- must be allowed: %v", err)
+	}
+}
+
 func TestMachODetection(t *testing.T) {
 	if testing.Short() {
 		t.Skip("system binary probe")
@@ -384,7 +483,7 @@ func TestPluginRevokedByIndex(t *testing.T) {
 	home := t.TempDir()
 	writeTestPlugin(t, home, "my-agent", "my-agent", busyPluginBody(t))
 	trustTestPlugin(t, home, "my-agent")
-	if err := os.WriteFile(filepath.Join(home, "plugins-index.json"), []byte(`{"index":{"revoked":[{"id":"my-agent","version":"0.1.0"}]}}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "plugins-index.json"), []byte(`{"verified":true,"index":{"revoked":[{"id":"my-agent","version":"0.1.0"}]}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	records, err := discoverPluginRecords(home, false)
@@ -400,5 +499,26 @@ func TestPluginRevokedByIndex(t *testing.T) {
 	}
 	if len(host.records) != 0 {
 		t.Fatalf("revoked plugin must not load: %+v", host.records)
+	}
+}
+
+func TestPluginUnverifiedRevocationIgnored(t *testing.T) {
+	for _, raw := range []string{
+		`{"verified":false,"index":{"revoked":[{"id":"my-agent","version":"0.1.0"}]}}`,
+		`{"index":{"revoked":[{"id":"my-agent","version":"0.1.0"}]}}`,
+	} {
+		home := t.TempDir()
+		writeTestPlugin(t, home, "my-agent", "my-agent", busyPluginBody(t))
+		trustTestPlugin(t, home, "my-agent")
+		if err := os.WriteFile(filepath.Join(home, "plugins-index.json"), []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		records, err := discoverPluginRecords(home, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(records) != 1 || !records[0].Trusted {
+			t.Fatalf("unverified revocation must be ignored: %+v", records)
+		}
 	}
 }

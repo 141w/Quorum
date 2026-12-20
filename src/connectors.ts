@@ -60,7 +60,8 @@ export function verifyConnectorRequest(
 
   const replayKey = connector.id + ':' + got;
   if (guard.has(replayKey, nowMs)) return { ok: false, status: 409, error: '重放请求' };
-  guard.add(replayKey, nowMs + CONNECTOR_SKEW_S * 1000);
+  // 请求可能带有未来时间戳；重放记录必须覆盖签名时间窗的最后一秒。
+  guard.add(replayKey, (ts + CONNECTOR_SKEW_S) * 1000 + 1);
   return { ok: true, status: 200 };
 }
 

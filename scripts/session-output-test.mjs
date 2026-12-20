@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, existsSync } from 'node:fs';
+import fs, { mkdtempSync, rmSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SessionDaemon } from '../dist/session-daemon.js';
@@ -46,6 +47,77 @@ console.log('PASS finalize 保留输出、删除 prompt');
 
 assert.throws(() => d.output('sess_nope', 0), /会话不存在/);
 console.log('PASS 未知会话报错');
+
+const utfId = 'sess_utf';
+const utfRec = {
+  ...rec, id: utfId, supervisorPid: 99999999,
+  outPath: join(home, 'sessions', utfId + '.out'),
+  errPath: join(home, 'sessions', utfId + '.err'),
+  exitPath: join(home, 'sessions', utfId + '.exit.json'),
+  promptPath: join(home, 'sessions', utfId + '.prompt'),
+  metaPath: join(home, 'sessions', utfId + '.json'),
+};
+writeFileSync(utfRec.metaPath, JSON.stringify(utfRec));
+writeFileSync(utfRec.outPath, 'A中😀B');
+writeFileSync(utfRec.errPath, '');
+writeFileSync(utfRec.exitPath, JSON.stringify({ code: 0, endedAt: Date.now() }));
+let utfOffset = 0;
+let utfText = '';
+for (let i = 0; i < 20; i++) {
+  const page = d.output(utfId, utfOffset, 1);
+  assert.equal(page.text.includes('\ufffd'), false, JSON.stringify(page));
+  utfText += page.text;
+  utfOffset = page.nextOffset;
+  if (page.eof) break;
+}
+assert.equal(utfText, 'A中😀B');
+console.log('PASS UTF-8 完整码点分页');
+
+const supervisorPath = join(home, 'sessions', 'supervisor.mjs');
+const oldInode = statSync(supervisorPath).ino;
+writeFileSync(supervisorPath, 'broken');
+new SessionDaemon(home);
+assert.match(readFileSync(supervisorPath, 'utf8'), /stream\/promises/);
+assert.notEqual(statSync(supervisorPath).ino, oldInode);
+assert.equal(readdirSync(join(home, 'sessions')).some((name) => name.endsWith('.tmp')), false);
+console.log('PASS supervisor.mjs 原子替换且清理临时文件');
+
+const rangeId = 'sess_range';
+const rangeRec = {
+  ...rec, id: rangeId, supervisorPid: process.pid,
+  outPath: join(home, 'sessions', rangeId + '.out'),
+  errPath: join(home, 'sessions', rangeId + '.err'),
+  exitPath: join(home, 'sessions', rangeId + '.exit.json'),
+  promptPath: join(home, 'sessions', rangeId + '.prompt'),
+  metaPath: join(home, 'sessions', rangeId + '.json'),
+};
+writeFileSync(rangeRec.metaPath, JSON.stringify(rangeRec));
+const rangeSize = 128 * 1024 * 1024;
+const rangeFd = fs.openSync(rangeRec.outPath, 'w');
+fs.ftruncateSync(rangeFd, rangeSize);
+fs.writeSync(rangeFd, Buffer.from('HEAD'), 0, 4, 0);
+fs.writeSync(rangeFd, Buffer.from('TAIL'), 0, 4, rangeSize - 4);
+fs.closeSync(rangeFd);
+const originalReadFileSync = fs.readFileSync;
+try {
+  fs.readFileSync = function (path, ...args) {
+    if (String(path) === rangeRec.outPath) throw new Error('full-file read forbidden');
+    return originalReadFileSync.call(this, path, ...args);
+  };
+  syncBuiltinESMExports();
+  assert.equal(d.output(rangeId, 0, 4).text, 'HEAD');
+  assert.equal(d.output(rangeId, rangeSize - 4, 4).text, 'TAIL');
+} finally {
+  fs.readFileSync = originalReadFileSync;
+  syncBuiltinESMExports();
+}
+console.log('PASS 128MiB 输出按 fd 区间读取');
+
+writeFileSync(rangeRec.outPath, Buffer.from([0xe2, 0x82]));
+assert.deepEqual(d.output(rangeId, 0, 8), { status: 'running', text: '', nextOffset: 0, size: 2, eof: false });
+writeFileSync(rangeRec.outPath, Buffer.from('😀', 'utf8'));
+assert.equal(d.output(rangeId, 0, 8).text, '😀');
+console.log('PASS 尾部半码点等待剩余字节');
 
 rmSync(home, { recursive: true, force: true });
 console.log('session-output-test: all passed');

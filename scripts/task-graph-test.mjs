@@ -20,7 +20,9 @@ let storeData = [];
 const store = {
   listDelegations: () => storeData,
   getDelegation: (id) => storeData.find(x => x.id === id) ?? null,
-  getThread: () => null,
+  getThread: (id) => storeData.find((x) => x.childThreadId === id)
+    ? { id, sessionId: null }
+    : null,
   listMessages: () => [],
 };
 const orch = new Orchestrator({ home: '/tmp', getConfig: () => ({}), store, router: {}, waker: {}, emit: () => {} });

@@ -250,6 +250,7 @@ export class StatusClient {
     }
     const child = spawn(this.binary, [], { env, stdio: ['pipe', 'ignore', 'pipe'] });
     this.child = child;
+    this.lastSeq = 0; // 新 child 的事件序号重新开始，不能沿用上一个进程的高水位。
     // spawn 与 stop() 之间仍有极窄的竞态窗口：落进来就立刻杀掉自己。
     if (this.closed || this.stopController.signal.aborted) {
       await terminate(child);

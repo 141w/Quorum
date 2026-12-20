@@ -5,7 +5,7 @@
  * 投影由 projection.ts 重建，副作用由 effect-worker.ts 兜底重放。
  */
 import { createHash } from 'node:crypto';
-import type { Delegation } from './types.js';
+import type { Delegation, MessageSource, MessageStatus } from './types.js';
 
 /** 决策事件类型。新增类型必须同步 PROJECTIONS 的处理分支。 */
 export type DecisionEventKind =
@@ -70,6 +70,28 @@ export function assertDecisionEvents(events: DecisionEvent[]): void {
     if (!e || !isDecisionEventKind(e.kind)) throw new Error('未知事件类型: ' + String(e?.kind));
     if (typeof e.aggregateId !== 'string' || !e.aggregateId) throw new Error('事件缺少 aggregateId');
     if (!e.payload || typeof e.payload !== 'object' || Array.isArray(e.payload)) throw new Error('事件 payload 必须是对象');
+    const p = e.payload;
+    const text = (key: string, allowEmpty = false): string => {
+      const value = p[key];
+      if (typeof value !== 'string' || (!allowEmpty && !value)) throw new Error(e.kind + ' 缺少字符串字段 ' + key);
+      return value;
+    };
+    if (e.kind === 'delegate.created') {
+      for (const key of ['id', 'threadId', 'childThreadId', 'fromAgent', 'toAgent', 'role', 'isolation', 'status', 'createdAt', 'updatedAt']) text(key);
+    } else if (e.kind === 'delegate.assigned' || e.kind === 'delegate.completed' || e.kind === 'delegate.failed') {
+      text('taskId');
+      text('updatedAt');
+    } else if (e.kind === 'thread.message') {
+      for (const key of ['id', 'threadId', 'from', 'type', 'text', 'status', 'createdAt']) text(key, key === 'text');
+      if (!Array.isArray(p.to) || p.to.some((item) => typeof item !== 'string')) throw new Error('thread.message 缺少 to 字符串数组');
+      if (typeof p.hop !== 'number' || !Number.isFinite(p.hop)) throw new Error('thread.message 缺少 hop 数字');
+      if (p.externalId != null && typeof p.externalId !== 'string') throw new Error('thread.message externalId 必须是字符串');
+      if (p.source != null && typeof p.source !== 'string') throw new Error('thread.message source 必须是字符串');
+    } else if (e.kind === 'quorum.action') {
+      text('action');
+      text('detail', true);
+      if (p.threadId != null && typeof p.threadId !== 'string') throw new Error('quorum.action threadId 必须是字符串');
+    }
   }
 }
 
@@ -83,6 +105,8 @@ export function delegateCreatedEvent(d: Delegation): DecisionEvent {
       fromAgent: d.fromAgent, toAgent: d.toAgent, role: d.role, isolation: d.isolation, status: d.status,
       clientRequestId: d.clientRequestId, sessionId: d.sessionId, worktreePath: d.worktreePath,
       worktreeBase: d.worktreeBase ?? null, host: d.host ?? null,
+      outputJson: d.outputJson ?? null, outputError: d.outputError ?? null,
+      pendingQuestionJson: d.pendingQuestionJson ?? null,
       outputSchemaJson: d.outputSchemaJson ?? null, tokensUsed: d.tokensUsed ?? 0,
       createdAt: d.createdAt, updatedAt: d.updatedAt,
     },
@@ -92,7 +116,8 @@ export function delegateCreatedEvent(d: Delegation): DecisionEvent {
 /** 线程消息事件：question/answer/note 都进同一条流，投影可据此重建 messages。 */
 export function threadMessageEvent(m: {
   id: string; threadId: string; from: string; to: string[]; type: string;
-  text: string; hop: number; createdAt: string; context?: unknown;
+  text: string; hop: number; status?: MessageStatus; createdAt: string; context?: unknown;
+  externalId?: string; source?: MessageSource;
 }): DecisionEvent {
   return {
     kind: 'thread.message',
@@ -100,6 +125,7 @@ export function threadMessageEvent(m: {
     payload: {
       id: m.id, threadId: m.threadId, from: m.from, to: m.to, type: m.type,
       text: m.text, hop: m.hop, createdAt: m.createdAt,
+      status: m.status ?? 'answered', externalId: m.externalId ?? null, source: m.source ?? null,
       context: m.context ?? null,
     },
   };
@@ -113,7 +139,7 @@ export function quorumActionEvent(action: {
   return {
     kind: 'quorum.action',
     aggregateId,
-    payload: { action: action.type, detail: action.detail, threadId: action.threadId ?? null, ...(action.extra ?? {}) },
+    payload: { ...(action.extra ?? {}), action: action.type, detail: action.detail, threadId: action.threadId ?? null },
   };
 }
 
@@ -121,7 +147,7 @@ export function quorumActionEvent(action: {
 export function delegateStatusEvent(
   kind: 'delegate.assigned' | 'delegate.completed' | 'delegate.failed',
   taskId: string,
-  patch: { status?: string; sessionId?: string | null; tokensUsed?: number; outputJson?: string | null; outputError?: string | null; updatedAt: string },
+  patch: { status?: string; sessionId?: string | null; tokensUsed?: number; outputJson?: string | null; outputError?: string | null; pendingQuestionJson?: string | null; outputSchemaJson?: string | null; updatedAt: string },
 ): DecisionEvent {
   return { kind, aggregateId: taskId, payload: { taskId, ...patch } };
 }

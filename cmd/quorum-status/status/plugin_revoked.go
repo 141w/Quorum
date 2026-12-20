@@ -7,7 +7,8 @@ import (
 )
 
 type indexCacheShape struct {
-	Index struct {
+	Verified bool `json:"verified"`
+	Index    struct {
 		Revoked []struct {
 			ID      string `json:"id"`
 			Version string `json:"version"`
@@ -23,6 +24,9 @@ func loadRevokedPlugins(home string) map[string]map[string]bool {
 	}
 	var cache indexCacheShape
 	if json.Unmarshal(raw, &cache) != nil {
+		return out
+	}
+	if !cache.Verified {
 		return out
 	}
 	for _, r := range cache.Index.Revoked {

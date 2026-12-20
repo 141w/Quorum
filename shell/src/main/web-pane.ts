@@ -3,13 +3,12 @@
  *
  * 边界：
  * - 只允许打开已知的网页版 AI 域名（初始 URL 白名单），导航允许 https（登录会跳转）。
+ * - 插件 native.web 暂不接受：Chromium 无法按导航请求固定 DNS，存在 rebinding 风险。
  * - 每家一个 persist 分区，登录态独立且可复用；不注入 preload、不开放 Node。
  * - 原生视图永远盖在 HTML 之上，所以渲染层打开模态/切视图时必须显式 setVisible(false)。
  */
 import { BrowserWindow, WebContentsView, session, type Rectangle } from 'electron';
-import { resolveHubHome } from './hub-home';
-import { loadTrustedPlugins, pluginWebHosts } from './plugin-meta';
-import { isBlockedHost } from './host-guard';
+import { isBlockedHost, resolvePublicHost } from './host-guard';
 
 export type WebPaneStatus = 'idle' | 'loading' | 'ready' | 'error' | 'closed';
 
@@ -113,6 +112,16 @@ export class WebPaneHost {
 
     const partition = partitionFor(url);
     const ses = session.fromPartition(partition);
+    // Chromium 没有公开的按请求 DNS lookup 注入 API；每个网络 hop（含重定向）
+    // 都用 Node 与 Chromium resolver 校验全部 A/AAAA，重定向的实际 peer IP 也再校验。
+    // shortcut: Chromium navigation cannot pin DNS per request; upgrade if Electron exposes host resolver rules.
+    ses.webRequest.onBeforeRequest((details, callback) => {
+      void isPublicNetworkUrl(details.url, ses).then((ok) => callback({ cancel: !ok }));
+    });
+    ses.webRequest.onBeforeRedirect((details) => {
+      if (details.ip && isBlockedHost(details.ip)) details.webContents?.stop();
+      void isPublicNetworkUrl(details.redirectURL, ses).then((ok) => { if (!ok) details.webContents?.stop(); });
+    });
     ses.setPermissionRequestHandler((_wc, permission, callback) => {
       // 网页 AI 常见需求里只放剪贴板写入；通知/定位/摄像头一律拒绝。
       callback(permission === 'clipboard-sanitized-write');
@@ -332,14 +341,41 @@ function parseInitialUrl(rawUrl: string): URL {
     throw new Error('无效的网页地址');
   }
   if (url.protocol !== 'https:') throw new Error('只允许 https 网页');
+  if (url.username || url.password) throw new Error('网页地址不能包含凭据');
   const host = url.hostname.toLowerCase();
-  if (!WEB_AI_HOSTS.has(host) && !pluginWebHosts(loadTrustedPlugins(resolveHubHome())).has(host)) {
-    throw new Error('不在网页版 AI 白名单：' + url.hostname);
+  if (!WEB_AI_HOSTS.has(host)) {
+    throw new Error('插件网页导航已禁用：Chromium 无法安全固定 DNS 地址');
   }
   if (isBlockedHost(host)) {
     throw new Error('插件网页地址不能是环回或私网：' + host);
   }
   return url;
+}
+
+async function isPublicNetworkUrl(rawUrl: string, ses: Electron.Session): Promise<boolean> {
+  try {
+    const url = new URL(rawUrl);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:' && url.protocol !== 'ws:' && url.protocol !== 'wss:') return true;
+    if ((url.protocol !== 'https:' && url.protocol !== 'wss:') || url.username || url.password) return false;
+    await resolvePublicHost(url.hostname);
+    // allowed 让校验结果进入 Chromium resolver cache，随后导航复用同一份答案。
+    const resolved = await Promise.allSettled([
+      ses.resolveHost(url.hostname, { queryType: 'A', source: 'any', cacheUsage: 'allowed' }),
+      ses.resolveHost(url.hostname, { queryType: 'AAAA', source: 'any', cacheUsage: 'allowed' }),
+    ]);
+    let endpoints = 0;
+    for (const result of resolved) {
+      if (result.status === 'rejected') continue;
+      for (const endpoint of result.value.endpoints) {
+        endpoints++;
+        if (isBlockedHost(endpoint.address)) return false;
+      }
+    }
+    if (endpoints === 0) return false;
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function partitionFor(url: URL): string {

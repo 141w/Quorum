@@ -3,7 +3,7 @@
  * 本机 ledger 同步冒烟：临时 home 造 DSH zstd 与 Claude jsonl，验证增量游标与落库字段。
  * 运行：node scripts/transcript-sync-smoke.mjs（先 npm run build）
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,7 +28,7 @@ function jsonl(records) { return records.map((r) => JSON.stringify(r)).join('\n'
 async function main() {
   const HOME = mkdtempSync(join(tmpdir(), 'transcript-sync-smoke-'));
   try {
-    const { TranscriptSyncer, encodeDshCwd } = await import(join(ROOT, 'dist', 'transcript-sync.js'));
+    const { TranscriptSyncer, encodeClaudeCwd, encodeDshCwd } = await import(join(ROOT, 'dist', 'transcript-sync.js'));
     const { Store } = await import(join(ROOT, 'dist', 'store.js'));
     const store = new Store(join(HOME, 'hub.db'));
     const dshHome = join(HOME, '.dsh');
@@ -123,6 +123,27 @@ async function main() {
     store.insertThread({ ...base, id: 'thr_huge', fromAgent: 'human', toAgent: 'dsh-agent', title: 'huge', sessionId: 'huge' });
     const hugeResult = syncer.syncThreadNow('thr_huge');
     check('压缩文件很小也按解压后大小暂缓', hugeCompressed.length < 16 * 1024 * 1024 && hugeResult.deferred === true && hugeResult.inserted === 0, hugeResult);
+
+    console.log('6) handoff 与无 runtime hint 的发现策略');
+    store.insertThread({ ...base, id: 'thr_handoff', fromAgent: 'human', toAgent: 'dsh-agent', title: 'handoff', sessionId: 'session-dsh-1' });
+    store.updateThread('thr_handoff', { handoffAt: new Date().toISOString() });
+    const handoffResult = syncer.syncThreadNow('thr_handoff');
+    check('handoffAt 非 null 时直接返回且不写消息', handoffResult.inserted === 0 && handoffResult.matched === false && store.listMessages('thr_handoff').length === 0, handoffResult);
+
+    const discoveredAt = Date.now();
+    store.insertThread({ ...base, id: 'thr/no-hint', fromAgent: 'human', toAgent: 'unknown-agent', title: 'no hint', cwd: workspace, attachedAt: new Date(discoveredAt).toISOString() });
+    const noHintDshDir = join(dshHome, 'sessions', encodeDshCwd(workspace), 'session-dsh-no-hint');
+    mkdirSync(noHintDshDir, { recursive: true });
+    const noHintDshPath = join(noHintDshDir, 'session.v4.jsonl.zstd');
+    writeFileSync(noHintDshPath, zstdCompressSync(Buffer.from(dshRecord('user/message', 1, discoveredAt, [{ type: 'text', text: 'dsh old' }]) + '\n')));
+    const noHintClaudeDir = join(claudeHome, 'projects', encodeClaudeCwd(workspace));
+    mkdirSync(noHintClaudeDir, { recursive: true });
+    const noHintClaudePath = join(noHintClaudeDir, 'claude-no-hint.jsonl');
+    writeFileSync(noHintClaudePath, jsonl([{ type: 'user', uuid: 'no-hint', timestamp: new Date(discoveredAt).toISOString(), message: { role: 'user', content: 'claude new' } }]));
+    utimesSync(noHintDshPath, new Date(discoveredAt + 100), new Date(discoveredAt + 100));
+    utimesSync(noHintClaudePath, new Date(discoveredAt + 1_000), new Date(discoveredAt + 1_000));
+    const noHintResult = syncer.syncThreadNow('thr/no-hint');
+    check('无 runtime hint 时按 mtime 选择最新会话', noHintResult.sessionId === 'claude-no-hint' && noHintResult.inserted === 1, noHintResult);
     store.close();
   } finally {
     rmSync(HOME, { recursive: true, force: true });

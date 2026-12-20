@@ -9,13 +9,53 @@
  * 读完整输出一次、不重复消费。超时/急停通过杀 supervisor 进程组实现。
  */
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync, readdirSync, rmSync, renameSync, statSync } from 'node:fs';
 import { connect } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { shortId } from './util.js';
 
-const SUPERVISOR_SOURCE = "// 持久会话 supervisor：脱离 Hub 运行，把子进程输出写文件，退出时写 *.exit.json。\n// 由 SessionDaemon 首次使用时写到 <home>/sessions/supervisor.mjs，随 Hub 一起分发。\nimport { spawn } from 'node:child_process';\nimport { closeSync, createWriteStream, openSync, renameSync, writeFileSync } from 'node:fs';\nconst a = process.argv.slice(2);\nconst arg = (n) => { const i = a.indexOf('--' + n); return i >= 0 ? a[i + 1] : undefined; };\nconst outPath = arg('out'), errPath = arg('err'), exitPath = arg('exit'), stdinPath = arg('stdin'), cwd = arg('cwd');\nconst sep = a.indexOf('--');\nconst cmd = a[sep + 1], args = a.slice(sep + 2);\nconst out = createWriteStream(outPath, { flags: 'a' });\nconst err = createWriteStream(errPath, { flags: 'a' });\nlet stdinFd = 'ignore';\nif (stdinPath) stdinFd = openSync(stdinPath, 'r');\nconst child = spawn(cmd, args, { cwd, env: process.env, stdio: [stdinFd, 'pipe', 'pipe'] });\nif (typeof stdinFd === 'number') { try { closeSync(stdinFd); } catch {} }\nchild.stdout.pipe(out);\nchild.stderr.pipe(err);\nlet done = false;\nfunction finish(code, signal) {\n  if (done) return; done = true;\n  try { writeFileSync(exitPath + '.tmp', JSON.stringify({ code, signal, endedAt: Date.now() })); renameSync(exitPath + '.tmp', exitPath); } catch {}\n  try { out.end(); err.end(); } catch {}\n  setTimeout(() => process.exit(0), 20);\n}\nchild.on('close', (code, signal) => finish(code, signal));\nchild.on('error', (e) => { try { err.write('\\n[spawn error] ' + String(e)); } catch {} finish(null, null); });\nfor (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {\n  process.on(sig, () => { try { process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch {} } });\n}\n";
+const SUPERVISOR_SOURCE = [
+  '// 持久会话 supervisor：脱离 Hub 运行，把子进程输出写文件，退出时写 *.exit.json。',
+  '// 由 SessionDaemon 首次使用时写到 <home>/sessions/supervisor.mjs，随 Hub 一起分发。',
+  "import { spawn } from 'node:child_process';",
+  "import { closeSync, createWriteStream, openSync, renameSync, writeFileSync } from 'node:fs';",
+  "import { finished } from 'node:stream/promises';",
+  "const a = process.argv.slice(2);",
+  "const arg = (n) => { const i = a.indexOf('--' + n); return i >= 0 ? a[i + 1] : undefined; };",
+  "const outPath = arg('out'), errPath = arg('err'), exitPath = arg('exit'), stdinPath = arg('stdin'), cwd = arg('cwd');",
+  "const sep = a.indexOf('--');",
+  "const cmd = a[sep + 1], args = a.slice(sep + 2);",
+  "const out = createWriteStream(outPath, { flags: 'a' });",
+  "const err = createWriteStream(errPath, { flags: 'a' });",
+  "out.on('error', () => {}); err.on('error', () => {});",
+  "let stdinFd = 'ignore';",
+  "if (stdinPath) stdinFd = openSync(stdinPath, 'r');",
+  "const child = spawn(cmd, args, { cwd, env: process.env, stdio: [stdinFd, 'pipe', 'pipe'] });",
+  "if (typeof stdinFd === 'number') { try { closeSync(stdinFd); } catch {} }",
+  "child.stdout.pipe(out);",
+  "child.stderr.pipe(err);",
+  "let done = false;",
+  "function finish(code, signal) {",
+  "  if (done) return; done = true;",
+  "  const flushed = Promise.allSettled([finished(out), finished(err)]);",
+  "  try { out.end(); } catch {}",
+  "  try { err.end(); } catch {}",
+  "  let published = false;",
+  "  function publishExit() {",
+  "    if (published) return; published = true;",
+  "    try { writeFileSync(exitPath + '.tmp', JSON.stringify({ code, signal, endedAt: Date.now() })); renameSync(exitPath + '.tmp', exitPath); } catch {}",
+  "    setTimeout(() => process.exit(0), 20);",
+  "  }",
+  "  const flushTimer = setTimeout(publishExit, 1000);",
+  "  flushed.then(() => { clearTimeout(flushTimer); publishExit(); });",
+  "}",
+  "child.on('close', (code, signal) => finish(code, signal));",
+  "child.on('error', (e) => { try { err.write('[spawn error] ' + String(e)); } catch {} finish(null, null); });",
+  "for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {",
+  "  process.on(sig, () => { try { process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch {} } });",
+  "}",
+].join('\n');
 
 export interface SessionInput {
   threadId: string;
@@ -70,7 +110,15 @@ export class SessionDaemon {
     this.dir = join(home, 'sessions');
     mkdirSync(this.dir, { recursive: true });
     this.supervisorPath = join(this.dir, 'supervisor.mjs');
-    if (!existsSync(this.supervisorPath)) writeFileSync(this.supervisorPath, SUPERVISOR_SOURCE, { mode: 0o700 });
+    if (!existsSync(this.supervisorPath) || readFileSync(this.supervisorPath, 'utf8') !== SUPERVISOR_SOURCE) {
+      const tmp = this.supervisorPath + '.' + process.pid + '.tmp';
+      try {
+        writeFileSync(tmp, SUPERVISOR_SOURCE, { mode: 0o700 });
+        renameSync(tmp, this.supervisorPath);
+      } finally {
+        try { rmSync(tmp, { force: true }); } catch {}
+      }
+    }
   }
 
   private paths(id: string) {
@@ -135,7 +183,7 @@ export class SessionDaemon {
       const id = f.slice(0, -'.json'.length);
       const rec = this.readRecord(id);
       if (!rec || rec.status !== 'running') continue;
-      if (existsSync(rec.exitPath)) continue;
+      if (existsSync(rec.exitPath) && this.readExit(rec)) continue;
       if (this.alive(rec.supervisorPid)) out.push(rec);
     }
     return out;
@@ -146,34 +194,87 @@ export class SessionDaemon {
     try { process.kill(pid, 0); return true; } catch { return false; }
   }
 
+  private groupAlive(pid: number): boolean {
+    if (!pid) return false;
+    try { process.kill(-pid, 0); return true; } catch { return false; }
+  }
+
+  private readExit(rec: SessionRecord): { code: number | null; endedAt: number } | null {
+    try {
+      const value = JSON.parse(readFileSync(rec.exitPath, 'utf8')) as { code?: unknown; endedAt?: unknown } | null;
+      if (!value || typeof value !== 'object') return null;
+      const code = value.code;
+      const endedAt = value.endedAt;
+      if (code !== null && typeof code !== 'number') return null;
+      if (typeof code === 'number' && !Number.isFinite(code)) return null;
+      if (typeof endedAt !== 'number' || !Number.isFinite(endedAt)) return null;
+      return { code, endedAt };
+    } catch { return null; }
+  }
+
+  private writeExit(rec: SessionRecord, exit: { code: number | null; signal: string | null; error: string; timedOut: boolean; endedAt: number }): void {
+    try {
+      writeFileSync(rec.exitPath + '.tmp', JSON.stringify(exit), { mode: 0o600 });
+      renameSync(rec.exitPath + '.tmp', rec.exitPath);
+    } catch {}
+  }
+
+  private async killAndWait(rec: SessionRecord): Promise<boolean> {
+    this.kill(rec.id);
+    const deadline = Date.now() + 2000;
+    while (Date.now() < deadline && (this.alive(rec.supervisorPid) || this.groupAlive(rec.supervisorPid))) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    if (this.alive(rec.supervisorPid) || this.groupAlive(rec.supervisorPid)) {
+      try { process.kill(-rec.supervisorPid, 'SIGKILL'); }
+      catch { try { process.kill(rec.supervisorPid, 'SIGKILL'); } catch {} }
+      const finalDeadline = Date.now() + 500;
+      while (Date.now() < finalDeadline && (this.alive(rec.supervisorPid) || this.groupAlive(rec.supervisorPid))) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    }
+    if (this.alive(rec.supervisorPid) || this.groupAlive(rec.supervisorPid)) return false;
+    if (!existsSync(rec.exitPath)) {
+      this.writeExit(rec, { code: null, signal: 'SIGKILL', error: 'session timeout', timedOut: true, endedAt: Date.now() });
+    }
+    return true;
+  }
+
   async wait(id: string, timeoutS: number): Promise<SessionWaitResult> {
     const rec = this.readRecord(id);
     if (!rec) throw new Error('会话不存在: ' + id);
     const started = Date.now();
     const deadline = timeoutS > 0 ? started + timeoutS * 1000 : 0;
     let timedOut = false;
+    let terminated = true;
     while (true) {
       if (existsSync(rec.exitPath)) {
-        const exit = JSON.parse(readFileSync(rec.exitPath, 'utf8')) as { code: number | null; endedAt: number };
-        return {
-          stdout: readText(rec.outPath), stderr: readText(rec.errPath),
-          exitCode: typeof exit.code === 'number' ? exit.code : null,
-          timedOut: false, elapsedMs: Math.max(0, exit.endedAt - rec.startedAt),
-        };
+        const exit = this.readExit(rec);
+        if (exit) {
+          return {
+            stdout: readText(rec.outPath),
+            stderr: readText(rec.errPath),
+            exitCode: exit.code,
+            timedOut: false, elapsedMs: Math.max(0, exit.endedAt - rec.startedAt),
+          };
+        }
+        if (!this.alive(rec.supervisorPid)) {
+          return { stdout: readText(rec.outPath), stderr: readText(rec.errPath) + '\n[退出标记损坏]', exitCode: null, timedOut: false, elapsedMs: Date.now() - rec.startedAt };
+        }
       }
       if (!this.alive(rec.supervisorPid)) {
         return { stdout: readText(rec.outPath), stderr: readText(rec.errPath) + '\n[supervisor 已退出且未写退出标记]', exitCode: null, timedOut: false, elapsedMs: Date.now() - rec.startedAt };
       }
-      if (deadline && Date.now() >= deadline) { timedOut = true; this.kill(id); break; }
+      if (deadline && Date.now() >= deadline) {
+        timedOut = true;
+        terminated = await this.killAndWait(rec);
+        break;
+      }
       await new Promise((r) => setTimeout(r, 50));
     }
-    const grace = Date.now() + 2000;
-    while (Date.now() < grace && !existsSync(rec.exitPath)) await new Promise((r) => setTimeout(r, 50));
-    let exitCode: number | null = null;
-    if (existsSync(rec.exitPath)) {
-      try { exitCode = (JSON.parse(readFileSync(rec.exitPath, 'utf8')) as { code: number | null }).code ?? null; } catch {}
-    }
-    return { stdout: readText(rec.outPath), stderr: readText(rec.errPath), exitCode, timedOut, elapsedMs: Date.now() - rec.startedAt };
+    const exit = existsSync(rec.exitPath) ? this.readExit(rec) : null;
+    const stderr = readText(rec.errPath) + (!terminated ? '\n[supervisor 终止未确认]' : exit ? '' : '\n[退出标记缺失或损坏]');
+    return { stdout: readText(rec.outPath), stderr, exitCode: exit?.code ?? null, timedOut, elapsedMs: Date.now() - rec.startedAt };
   }
 
   kill(id: string): void {
@@ -251,7 +352,7 @@ export class SessionDaemon {
       if (!f.endsWith('.json') || f.endsWith('.exit.json') || f === 'supervisor.mjs') continue;
       const rec = this.readRecord(f.slice(0, -'.json'.length));
       if (!rec) continue;
-      const runtimeStatus = existsSync(rec.exitPath) ? 'exited' : (this.alive(rec.supervisorPid) ? 'running' : 'lost');
+      const runtimeStatus = (existsSync(rec.exitPath) && this.readExit(rec)) ? 'exited' : (this.alive(rec.supervisorPid) ? 'running' : 'lost');
       let outputBytes = 0;
       try { outputBytes = statSync(rec.outPath).size; } catch { /* 已清理 */ }
       out.push({ ...rec, runtimeStatus, outputBytes });
@@ -264,14 +365,57 @@ export class SessionDaemon {
   output(id: string, offset = 0, limit = 64 * 1024): { status: 'running' | 'exited' | 'lost'; text: string; nextOffset: number; size: number; eof: boolean } {
     const rec = this.readRecord(id);
     if (!rec) throw new Error('会话不存在: ' + id);
-    const status = existsSync(rec.exitPath) ? 'exited' : (this.alive(rec.supervisorPid) ? 'running' : 'lost');
+    const status = (existsSync(rec.exitPath) && this.readExit(rec)) ? 'exited' : (this.alive(rec.supervisorPid) ? 'running' : 'lost');
+    const pageLimit = Math.max(1, Math.min(256 * 1024, Number.isFinite(limit) ? Math.floor(limit) : 64 * 1024));
+    const requestedOffset = Number.isFinite(offset) ? Math.max(0, Math.floor(offset)) : 0;
+    let size = 0;
+    let base = 0;
+    let rawStart = 0;
     let buf = Buffer.alloc(0);
-    try { buf = readFileSync(rec.outPath); } catch { /* 无输出 */ }
-    const start = Math.max(0, Math.min(buf.length, offset));
-    const end = Math.max(start, Math.min(buf.length, start + Math.max(1, Math.min(256 * 1024, limit))));
+    let fd: number | null = null;
+    try {
+      fd = openSync(rec.outPath, 'r');
+      size = fstatSync(fd).size;
+      rawStart = Math.min(size, requestedOffset);
+      const rawEnd = Math.min(size, rawStart + pageLimit);
+      base = Math.max(0, rawStart - 3);
+      const readEnd = Math.min(size, rawEnd + 3);
+      const length = Math.max(0, readEnd - base);
+      buf = Buffer.alloc(length);
+      let read = 0;
+      while (read < length) {
+        const n = readSync(fd, buf, read, length - read, base + read);
+        if (n === 0) break;
+        read += n;
+      }
+      buf = buf.subarray(0, read);
+    } catch {
+      buf = Buffer.alloc(0);
+      base = 0;
+      rawStart = 0;
+    }
+    finally {
+      if (fd !== null) { try { closeSync(fd); } catch {} }
+    }
+    let start = Math.max(0, Math.min(buf.length, rawStart - base));
+    while (start < buf.length && isUtf8Continuation(buf[start])) start++;
+    let end = Math.max(start, Math.min(buf.length, start + pageLimit));
+    if (end < buf.length) {
+      while (end < buf.length && isUtf8Continuation(buf[end])) end++;
+    }
+    let decodeEnd = end;
+    if (base + buf.length >= size && end === buf.length && end > 0) {
+      const codePointStart = utf8CodePointStart(buf, end);
+      const expected = utf8CodePointLength(buf[codePointStart]);
+      if (end - codePointStart < expected) {
+        decodeEnd = codePointStart;
+        if (status === 'running') end = codePointStart;
+      }
+    }
+    const nextOffset = base + end;
     return {
-      status, text: buf.subarray(start, end).toString('utf8'),
-      nextOffset: end, size: buf.length, eof: end >= buf.length && status !== 'running',
+      status, text: buf.subarray(start, decodeEnd).toString('utf8'),
+      nextOffset, size, eof: nextOffset >= size && status !== 'running',
     };
   }
 
@@ -290,4 +434,22 @@ export class SessionDaemon {
 
 function readText(p: string): string {
   try { return readFileSync(p, 'utf8'); } catch { return ''; }
+}
+
+function isUtf8Continuation(byte: number): boolean {
+  return (byte & 0xc0) === 0x80;
+}
+
+function utf8CodePointLength(byte: number): number {
+  if (byte <= 0x7f) return 1;
+  if (byte >= 0xc2 && byte <= 0xdf) return 2;
+  if (byte >= 0xe0 && byte <= 0xef) return 3;
+  if (byte >= 0xf0 && byte <= 0xf4) return 4;
+  return 1;
+}
+
+function utf8CodePointStart(buf: Buffer, end: number): number {
+  let start = end;
+  while (start > 0 && isUtf8Continuation(buf[start - 1])) start--;
+  return Math.max(0, start - 1);
 }

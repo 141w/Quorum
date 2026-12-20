@@ -8,9 +8,9 @@
  * - wake.run：重新拉起一次委派回合（Hub 崩溃后补跑）。
  * - quorum.action：通知群主执行一次已记录的动作。
  */
-import type { EventSink } from './event-sink.js';
+import { MAX_EFFECT_ATTEMPTS, type EventSink } from './event-sink.js';
 
-export const MAX_EFFECT_ATTEMPTS = 5;
+export { MAX_EFFECT_ATTEMPTS } from './event-sink.js';
 
 export interface EffectHandlers {
   'wake.run'?: (payload: Record<string, unknown>) => Promise<void> | void;
@@ -29,8 +29,8 @@ export interface DrainResult {
  * 没有对应 handler 的意图直接跳过（不算失败），便于灰度接入。
  */
 export async function drainOnce(sink: EventSink, handlers: EffectHandlers, batch = 10): Promise<DrainResult> {
-  const pending = sink.listPendingEffects(batch);
-  const out: DrainResult = { attempted: 0, done: 0, failed: 0, deadLettered: 0 };
+  const pending = sink.listRunnableEffects(batch);
+  const out: DrainResult = { attempted: 0, done: 0, failed: 0, deadLettered: sink.countDeadLetteredEffects() };
   for (const eff of pending) {
     const handler = (handlers as Record<string, ((p: Record<string, unknown>) => Promise<void> | void) | undefined>)[eff.kind];
     if (!handler) continue;
@@ -51,7 +51,7 @@ export async function drainOnce(sink: EventSink, handlers: EffectHandlers, batch
 }
 
 export interface WorkerHandle {
-  stop: () => void;
+  stop: () => Promise<void>;
   drainNow: () => Promise<DrainResult>;
 }
 
@@ -60,17 +60,27 @@ export function startEffectWorker(sink: EventSink, handlers: EffectHandlers, opt
   const intervalMs = opts.intervalMs ?? 2000;
   const batch = opts.batch ?? 10;
   let stopped = false;
-  let running = false;
+  let inFlight: Promise<DrainResult> | null = null;
+  const drain = (): Promise<DrainResult> => {
+    if (inFlight) return inFlight;
+    const wrapped = drainOnce(sink, handlers, batch).finally(() => {
+      if (inFlight === wrapped) inFlight = null;
+    });
+    inFlight = wrapped;
+    return wrapped;
+  };
   const timer = setInterval(() => {
-    if (stopped || running) return;
-    running = true;
-    void drainOnce(sink, handlers, batch)
-      .catch(() => { /* 单批失败不影响下一轮 */ })
-      .finally(() => { running = false; });
+    if (stopped) return;
+    void drain()
+      .catch(() => { /* 单批失败不影响下一轮 */ });
   }, intervalMs);
   timer.unref?.();
   return {
-    stop: () => { stopped = true; clearInterval(timer); },
-    drainNow: () => drainOnce(sink, handlers, batch),
+    stop: async () => {
+      stopped = true;
+      clearInterval(timer);
+      await inFlight?.catch(() => {});
+    },
+    drainNow: drain,
   };
 }

@@ -6,7 +6,7 @@
  */
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { WakeSpec } from './types.js';
 import { satisfies } from './semver.js';
@@ -35,6 +35,18 @@ const LOCK_NAME = 'plugins-lock.json';
 // join(pluginRoot(home), installId) 后 rmSync(recursive, force)，
 // manifest.id='..' 直接把整个 Hub home（token + store）删掉。
 const ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
+const INSTALL_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._@-]*$/;
+
+function pluginInstallDir(home: string, installId: string): string {
+  if (!INSTALL_ID_PATTERN.test(installId) || installId.includes('..')) throw new Error('installId 非法: ' + installId);
+  const root = resolve(pluginRoot(home));
+  const dir = resolve(root, installId);
+  const rel = relative(root, dir);
+  if (!rel || rel === '.' || isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep)) {
+    throw new Error('插件目录越界: ' + dir);
+  }
+  return dir;
+}
 
 export function pluginRoot(home: string): string {
   return join(home, 'plugins');
@@ -88,7 +100,7 @@ export function readManifest(dir: string): PluginManifestShape {
   return JSON.parse(raw) as PluginManifestShape;
 }
 
-function entryRelPath(manifest: PluginManifestShape): string | null {
+function entryRel(manifest: PluginManifestShape): string | null {
   if (!manifest.entry) return null;
   const targets = manifest.entry.targets;
   if (targets && Object.keys(targets).length > 0) {
@@ -96,6 +108,74 @@ function entryRelPath(manifest: PluginManifestShape): string | null {
     return targets[key] ?? null;
   }
   return manifest.entry.command ?? null;
+}
+
+function resolveEntryPath(dir: string, manifest: PluginManifestShape): string | null {
+  const rel = entryRel(manifest);
+  if (!rel) return null;
+  if (typeof rel !== 'string' || isAbsolute(rel)) throw new Error('entry 必须是插件目录内的相对路径: ' + String(rel));
+  const root = resolve(dir);
+  const candidate = resolve(root, rel);
+  const relPath = relative(root, candidate);
+  if (!relPath || relPath === '.' || isAbsolute(relPath) || relPath === '..' || relPath.startsWith('..' + sep)) {
+    throw new Error('entry 路径越界: ' + rel);
+  }
+  let realRoot: string;
+  let realEntry: string;
+  try {
+    realRoot = realpathSync(root);
+    realEntry = realpathSync(candidate);
+  } catch { throw new Error('entry 不存在或不可解析: ' + rel); }
+  const realRel = relative(realRoot, realEntry);
+  if (!realRel || realRel === '.' || isAbsolute(realRel) || realRel === '..' || realRel.startsWith('..' + sep)) {
+    throw new Error('entry 链接越界: ' + rel);
+  }
+  return realEntry;
+}
+
+function inspectPlugin(
+  dir: string,
+  expectedId: string,
+  options: { hubVersion?: string } = {},
+): { manifest: PluginManifestShape; manifestSha256: string; entrySha256: string } {
+  const manifest = readManifest(dir);
+  if (!ID_PATTERN.test(String(manifest.id ?? ''))) throw new Error('插件 id 非法: ' + String(manifest.id));
+  if (manifest.id !== expectedId) throw new Error('目录名与 plugin.json 的 id 不一致');
+  if (typeof manifest.runtime !== 'string' || !ID_PATTERN.test(manifest.runtime)) throw new Error('插件 runtime 非法: ' + String(manifest.runtime));
+  if (options.hubVersion && manifest.engines?.quorum && !satisfies(options.hubVersion, manifest.engines.quorum)) {
+    throw new Error('插件要求 Quorum ' + manifest.engines.quorum + '，当前 ' + options.hubVersion + ' 不满足');
+  }
+  const entryPath = resolveEntryPath(dir, manifest);
+  if (Array.isArray(manifest.capabilities) && manifest.capabilities.includes('status')) {
+    const hasProbe = Boolean(manifest.probe && manifest.probe.path);
+    if (!entryPath && !hasProbe) throw new Error('capabilities 含 status 时必须声明 entry 或 probe');
+  }
+  return {
+    manifest,
+    manifestSha256: sha256File(join(dir, 'plugin.json')),
+    entrySha256: entryPath ? sha256File(entryPath) : '',
+  };
+}
+
+function makeLockEntry(
+  home: string,
+  installId: string,
+  inspected: { manifest: PluginManifestShape; manifestSha256: string; entrySha256: string },
+  overrideBuiltin?: boolean,
+): PluginLockEntry {
+  const manifest = inspected.manifest;
+  const entry: PluginLockEntry = {
+    id: manifest.id,
+    ...(installId !== manifest.id ? { installId } : {}),
+    version: manifest.version,
+    manifestSha256: inspected.manifestSha256,
+    entrySha256: inspected.entrySha256,
+    permissions: manifest.permissions ?? {},
+    webUrl: manifest.native?.web?.url ?? '',
+    order: readLock(home).plugins.length,
+  };
+  if (overrideBuiltin) entry.overrideBuiltin = true;
+  return entry;
 }
 
 export interface PluginListRow {
@@ -120,7 +200,7 @@ export function listPlugins(home: string): PluginListRow[] {
   const rows: PluginListRow[] = [];
   for (const name of readdirSync(root)) {
     const dir = join(root, name);
-    if (!statSync(dir).isDirectory()) continue;
+    if (!lstatSync(dir).isDirectory()) continue;
     if (!existsSync(join(dir, 'plugin.json'))) continue;
     let manifest: PluginManifestShape;
     try { manifest = readManifest(dir); } catch { rows.push({ id: name, runtime: '', version: '', trusted: false, reason: 'plugin.json 解析失败' }); continue; }
@@ -128,10 +208,10 @@ export function listPlugins(home: string): PluginListRow[] {
     if (!locked) { rows.push({ id: manifest.id, runtime: manifest.runtime, version: manifest.version, trusted: false, reason: '未信任' }); continue; }
     const manifestHash = sha256File(join(dir, 'plugin.json'));
     if (manifestHash !== locked.manifestSha256) { rows.push({ id: manifest.id, runtime: manifest.runtime, version: manifest.version, trusted: false, reason: 'manifest 已变更' }); continue; }
-    const rel = entryRelPath(manifest);
-    if (rel) {
-      const entryPath = join(dir, rel);
-      if (!existsSync(entryPath)) { rows.push({ id: manifest.id, runtime: manifest.runtime, version: manifest.version, trusted: false, reason: 'entry 缺失' }); continue; }
+    let entryPath: string | null;
+    try { entryPath = resolveEntryPath(dir, manifest); }
+    catch (err) { rows.push({ id: manifest.id, runtime: manifest.runtime, version: manifest.version, trusted: false, reason: String((err as Error).message || err) }); continue; }
+    if (entryPath) {
       if (sha256File(entryPath) !== locked.entrySha256) { rows.push({ id: manifest.id, runtime: manifest.runtime, version: manifest.version, trusted: false, reason: 'entry 已变更' }); continue; }
     }
     rows.push({ id: manifest.id, runtime: manifest.runtime, version: manifest.version, trusted: true, active: locked.active === true, installId: locked.installId });
@@ -142,36 +222,11 @@ export function listPlugins(home: string): PluginListRow[] {
 export function trustPlugin(home: string, id: string, options: { overrideBuiltin?: boolean; hubVersion?: string; installId?: string } = {}): PluginLockEntry {
   if (!ID_PATTERN.test(id)) throw new Error('插件 id 非法: ' + id);
   const installId = options.installId ?? id;
-  if (!/^[a-zA-Z0-9._@-]+$/.test(installId)) throw new Error('installId 非法: ' + installId);
-  const dir = join(pluginRoot(home), installId);
+  const dir = pluginInstallDir(home, installId);
   if (!existsSync(join(dir, 'plugin.json'))) throw new Error('找不到插件: ' + dir);
-  const manifest = readManifest(dir);
-  if (manifest.id !== id) throw new Error('目录名与 plugin.json 的 id 不一致');
-  if (options.hubVersion && manifest.engines?.quorum && !satisfies(options.hubVersion, manifest.engines.quorum)) {
-    throw new Error('插件要求 Quorum ' + manifest.engines.quorum + '，当前 ' + options.hubVersion + ' 不满足');
-  }
-  const rel = entryRelPath(manifest);
-  let entryHash = '';
-  if (manifest.capabilities.includes('status')) {
-    const hasProbe = Boolean(manifest.probe && manifest.probe.path);
-    if (!rel && !hasProbe) throw new Error('capabilities 含 status 时必须声明 entry 或 probe');
-    if (rel) {
-      const entryPath = join(dir, rel);
-      if (!existsSync(entryPath)) throw new Error('entry 不存在: ' + entryPath);
-      entryHash = sha256File(entryPath);
-    }
-  }
-  const entry: PluginLockEntry = {
-    id: manifest.id,
-    ...(installId !== id ? { installId } : {}),
-    version: manifest.version,
-    manifestSha256: sha256File(join(dir, 'plugin.json')),
-    entrySha256: entryHash,
-    permissions: manifest.permissions ?? {},
-    webUrl: manifest.native?.web?.url ?? '',
-    order: readLock(home).plugins.length,
-  };
-  if (options.overrideBuiltin) entry.overrideBuiltin = true;
+  if (!lstatSync(dir).isDirectory()) throw new Error('插件目录不是真实目录: ' + dir);
+  const inspected = inspectPlugin(dir, id, options);
+  const entry = makeLockEntry(home, installId, inspected, options.overrideBuiltin);
   const lock = readLock(home);
   const next = lock.plugins.filter((row) => (row.installId ?? row.id) !== (entry.installId ?? entry.id));
   next.push(entry);
@@ -213,19 +268,12 @@ export function removePlugin(
   // 原来只在「该 id 已无任何记录」时删 pluginRoot/id，
   // 导致按 installId 单删时那个版本的目录永远残留（listPlugins 会报未信任）。
   const removedRows = lock.plugins.filter((row) => !next.includes(row));
+  const dirs = new Set<string>();
+  for (const row of removedRows) dirs.add(pluginInstallDir(home, row.installId ?? row.id));
+  if (!next.some((row) => row.id === id)) dirs.add(pluginInstallDir(home, id));
   if (next.length !== before) writeLock(home, { version: 1, plugins: next });
   if (!options.keepFiles) {
-    for (const row of removedRows) {
-      const installId = (row as { installId?: string }).installId;
-      const dirName = installId && installId !== id ? installId : id;
-      const dir = join(pluginRoot(home), dirName);
-      if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
-    }
-    // 该 id 已无任何记录时，把以 id 命名的目录也清掉（兼容旧布局）。
-    if (!next.some((row) => row.id === id)) {
-      const dir = join(pluginRoot(home), id);
-      if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
-    }
+    for (const dir of dirs) if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
   }
   return next.length !== before;
 }
@@ -262,16 +310,6 @@ export interface TrustedPlugin {
   dir: string;
 }
 
-function entryRel(manifest: PluginManifestShape): string | null {
-  if (!manifest.entry) return null;
-  const targets = manifest.entry.targets;
-  if (targets && Object.keys(targets).length > 0) {
-    const key = process.platform === 'darwin' ? 'darwin-' + (process.arch === 'arm64' ? 'arm64' : 'x64') : process.platform + '-' + process.arch;
-    return targets[key] ?? null;
-  }
-  return manifest.entry.command ?? null;
-}
-
 function permissionsSame(a: Record<string, unknown> | undefined, b: unknown): boolean {
   if (b === undefined || b === null) return true;
   const canon = (v: unknown): string => {
@@ -288,7 +326,8 @@ export function loadTrustedPlugins(home: string): TrustedPlugin[] {
   if (!existsSync(root)) return [];
   const revoked = new Set<string>();
   try {
-    const cache = JSON.parse(readFileSync(join(home, 'plugins-index.json'), 'utf8')) as { index?: { revoked?: Array<{ id?: string; version?: string }> } };
+    const cache = JSON.parse(readFileSync(join(home, 'plugins-index.json'), 'utf8')) as { verified?: boolean; index?: { revoked?: Array<{ id?: string; version?: string }> } };
+    if (cache.verified !== true) throw new Error('忽略未验证索引缓存');
     for (const r of cache.index?.revoked ?? []) {
       if (typeof r.id === 'string') revoked.add(r.id + '\u0000' + (r.version ?? ''));
     }
@@ -303,20 +342,22 @@ export function loadTrustedPlugins(home: string): TrustedPlugin[] {
   for (const name of readdirSync(root)) {
     if (!/^[a-zA-Z0-9._-]+(@[a-zA-Z0-9._-]+)?$/.test(name)) continue;
     const dir = join(root, name);
-    try { if (!statSync(dir).isDirectory()) continue; } catch { continue; }
+    try { if (!lstatSync(dir).isDirectory()) continue; } catch { continue; }
     const manifestPath = join(dir, 'plugin.json');
     if (!existsSync(manifestPath)) continue;
     let manifest: PluginManifestShape;
     try { manifest = readManifest(dir); } catch { continue; }
-    if ((manifest.id !== name && name !== manifest.id + '@' + manifest.version) || !ID_PATTERN.test(manifest.runtime)) continue;
+    if ((manifest.id !== name && name !== manifest.id + '@' + manifest.version) || typeof manifest.runtime !== 'string' || !ID_PATTERN.test(manifest.runtime)) continue;
     if (revoked.has(manifest.id + '\u0000' + (manifest.version ?? '')) || revoked.has(manifest.id + '\u0000')) continue;
     const locked = byId.get(name) ?? byId.get(manifest.id);
     if (!locked || locked.version !== manifest.version) continue;
+    if (locked.disabled) continue;
     if (sha256File(manifestPath) !== locked.manifestSha256) continue;
-    const rel = entryRel(manifest);
-    if (rel) {
-      const entryPath = join(dir, rel);
-      if (!existsSync(entryPath) || sha256File(entryPath) !== locked.entrySha256) continue;
+    let entryPath: string | null;
+    try { entryPath = resolveEntryPath(dir, manifest); }
+    catch { continue; }
+    if (entryPath) {
+      if (sha256File(entryPath) !== locked.entrySha256) continue;
     }
     const webUrl = (manifest.native?.web as { url?: string } | undefined)?.url ?? '';
     if (webUrl !== (locked.webUrl ?? '')) continue;
@@ -355,27 +396,37 @@ export function addPlugin(home: string, sourceDir: string, options: { force?: bo
   const manifest = readManifest(sourceDir);
   if (!ID_PATTERN.test(manifest.id)) throw new Error('插件 id 非法: ' + manifest.id);
   const installId = options.installId ?? manifest.id;
-  // installId 是目录名，必须再过一层：它可能来自 --install-id 参数。
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9._@-]*$/.test(installId) || installId.includes('..')) {
-    throw new Error('installId 非法: ' + installId);
-  }
-  const target = join(pluginRoot(home), installId);
-  // 双保险：解析后必须仍在 plugins 目录内。
-  const rootResolved = resolve(pluginRoot(home));
-  const targetResolved = resolve(target);
-  const relTarget = relative(rootResolved, targetResolved);
-  // path.relative 按当前平台分隔符工作；不能用 startsWith(root + '/')，
-  // 那会在 Windows 因反斜杠把所有有效目录都误拒。
-  if (!relTarget || relTarget === '.' || isAbsolute(relTarget) || relTarget === '..' || relTarget.startsWith('..' + sep)) {
-    throw new Error('插件目录越界: ' + target);
-  }
-  const sourceResolved = sourceDir.replace(/\/+$/, '');
-  if (sourceResolved === target) return trustPlugin(home, manifest.id, { overrideBuiltin: options.overrideBuiltin, hubVersion: options.hubVersion, installId });
+  const target = pluginInstallDir(home, installId);
+  if (resolve(sourceDir) === resolve(target)) return trustPlugin(home, manifest.id, { overrideBuiltin: options.overrideBuiltin, hubVersion: options.hubVersion, installId });
   if (existsSync(target) && !options.force) throw new Error('插件已存在: ' + target + '（用 --force 覆盖）');
   mkdirSync(pluginRoot(home), { recursive: true });
-  if (existsSync(target)) rmSync(target, { recursive: true, force: true });
-  cpSync(sourceDir, target, { recursive: true });
-  return trustPlugin(home, manifest.id, { overrideBuiltin: options.overrideBuiltin, hubVersion: options.hubVersion, installId });
+
+  // 先复制到 staging 并完整验证，成功后才替换旧目录；无效源不能毁掉已安装插件。
+  const tempRoot = mkdtempSync(join(pluginRoot(home), '.staging-'));
+  const staging = join(tempRoot, 'plugin');
+  const backup = join(pluginRoot(home), '.backup-' + process.pid + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8));
+  let movedOld = false;
+  let installed = false;
+  try {
+    cpSync(sourceDir, staging, { recursive: true, dereference: true });
+    const inspected = inspectPlugin(staging, manifest.id, options);
+    const entry = makeLockEntry(home, installId, inspected, options.overrideBuiltin);
+    if (existsSync(target)) { renameSync(target, backup); movedOld = true; }
+    renameSync(staging, target);
+    installed = true;
+    const lock = readLock(home);
+    const next = lock.plugins.filter((row) => (row.installId ?? row.id) !== (entry.installId ?? entry.id));
+    next.push(entry);
+    writeLock(home, { version: 1, plugins: next });
+    if (movedOld) { try { rmSync(backup, { recursive: true, force: true }); } catch { /* 新插件已生效，备份清理失败不回滚 */ } }
+    return entry;
+  } catch (err) {
+    if (installed) rmSync(target, { recursive: true, force: true });
+    if (movedOld && existsSync(backup)) renameSync(backup, target);
+    throw err;
+  } finally {
+    rmSync(tempRoot, { recursive: true, force: true });
+  }
 }
 export interface PluginSignatureCheck {
   applicable: boolean;

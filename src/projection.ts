@@ -4,7 +4,7 @@
  * 投影是可丢弃的：删掉投影行后调用 rebuildProjections() 能还原同样的委派状态与任务图。
  * 事件日志本身永不重建，它才是事实源。
  */
-import type { Delegation, Message, Thread } from './types.js';
+import type { Delegation, Message, MessageSource, Thread } from './types.js';
 import type { Store } from './store.js';
 import type { EventSink } from './event-sink.js';
 
@@ -31,11 +31,11 @@ function toDelegation(payload: Record<string, unknown>): Delegation {
     status: String(payload.status) as Delegation['status'],
     clientRequestId: payload.clientRequestId == null ? null : String(payload.clientRequestId),
     sessionId: payload.sessionId == null ? null : String(payload.sessionId),
-    outputJson: null,
-    outputError: null,
+    outputJson: payload.outputJson == null ? null : String(payload.outputJson),
+    outputError: payload.outputError == null ? null : String(payload.outputError),
     worktreePath: payload.worktreePath == null ? null : String(payload.worktreePath),
     worktreeBase: payload.worktreeBase == null ? null : String(payload.worktreeBase),
-    pendingQuestionJson: null,
+    pendingQuestionJson: payload.pendingQuestionJson == null ? null : String(payload.pendingQuestionJson),
     host: payload.host == null ? null : String(payload.host),
     outputSchemaJson: payload.outputSchemaJson == null ? null : String(payload.outputSchemaJson),
     tokensUsed: Number(payload.tokensUsed ?? 0),
@@ -45,13 +45,23 @@ function toDelegation(payload: Record<string, unknown>): Delegation {
 }
 
 /**
- * 重放事件。默认不删除现有投影行（upsert 语义），传 reset=true 才先清空由事件派生出来的委派行。
+ * 重放事件。默认不删除现有投影行（upsert 语义），传 reset=true 只清空委派投影，保留线程元数据。
  * 不碰 messages / events 审计表：那些不是决策投影。
  */
 export function rebuildProjections(store: Store, sink: EventSink, opts: { fromSeq?: number; reset?: boolean } = {}): RebuildResult {
   const fromSeq = opts.fromSeq ?? 0;
   if (opts.reset) store.db.exec('DELETE FROM delegations');
-  const events = sink.listDecisionEvents(fromSeq, 100000);
+  const events: ReturnType<EventSink['listDecisionEvents']> = [];
+  let cursor = fromSeq;
+  while (true) {
+    const page = sink.listDecisionEvents(cursor, 1000);
+    if (page.length === 0) break;
+    events.push(...page);
+    const next = page[page.length - 1].seq;
+    if (next <= cursor) throw new Error('事件重放游标未推进: ' + cursor);
+    cursor = next;
+    if (page.length < 1000) break;
+  }
   let delegations = 0;
   let threads = 0;
   const seen = new Set<string>();
@@ -63,6 +73,8 @@ export function rebuildProjections(store: Store, sink: EventSink, opts: { fromSe
         store.updateDelegation(d.id, {
           status: d.status, sessionId: d.sessionId, worktreePath: d.worktreePath,
           host: d.host, tokensUsed: d.tokensUsed, updatedAt: d.updatedAt,
+          outputJson: d.outputJson, outputError: d.outputError,
+          pendingQuestionJson: d.pendingQuestionJson, outputSchemaJson: d.outputSchemaJson,
         });
       } else {
         store.insertDelegation(d);
@@ -81,6 +93,8 @@ export function rebuildProjections(store: Store, sink: EventSink, opts: { fromSe
         tokensUsed: e.payload.tokensUsed === undefined ? undefined : Number(e.payload.tokensUsed),
         outputJson: e.payload.outputJson === undefined ? undefined : (e.payload.outputJson == null ? null : String(e.payload.outputJson)),
         outputError: e.payload.outputError === undefined ? undefined : (e.payload.outputError == null ? null : String(e.payload.outputError)),
+        pendingQuestionJson: e.payload.pendingQuestionJson === undefined ? undefined : (e.payload.pendingQuestionJson == null ? null : String(e.payload.pendingQuestionJson)),
+        outputSchemaJson: e.payload.outputSchemaJson === undefined ? undefined : (e.payload.outputSchemaJson == null ? null : String(e.payload.outputSchemaJson)),
         updatedAt: String(e.payload.updatedAt ?? e.createdAt),
       });
       continue;
@@ -92,26 +106,33 @@ export function rebuildProjections(store: Store, sink: EventSink, opts: { fromSe
   const prevHook = store.onMessageInserted;
   store.onMessageInserted = null;
   let messages = 0;
-  for (const e of events) {
-    if (e.kind !== 'thread.message') continue;
-    const p = e.payload;
-    const id = String(p.id ?? '');
-    const threadId = String(p.threadId ?? '');
-    if (!id || !threadId) continue;
-    // 幂等：消息 id 是主键，重放已存在的消息直接跳过（不覆盖人工修改）。
-    const exists = store.db.prepare('SELECT 1 FROM messages WHERE id = ?').get(id);
-    if (exists) continue;
-    store.insertMessage({
-      id, threadId, from: String(p.from ?? ''), to: Array.isArray(p.to) ? (p.to as string[]) : [],
-      type: String(p.type ?? 'note') as Message['type'],
-      text: String(p.text ?? ''),
-      context: (p.context ?? null) as Message['context'],
-      hop: Number(p.hop ?? 1), status: 'answered', createdAt: String(p.createdAt ?? e.createdAt),
+  try {
+    store.transaction(() => {
+      for (const e of events) {
+        if (e.kind !== 'thread.message') continue;
+        const p = e.payload;
+        const id = String(p.id ?? '');
+        const threadId = String(p.threadId ?? '');
+        if (!id || !threadId) continue;
+        // 幂等：消息 id 是主键，重放已存在的消息直接跳过（不覆盖人工修改）。
+        const exists = store.db.prepare('SELECT 1 FROM messages WHERE id = ?').get(id);
+        if (exists) continue;
+        store.insertMessage({
+          id, threadId, from: String(p.from ?? ''), to: Array.isArray(p.to) ? (p.to as string[]) : [],
+          type: String(p.type ?? 'note') as Message['type'],
+          text: String(p.text ?? ''),
+          context: (p.context ?? null) as Message['context'],
+          hop: Number(p.hop ?? 1), status: String(p.status ?? 'answered') as Message['status'],
+          externalId: p.externalId == null ? undefined : String(p.externalId),
+          source: p.source == null ? undefined : String(p.source) as MessageSource,
+          createdAt: String(p.createdAt ?? e.createdAt),
+        });
+        messages++;
+      }
     });
-    messages++;
+  } finally {
+    store.onMessageInserted = prevHook;
   }
-
-  store.onMessageInserted = prevHook;
 
   // 群主动作投影：按事件 seq 幂等 upsert，重建后可查询历史动作。
   let actions = 0;

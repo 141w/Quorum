@@ -3,9 +3,10 @@
  * 默认使用 HTTP /mcp；claude / opencode 可用 --transport stdio 兼容老客户端。
  * 全部支持：写入前备份、--dry-run 预览、一键回滚。
  */
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { Agent } from './types.js';
 
 export type InstallTarget = 'dsh' | 'claude' | 'codex' | 'opencode';
@@ -19,9 +20,14 @@ const CLAUDE_KEYS = ['quorum', ...CLAUDE_LEGACY_KEYS];
 const OPENCODE_LEGACY_KEYS = ['agenthub'];
 const REDACTED = '<由 agent-hub install 写入，不在此展示>';
 
-/** F27: 每个 Agent 独立的 MCP key；agent id 已限制为 [A-Za-z0-9._-]，点号换成连字符更通用。 */
+/** F27: 每个 Agent 独立的 MCP key；安全 id 保持可读，其余 UTF-8 字节固定宽度转义，保证单射。 */
 export function agentMcpKey(agentId: string): string {
-  return 'quorum-' + String(agentId || 'default').replace(/[^A-Za-z0-9_-]/g, '-');
+  const raw = String(agentId ?? '');
+  if (!raw) throw new Error('agent id 不能为空');
+  return 'quorum-' + Array.from(Buffer.from(raw, 'utf8'), (byte) => {
+    const char = String.fromCharCode(byte);
+    return /[A-Za-z0-9_-]/.test(char) ? char : '%' + byte.toString(16).padStart(2, '0').toUpperCase();
+  }).join('');
 }
 
 /** dsh 插件 id：quorum-xxx → agent-hub-xxx；legacy quorum/agenthub 保留原名。 */
@@ -87,7 +93,34 @@ export interface InstallResult {
 function backupFile(path: string): string {
   const bak = path + '.bak-agenthub-' + Date.now();
   copyFileSync(path, bak);
+  chmodSync(bak, 0o600);
   return bak;
+}
+
+function writePrivateFile(path: string, content: string): void {
+  if (existsSync(path)) chmodSync(path, 0o600);
+  writeFileSync(path, content, { mode: 0o600 });
+  chmodSync(path, 0o600);
+}
+
+function parseJsonObject(file: string, text: string): Record<string, unknown> {
+  let value: unknown;
+  try { value = JSON.parse(text); } catch {
+    throw new Error(file + ' 不是合法 JSON；已保留原文件，未写入 MCP 配置');
+  }
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(file + ' 顶层必须是 JSON 对象；已保留原文件，未写入 MCP 配置');
+  }
+  return value as Record<string, unknown>;
+}
+
+function jsonObjectField(root: Record<string, unknown>, key: string, file: string): Record<string, unknown> {
+  const value = root[key];
+  if (value === undefined) return {};
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(file + ' 的 ' + key + ' 必须是 JSON 对象；已保留原文件，未写入 MCP 配置');
+  }
+  return value as Record<string, unknown>;
 }
 
 function httpMcpUrl(opts: InstallOptions): string {
@@ -134,16 +167,16 @@ function dshItemLines(opts: InstallOptions): string[] {
   const key = agentMcpKey(opts.agent.id);
   return [
     '- insert:',
-    '    - id: ' + dshPluginId(key),
-    "      name: '@deepseek-ai/dsh-mcp-client'",
+    '    - id: ' + JSON.stringify(dshPluginId(key)),
+    '      name: ' + JSON.stringify('@deepseek-ai/dsh-mcp-client'),
     '      config:',
-    '        serverName: ' + key,
-    '        transport: stdio',
-    "        command: '" + process.execPath + "'",
-    "        args: ['" + shimPath() + "']",
-    '        env:',
-    "          AGENT_HUB_URL: '" + opts.hubUrl + "'",
-    "          AGENT_HUB_TOKEN: '" + opts.agent.token + "'",
+    '        serverName: ' + JSON.stringify(key),
+    '        transport: ' + JSON.stringify('stdio'),
+    '        command: ' + JSON.stringify(process.execPath),
+    '        args: [' + JSON.stringify(shimPath()) + ']',
+    '      env:',
+    '          AGENT_HUB_URL: ' + JSON.stringify(opts.hubUrl),
+    '          AGENT_HUB_TOKEN: ' + JSON.stringify(opts.agent.token),
   ];
 }
 
@@ -170,9 +203,16 @@ function dshPartition(text: string): { text: string; items: Map<string, string[]
       j++;
     }
     const chunk = lines.slice(i, j);
-    // 按 - id: 行切分：只摘属于本项目的项，同块里的用户插件必须原样留在原位。
+    // 只按 insert 下第一层 list item 切分；嵌套配置里的 - id 属于用户插件，不能拆。
+    const listIndents = chunk.slice(1)
+      .map((line) => /^(\s*)-\s/.exec(line)?.[1].length)
+      .filter((indent): indent is number => indent !== undefined);
+    const itemIndent = listIndents.length ? Math.min(...listIndents) : 0;
     const starts: number[] = [];
-    chunk.forEach((l, idx) => { if (/^\s*- id:/.test(l)) starts.push(idx); });
+    chunk.forEach((l, idx) => {
+      const match = /^(\s*)-\s/.exec(l);
+      if (match && match[1].length === itemIndent) starts.push(idx);
+    });
     if (!starts.length) { out.push(...chunk); i = j; continue; }
     const insertLine = chunk[starts[0] - 1] !== undefined && chunk[starts[0] - 1].trim() === '- insert:'
       ? chunk[starts[0] - 1]
@@ -210,6 +250,12 @@ function dshRenderBlock(items: Map<string, string[]>): string {
   return [BEGIN_MARK, ...body, END_MARK, ''].join('\n');
 }
 
+function dshDocument(base: string, block: string): string {
+  const text = base.trim();
+  if (!text || /^\[\s*\]$/.test(text)) return block || '[]\n';
+  return text + (block ? '\n\n' + block : '');
+}
+
 function installDsh(opts: InstallOptions): InstallResult {
   const file = dshPatchPath(opts.profile ?? 'desktop');
   const before = existsSync(file) ? readFileSync(file, 'utf8') : '[]\n';
@@ -220,13 +266,13 @@ function installDsh(opts: InstallOptions): InstallResult {
   dropLegacyOwnerFromMap(items, opts.agent.token, [key]);
   items.set(key, dshItemLines(opts));
   const block = dshRenderBlock(items);
-  const after = stripped.trimEnd() + '\n\n' + block;
+  const after = dshDocument(stripped, block);
   if (opts.dryRun) {
     return { file, changed: before !== after, preview: previewJson(before, after, opts.agent.token), key };
   }
   mkdirSync(dirname(file), { recursive: true });
   const backup = existsSync(file) ? backupFile(file) : undefined;
-  writeFileSync(file, after);
+  writePrivateFile(file, after);
   return { file, backup, changed: true, preview: previewJson(before, after, opts.agent.token), key };
 }
 
@@ -239,9 +285,8 @@ function claudeConfigPath(): string {
 function installClaude(opts: InstallOptions, transport: InstallTransport): InstallResult {
   const file = claudeConfigPath();
   const before = existsSync(file) ? readFileSync(file, 'utf8') : '{}';
-  let json: Record<string, unknown> = {};
-  try { json = JSON.parse(before) as Record<string, unknown>; } catch { json = {}; }
-  const servers = (json.mcpServers ?? {}) as Record<string, unknown>;
+  const json = parseJsonObject(file, before);
+  const servers = jsonObjectField(json, 'mcpServers', file);
   // F27: 只写本 Agent 自己的 key；legacy quorum/agenthub 保留，避免破坏其他 Agent。
   const key = agentMcpKey(opts.agent.id);
   delete servers[key];
@@ -265,7 +310,7 @@ function installClaude(opts: InstallOptions, transport: InstallTransport): Insta
   }
   mkdirSync(dirname(file), { recursive: true });
   const backup = existsSync(file) ? backupFile(file) : undefined;
-  writeFileSync(file, after);
+  writePrivateFile(file, after);
   return { file, backup, changed: true, preview: previewJson(before, after, opts.agent.token), key };
 }
 
@@ -279,18 +324,22 @@ function tomlValue(value: string): string {
   return JSON.stringify(value);
 }
 
+export function tomlKey(key: string): string {
+  return /^[A-Za-z0-9_-]+$/.test(key) ? key : tomlValue(key);
+}
+
 function codexSections(opts: InstallOptions): Array<[string, string[]]> {
   const url = httpMcpUrl(opts);
   const authorization = tomlValue('Bearer ' + opts.agent.token);
   const key = agentMcpKey(opts.agent.id);
   return [
     [key, [
-      '[mcp_servers.' + key + ']',
+      '[mcp_servers.' + tomlKey(key) + ']',
       'url = ' + tomlValue(url + '?profile=standard'),
       'headers = { Authorization = ' + authorization + ' }',
     ]],
     [key + '-direct', [
-      '[mcp_servers.' + key + '-direct]',
+      '[mcp_servers.' + tomlKey(key + '-direct') + ']',
       'url = ' + tomlValue(url + '?profile=direct'),
       'headers = { Authorization = ' + authorization + ' }',
       'omit_tools_from = ["code_mode", "deferred"]',
@@ -317,8 +366,13 @@ function codexExistingSections(text: string): Map<string, string[]> {
     if (t === BEGIN_MARK) { inBlock = true; continue; }
     if (t === END_MARK) { flush(); inBlock = false; continue; }
     if (!inBlock) continue;
-    const m = /^\[mcp_servers\.([^\]]+)\]$/.exec(t);
-    if (m) { flush(); bucket = [line]; bucketKey = m[1]; continue; }
+    const m = /^\[mcp_servers\.("(?:[^"\\]|\\.)*"|[^\]]+)\]$/.exec(t);
+    if (m) {
+      flush();
+      bucket = [line];
+      bucketKey = m[1].startsWith('"') ? JSON.parse(m[1]) as string : m[1];
+      continue;
+    }
     if (bucket) bucket.push(line);
   }
   flush();
@@ -354,7 +408,7 @@ function installCodex(opts: InstallOptions): InstallResult {
   }
   mkdirSync(dirname(file), { recursive: true });
   const backup = existsSync(file) ? backupFile(file) : undefined;
-  writeFileSync(file, after);
+  writePrivateFile(file, after);
   return { file, backup, changed: true, preview: previewJson(before, after, opts.agent.token), keys: [key, key + '-direct'] };
 }
 
@@ -366,17 +420,16 @@ function opencodeConfigPath(): string {
 
 function opencodeKey(opts: InstallOptions): string {
   // F27: 默认按 Agent 隔离；--session-key 显式指定时按会话隔离（向后兼容）。
-  return opts.sessionKey ? 'quorum-' + opts.sessionKey : agentMcpKey(opts.agent.id);
+  return opts.sessionKey ? agentMcpKey(opts.sessionKey) : agentMcpKey(opts.agent.id);
 }
 
 function installOpencode(opts: InstallOptions, transport: InstallTransport): InstallResult {
   const file = opencodeConfigPath();
   const key = opencodeKey(opts);
   const before = existsSync(file) ? readFileSync(file, 'utf8') : '{}';
-  let json: Record<string, unknown> = {};
-  try { json = JSON.parse(before) as Record<string, unknown>; } catch { json = {}; }
-  const mcp = (json.mcp ?? {}) as Record<string, unknown>;
-  const servers = (json.mcpServers ?? {}) as Record<string, unknown>;
+  const json = parseJsonObject(file, before);
+  const mcp = jsonObjectField(json, 'mcp', file);
+  const servers = jsonObjectField(json, 'mcpServers', file);
   for (const legacy of OPENCODE_LEGACY_KEYS) {
     delete mcp[legacy];
     delete servers[legacy];
@@ -407,7 +460,7 @@ function installOpencode(opts: InstallOptions, transport: InstallTransport): Ins
   }
   mkdirSync(dirname(file), { recursive: true });
   const backup = existsSync(file) ? backupFile(file) : undefined;
-  writeFileSync(file, after);
+  writePrivateFile(file, after);
   return { file, backup, changed: true, preview: previewJson(before, after, opts.agent.token), key };
 }
 
@@ -423,10 +476,10 @@ export function uninstallMcp(target: InstallTarget, profile?: string, sessionKey
     if (agentId) items.delete(agentMcpKey(agentId));
     else items.clear();
     const block = dshRenderBlock(items);
-    const after = stripped.trimEnd() + (block ? '\n\n' + block : '');
+    const after = dshDocument(stripped, block);
     if (before === after) return { file, changed: false };
     backupFile(file);
-    writeFileSync(file, after);
+    writePrivateFile(file, after);
     return { file, changed: true };
   }
   if (target === 'codex') {
@@ -447,14 +500,14 @@ export function uninstallMcp(target: InstallTarget, profile?: string, sessionKey
     }
     if (before === after) return { file, changed: false };
     backupFile(file);
-    writeFileSync(file, after);
+    writePrivateFile(file, after);
     return { file, changed: true };
   }
   const file = target === 'claude' ? claudeConfigPath() : opencodeConfigPath();
   if (!existsSync(file)) return { file, changed: false };
   const before = readFileSync(file, 'utf8');
-  let json: Record<string, unknown> = {};
-  try { json = JSON.parse(before) as Record<string, unknown>; } catch { return { file, changed: false }; }
+  let json: Record<string, unknown>;
+  try { json = parseJsonObject(file, before); } catch { return { file, changed: false }; }
   let changed = false;
   if (target === 'claude') {
     const servers = (json.mcpServers ?? {}) as Record<string, unknown>;
@@ -488,7 +541,7 @@ export function uninstallMcp(target: InstallTarget, profile?: string, sessionKey
   }
   if (!changed) return { file, changed: false };
   backupFile(file);
-  writeFileSync(file, JSON.stringify(json, null, 2) + '\n');
+  writePrivateFile(file, JSON.stringify(json, null, 2) + '\n');
   return { file, changed: true };
 }
 
@@ -498,7 +551,7 @@ export function rollback(target: InstallTarget, profile?: string): { file: strin
     : target === 'claude' ? claudeConfigPath()
       : target === 'codex' ? codexConfigPath() : opencodeConfigPath();
   const dir = dirname(file);
-  const base = file.split('/').pop() ?? '';
+  const base = basename(file);
   const baks = readdirSync(dir)
     .filter((f) => f.startsWith(base + '.bak-agenthub-'))
     .sort()
@@ -506,14 +559,15 @@ export function rollback(target: InstallTarget, profile?: string): { file: strin
   if (!baks.length) throw new Error('没有找到 ' + file + ' 的 agent-hub 备份');
   const bak = join(dir, baks[0]);
   copyFileSync(bak, file);
+  chmodSync(file, 0o600);
   return { file, restored: bak };
 }
 
 // ---------------------------------------------------------------- 工具
 
 export function shimPath(): string {
-  // dist/mcp-shim.js 与本文件（dist/installers.js）同目录；路径可能含空格/中文，需解码
-  return join(decodeURIComponent(dirname(new URL(import.meta.url).pathname)), 'mcp-shim.js');
+  // dist/mcp-shim.js 与本文件（dist/installers.js）同目录；fileURLToPath 同时处理 Windows 与 URL 转义。
+  return join(dirname(fileURLToPath(import.meta.url)), 'mcp-shim.js');
 }
 
 export function stripManagedBlock(text: string): string {

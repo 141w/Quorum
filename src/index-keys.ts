@@ -33,9 +33,9 @@ export function fingerprint(publicKey: string): string {
 
 export function keyUsable(key: IndexKey, now = Date.now()): boolean {
   if (key.revoked) return false;
-  if (key.expiresAt) {
+  if (key.expiresAt !== undefined) {
     const ts = Date.parse(key.expiresAt);
-    if (Number.isFinite(ts) && ts <= now) return false;
+    if (!Number.isFinite(ts) || ts <= now) return false;
   }
   return true;
 }
@@ -120,6 +120,9 @@ export function rotateIndexKey(home: string, oldKeyId: string, newKeyId: string,
 
 export function addIndexKey(home: string, keyId: string, publicKey: string, options: { expiresAt?: string } = {}): IndexKey {
   if (!/^[a-zA-Z0-9._-]+$/.test(keyId)) throw new Error('keyId 非法: ' + keyId);
+  if (options.expiresAt !== undefined && !Number.isFinite(Date.parse(options.expiresAt))) {
+    throw new Error('expiresAt 必须是合法日期: ' + options.expiresAt);
+  }
   let fp = '';
   try { fp = fingerprint(publicKey); } catch { throw new Error('公钥不是有效的 PEM/DER'); }
   const all = loadIndexKeys(home);

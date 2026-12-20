@@ -25,12 +25,13 @@ const (
 var pluginIDPattern = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 
 type PluginProbe struct {
-	Kind      string              `json:"kind"`      // json | jsonl | sqlite
-	Path      string              `json:"path"`      // 支持 ~ 前缀
-	Query     string              `json:"query"`     // sqlite only
-	TailBytes int                 `json:"tailBytes"` // jsonl only，默认 64KiB
-	Fields    PluginProbeFields   `json:"fields"`
-	Map       map[string][]string `json:"map"`
+	Kind         string              `json:"kind"`      // json | jsonl | sqlite
+	Path         string              `json:"path"`      // 支持 ~ 前缀
+	Query        string              `json:"query"`     // sqlite only
+	TailBytes    int                 `json:"tailBytes"` // jsonl only，默认 64KiB
+	Fields       PluginProbeFields   `json:"fields"`
+	Map          map[string][]string `json:"map"`
+	allowedPaths []string            // 加载时 canonical 后的 permissions.fs，供每轮运行时复核
 }
 
 type PluginProbeFields struct {
@@ -208,7 +209,7 @@ func validatePluginManifest(m PluginManifest, dir string) error {
 			return fmt.Errorf("entry 与 probe 不能同时存在")
 		}
 		if m.Probe != nil {
-			if err := validatePluginProbe(*m.Probe, m.Permissions.FS); err != nil {
+			if err := validatePluginProbe(m.Probe, m.Permissions.FS); err != nil {
 				return err
 			}
 		}
@@ -217,10 +218,8 @@ func validatePluginManifest(m PluginManifest, dir string) error {
 				return fmt.Errorf("entry.runtime 只支持 binary / node / wasi")
 			}
 			if m.Entry.Runtime == "node" {
-				for _, a := range m.Entry.Args {
-					if a == "-e" || a == "--eval" || a == "-p" || a == "-r" || a == "--import" || strings.HasPrefix(a, "--eval=") || strings.HasPrefix(a, "-e=") {
-						return fmt.Errorf("entry.args 禁止解释器内联执行参数: %q", a)
-					}
+				if err := validateNodeEntryArgs(m.Entry.Args); err != nil {
+					return err
 				}
 			}
 		}
@@ -228,6 +227,23 @@ func validatePluginManifest(m PluginManifest, dir string) error {
 	if m.Native != nil && m.Native.Web != nil {
 		if err := validatePluginWebURL(m.Native.Web.URL); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+func validateNodeEntryArgs(args []string) error {
+	for _, arg := range args {
+		if arg == "--" {
+			return nil
+		}
+		if arg == "-e" || arg == "-p" || arg == "-r" || arg == "-pe" {
+			return fmt.Errorf("entry.args 禁止解释器内联执行参数: %q", arg)
+		}
+		for _, flag := range []string{"--eval", "--print", "--require", "--import", "--loader", "--experimental-loader", "--env-file", "--env-file-if-exists"} {
+			if arg == flag || strings.HasPrefix(arg, flag+"=") {
+				return fmt.Errorf("entry.args 禁止解释器内联执行参数: %q", arg)
+			}
 		}
 	}
 	return nil
@@ -283,11 +299,15 @@ func resolvePluginEntry(record *PluginRecord) error {
 	if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
 		return fmt.Errorf("entry 越界")
 	}
-	dirResolved, err := filepath.EvalSymlinks(record.Dir)
+	dir, err := filepath.Abs(record.Dir)
 	if err != nil {
 		return fmt.Errorf("插件目录解析失败: %w", err)
 	}
-	target := filepath.Join(record.Dir, clean)
+	dirResolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return fmt.Errorf("插件目录解析失败: %w", err)
+	}
+	target := filepath.Join(dirResolved, clean)
 	resolved, err := filepath.EvalSymlinks(target)
 	if err != nil {
 		return fmt.Errorf("entry 不存在: %w", err)
@@ -417,14 +437,24 @@ func discoverPluginRecordsVersion(home string, allowDev bool, hostVersion string
 			records = append(records, rec)
 			continue
 		}
-		manifestHash, _ := sha256Hex(raw)
+		manifestHash, err := sha256Hex(raw)
+		if err != nil {
+			rec.Error = "plugin.json 哈希计算失败: " + err.Error()
+			records = append(records, rec)
+			continue
+		}
 		if !strings.EqualFold(manifestHash, locked.ManifestSHA256) {
 			rec.Error = "plugin.json 哈希与信任锁不一致"
 			records = append(records, rec)
 			continue
 		}
 		if rec.Entry != "" {
-			entryHash, _ := fileSHA256(rec.Entry)
+			entryHash, err := fileSHA256(rec.Entry)
+			if err != nil {
+				rec.Error = "entry 哈希计算失败: " + err.Error()
+				records = append(records, rec)
+				continue
+			}
 			if !strings.EqualFold(entryHash, locked.EntrySHA256) {
 				rec.Error = "entry 哈希与信任锁不一致"
 				records = append(records, rec)
@@ -476,20 +506,29 @@ func permissionsEqual(a PluginPermissions, locked json.RawMessage) bool {
 	return string(ja) == string(jb)
 }
 
-var probeSelectPattern = regexp.MustCompile(`(?is)^\s*(select|with)\b`)
+var probeSQLiteQueryPattern = regexp.MustCompile(`(?is)^\s*select\s+\*\s+from\s+([a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)?)\s*(?:limit\s+1)?\s*$`)
 
-func validatePluginProbe(p PluginProbe, allowed []string) error {
+func normalizePluginSQLiteQuery(query string) (string, error) {
+	match := probeSQLiteQueryPattern.FindStringSubmatch(query)
+	if match == nil {
+		return "", fmt.Errorf("probe.query 只允许 SELECT * FROM <table> [LIMIT 1]")
+	}
+	parts := strings.Split(match[1], ".")
+	for i, part := range parts {
+		parts[i] = `"` + part + `"`
+	}
+	return "SELECT * FROM " + strings.Join(parts, ".") + " LIMIT 1", nil
+}
+
+func validatePluginProbe(p *PluginProbe, allowed []string) error {
 	switch p.Kind {
 	case "json", "jsonl":
 	case "sqlite":
 		if strings.TrimSpace(p.Query) == "" {
 			return fmt.Errorf("probe.query 不能为空")
 		}
-		if !probeSelectPattern.MatchString(p.Query) {
-			return fmt.Errorf("probe.query 只允许 SELECT / WITH 只读查询")
-		}
-		if strings.Contains(p.Query, ";") {
-			return fmt.Errorf("probe.query 只允许单条语句")
+		if _, err := normalizePluginSQLiteQuery(p.Query); err != nil {
+			return err
 		}
 	default:
 		return fmt.Errorf("probe.kind 只支持 json / jsonl / sqlite")
@@ -505,7 +544,8 @@ func validatePluginProbe(p PluginProbe, allowed []string) error {
 	if len(allowed) == 0 {
 		return fmt.Errorf("probe.path 需要 permissions.fs 显式声明可读目录")
 	}
-	if !probePathAllowed(resolved, allowed) {
+	allowedPaths := canonicalProbePaths(allowed)
+	if !probePathAllowed(resolved, allowedPaths) {
 		return fmt.Errorf("probe.path 超出 permissions.fs 声明范围")
 	}
 	fields := p.Fields
@@ -515,6 +555,7 @@ func validatePluginProbe(p PluginProbe, allowed []string) error {
 	if p.Kind == "jsonl" && p.TailBytes < 0 {
 		return fmt.Errorf("probe.tailBytes 不能为负")
 	}
+	p.allowedPaths = allowedPaths
 	return nil
 }
 
@@ -542,15 +583,23 @@ func resolveProbePath(raw string) (string, error) {
 	return cleaned, nil
 }
 
-func probePathAllowed(path string, allowed []string) bool {
-	// 两侧都解析符号链接再比较：macOS 上 /var 是 /private/var 的链接，
-	// 只解析一侧会让 t.TempDir() 这类合法路径被误判为越界。
-	target := resolveLinks(path)
+func canonicalProbePaths(allowed []string) []string {
+	paths := make([]string, 0, len(allowed))
 	for _, raw := range allowed {
-		// 白名单条目也要展开 ~：目标路径经 resolveProbePath 展开过，
-		// 条目若原样保留 ~/.probe-demo 就永远匹配不上，合法探测被拒。
 		entry := expandTilde(strings.TrimSpace(raw))
-		resolved := resolveLinks(entry)
+		if entry != "" {
+			paths = append(paths, filepath.Clean(resolveLinks(entry)))
+		}
+	}
+	return paths
+}
+
+func probePathAllowed(path string, allowed []string) bool {
+	// allowed 是加载时 canonical 后的根目录；运行时只解析目标，
+	// 避免白名单根本身被换成 symlink 后与目标一起逃逸。
+	target := resolveLinks(path)
+	for _, resolved := range allowed {
+		resolved = filepath.Clean(resolved)
 		if target == resolved || strings.HasPrefix(target, resolved+string(os.PathSeparator)) {
 			return true
 		}
@@ -585,4 +634,3 @@ func resolveLinks(p string) string {
 	}
 	return p
 }
-
