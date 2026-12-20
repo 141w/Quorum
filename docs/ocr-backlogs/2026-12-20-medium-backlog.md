@@ -790,3 +790,17 @@
 - plugin-index 版本/约束/cycle/时间窗/revocationFeed 签名/原子缓存。
 - DSH 非数字 seq 与畸形尾行 cursor；PTY ready 检测。
 - 设计原型 runtime 说明、自适应布局、配置与 token 安全。
+
+## 第三批处理状态（2026-12-20）
+
+已处理并本地提交 `492add1`（SSH 推送暂受网络超时影响）：Pi MCP smoke、Shell 运行时、Shell 验收、Live 诊断、其它 smoke、核心剩余项、打包脚本。
+
+- Pi MCP 取消用例改为真实延迟+AbortError；Shell lock/origin/entry/env/screenshot/attach 身份。
+- Shell 验收动态端口/临时 home/真实 app.html/sandbox/皮肤/孤儿检测；打包脚本平台校验与失败清理。
+- Live 诊断临时端口/子进程归属/真实分页与终态/timeout/guard/worktree 生产路径。
+- 其它 smoke 临时目录、UTF-8、tamper restart、installer 平台校验、waker jsonl、taskStatus caller 隔离。
+- audit-sync 专项测试接入 verify；新增回归测试统一接入 `test:regressions`。
+
+## 第四批处理状态（2026-12-20）
+
+剩余 medium 经核对多数已在 HIGH/前三批修复；最后闭环 `desktop-pane.ts` 4 项：新 PID 优先、原生打开延迟激活、目标切换还原/过期结果隔离、restoreOriginal 显式 PID/spec。新增 10 项回归。

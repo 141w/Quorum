@@ -34,6 +34,12 @@ export interface DesktopPaneState {
   needsAccessibility: boolean;
 }
 
+interface OriginalWindow {
+  rect: Rectangle;
+  pid: number | null;
+  spec: DesktopAppSpec;
+}
+
 /** 壳窗口事件：目标 App 的贴合矩形要跟着壳走。字面量联合，供 on/off 类型检查。 */
 const WIN_EVENTS = ['move', 'resize', 'maximize', 'unmaximize', 'restore', 'enter-full-screen', 'leave-full-screen'] as const;
 
@@ -87,9 +93,10 @@ export class DesktopPaneHost {
   private active = false;
   private error: string | null = null;
   private needsAccessibility = false;
-  private originals = new Map<string, Rectangle>();
+  private originals = new Map<string, OriginalWindow>();
   private positionTimer: NodeJS.Timeout | null = null;
   private watchTimer: NodeJS.Timeout | null = null;
+  private positionTask: Promise<void> | null = null;
   /** 构造函数里挂的 win 监听，dispose 时逐个退订 */
   private listeners: Array<[WinEvent, () => void]> = [];
   private displayListener: (() => void) | null = null;
@@ -183,9 +190,12 @@ export class DesktopPaneHost {
       return this.fail('需要「辅助功能」权限：系统设置 → 隐私与安全性 → 辅助功能，勾选 Quorum 后重试');
     }
     this.needsAccessibility = false;
+    await this.prepareTarget();
+    const previousPids = await this.listProcessPids(spec.processName);
     this.target = { ...spec, agentId: key };
     this.targetPid = null;
     this.relative = null;
+    this.bounds = null;
     this.active = false;
     this.error = null;
     try {
@@ -198,16 +208,15 @@ export class DesktopPaneHost {
       await execFileAsync('/usr/bin/open', ['-b', spec.bundleId], { timeout: 8000 }).catch(async () => {
         await execFileAsync('/usr/bin/open', ['-a', spec.appName], { timeout: 8000 });
       });
-      const ready = await this.waitForWindow(spec.processName);
-      if (!ready) return this.fail('应用已启动，但没找到可定位的窗口：' + spec.appName);
-      this.targetPid = await this.resolveProcess(spec.processName);
-      if (!this.targetPid) return this.fail('应用有多个实例，但没找到带窗口的进程：' + spec.appName);
-      if (!this.originals.has(key)) {
-        const original = await this.readWindowBounds(spec.processName);
-        if (original) this.originals.set(key, original);
+      const pid = await this.waitForWindow(spec.processName, previousPids);
+      if (!pid) return this.fail('应用已启动，但没找到可定位的窗口：' + spec.appName);
+      this.targetPid = pid;
+      const existing = this.originals.get(key);
+      if (!existing || existing.pid !== pid) {
+        const original = await this.readWindowBounds(spec.processName, pid);
+        if (original) this.originals.set(key, { rect: original, pid, spec });
       }
-      this.active = true;
-      this.startWatch();
+      this.active = false;
       this.emitState();
       return { ok: true, ...this.getState() };
     } catch (err) {
@@ -289,11 +298,13 @@ export class DesktopPaneHost {
     if (!spec) return this.fail('没有为 ' + agentId + ' 配置桌面应用');
     const supportsOpenCwd = spec.supportsOpenCwd === true || /qoder/i.test(spec.appName);
     let launched = false;
+    let previousPids: Set<number> | undefined;
     if (nav?.deepLink && !isAllowedDesktopDeepLink(nav.deepLink)) return this.fail('桌面深链不合法或不在允许列表');
     if (nav?.deepLink) {
       const identity = `${agentId} ${spec.appName} ${spec.processName} ${spec.bundleId}`.toLowerCase();
       if (nav.deepLink.startsWith('codex://') && !/codex/.test(identity)) return this.fail('Codex 深链与目标桌面应用不匹配');
       if (nav.deepLink.startsWith('dsh://') && !/dsh|deepseek/.test(identity)) return this.fail('DSH 深链与目标桌面应用不匹配');
+      previousPids = await this.listProcessPids(spec.processName);
       try { await execFileAsync('/usr/bin/open', [nav.deepLink], { timeout: 8000 }); launched = true; }
       catch (err) { return this.fail('深链打开失败: ' + messageOf(err)); }
     } else if (nav?.cwd && (!isAbsolute(nav.cwd) || nav.cwd.startsWith('-') || !(() => { try { return statSync(nav.cwd).isDirectory(); } catch { return false; } })())) {
@@ -301,12 +312,13 @@ export class DesktopPaneHost {
     } else if (nav?.cwd && !supportsOpenCwd) {
       return this.fail('桌面应用不支持按工作目录打开: ' + spec.appName);
     } else if (nav?.cwd && supportsOpenCwd) {
+      previousPids = await this.listProcessPids(spec.processName);
       try { await execFileAsync('/usr/bin/open', ['-b', spec.bundleId, nav.cwd], { timeout: 8000 }); launched = true; }
       catch (err) { return this.fail('按目录打开失败: ' + messageOf(err)); }
     }
     if (!rect) {
       const previous = { target: this.target, targetPid: this.targetPid, relative: this.relative, bounds: this.bounds, active: this.active, error: this.error, needsAccessibility: this.needsAccessibility };
-      this.stopWatch();
+      await this.prepareTarget();
       this.target = { ...spec, agentId };
       this.targetPid = null;
       this.relative = null;
@@ -332,7 +344,7 @@ export class DesktopPaneHost {
       this.emitState();
       return { ok: true, ...this.getState() };
     }
-    return this.openWithSpec(agentId, spec, rect, launched);
+    return this.openWithSpec(agentId, spec, rect, launched, previousPids);
   }
 
   async open(agentId: string, rect: Rectangle): Promise<DesktopPaneState & { ok: boolean }> {
@@ -348,6 +360,7 @@ export class DesktopPaneHost {
     spec: DesktopAppSpec,
     rect: Rectangle,
     skipLaunch = false,
+    previousPids?: ReadonlySet<number>,
   ): Promise<DesktopPaneState & { ok: boolean }> {
     if (!systemPreferences.isTrustedAccessibilityClient(false)) {
       systemPreferences.isTrustedAccessibilityClient(true);
@@ -356,9 +369,12 @@ export class DesktopPaneHost {
     }
 
     this.needsAccessibility = false;
+    await this.prepareTarget();
+    const beforePids = previousPids ?? await this.listProcessPids(spec.processName);
     this.target = { ...spec, agentId };
     this.targetPid = null;
     this.relative = sanitizeRect(rect);
+    this.bounds = null;
     this.active = false;
     this.error = null;
 
@@ -376,14 +392,14 @@ export class DesktopPaneHost {
         });
       }
 
-      const ready = await this.waitForWindow(spec.processName);
-      if (!ready) return this.fail('应用已启动，但没找到可定位的窗口：' + spec.appName);
-      this.targetPid = await this.resolveProcess(spec.processName);
-      if (!this.targetPid) return this.fail('应用有多个实例，但没找到带窗口的进程：' + spec.appName);
+      const pid = await this.waitForWindow(spec.processName, beforePids);
+      if (!pid) return this.fail('应用已启动，但没找到可定位的窗口：' + spec.appName);
+      this.targetPid = pid;
 
-      if (!this.originals.has(agentId)) {
-        const original = await this.readWindowBounds(spec.processName);
-        if (original) this.originals.set(agentId, original);
+      const existing = this.originals.get(agentId);
+      if (!existing || existing.pid !== pid) {
+        const original = await this.readWindowBounds(spec.processName, pid);
+        if (original) this.originals.set(agentId, { rect: original, pid, spec });
       }
 
       this.active = false;
@@ -399,8 +415,14 @@ export class DesktopPaneHost {
   }
 
   setBounds(rect: Rectangle): void {
+    const firstRect = this.relative === null;
     this.relative = sanitizeRect(rect);
     if (this.active) this.schedulePosition();
+    else if (firstRect && this.target) void this.activate();
+    else if (this.positioning) {
+      this.positionQueued = true;
+      this.pendingActivate = true;
+    }
   }
 
   async activate(): Promise<DesktopPaneState & { ok: boolean }> {
@@ -429,30 +451,29 @@ export class DesktopPaneHost {
     this.emitState();
   }
 
-  /** 按键取 spec：桌面应用与终端（terminal:<id>）两条路径，供 close/restoreOriginal 共用。 */
-  private specForKey(key: string): DesktopAppSpec | null {
-    if (key.startsWith(TERMINAL_KEY_PREFIX)) {
-      return this.resolveTerminal(key.slice(TERMINAL_KEY_PREFIX.length));
-    }
-    return this.getApps()[key] ?? null;
-  }
-
   close(): void {
     const key = this.target?.agentId;
-    const spec = key ? this.specForKey(key) : null;
     const original = key ? this.originals.get(key) : null;
     this.active = false;
     // 关闭后的一小段时间内禁止 focus 守护重新激活：点「会诊群」时
     // 主窗口 focus 事件常在 close 之后才到，会把刚关掉的 pane 又拉回前台。
     this.suppressUntil = Date.now() + 1500;
     this.stopWatch();
+    if (this.positionTimer) { clearTimeout(this.positionTimer); this.positionTimer = null; }
+    this.positionQueued = false;
+    this.pendingActivate = false;
     this.target = null;
+    this.targetPid = null;
     this.relative = null;
     this.bounds = null;
     this.error = null;
-    const restore = spec && original
+    const restore = original
       // 离开面板时把目标窗口放回原处，避免它被永久缩成 FG 大小。
-      ? this.applyBounds(spec.processName, original, false).catch(() => {})
+      ? (async () => {
+        const pending = this.positionTask;
+        if (pending) await pending.catch(() => {});
+        await this.applyBounds(original.spec.processName, original.rect, false, original.pid).catch(() => {});
+      })()
       : Promise.resolve();
     if (!this.win.isDestroyed()) {
       try { this.win.setVisibleOnAllWorkspaces(false); } catch { /* 窗口可能正在销毁 */ }
@@ -488,12 +509,10 @@ export class DesktopPaneHost {
   async restoreOriginal(agentId?: string): Promise<boolean> {
     const key = agentId || this.target?.agentId;
     if (!key) return false;
-    // 终端键走单独一张表（terminal:<id>），与桌面应用同一套还原语义。
-    const spec = this.specForKey(key);
     const original = this.originals.get(key);
-    if (!spec || !original) return false;
+    if (!original) return false;
     try {
-      await this.applyBounds(spec.processName, original, false);
+      await this.applyBounds(original.spec.processName, original.rect, false, original.pid);
       return true;
     } catch {
       return false;
@@ -504,8 +523,31 @@ export class DesktopPaneHost {
     return {
       ...this.getState(),
       relative: this.relative,
-      originals: Object.fromEntries(this.originals),
+      originals: Object.fromEntries([...this.originals].map(([key, original]) => [key, original.rect])),
     };
+  }
+
+  /** 换目标前停掉旧监听，等在途定位落定，再把旧窗口放回原处。 */
+  private async prepareTarget(): Promise<void> {
+    this.active = false;
+    this.stopWatch();
+    if (this.positionTimer) { clearTimeout(this.positionTimer); this.positionTimer = null; }
+    this.positionQueued = false;
+    this.pendingActivate = false;
+    let pending = this.positionTask;
+    while (pending) {
+      await pending.catch(() => {});
+      pending = this.positionTask;
+    }
+    this.active = false;
+    this.stopWatch();
+    if (this.positionTimer) { clearTimeout(this.positionTimer); this.positionTimer = null; }
+    this.positionQueued = false;
+    this.pendingActivate = false;
+    const original = this.target ? this.originals.get(this.target.agentId) : null;
+    if (original) {
+      await this.applyBounds(original.spec.processName, original.rect, false, original.pid).catch(() => {});
+    }
   }
 
   private startWatch(): void {
@@ -556,6 +598,8 @@ export class DesktopPaneHost {
 
   private async watchTickInner(): Promise<void> {
     if (!this.active || !this.target || this.win.isDestroyed()) return;
+    const target = this.target;
+    const pid = this.targetPid;
     const content = this.win.getContentBounds();
     // 壳自身几何变化必须跟随——这是「吸附」的语义，任何窗口模式下都要做。
     if (!this.lastContent || rectDiff(content, this.lastContent) > 1) {
@@ -566,7 +610,8 @@ export class DesktopPaneHost {
     // 台前调度会主动挪走非当前舞台的窗口：此时目标窗口「位置不对」是系统行为，
     // 强行拉回会和系统互相打架。只跟随壳自身几何，不再按目标窗口位置纠偏。
     if (this.stageManager) return;
-    const actual = await this.readWindowBounds(this.target.processName);
+    const actual = await this.readWindowBounds(target.processName, pid);
+    if (!this.active || this.target !== target || this.targetPid !== pid) return;
     if (actual && this.bounds && rectDiff(actual, this.bounds) > 3) {
       this.schedulePosition();
     }
@@ -581,33 +626,45 @@ export class DesktopPaneHost {
     }, 80);
   }
 
-  private async position(activate: boolean): Promise<void> {
-    if (!this.target || !this.relative) return;
-    if (this.positioning) {
+  private position(activate: boolean): Promise<void> {
+    if (!this.target || !this.relative) return Promise.resolve();
+    if (this.positionTask) {
       this.positionQueued = true;
       // 排队时保留激活意图：原来直接丢弃 activate=true，
       // 导致「点了 Agent 但窗口没被抬到前台」。
       this.pendingActivate = this.pendingActivate || activate;
-      return;
+      return this.positionTask;
     }
-    this.positioning = true;
-    try {
-      const screenRect = this.screenBounds(this.relative);
-      await this.applyBounds(this.target.processName, screenRect, activate);
-      this.bounds = screenRect;
-      this.error = null;
-    } catch (err) {
-      this.error = messageOf(err);
-      this.needsAccessibility = /assistive|辅助功能|not allowed|-25211|1002/i.test(this.error);
-    } finally {
-      this.positioning = false;
-      if (this.positionQueued) {
-        this.positionQueued = false;
-        const nextActivate = this.pendingActivate || activate;
-        this.pendingActivate = false;
-        void this.position(nextActivate);
+    const target = this.target;
+    const pid = this.targetPid;
+    const relative = this.relative;
+    const task = (async () => {
+      this.positioning = true;
+      try {
+        const screenRect = this.screenBounds(relative);
+        await this.applyBounds(target.processName, screenRect, activate, pid);
+        if (this.target === target && this.targetPid === pid) {
+          this.bounds = screenRect;
+          this.error = null;
+        }
+      } catch (err) {
+        if (this.target === target && this.targetPid === pid) {
+          this.error = messageOf(err);
+          this.needsAccessibility = /assistive|辅助功能|not allowed|-25211|1002/i.test(this.error);
+        }
+      } finally {
+        this.positioning = false;
+        this.positionTask = null;
+        if (this.positionQueued) {
+          this.positionQueued = false;
+          const nextActivate = this.pendingActivate || activate;
+          this.pendingActivate = false;
+          void this.position(nextActivate);
+        }
       }
-    }
+    })();
+    this.positionTask = task;
+    return task;
   }
 
   private screenBounds(rect: Rectangle): Rectangle {
@@ -620,48 +677,85 @@ export class DesktopPaneHost {
     };
   }
 
-  /** 同名多实例时选真正有窗口的进程，避免 AppleScript 抓到无窗口的旧实例。 */
-  private async resolveProcess(processName: string): Promise<number | null> {
+  /** 启动前的进程集合用于区分同名旧实例和本次新实例。 */
+  private async listProcessPids(processName: string): Promise<Set<number>> {
+    const pids = new Set<number>();
     for (const name of processCandidates(processName)) {
       try {
         const out = await this.runAppleScript([
           'tell application "System Events"',
-          '  set found to 0',
+          '  set found to ""',
           '  repeat with p in (every process whose name is ' + q(name) + ')',
           '    try',
-          '      if (count of windows of p) > 0 then set found to (unix id of p)',
+          '      set found to found & (unix id of p as string) & linefeed',
           '    end try',
           '  end repeat',
-          '  return found as string',
+          '  return found',
           'end tell',
         ]);
-        const pid = Number(out);
-        if (Number.isInteger(pid) && pid > 0) return pid;
+        for (const pid of parsePids(out)) pids.add(pid);
       } catch { /* 换下一个候选名 */ }
     }
-    return null;
+    return pids;
   }
 
-  private async waitForWindow(processName: string): Promise<boolean> {
+  /** 同名多实例时优先选新进程，并只接受同一个 PID 上确实存在的窗口。 */
+  private async resolveProcess(
+    processName: string,
+    preferredPids: ReadonlySet<number> = new Set(),
+    candidates = processCandidates(processName),
+  ): Promise<number | null> {
+    const pids = new Set<number>();
+    for (const name of candidates) {
+      try {
+        const out = await this.runAppleScript([
+          'tell application "System Events"',
+          '  set found to ""',
+          '  repeat with p in (every process whose name is ' + q(name) + ')',
+          '    try',
+          '      if (count of windows of p) > 0 then set found to found & (unix id of p as string) & linefeed',
+          '    end try',
+          '  end repeat',
+          '  return found',
+          'end tell',
+        ]);
+        for (const pid of parsePids(out)) pids.add(pid);
+      } catch { /* 换下一个候选名 */ }
+    }
+    const found = [...pids];
+    return found.find((pid) => preferredPids.has(pid)) ?? found[found.length - 1] ?? null;
+  }
+
+  private async waitForWindow(processName: string, preferredPids: ReadonlySet<number> = new Set()): Promise<number | null> {
     // 进程名不一定等于 .app 名（WarpOss → warp-oss）。逐个候选尝试，
     // 避免某台机器上 catalog 的名字对不上时直接报「没找到窗口」。
     const candidates = processCandidates(processName);
     for (let i = 0; i < 24; i++) {
-      for (const name of candidates) {
-        const status = await this.hasWindow(name);
-        if (status === 'OK') return true;
+      const currentPids = await this.listProcessPids(processName);
+      const freshPids = [...currentPids].filter((pid) => !preferredPids.has(pid));
+      if (freshPids.length) {
+        for (const pid of freshPids) {
+          if (await this.hasWindow(pid) === 'OK') return pid;
+        }
+      } else if (preferredPids.size === 0 || i >= 4) {
+        // 已运行中的 App 不会每次都派生新进程；短暂等待新 PID 后再回退旧实例。
+        const pid = await this.resolveProcess(processName, preferredPids, candidates);
+        if (pid && await this.hasWindow(pid) === 'OK') return pid;
       }
       await sleep(250);
     }
-    return false;
+    return null;
   }
 
-  private async hasWindow(processName: string): Promise<string> {
+  private async hasWindow(target: string | number): Promise<string> {
     try {
+      const targetLine = typeof target === 'number'
+        ? '  set theProc to first process whose unix id is ' + target
+        : '  if not (exists process ' + q(target) + ') then return "NO_PROCESS"\n  set theProc to process ' + q(target);
       const out = await this.runAppleScript([
         'tell application "System Events"',
-        '  if not (exists process ' + q(processName) + ') then return "NO_PROCESS"',
-        '  tell process ' + q(processName),
+        targetLine,
+        '  tell theProc',
         '    if (count of windows) is 0 then return "NO_WINDOW"',
         '    return "OK"',
         '  end tell',
@@ -673,10 +767,10 @@ export class DesktopPaneHost {
     }
   }
 
-  private async readWindowBounds(processName: string): Promise<Rectangle | null> {
+  private async readWindowBounds(processName: string, pid: number | null): Promise<Rectangle | null> {
     try {
-      const targetLine = this.targetPid
-        ? '  set theProc to first process whose unix id is ' + this.targetPid
+      const targetLine = pid
+        ? '  set theProc to first process whose unix id is ' + pid
         : '  set theProc to process ' + q(processName);
       const out = await this.runAppleScript([
         'tell application "System Events"',
@@ -701,10 +795,10 @@ export class DesktopPaneHost {
     }
   }
 
-  private async applyBounds(processName: string, rect: Rectangle, activate: boolean): Promise<void> {
-    const targetLine = this.targetPid
-      ? '  set theProc to first process whose unix id is ' + this.targetPid
-      : '  set theProc to process ' + q(processName);
+  private async applyBounds(processName: string, rect: Rectangle, activate: boolean, pid: number | null): Promise<void> {
+    const targetLine = pid
+      ? '  set theProc to first process whose unix id is ' + pid
+        : '  set theProc to process ' + q(processName);
     const lines = [
       'tell application "System Events"',
       targetLine,
@@ -760,6 +854,10 @@ function processCandidates(processName: string): string[] {
   push(base.replace(/\s+/g, '-').toLowerCase());
   push(base.replace(/-/g, ' '));
   return [...names];
+}
+
+function parsePids(out: string): number[] {
+  return [...new Set(out.split(/[\s,]+/).map(Number).filter((pid) => Number.isInteger(pid) && pid > 0))];
 }
 
 function q(value: string): string {
