@@ -14,9 +14,17 @@ import (
 	"time"
 )
 
+const (
+	// probe 是只读状态文件；限制单次读取量，避免把超大文件/无限行拖进内存。
+	probeMaxReadBytes  = 8 << 20
+	probeMaxRows       = 2000
+	probeMaxRowBytes   = 256 << 10
+	probeSQLiteTimeout = 2 * time.Second
+)
+
 // readProbeState 执行 Tier 1 声明式只读探针，不启动任何子进程（sqlite 除外，
 // 使用系统 sqlite3 -readonly）。返回 nil 表示"无法判断"，宿主按 null 宽限处理。
-func readProbeState(p PluginProbe, now time.Time) (*ProcessState, error) {
+func readProbeState(ctx context.Context, p PluginProbe, now time.Time) (*ProcessState, error) {
 	path, err := resolveProbePath(p.Path)
 	if err != nil {
 		return nil, err
@@ -24,26 +32,45 @@ func readProbeState(p PluginProbe, now time.Time) (*ProcessState, error) {
 	if len(p.allowedPaths) == 0 || !probePathAllowed(path, p.allowedPaths) {
 		return nil, fmt.Errorf("probe.path 超出 permissions.fs 声明范围")
 	}
-	if _, err := os.Stat(path); err != nil {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
 		return nil, nil
+	}
+	// 只接受普通文件：FIFO/设备/目录会让读取永久阻塞或产生无界数据。
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("probe.path 必须是普通文件")
+	}
+	if info.Size() > probeMaxReadBytes {
+		return nil, fmt.Errorf("probe.path 超过大小上限")
 	}
 
 	var obj map[string]any
 	switch p.Kind {
 	case "json":
-		obj, err = readProbeJSON(path)
 	case "jsonl":
-		obj, err = readProbeJSONL(path, p.TailBytes)
 	case "sqlite":
-		obj, err = readProbeSQLite(path, p.Query)
 	default:
 		return nil, fmt.Errorf("未知 probe.kind: %s", p.Kind)
+	}
+	switch p.Kind {
+	case "json":
+		obj, err = readProbeJSON(ctx, path)
+	case "jsonl":
+		obj, err = readProbeJSONL(ctx, path, p.TailBytes)
+	case "sqlite":
+		obj, err = readProbeSQLite(ctx, path, p.Query)
 	}
 	if err != nil {
 		return nil, err
 	}
 	if obj == nil {
 		return nil, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 
 	rawState := probeValue(obj, p.Fields.State)
@@ -72,10 +99,16 @@ func readProbeState(p PluginProbe, now time.Time) (*ProcessState, error) {
 	return &ProcessState{State: state, Pid: pid, Since: since}, nil
 }
 
-func readProbeJSON(path string) (map[string]any, error) {
+func readProbeJSON(ctx context.Context, path string) (map[string]any, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(raw) > probeMaxReadBytes {
+		return nil, fmt.Errorf("probe JSON 超过大小上限")
 	}
 	var obj map[string]any
 	if json.Unmarshal(raw, &obj) != nil {
@@ -84,11 +117,14 @@ func readProbeJSON(path string) (map[string]any, error) {
 	return obj, nil
 }
 
-func readProbeJSONL(path string, tailBytes int) (map[string]any, error) {
+func readProbeJSONL(ctx context.Context, path string, tailBytes int) (map[string]any, error) {
 	const defaultTail = 64 << 10
 	limit := tailBytes
 	if limit <= 0 {
 		limit = defaultTail
+	}
+	if limit > probeMaxReadBytes {
+		limit = probeMaxReadBytes
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -99,15 +135,26 @@ func readProbeJSONL(path string, tailBytes int) (map[string]any, error) {
 	if err != nil {
 		return nil, nil
 	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("probe.path 必须是普通文件")
+	}
 	if info.Size() > int64(limit) {
 		if _, err := f.Seek(info.Size()-int64(limit), io.SeekStart); err != nil {
 			return nil, nil
 		}
 	}
 	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 4096), 2<<20)
+	scanner.Buffer(make([]byte, 4096), probeMaxRowBytes)
 	var last map[string]any
+	rows := 0
 	for scanner.Scan() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		rows++
+		if rows > probeMaxRows {
+			break
+		}
 		line := bytes.TrimSpace(scanner.Bytes())
 		if len(line) == 0 {
 			continue
@@ -117,10 +164,13 @@ func readProbeJSONL(path string, tailBytes int) (map[string]any, error) {
 			last = obj
 		}
 	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
 	return last, nil
 }
 
-func readProbeSQLite(path, query string) (map[string]any, error) {
+func readProbeSQLite(ctx context.Context, path, query string) (map[string]any, error) {
 	query, err := normalizePluginSQLiteQuery(query)
 	if err != nil {
 		return nil, err
@@ -130,15 +180,21 @@ func readProbeSQLite(path, query string) (map[string]any, error) {
 		return nil, nil
 	}
 	// 加超时：库被写锁或损坏时 sqlite3 会一直挂住，拖死整个状态轮询。
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, probeSQLiteTimeout)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, sqlite, "-readonly", "-json", path, query).Output()
 	if err != nil || len(bytes.TrimSpace(out)) == 0 {
 		return nil, nil
 	}
+	if len(out) > probeMaxReadBytes {
+		return nil, fmt.Errorf("probe SQLite 输出超过大小上限")
+	}
 	var rows []map[string]any
 	if json.Unmarshal(out, &rows) != nil || len(rows) == 0 {
 		return nil, nil
+	}
+	if len(rows) > probeMaxRows {
+		return nil, fmt.Errorf("probe SQLite 行数超过上限")
 	}
 	return rows[0], nil
 }

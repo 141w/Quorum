@@ -62,6 +62,10 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             shell/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+          cache-dependency-path: cmd/quorum-status/go.sum
       - name: Install Linux packaging tools
         run: sudo apt-get update && sudo apt-get install -y libarchive-tools rpm fakeroot squashfs-tools
       - name: Install Hub deps
@@ -70,6 +74,8 @@ jobs:
         run: npm --prefix shell ci --ignore-scripts
       - name: Build Hub
         run: npm run build
+      - name: Build status binary
+        run: npm run build:status
       - name: Hydrate pi model data
         run: node scripts/hydrate-pi.mjs
       - name: Build vendored pi
@@ -78,6 +84,9 @@ jobs:
         run: npm --prefix shell run build
       - name: Build Linux installer
         run: npm run package:installer -- --targets linux --arch x64
+      - name: Require status sidecar in release package
+        shell: bash
+        run: node -e "const fs=require('fs');const a=JSON.parse(fs.readFileSync('shell/dist-installer/linux-x64/artifacts.json','utf8'));if(!a.statusStaged)throw new Error('release 安装包缺少 status sidecar')"
       - name: Verify Linux installer
         run: npm run check:installer -- --targets linux --dir shell/dist-installer/linux-x64
       - uses: actions/upload-artifact@v4
@@ -100,12 +109,18 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             shell/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+          cache-dependency-path: cmd/quorum-status/go.sum
       - name: Install Hub deps
         run: npm ci
       - name: Install shell deps
         run: npm --prefix shell ci --ignore-scripts
       - name: Build Hub
         run: npm run build
+      - name: Build status binary
+        run: npm run build:status
       - name: Hydrate pi model data
         run: node scripts/hydrate-pi.mjs
       - name: Build vendored pi
@@ -114,6 +129,9 @@ jobs:
         run: npm --prefix shell run build
       - name: Build Windows installer
         run: npm run package:installer -- --targets win32 --arch x64
+      - name: Require status sidecar in release package
+        shell: bash
+        run: node -e "const fs=require('fs');const a=JSON.parse(fs.readFileSync('shell/dist-installer/win32-x64/artifacts.json','utf8'));if(!a.statusStaged)throw new Error('release 安装包缺少 status sidecar')"
       - name: Verify Windows installer
         run: npm run check:installer -- --targets win32 --dir shell/dist-installer/win32-x64
       - name: Silent install and verify

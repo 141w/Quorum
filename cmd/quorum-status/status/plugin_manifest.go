@@ -369,7 +369,10 @@ func discoverPluginRecordsVersion(home string, allowDev bool, hostVersion string
 		return nil, err
 	}
 	records := make([]PluginRecord, 0, len(entries))
-	revoked := loadRevokedPlugins(home)
+	revoked, err := loadRevokedPlugins(home)
+	if err != nil {
+		return nil, err
+	}
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -494,8 +497,10 @@ func sha256Hex(raw []byte) (string, error) {
 }
 
 func permissionsEqual(a PluginPermissions, locked json.RawMessage) bool {
-	if len(locked) == 0 {
-		return true
+	// A lock entry must declare permissions explicitly; missing/null cannot
+	// prove consistency and must fail closed.
+	if len(locked) == 0 || strings.TrimSpace(string(locked)) == "null" {
+		return false
 	}
 	var b PluginPermissions
 	if err := json.Unmarshal(locked, &b); err != nil {

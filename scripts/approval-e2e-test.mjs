@@ -1,18 +1,17 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const ROOT = process.cwd();
-const HOME = join(ROOT, '.approval-home');
+const HOME = mkdtempSync(join(tmpdir(), 'quorum-approval-e2e-'));
 const PORT = 7836;
 const BASE = 'http://127.0.0.1:' + PORT;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (n, c, extra = '') => { console.log((c ? '  PASS ' : '  FAIL ') + n + (c || !extra ? '' : ' — ' + String(extra).slice(0, 300))); if (!c) failures++; };
 
-rmSync(HOME, { recursive: true, force: true });
-mkdirSync(HOME, { recursive: true });
 writeFileSync(join(HOME, 'worker.mjs'), [
   "let s='';for await (const c of process.stdin) s+=c;",
   "if (s.includes('对上一轮提问的答复')) process.stdout.write('resolved-ok');",
@@ -74,8 +73,8 @@ try {
   hub.kill('SIGTERM');
   await sleep(400);
   try { hub.kill('SIGKILL'); } catch {}
+  rmSync(HOME, { recursive: true, force: true });
 }
 
 if (failures) { console.error(failures + ' 项失败'); console.error(logs.slice(-1200)); process.exit(1); }
-rmSync(HOME, { recursive: true, force: true });
 console.log('approval-e2e-test: 全部通过');

@@ -17,34 +17,53 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-      # verify 链里有 go test 与 build:status，没有 Go 环境必挂。
-      # go.mod 声明 1.22.0，但其二进制在当前 macOS runner 上触发 dyld
-      # missing LC_UUID 崩溃；用已验证可运行的 Go 1.27 工具链。
+      # verify 链里有 go test 与 build:status；go.mod 的 go/toolchain 已对齐 1.27，
+      # 用已验证可运行的 Go 1.27 工具链（旧 1.22 产物在该 runner 上 dyld 崩溃）。
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27'
           cache-dependency-path: cmd/quorum-status/go.sum
       - name: Install Hub deps
         run: npm ci
-      # hydration 脚本与 pin 从 base 引用的独立 checkout 读取，避免执行 PR 内容。
+      # hydration 脚本、pin、catalog 都从 base 引用的独立 checkout 读取：
+      # PR 同时改 pin 与 catalog 也无法让校验通过，且不会执行 PR 内的脚本。
       - name: Checkout trusted base for pi hydration
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.sha }}
           path: .trusted-pi
           persist-credentials: false
-      # vendor/pi 的数据目录被 gitignore。catalog 与校验 pin 一并入库，
-      # 从可信 checkout 执行 hydration，消除运行时网络依赖与 PR 代码执行风险。
-      - name: Hydrate pi model data from pinned catalog
+      - name: Verify pinned catalog and hydrate pi model data from trusted base
         run: |
-          node -e "const fs=require('fs'),c=require('crypto');const rev=JSON.parse(fs.readFileSync('vendor/pi/nix/model-catalog.json')).revision;const h='sha256-'+c.createHash('sha256').update(fs.readFileSync('vendor/pi-model-catalog/models.all.json')).digest('hex');if(h!==rev){console.error('catalog revision mismatch',h,rev);process.exit(1)}"
-          node --input-type=module - <<'NODE'
-          import {pathToFileURL} from 'node:url';
-          import {resolve} from 'node:path';
-          const script=resolve('.trusted-pi/vendor/pi/packages/ai/scripts/hydrate-model-catalog.ts');
-          const {hydrateModelCatalog}=await import(pathToFileURL(script).href);
-          hydrateModelCatalog(resolve('vendor/pi/packages/ai'), resolve('vendor/pi-model-catalog/models.all.json'));
+          TRUSTED_PI="$GITHUB_WORKSPACE/.trusted-pi" node --input-type=module - <<'NODE'
+          import { createHash } from 'node:crypto';
+          import { cpSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+          import { dirname, join, resolve } from 'node:path';
+          import { pathToFileURL } from 'node:url';
+
+          const trusted = resolve(process.env.TRUSTED_PI);
+          const pinPath = join(trusted, 'vendor/pi/nix/model-catalog.json');
+          const catalogPath = join(trusted, 'vendor/pi-model-catalog/models.all.json');
+          const revision = JSON.parse(readFileSync(pinPath, 'utf8')).revision;
+          // pin 与 catalog 都取自可信 checkout；Windows checkout 的 CRLF 归一后再哈希。
+          const digest = 'sha256-' + createHash('sha256').update(readFileSync(catalogPath).toString().replace(/\r\n/g, '\n')).digest('hex');
+          if (digest !== revision) throw new Error(`trusted catalog revision mismatch: ${digest} != ${revision}`);
+
+          // 脚本、provider ID 与 catalog 都来自可信 checkout；
+          // 只把生成的数据文件复制回工作 checkout，不执行 PR 内的脚本。
+          const packageRoot = join(trusted, 'vendor/pi/packages/ai');
+          const script = join(packageRoot, 'scripts/hydrate-model-catalog.ts');
+          const { hydrateModelCatalog } = await import(pathToFileURL(script).href);
+          hydrateModelCatalog(packageRoot, catalogPath);
+          const src = join(packageRoot, 'src/providers/data');
+          const dst = resolve('vendor/pi/packages/ai/src/providers/data');
+          rmSync(dst, { recursive: true, force: true });
+          mkdirSync(dirname(dst), { recursive: true });
+          cpSync(src, dst, { recursive: true });
+          console.log('pi model catalog hydrated from trusted base: ' + revision);
           NODE
+      - name: Build script self-checks
+        run: node scripts/build-status.mjs --self-test
       - name: Build vendored pi (dist is gitignored)
         run: npm run build:pi
       - name: Install shell deps
@@ -74,15 +93,31 @@ jobs:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.sha }}
           path: .trusted-pi
           persist-credentials: false
-      - name: Hydrate pi model data from pinned catalog
+      - name: Verify pinned catalog and hydrate pi model data from trusted base
         run: |
-          node -e "const fs=require('fs'),c=require('crypto');const rev=JSON.parse(fs.readFileSync('vendor/pi/nix/model-catalog.json')).revision;const h='sha256-'+c.createHash('sha256').update(fs.readFileSync('vendor/pi-model-catalog/models.all.json')).digest('hex');if(h!==rev){console.error('catalog revision mismatch',h,rev);process.exit(1)}"
-          node --input-type=module - <<'NODE'
-          import {pathToFileURL} from 'node:url';
-          import {resolve} from 'node:path';
-          const script=resolve('.trusted-pi/vendor/pi/packages/ai/scripts/hydrate-model-catalog.ts');
-          const {hydrateModelCatalog}=await import(pathToFileURL(script).href);
-          hydrateModelCatalog(resolve('vendor/pi/packages/ai'), resolve('vendor/pi-model-catalog/models.all.json'));
+          TRUSTED_PI="$GITHUB_WORKSPACE/.trusted-pi" node --input-type=module - <<'NODE'
+          import { createHash } from 'node:crypto';
+          import { cpSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+          import { dirname, join, resolve } from 'node:path';
+          import { pathToFileURL } from 'node:url';
+
+          const trusted = resolve(process.env.TRUSTED_PI);
+          const pinPath = join(trusted, 'vendor/pi/nix/model-catalog.json');
+          const catalogPath = join(trusted, 'vendor/pi-model-catalog/models.all.json');
+          const revision = JSON.parse(readFileSync(pinPath, 'utf8')).revision;
+          const digest = 'sha256-' + createHash('sha256').update(readFileSync(catalogPath).toString().replace(/\r\n/g, '\n')).digest('hex');
+          if (digest !== revision) throw new Error(`trusted catalog revision mismatch: ${digest} != ${revision}`);
+
+          const packageRoot = join(trusted, 'vendor/pi/packages/ai');
+          const script = join(packageRoot, 'scripts/hydrate-model-catalog.ts');
+          const { hydrateModelCatalog } = await import(pathToFileURL(script).href);
+          hydrateModelCatalog(packageRoot, catalogPath);
+          const src = join(packageRoot, 'src/providers/data');
+          const dst = resolve('vendor/pi/packages/ai/src/providers/data');
+          rmSync(dst, { recursive: true, force: true });
+          mkdirSync(dirname(dst), { recursive: true });
+          cpSync(src, dst, { recursive: true });
+          console.log('pi model catalog hydrated from trusted base: ' + revision);
           NODE
       - run: npm run build:pi
       - run: npm --prefix shell ci

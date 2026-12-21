@@ -214,9 +214,35 @@ func pluginSignature(home string) string {
 	root := filepath.Join(home, "plugins")
 	entries, _ := os.ReadDir(root)
 	for _, entry := range entries {
-		if entry.IsDir() {
-			stat(filepath.Join(root, entry.Name(), "plugin.json"))
+		if !entry.IsDir() {
+			continue
 		}
+		dir := filepath.Join(root, entry.Name())
+		manifestPath := filepath.Join(dir, "plugin.json")
+		stat(manifestPath)
+		// 只比 mtime/size 会漏掉"同大小、同时间戳替换 entry"的篡改；
+		// 签入 resolved entry 的内容 hash，变化必然触发重新发现与校验。
+		raw, err := os.ReadFile(manifestPath)
+		if err != nil {
+			continue
+		}
+		var m PluginManifest
+		if json.Unmarshal(raw, &m) != nil || m.Entry == nil {
+			continue
+		}
+		rec := PluginRecord{Manifest: m, Dir: dir}
+		if resolvePluginEntry(&rec) != nil || rec.Entry == "" {
+			continue
+		}
+		info, err := os.Stat(rec.Entry)
+		if err != nil {
+			continue
+		}
+		hash, err := fileSHA256(rec.Entry)
+		if err != nil {
+			hash = "hash-error"
+		}
+		fmt.Fprintf(&b, "%s:%d:%d:%s;", rec.Entry, info.ModTime().UnixNano(), info.Size(), hash)
 	}
 	return b.String()
 }
@@ -267,7 +293,7 @@ func (h *PluginHost) runProbeLoop(ctx context.Context, rec PluginRecord) (bool, 
 	ticker := time.NewTicker(pluginPollInterval)
 	defer ticker.Stop()
 	poll := func() {
-		state, err := readProbeState(*probe, time.Now())
+		state, err := readProbeState(ctx, *probe, time.Now())
 		h.applyResult(rec.Manifest.Runtime, state, err, time.Now())
 	}
 	if !h.isWanted(rec.Manifest.Runtime) {
@@ -456,7 +482,13 @@ func (h *PluginHost) Close() {
 	h.cancel = nil
 	h.mu.Unlock()
 	_ = cancel
-	h.wg.Wait()
+	// probe 读取必须可取消；即便底层 I/O 卡住也不能把 Close 永久钉死。
+	done := make(chan struct{})
+	go func() { h.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(pluginShutdownWait):
+	}
 }
 
 // ---- sidecar process ----
@@ -534,7 +566,7 @@ func startPluginProcess(rec PluginRecord) (*pluginProcess, error) {
 		env = append(env, "ELECTRON_RUN_AS_NODE=1")
 	}
 	cmd.Env = env
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	configurePluginProcessGroup(cmd)
 	configurePluginParentDeath(cmd)
 	parentPID := os.Getpid()
 	stdin, err := cmd.StdinPipe()
@@ -553,7 +585,7 @@ func startPluginProcess(rec PluginRecord) (*pluginProcess, error) {
 		return nil, err
 	}
 	if !pluginParentRunning(parentPID) {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		killProcessGroup(cmd.Process.Pid)
 		_ = cmd.Wait()
 		return nil, errors.New("parent exited before plugin start completed")
 	}
@@ -816,8 +848,7 @@ func (p *pluginProcess) killGroup() {
 	if p.cmd == nil || p.cmd.Process == nil {
 		return
 	}
-	pid := p.cmd.Process.Pid
-	_ = syscall.Kill(-pid, syscall.SIGKILL)
+	killProcessGroup(p.cmd.Process.Pid)
 }
 
 const pluginSupervisorFlag = "--quorum-plugin-supervisor"
@@ -860,11 +891,7 @@ func runPluginSupervisor(args []string) error {
 	case err := <-done:
 		return err
 	case <-parentGone:
-		if syscall.Getpgrp() == os.Getpid() {
-			_ = syscall.Kill(-os.Getpid(), syscall.SIGTERM)
-			time.Sleep(250 * time.Millisecond)
-			_ = syscall.Kill(-os.Getpid(), syscall.SIGKILL)
-		}
+		killOwnProcessGroup()
 		_ = child.Process.Kill()
 		return errors.New("plugin parent exited")
 	}

@@ -61,6 +61,10 @@ jobs:
             arch: x64
             flag: '--win32'
     runs-on: ${{ matrix.os }}
+    # vendor/pi 的 prepare 钩子是 husky；HUSKY=0 让依赖安装完全不调用 git，
+    # 便携/安装器 job 不再依赖 runner 上的 git 元数据。
+    env:
+      HUSKY: '0'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -70,6 +74,10 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             shell/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+          cache-dependency-path: cmd/quorum-status/go.sum
       - name: Install Hub deps
         run: npm ci
       - name: Install shell deps (no Electron download)
@@ -102,6 +110,9 @@ jobs:
             arch: x64
             check_flag: ''
     runs-on: ${{ matrix.os }}
+    # 与 portable job 相同：prepare: husky 不得触发 git。
+    env:
+      HUSKY: '0'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -111,6 +122,10 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             shell/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+          cache-dependency-path: cmd/quorum-status/go.sum
       - name: Install Linux packaging tools
         if: matrix.platform == 'linux'
         run: sudo apt-get update && sudo apt-get install -y libarchive-tools rpm fakeroot squashfs-tools
@@ -158,4 +173,3 @@ jobs:
             shell/dist-installer/${{ matrix.platform }}-${{ matrix.arch }}/*.deb
             shell/dist-installer/${{ matrix.platform }}-${{ matrix.arch }}/*.exe
           if-no-files-found: error
-

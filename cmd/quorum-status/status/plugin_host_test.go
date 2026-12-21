@@ -220,7 +220,7 @@ func TestReadProbeJSON(t *testing.T) {
 	if err := validatePluginProbe(&probe, []string{filepath.Dir(path)}); err != nil {
 		t.Fatal(err)
 	}
-	state, err := readProbeState(probe, time.Now())
+	state, err := readProbeState(context.Background(), probe, time.Now())
 	if err != nil || state == nil || state.State != StateBusy || state.Pid != 42 {
 		t.Fatalf("unexpected: %+v err=%v", state, err)
 	}
@@ -229,7 +229,7 @@ func TestReadProbeJSON(t *testing.T) {
 	if err := validatePluginProbe(&probe, []string{filepath.Dir(path)}); err != nil {
 		t.Fatal(err)
 	}
-	state, err = readProbeState(probe, time.Now())
+	state, err = readProbeState(context.Background(), probe, time.Now())
 	if err != nil || state == nil || state.State != StateIdle {
 		t.Fatalf("unexpected idle: %+v err=%v", state, err)
 	}
@@ -253,7 +253,7 @@ func TestProbeSymlinkSwapRejectedAtRuntime(t *testing.T) {
 	if err := validatePluginProbe(&probe, []string{allowed}); err != nil {
 		t.Fatal(err)
 	}
-	if state, err := readProbeState(probe, time.Now()); err != nil || state == nil || state.State != StateBusy {
+	if state, err := readProbeState(context.Background(), probe, time.Now()); err != nil || state == nil || state.State != StateBusy {
 		t.Fatalf("initial probe failed: state=%+v err=%v", state, err)
 	}
 	if err := os.Remove(path); err != nil {
@@ -262,7 +262,7 @@ func TestProbeSymlinkSwapRejectedAtRuntime(t *testing.T) {
 	if err := os.Symlink(secret, path); err != nil {
 		t.Skipf("无法创建符号链接：%v", err)
 	}
-	state, err := readProbeState(probe, time.Now())
+	state, err := readProbeState(context.Background(), probe, time.Now())
 	if err == nil || state != nil || !strings.Contains(err.Error(), "permissions.fs") {
 		t.Fatalf("symlink swap must be rejected at runtime: state=%+v err=%v", state, err)
 	}
@@ -288,7 +288,7 @@ func TestProbeAllowedRootSymlinkSwapRejectedAtRuntime(t *testing.T) {
 	if err := validatePluginProbe(&probe, []string{rootLink}); err != nil {
 		t.Fatal(err)
 	}
-	if state, err := readProbeState(probe, time.Now()); err != nil || state == nil || state.State != StateBusy {
+	if state, err := readProbeState(context.Background(), probe, time.Now()); err != nil || state == nil || state.State != StateBusy {
 		t.Fatalf("initial probe failed: state=%+v err=%v", state, err)
 	}
 	if err := os.Remove(rootLink); err != nil {
@@ -297,7 +297,7 @@ func TestProbeAllowedRootSymlinkSwapRejectedAtRuntime(t *testing.T) {
 	if err := os.Symlink(outside, rootLink); err != nil {
 		t.Fatal(err)
 	}
-	state, err := readProbeState(probe, time.Now())
+	state, err := readProbeState(context.Background(), probe, time.Now())
 	if err == nil || state != nil || !strings.Contains(err.Error(), "permissions.fs") {
 		t.Fatalf("allowed-root symlink swap must be rejected: state=%+v err=%v", state, err)
 	}
@@ -483,7 +483,7 @@ func TestPluginRevokedByIndex(t *testing.T) {
 	home := t.TempDir()
 	writeTestPlugin(t, home, "my-agent", "my-agent", busyPluginBody(t))
 	trustTestPlugin(t, home, "my-agent")
-	if err := os.WriteFile(filepath.Join(home, "plugins-index.json"), []byte(`{"verified":true,"index":{"revoked":[{"id":"my-agent","version":"0.1.0"}]}}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "plugins-index.json"), []byte(`{"verified":true,"fetchedAt":"`+time.Now().UTC().Format(time.RFC3339Nano)+`","index":{"expiresAt":"`+time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)+`","revoked":[{"id":"my-agent","version":"0.1.0"}]}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	records, err := discoverPluginRecords(home, false)

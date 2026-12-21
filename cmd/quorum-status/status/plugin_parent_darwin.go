@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"strconv"
 	"syscall"
+	"time"
 )
 
 func newPluginCommand(entry string, args []string) (*exec.Cmd, error) {
@@ -19,6 +20,24 @@ func newPluginCommand(entry string, args []string) (*exec.Cmd, error) {
 }
 
 func configurePluginParentDeath(cmd *exec.Cmd) {}
+
+func configurePluginProcessGroup(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+}
+
+func killProcessGroup(pid int) {
+	if pid > 0 {
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
+	}
+}
+
+func killOwnProcessGroup() {
+	if syscall.Getpgrp() == os.Getpid() {
+		_ = syscall.Kill(-os.Getpid(), syscall.SIGTERM)
+		time.Sleep(250 * time.Millisecond)
+		_ = syscall.Kill(-os.Getpid(), syscall.SIGKILL)
+	}
+}
 
 func pluginParentRunning(pid int) bool {
 	err := syscall.Kill(pid, 0)

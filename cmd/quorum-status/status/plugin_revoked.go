@@ -2,32 +2,53 @@ package status
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 )
 
+const pluginIndexCacheMaxAge = 24 * time.Hour
+
 type indexCacheShape struct {
-	Verified bool `json:"verified"`
-	Index    struct {
-		Revoked []struct {
+	Verified  bool   `json:"verified"`
+	FetchedAt string `json:"fetchedAt"`
+	Index     struct {
+		ExpiresAt string `json:"expiresAt"`
+		Revoked   []struct {
 			ID      string `json:"id"`
 			Version string `json:"version"`
 		} `json:"revoked"`
 	} `json:"index"`
 }
 
-func loadRevokedPlugins(home string) map[string]map[string]bool {
+func loadRevokedPlugins(home string) (map[string]map[string]bool, error) {
 	out := map[string]map[string]bool{}
 	raw, err := os.ReadFile(filepath.Join(home, "plugins-index.json"))
 	if err != nil {
-		return out
+		if os.IsNotExist(err) {
+			return out, nil
+		}
+		return nil, fmt.Errorf("插件撤回索引读取失败: %w", err)
 	}
 	var cache indexCacheShape
 	if json.Unmarshal(raw, &cache) != nil {
-		return out
+		return nil, fmt.Errorf("插件撤回索引缓存解析失败")
 	}
 	if !cache.Verified {
-		return out
+		return out, nil
+	}
+	// 已验签缓存必须新鲜：过期的撤回列表不能证明插件仍然安全，
+	// 此时必须 fail closed，而不是当成"没有撤回"继续加载。
+	fetchedAt, err := time.Parse(time.RFC3339, cache.FetchedAt)
+	if err != nil || time.Now().Before(fetchedAt) || time.Now().Sub(fetchedAt) > pluginIndexCacheMaxAge {
+		return nil, fmt.Errorf("插件撤回索引缓存过期或 fetchedAt 无效")
+	}
+	if rawExpiry := cache.Index.ExpiresAt; rawExpiry != "" {
+		expiry, err := time.Parse(time.RFC3339, rawExpiry)
+		if err != nil || !time.Now().Before(expiry) {
+			return nil, fmt.Errorf("插件撤回索引已过期")
+		}
 	}
 	for _, r := range cache.Index.Revoked {
 		if r.ID == "" {
@@ -38,7 +59,7 @@ func loadRevokedPlugins(home string) map[string]map[string]bool {
 		}
 		out[r.ID][r.Version] = true
 	}
-	return out
+	return out, nil
 }
 
 func isPluginRevoked(revoked map[string]map[string]bool, id, version string) bool {

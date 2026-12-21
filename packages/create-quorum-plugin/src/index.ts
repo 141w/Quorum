@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { closeSync, constants as fsConstants, existsSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -22,6 +22,11 @@ function usage(): void {
 
 function validIdentifier(value: string): boolean {
   return /^[a-zA-Z0-9._-]+$/.test(value) && value !== '.' && value !== '..';
+}
+
+function rejectSymlink(path: string): void {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (stat?.isSymbolicLink()) throw new Error('拒绝符号链接: ' + path);
 }
 
 function parse(argv: string[]): Options {
@@ -152,14 +157,18 @@ function probeFiles(o: Options): Record<string, string> {
 
 function main(): void {
   const options = parse(process.argv.slice(2));
+  rejectSymlink(options.dir);
   if (existsSync(options.dir) && !options.force) {
     const entries = readdirSync(options.dir);
     if (entries.length > 0) throw new Error('目录非空: ' + options.dir + '（用 --force 覆盖）');
   }
   mkdirSync(options.dir, { recursive: true });
   const files = options.template === 'probe' ? probeFiles(options) : statusFiles(options);
+  for (const name of Object.keys(files)) rejectSymlink(join(options.dir, name));
   for (const [name, content] of Object.entries(files)) {
-    writeFileSync(join(options.dir, name), content, { mode: name.endsWith('.js') ? 0o755 : 0o644 });
+    const target = join(options.dir, name);
+    const fd = openSync(target, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_TRUNC | fsConstants.O_NOFOLLOW, name.endsWith('.js') ? 0o755 : 0o644);
+    try { writeFileSync(fd, content); } finally { closeSync(fd); }
   }
   console.log('已创建插件 ' + options.id + '（' + options.template + '）→ ' + options.dir);
   console.log('下一步:');
