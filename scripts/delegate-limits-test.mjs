@@ -11,7 +11,9 @@ const { Store } = await import(new URL('store.js', dist));
 const { defaultConfig, makeAgent } = await import(new URL('config.js', dist));
 
 const home = mkdtempSync(join(tmpdir(), 'quorum-delegate-limits-'));
+const budgetHome = mkdtempSync(join(tmpdir(), 'quorum-budget-'));
 const store = new Store(join(home, 'hub.db'));
+const budgetStore = new Store(join(budgetHome, 'hub.db'));
 
 function makeDeps(cfg, targetStore = store) {
   const fakeWaker = {
@@ -28,45 +30,72 @@ const target = makeAgent({
   id: 'worker', runtime: 'generic', wakeMode: 'consult',
   wake: { command: 'node', args: ['-e', ''], stdinPrompt: true, parse: 'raw' },
 });
-
-const rateCfg = defaultConfig(home);
-rateCfg.agents = [from, target];
-rateCfg.limits.ratePerMin = 1;
-rateCfg.limits.budgetTokens = 100000;
-const rateO = new Orchestrator(makeDeps(rateCfg));
-await rateO.delegate(from, { to: 'worker', task: 'first', mode: 'async' });
-await assert.rejects(
-  () => rateO.delegate(from, { to: 'worker', task: 'second', mode: 'async' }),
-  (e) => e?.code === 'rate_limit',
-);
-console.log('PASS delegate rate limit rejects second call');
-
-const validCfg = defaultConfig(home);
-validCfg.agents = [from, target];
-validCfg.limits.ratePerMin = 1;
-validCfg.limits.budgetTokens = 100000;
-const validO = new Orchestrator(makeDeps(validCfg));
-await assert.rejects(() => validO.delegate(from, { to: 'ghost', task: 'bad', mode: 'async' }), /找不到目标 Agent/);
-await validO.delegate(from, { to: 'worker', task: 'valid', mode: 'async' });
-console.log('PASS invalid delegate does not consume rate quota');
-
-const budgetCfg = defaultConfig(home);
-budgetCfg.agents = [from, target];
-budgetCfg.limits.ratePerMin = 100;
-budgetCfg.limits.budgetTokens = 10;
-const budgetStore = new Store(join(mkdtempSync(join(tmpdir(), 'quorum-budget-')), 'hub.db'));
-budgetStore.insertDelegation({
-  id: 'task_old', threadId: 'task_old', childThreadId: 'thr_old', parentThreadId: null,
+const seeded = (id, tokensUsed) => ({
+  id, threadId: id, childThreadId: 'thr_' + id, parentThreadId: null,
   fromAgent: 'human', toAgent: 'worker', role: 'general', isolation: 'shared', status: 'completed',
   clientRequestId: null, sessionId: null, outputJson: null, outputError: null, worktreePath: null,
-  pendingQuestionJson: null, tokensUsed: 999, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+  pendingQuestionJson: null, tokensUsed, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
 });
-const budgetO = new Orchestrator(makeDeps(budgetCfg, budgetStore));
-await assert.rejects(
-  () => budgetO.delegate(from, { to: 'worker', task: 'oversize', mode: 'async' }),
-  (e) => e?.code === 'delegate_budget_limit',
-);
-console.log('PASS delegate budget limit rejects oversized cumulative usage');
 
-rmSync(home, { recursive: true, force: true });
+try {
+  const rateCfg = defaultConfig(home);
+  rateCfg.agents = [from, target];
+  rateCfg.limits.ratePerMin = 1;
+  rateCfg.limits.budgetTokens = 100000;
+  const rateO = new Orchestrator(makeDeps(rateCfg));
+  await rateO.delegate(from, { to: 'worker', task: 'first', mode: 'async' });
+  await assert.rejects(
+    () => rateO.delegate(from, { to: 'worker', task: 'second', mode: 'async' }),
+    (e) => e?.code === 'rate_limit',
+  );
+  console.log('PASS delegate rate limit rejects second call');
+
+  const validCfg = defaultConfig(home);
+  validCfg.agents = [from, target];
+  validCfg.limits.ratePerMin = 1;
+  validCfg.limits.budgetTokens = 100000;
+  const validO = new Orchestrator(makeDeps(validCfg));
+  await assert.rejects(() => validO.delegate(from, { to: 'ghost', task: 'bad', mode: 'async' }), /找不到目标 Agent/);
+  await validO.delegate(from, { to: 'worker', task: 'valid', mode: 'async' });
+  console.log('PASS invalid delegate does not consume rate quota');
+
+  const budgetCfg = defaultConfig(home);
+  budgetCfg.agents = [from, target];
+  budgetCfg.limits.ratePerMin = 100;
+  budgetCfg.limits.budgetTokens = 10;
+  budgetStore.insertDelegation(seeded('task_old', 999));
+  const budgetO = new Orchestrator(makeDeps(budgetCfg, budgetStore));
+  await assert.rejects(
+    () => budgetO.delegate(from, { to: 'worker', task: 'oversize', mode: 'async' }),
+    (e) => e?.code === 'delegate_budget_limit',
+  );
+  console.log('PASS delegate budget limit rejects oversized cumulative usage');
+
+  // 预算失败仍会写入 delegateWindow 时间戳；确认它不会吃掉后续合法委派的 rate 配额。
+  const windowHome = mkdtempSync(join(tmpdir(), 'quorum-budget-window-'));
+  const windowStore = new Store(join(windowHome, 'hub.db'));
+  try {
+    windowStore.insertDelegation(seeded('task_seeded', 8));
+    const windowCfg = defaultConfig(home);
+    windowCfg.agents = [from, target];
+    windowCfg.limits.ratePerMin = 2;
+    // estimateTokens('ok' + 'null') = 4，8 + 4 = 12 < 13；长任务仍超预算。
+    windowCfg.limits.budgetTokens = 13;
+    const windowO = new Orchestrator(makeDeps(windowCfg, windowStore));
+    await assert.rejects(
+      () => windowO.delegate(from, { to: 'worker', task: 'x'.repeat(40), mode: 'async' }),
+      (e) => e?.code === 'delegate_budget_limit',
+    );
+    await windowO.delegate(from, { to: 'worker', task: 'ok', mode: 'async' });
+  } finally {
+    windowStore.close();
+    rmSync(windowHome, { recursive: true, force: true });
+  }
+  console.log('PASS 预算超限留下的时间戳不阻塞后续合法委派');
+} finally {
+  store.close();
+  budgetStore.close();
+  rmSync(home, { recursive: true, force: true });
+  rmSync(budgetHome, { recursive: true, force: true });
+}
 console.log('delegate-limits-test: all passed');

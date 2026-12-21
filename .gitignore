@@ -1,5 +1,7 @@
 node_modules/
 dist/
+*.db
+*.db-*
 .smoke-home/
 .quorum-home/
 .steward-home/
@@ -54,3 +56,5 @@ logo/elements/*_full.png
 .electron-builder-cache/
 release/macos/
 release/ci/
+release-assets/
+Quorum-*-macos-arm64.zip

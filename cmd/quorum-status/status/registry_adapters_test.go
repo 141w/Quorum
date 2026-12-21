@@ -60,7 +60,9 @@ func TestReadOpenCodeRegistryBusyThenIdle(t *testing.T) {
 	done, _ := json.Marshal(map[string]any{
 		"role": "assistant", "time": map[string]any{"created": time.Now().UnixMilli(), "completed": time.Now().UnixMilli()}, "finish": "stop",
 	})
-	if out, err := exec.Command(sqlite, db, "INSERT INTO message(data) VALUES ('"+string(done)+"');").CombinedOutput(); err != nil {
+	// 完成同一条会话：未完成的旧会话不应继续压过新的完成态。
+	if out, err := exec.Command(sqlite, db,
+		"DELETE FROM message; INSERT INTO message(data) VALUES ('"+string(done)+"');").CombinedOutput(); err != nil {
 		t.Fatalf("seed sqlite: %v %s", err, out)
 	}
 	if state, ok := readOpenCodeRegistry(time.Now()); !ok || state.State != StateIdle {

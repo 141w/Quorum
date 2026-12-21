@@ -74,9 +74,18 @@ func (r *ProcessRegistry) Refresh(now time.Time, runtimes map[string]bool) {
 	lastOK := map[string]time.Time{}
 	read := func(id string, state ProcessState, ok bool) {
 		if ok {
-			next[id] = state
-			lastOK[id] = now
-			return
+			// 状态文件里的时间戳才是新鲜度依据；用扫描时间刷新 lastOK 会让
+			// 几天前的 busy 文件一直被当成刚观测到，HUD 永久停留在进行中。
+			if state.State == StateIdle || state.Since.IsZero() || now.Sub(state.Since) <= registryStaleTTL {
+				next[id] = state
+				if state.Since.IsZero() {
+					lastOK[id] = now
+				} else {
+					lastOK[id] = state.Since
+				}
+				return
+			}
+			ok = false
 		}
 		if state, exists := previous[id]; exists {
 			at, seen := previousOK[id]

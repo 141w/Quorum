@@ -39,25 +39,31 @@ await build({
  * 手工维护 ?v= 一定会漏更（这次就漏了 4 个提交，用户看到的是旧缓存），
  * 用内容 hash 既不会漏，也不会因为「没改内容」而无谓失效缓存。
  */
-const assets = ['app.js', 'omb-data.js'];
 const cssPath = join(outdir, 'app.css');
+// app.js/app.css 来自构建产物，omb-* 是页面直接加载的运行时脚本；全部参与 hash。
+const assets = ['app.js', 'omb-data.js', 'omb-brand.js', 'omb-markdown.js'];
 if (existsSync(cssPath)) assets.push('app.css');
 const hash = createHash('sha256');
 for (const name of assets) {
-  const path = name === 'omb-data.js' ? join(root, 'web', name) : join(outdir, name);
+  const path = name.startsWith('omb-') ? join(root, 'web', name) : join(outdir, name);
+  hash.update(name);
   hash.update(readFileSync(path));
 }
 const stamp = hash.digest('hex').slice(0, 8);
 
 const htmlPath = join(root, 'web', 'app.html');
 let html = readFileSync(htmlPath, 'utf8');
-if (existsSync(cssPath) && !html.includes('./dist/app.css')) {
-  throw new Error('[build:web] 生成了 app.css，但 app.html 未引用');
-}
 const before = html;
-// 覆盖 app.css、app.js 与 omb-data.js 的版本戳。
-  html = html.replace(/(\.\/dist\/app\.(?:css|js))\?v=[^"']*/g, '$1?v=' + stamp);
-  html = html.replace(/(\.\/omb-data\.js)\?v=[^"']*/g, '$1?v=' + stamp);
+
+// 覆盖所有预期引用：无 ?v= 的脚本也要写入版本戳；缺引用直接失败，避免构建成功但页面加载旧缓存。
+const refs = ['./dist/app.js', './omb-data.js', './omb-brand.js', './omb-markdown.js'];
+if (existsSync(cssPath)) refs.unshift('./dist/app.css');
+for (const ref of refs) {
+  const escaped = ref.split('.').join('\\.');
+  const pattern = new RegExp('(' + escaped + ')(?:\\?v=[a-f0-9]+)?', 'g');
+  if (!pattern.test(html)) throw new Error('[build:web] app.html 缺少预期引用: ' + ref);
+  html = html.replace(new RegExp('(' + escaped + ')(?:\\?v=[a-f0-9]+)?', 'g'), '$1?v=' + stamp);
+}
 if (html !== before) {
   writeFileSync(htmlPath, html);
   console.log('[build:web] 版本戳更新为 ' + stamp);

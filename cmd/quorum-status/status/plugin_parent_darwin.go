@@ -3,6 +3,7 @@
 package status
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"strconv"
@@ -44,10 +45,10 @@ func pluginParentRunning(pid int) bool {
 	return err == nil || err == syscall.EPERM
 }
 
-func watchParentPID(pid int, gone chan<- struct{}) {
-	defer close(gone)
+func watchParentPID(ctx context.Context, pid int, result chan<- parentWatchResult) {
 	kq, _, errno := syscall.Syscall(syscall.SYS_KQUEUE, 0, 0, 0)
 	if errno != 0 {
+		sendParentWatchResult(result, parentWatchResult{err: errno})
 		return
 	}
 	fd := int(kq)
@@ -57,11 +58,38 @@ func watchParentPID(pid int, gone chan<- struct{}) {
 		Flags: syscall.EV_ADD | syscall.EV_ONESHOT, Fflags: syscall.NOTE_EXIT,
 	}}
 	if _, err := syscall.Kevent(fd, changes, nil, nil); err != nil {
+		if !pluginParentRunning(pid) {
+			sendParentWatchResult(result, parentWatchResult{exited: true})
+			return
+		}
+		sendParentWatchResult(result, parentWatchResult{err: err})
 		return
 	}
 	if !pluginParentRunning(pid) {
+		sendParentWatchResult(result, parentWatchResult{exited: true})
 		return
 	}
 	events := make([]syscall.Kevent_t, 1)
-	_, _ = syscall.Kevent(fd, nil, events, nil)
+	// 有限超时 + context 取消：子进程退出时监督进程返回并 cancel，
+	// watcher 不会永久阻塞在 Kevent 上，也不会把 setup 失败当成父进程死亡。
+	timeout := &syscall.Timespec{Sec: 0, Nsec: int64(100 * time.Millisecond)}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		default:
+		}
+		n, err := syscall.Kevent(fd, nil, events, timeout)
+		if err == syscall.EINTR {
+			continue
+		}
+		if err != nil {
+			sendParentWatchResult(result, parentWatchResult{err: err})
+			return
+		}
+		if n > 0 {
+			sendParentWatchResult(result, parentWatchResult{exited: true})
+			return
+		}
+	}
 }

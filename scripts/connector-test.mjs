@@ -12,6 +12,7 @@ const PORT = await freePort();
 const BASE = 'http://127.0.0.1:' + PORT;
 const SECRET = 'test-connector-secret-0123456789';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const req = (path, init = {}) => fetch(BASE + path, { ...init, signal: AbortSignal.timeout(5000) });
 function freePort() {
   return new Promise((resolve, reject) => {
     const server = createNetServer();
@@ -26,6 +27,7 @@ let failures = 0;
 const check = (n, c, extra = '') => { console.log((c ? '  PASS ' : '  FAIL ') + n + (c || !extra ? '' : ' — ' + String(extra).slice(0, 300))); if (!c) failures++; };
 
 writeFileSync(join(HOME, 'echo.mjs'), "let s='';for await (const c of process.stdin) s+=c;process.stdout.write('echo:'+s.trim().slice(0,40));");
+writeFileSync(join(HOME, 'delegate.mjs'), "let s='';for await (const c of process.stdin) s+=c;process.stdout.write('delegated:'+s.trim().slice(0,40));");
 const now = new Date().toISOString();
 const mk = (id, runtime, role, wakeMode, wake, token) => ({
   id, runtime, displayName: id, cwd: ROOT, skills: [], wakeMode, wake, role,
@@ -34,8 +36,9 @@ const mk = (id, runtime, role, wakeMode, wake, token) => ({
 const human = mk('human', 'human', 'human', 'manual', { command: '', args: [], stdinPrompt: true, parse: 'raw' }, 'tok-human');
 const bot = mk('slack-bot', 'generic', 'member', 'manual', { command: '', args: [], stdinPrompt: true, parse: 'raw' }, 'tok-bot');
 const worker = mk('echo', 'generic', 'member', 'consult', { command: process.execPath, args: [join(HOME, 'echo.mjs')], stdinPrompt: true, parse: 'raw' }, 'tok-echo');
+const delegateWorker = mk('delegate-echo', 'generic', 'member', 'consult', { command: process.execPath, args: [join(HOME, 'delegate.mjs')], stdinPrompt: true, parse: 'raw' }, 'tok-delegate');
 writeFileSync(join(HOME, 'hub.json'), JSON.stringify({
-  port: PORT, host: '127.0.0.1', agents: [human, bot, worker],
+  port: PORT, host: '127.0.0.1', agents: [human, bot, worker, delegateWorker],
   connectors: [{ id: 'slack', kind: 'webhook', agentId: 'slack-bot', secret: SECRET }],
 }, null, 2));
 
@@ -73,14 +76,14 @@ async function waitReady() {
   const child = hub;
   for (let i = 0; i < 80; i++) {
     if (!child || child.exitCode !== null || child.signalCode !== null) return false;
-    try { if ((await fetch(BASE + '/v1/health')).ok) return true; } catch {}
+    try { if ((await req('/v1/health')).ok) return true; } catch {}
     await sleep(200);
   }
   return false;
 }
 
 const postRaw = async (id, raw, headers) => {
-  const r = await fetch(BASE + '/v1/connectors/' + id + '/events', {
+  const r = await req('/v1/connectors/' + id + '/events', {
     method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: raw,
   });
   const text = await r.text();
@@ -117,12 +120,24 @@ try {
   const unknown = await post('nope', { action: 'ask', to: 'echo', question: 'x' });
   check('未知连接器 404', unknown.status === 404, unknown.text);
 
-  const del = await post('slack', { action: 'delegate', to: 'echo', task: 'connector task', mode: 'async' });
+  // 用独立目标：前面的 ask 会让 echo 保持 busy，不能验证 delegate 真的执行了工作。
+  const del = await post('slack', { action: 'delegate', to: 'delegate-echo', task: 'connector task', mode: 'async' });
   check('delegate 动作成功', del.status === 200 && typeof del.json?.task_id === 'string', del.text);
+  const taskId = del.json?.task_id;
+  let task = null;
+  for (let i = 0; i < 80 && typeof taskId === 'string'; i++) {
+    const r = await req('/v1/tasks/' + taskId, { headers: { Authorization: 'Bearer tok-human' } });
+    if (r.ok) { task = await r.json(); if (['completed', 'failed', 'canceled'].includes(task.status)) break; }
+    await sleep(200);
+  }
+  check('委派任务执行完成并产出 worker 输出', task?.status === 'completed' && String(task?.answer ?? '').includes('delegated:'), JSON.stringify(task));
 
-  const cfg = await fetch(BASE + '/v1/config', { headers: { Authorization: 'Bearer tok-human' } });
+  const cfg = await req('/v1/config', { headers: { Authorization: 'Bearer tok-human' } });
   const cfgText = await cfg.text();
-  check('GET /v1/config 不泄露 connector secret', !cfgText.includes(SECRET), cfgText.slice(0, 200));
+  let cfgJson = null; try { cfgJson = JSON.parse(cfgText); } catch {}
+  const shapeOk = cfg.status === 200 && cfgJson?.port === PORT && Array.isArray(cfgJson?.agents) && cfgJson.agents.some((a) => a.id === 'slack-bot');
+  check('GET /v1/config 返回 200 且包含预期的脱敏结构', shapeOk, cfgText.slice(0, 200));
+  check('GET /v1/config 不泄露 connector secret', cfg.status === 200 && !cfgText.includes(SECRET), cfgText.slice(0, 200));
 
   await stopHub();
   startHub();

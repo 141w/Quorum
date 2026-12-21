@@ -2,32 +2,37 @@ package status
 
 import (
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 )
 
-type semver struct{ major, minor, patch int }
+type semver struct {
+	major, minor, patch int
+	prerelease          []string
+}
+
+// 与 src/semver.ts 的 VERSION_PATTERN / COMPARATOR_PATTERN 保持一致：
+// 支持 major.minor[.patch][-prerelease][+build]，不接受前导 v 或四段版本号。
+var (
+	semverPattern     = regexp.MustCompile(`^(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$`)
+	comparatorPattern = regexp.MustCompile(`^(>=|<=|>|<|=|\^|~)?\s*(.+)$`)
+)
 
 func parseSemver(raw string) (semver, bool) {
-	s := strings.TrimSpace(raw)
-	s = strings.TrimPrefix(s, "v")
-	parts := strings.SplitN(s, ".", 3)
-	if len(parts) < 3 {
+	m := semverPattern.FindStringSubmatch(strings.TrimSpace(raw))
+	if m == nil {
 		return semver{}, false
 	}
 	out := semver{}
-	for i, part := range parts {
-		digits := part
-		for j, r := range part {
-			if r < '0' || r > '9' {
-				digits = part[:j]
-				break
+	for i, group := range []int{1, 2, 3} {
+		if m[group] == "" {
+			if i == 2 {
+				continue // partial version: missing patch 归一化为 0
 			}
-		}
-		if digits == "" {
 			return semver{}, false
 		}
-		n, err := strconv.Atoi(digits)
+		n, err := strconv.Atoi(m[group])
 		if err != nil {
 			return semver{}, false
 		}
@@ -40,7 +45,27 @@ func parseSemver(raw string) (semver, bool) {
 			out.patch = n
 		}
 	}
+	if m[4] != "" {
+		for _, id := range strings.Split(m[4], ".") {
+			if numericPrerelease(id) && len(id) > 1 && strings.HasPrefix(id, "0") {
+				return semver{}, false
+			}
+			out.prerelease = append(out.prerelease, id)
+		}
+	}
 	return out, true
+}
+
+func numericPrerelease(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func compareSemver(a, b semver) int {
@@ -58,6 +83,50 @@ func compareSemver(a, b semver) int {
 	}
 	if a.patch != b.patch {
 		if a.patch < b.patch {
+			return -1
+		}
+		return 1
+	}
+	if len(a.prerelease) == 0 && len(b.prerelease) == 0 {
+		return 0
+	}
+	if len(a.prerelease) == 0 {
+		return 1
+	}
+	if len(b.prerelease) == 0 {
+		return -1
+	}
+	for i := 0; i < len(a.prerelease) || i < len(b.prerelease); i++ {
+		if i >= len(a.prerelease) {
+			return -1
+		}
+		if i >= len(b.prerelease) {
+			return 1
+		}
+		left, right := a.prerelease[i], b.prerelease[i]
+		if left == right {
+			continue
+		}
+		leftNum, rightNum := numericPrerelease(left), numericPrerelease(right)
+		if leftNum && rightNum {
+			if len(left) != len(right) {
+				if len(left) < len(right) {
+					return -1
+				}
+				return 1
+			}
+			if left < right {
+				return -1
+			}
+			return 1
+		}
+		if leftNum {
+			return -1
+		}
+		if rightNum {
+			return 1
+		}
+		if left < right {
 			return -1
 		}
 		return 1
@@ -84,24 +153,18 @@ func matchComparator(current semver, clause string) bool {
 	if clause == "" {
 		return true
 	}
-	operators := []string{">=", "<=", ">", "<", "=", "^", "~"}
-	operator := ""
-	rest := clause
-	for _, op := range operators {
-		if strings.HasPrefix(clause, op) {
-			operator = op
-			rest = strings.TrimSpace(clause[len(op):])
-			break
-		}
+	m := comparatorPattern.FindStringSubmatch(clause)
+	if m == nil {
+		return false
 	}
-	target, ok := parseSemver(rest)
+	operator := m[1]
+	target, ok := parseSemver(m[2])
 	if !ok {
 		return false
 	}
 	cmp := compareSemver(current, target)
 	switch operator {
 	case "", "=":
-		// 无运算符等价于精确匹配：原来 case "": 是空实现，导致精确版本恒 false。
 		return cmp == 0
 	case ">":
 		return cmp > 0

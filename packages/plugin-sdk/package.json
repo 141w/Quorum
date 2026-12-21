@@ -19,6 +19,9 @@
     "build": "tsc -p tsconfig.json",
     "test": "node test/sdk.test.mjs"
   },
+  "devDependencies": {
+    "typescript": "^5.6.0"
+  },
   "license": "MIT",
   "engines": {
     "node": ">=22.19"

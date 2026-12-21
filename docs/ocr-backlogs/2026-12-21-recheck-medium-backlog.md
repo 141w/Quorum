@@ -323,3 +323,7 @@
 1. 本轮只归档；后续按安全/数据丢失/构建发布顺序排期。
 2. 复评覆盖不完整（65/253），后续可拆批继续 OCR。
 3. 修复后再跑 verify 与专项 smoke。
+
+## 处理状态（2026-12-21）
+
+已按优先级处理本 backlog：security → bug → test → maintainability。覆盖 Go 状态服务、构建/web 缓存、插件 SDK/脚手架、CI/打包、测试有效性与设计原型；当前代码已修复或跳过已闭环项。设计原型回归已接入 `test:regressions` 与完整 `verify`。

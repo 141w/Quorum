@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { closeSync, constants as fsConstants, existsSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const FENCE = String.fromCharCode(96, 96, 96);
@@ -21,7 +21,8 @@ function usage(): void {
 }
 
 function validIdentifier(value: string): boolean {
-  return /^[a-zA-Z0-9._-]+$/.test(value) && value !== '.' && value !== '..';
+  // 与 Node 插件安装器的 id/runtime 文法一致：首字符必须是字母或数字。
+  return /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(value);
 }
 
 function rejectSymlink(path: string): void {
@@ -36,6 +37,8 @@ function parse(argv: string[]): Options {
     const arg = argv[i];
     if (!arg.startsWith('--')) { positional.push(arg); continue; }
     const key = arg.slice(2);
+    // 布尔开关不消费下一个参数，保证 --force 放到目录前面也能正确解析。
+    if (key === 'force' || key === 'help') { flags[key] = true; continue; }
     const next = argv[i + 1];
     if (next === undefined || next.startsWith('--')) flags[key] = true;
     else { flags[key] = next; i++; }
@@ -43,16 +46,20 @@ function parse(argv: string[]): Options {
   if (flags.help) { usage(); process.exit(0); }
   if (flags.id !== undefined && typeof flags.id !== 'string') throw new Error('--id 需要值');
   if (flags.runtime !== undefined && typeof flags.runtime !== 'string') throw new Error('--runtime 需要值');
+  if (flags.name !== undefined && typeof flags.name !== 'string') throw new Error('--name 需要值');
+  if (flags.template !== undefined && typeof flags.template !== 'string') throw new Error('--template 需要值');
   const dir = resolve(positional[0] || 'my-agent-plugin');
   const id = typeof flags.id === 'string' ? flags.id : basename(dir);
-  if (!validIdentifier(id)) throw new Error('id 只能包含字母数字 . _ -，且不能为 . 或 ..');
+  if (!validIdentifier(id)) throw new Error('id 必须以字母或数字开头，且只能包含字母数字 . _ -');
   const runtime = typeof flags.runtime === 'string' ? flags.runtime : id;
-  if (!validIdentifier(runtime)) throw new Error('runtime 只能包含字母数字 . _ -，且不能为 . 或 ..');
+  if (!validIdentifier(runtime)) throw new Error('runtime 必须以字母或数字开头，且只能包含字母数字 . _ -');
+  const name = typeof flags.name === 'string' ? flags.name : id;
+  if (!name.trim()) throw new Error('--name 不能为空');
   return {
     dir,
     id,
     runtime,
-    name: typeof flags.name === 'string' ? flags.name : id,
+    name,
     template: flags.template === 'probe' ? 'probe' : 'status',
     force: flags.force === true || flags.force === 'true',
   };
@@ -61,7 +68,10 @@ function parse(argv: string[]): Options {
 function sdkDependency(dir: string): string {
   const sdk = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'plugin-sdk');
   if (!existsSync(join(sdk, 'package.json'))) return '^0.1.0';
-  return 'file:' + (relative(realpathSync(dir), realpathSync(sdk)).replaceAll('\\', '/') || '.');
+  const rel = relative(realpathSync(dir), realpathSync(sdk)).replaceAll('\\', '/');
+  // 跨盘符时 relative() 会返回绝对路径，file: 无法表达；普通 ../ 相对路径仍然有效。
+  if (!rel || rel === '.' || isAbsolute(rel)) return '^0.1.0';
+  return 'file:' + rel;
 }
 
 function statusFiles(o: Options): Record<string, string> {

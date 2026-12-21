@@ -72,6 +72,21 @@ func bump(best *string, candidate string) {
 // 依据逐条注释在案；hub 不改则不会漂移。
 func DeriveAgents(in DeriveInput) []AgentStatus {
 	out := make([]AgentStatus, 0, len(in.Agents))
+	// QuorumStatus.AgentID 指向唯一配置的群主；老数据没有该字段时，只有恰好
+	// 一个 quorum 角色 agent 才能回退按角色归属，避免把一次巡检误报给所有群主。
+	quorumAgentID := in.Quorum.AgentID
+	if quorumAgentID == "" {
+		count := 0
+		for _, a := range in.Agents {
+			if a.Role == "quorum" {
+				quorumAgentID = a.ID
+				count++
+			}
+		}
+		if count != 1 {
+			quorumAgentID = ""
+		}
+	}
 	for _, a := range in.Agents {
 		st := AgentStatus{
 			ID: a.ID, DisplayName: a.DisplayName, Runtime: a.Runtime,
@@ -97,7 +112,7 @@ func DeriveAgents(in DeriveInput) []AgentStatus {
 				openCount++
 			}
 			switch {
-			case t.Status == "working":
+			case t.Status == "working" && !(t.ToAgent == a.ID && a.WakeMode == "manual"):
 				// busy：会诊进行中。router 在唤醒前同步置 working（src/router.ts:143/149），
 				// 失败/完成都在发 consult.finished 前落库（:158/179-184），线程态即会诊态。
 				bump(&best, StateBusy)
@@ -124,19 +139,19 @@ func DeriveAgents(in DeriveInput) []AgentStatus {
 		}
 		// 群主特判：巡检不建线程也不发 consult 事件，只有 status().running 可见
 		// （src/quorum.ts:268-311 直接调 waker.run）。
-		if a.Role == "quorum" && in.Quorum.Running {
+		if a.ID == quorumAgentID && in.Quorum.Running {
 			bump(&best, StateBusy)
 		}
 		// 群主 stale error 防护：last_error 非空且 last_review_at 在 1h 内；
 		// 更早的失败不再重复红（hub 只在下次成功巡检时清 last_error，src/quorum.ts:358）。
-		if a.Role == "quorum" && deref(in.Quorum.LastError) != "" {
+		if a.ID == quorumAgentID && deref(in.Quorum.LastError) != "" {
 			if ts, ok := parseTS(deref(in.Quorum.LastReviewAt)); ok && in.Now.Sub(ts) <= time.Hour {
 				bump(&best, StateFailed)
 			}
 		}
 		// CLI 进程自己写的实时状态优先于线程推导：用户在终端里直接对话时
 		// 没有 consult 线程，只有 ~/.claude/sessions/<pid>.json 的 status 能反映出来。
-		if ps, ok := in.ProcessStates[a.Runtime]; ok {
+		if ps, ok := in.ProcessStates[a.ID]; ok {
 			switch ps.State {
 			case StateBusy:
 				bump(&best, StateBusy)

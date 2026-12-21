@@ -47,7 +47,10 @@ func main() {
 		return
 	}
 
-	cfg := loadConfig()
+	cfg, err := loadConfig()
+	if err != nil {
+		log.Fatalf("读取配置失败：%v", err)
+	}
 	if portFlag > 0 {
 		cfg.Port = portFlag
 	}
@@ -60,7 +63,13 @@ func main() {
 	defer stop()
 	watchParent(ctx, stop, standalone)
 
+	base, token, _, resolveErr := cfg.resolveHub()
+	if resolveErr != nil {
+		log.Printf("解析上游配置失败：%v", resolveErr)
+	}
 	client := upstream.NewClient(cfg.resolveHub)
+	// 注入解析结果后再开放 HTTP 监听，避免首个 refresh 前 tokenFn 为空误拒合法客户端。
+	client.SetConn(base, token)
 	engine := status.NewEngine()
 	host, hostErr := status.NewPluginHost(cfg.HubHome, version, allowDevPlugins, []string{"claude", "codex", "opencode"})
 	if hostErr != nil {
@@ -93,7 +102,6 @@ func main() {
 		_ = srv.Shutdown(shutdownCtx)
 	}()
 
-	base, _, _, _ := cfg.resolveHub()
 	log.Printf("v%s 已启动 listen=%s upstream=%s home=%s doneWindow=%ds",
 		version, listen, base, cfg.HubHome, cfg.DoneWindowS)
 	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -118,7 +126,7 @@ func watchParent(ctx context.Context, cancel context.CancelFunc, standalone bool
 		return
 	}
 	// stdin 是 pipe 时，父进程退出内核会关闭写端，这里读到 EOF。
-	if info, err := os.Stdin.Stat(); err == nil && info.Mode()&os.ModeCharDevice == 0 {
+	if info, err := os.Stdin.Stat(); err == nil && stdinIsPipe(info.Mode()) {
 		go func() {
 			buf := make([]byte, 64)
 			for {
@@ -148,6 +156,10 @@ func watchParent(ctx context.Context, cancel context.CancelFunc, standalone bool
 			}
 		}
 	}()
+}
+
+func stdinIsPipe(mode os.FileMode) bool {
+	return mode&os.ModeNamedPipe != 0
 }
 
 // listenAny：壳传入端口优先；被占则回落自探测 7677..7687。

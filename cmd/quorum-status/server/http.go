@@ -7,9 +7,12 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"quorum-status/status"
 )
+
+const sseWriteTimeout = 5 * time.Second
 
 type Server struct {
 	engine  *status.Engine
@@ -87,15 +90,24 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusInternalServerError, "不支持流式响应")
 		return
 	}
+	controller := http.NewResponseController(w)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	ch := s.engine.Subscribe()
 	defer s.engine.Unsubscribe(ch)
-	fmt.Fprint(w, ": connected\n\n")
-	flusher.Flush()
+	if err := writeSSE(w, controller, flusher, ": connected\n\n"); err != nil {
+		return
+	}
 	ctx := r.Context()
 	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.ctx.Done():
+			return
+		default:
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -110,8 +122,22 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				continue
 			}
-			fmt.Fprintf(w, "data: %s\n\n", data)
-			flusher.Flush()
+			if err := writeSSE(w, controller, flusher, "data: %s\n\n", data); err != nil {
+				return
+			}
 		}
 	}
+}
+
+// writeSSE 给每次写/Flush 设置短写超时：客户端停止读取时不会把 SSE handler
+// 永久钉在 socket 上，从而绕过 s.ctx 取消和 srv.Shutdown 的 3s 上限。
+func writeSSE(w http.ResponseWriter, controller *http.ResponseController, flusher http.Flusher, format string, args ...any) error {
+	if err := controller.SetWriteDeadline(time.Now().Add(sseWriteTimeout)); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(w, format, args...); err != nil {
+		return err
+	}
+	flusher.Flush()
+	return nil
 }

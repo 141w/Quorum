@@ -16,8 +16,13 @@ const (
 	maxHistoryBatches = 40
 	historyBatchLimit = 500
 	requestTimeout    = 8 * time.Second
-	configPollEvery   = 5 * time.Second
 	sseBackoffMax     = 10 * time.Second
+)
+
+// sseHeaderTimeout 只约束「连上到收到响应头」这一段，不限制 SSE 长连接生命周期。
+var (
+	sseHeaderTimeout = 8 * time.Second
+	configPollEvery  = 5 * time.Second
 )
 
 // ResolveFunc 由 main 注入：返回上游 baseURL / token / hub.json mtime。
@@ -41,9 +46,11 @@ type Client struct {
 }
 
 func NewClient(resolve ResolveFunc) *Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ResponseHeaderTimeout = sseHeaderTimeout
 	return &Client{
 		resolve:    resolve,
-		http:       &http.Client{},
+		http:       &http.Client{Transport: transport},
 		events:     make(chan Event, 256),
 		reconnects: make(chan struct{}, 4),
 	}
@@ -60,8 +67,15 @@ func (c *Client) Reconnects() <-chan struct{} { return c.reconnects }
 func (c *Client) Token() string               { c.mu.RLock(); defer c.mu.RUnlock(); return c.token }
 func (c *Client) BaseURL() string             { c.mu.RLock(); defer c.mu.RUnlock(); return c.baseURL }
 
+// SetConn 在监听端口开放前注入解析好的上游连接信息。
+func (c *Client) SetConn(baseURL, token string) { c.setConn(baseURL, token) }
+
 func (c *Client) setConn(baseURL, token string) {
 	c.mu.Lock()
+	if baseURL != c.baseURL {
+		// 新 hub 的 event seq 与旧 hub 无关，必须从头补放。
+		c.lastSeq = 0
+	}
 	c.baseURL, c.token = baseURL, token
 	c.mu.Unlock()
 }
@@ -273,7 +287,12 @@ func (c *Client) replay(ctx context.Context, base, token string) error {
 func (c *Client) watchConfig(ctx context.Context) {
 	ticker := time.NewTicker(configPollEvery)
 	defer ticker.Stop()
-	var last int64 = -1
+	var last int64
+	initialized := false
+	if _, _, mtime, err := c.resolve(); err == nil {
+		last = mtime
+		initialized = true
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -283,8 +302,9 @@ func (c *Client) watchConfig(ctx context.Context) {
 			if err != nil {
 				continue
 			}
-			if last == -1 {
+			if !initialized {
 				last = mtime
+				initialized = true
 				continue
 			}
 			if mtime != last {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -54,10 +55,10 @@ func envInt(key string, fallback int) int {
 	return fallback
 }
 
-func loadConfig() Config {
+func loadConfig() (Config, error) {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
-		home = "/tmp"
+		return Config{}, fmt.Errorf("无法解析用户主目录（HOME 未设置或为空），请显式设置 AGENT_HUB_HOME: %v", err)
 	}
 	hubHome := envOr("AGENT_HUB_HOME", filepath.Join(home, defaultHubHome))
 	return Config{
@@ -67,7 +68,7 @@ func loadConfig() Config {
 		Port:        envInt("QUORUM_STATUS_PORT", 0),
 		DoneWindowS: envInt("QUORUM_STATUS_DONE_WINDOW_S", defaultDoneWindow),
 		HubConfig:   filepath.Join(hubHome, "hub.json"),
-	}
+	}, nil
 }
 
 // resolveHub 返回上游 baseURL、token 与 hub.json 的 mtime（毫秒，热更新用）。
@@ -82,37 +83,44 @@ func (c *Config) resolveHub() (baseURL, token string, mtimeMs int64, err error) 
 	} else if !os.IsNotExist(statErr) {
 		return "", "", 0, statErr
 	}
-	if c.HubToken != "" {
-		return baseURL, c.HubToken, mtimeMs, nil
-	}
-	raw, readErr := os.ReadFile(c.HubConfig)
-	if readErr != nil {
-		if os.IsNotExist(readErr) {
+	tokenOverride := c.HubToken != ""
+	// URL 与 token 是独立覆盖项：只设 token 时仍需读 hub.json 取得 host/port，
+	// 否则会把 bearer token 发给默认本地端口上的无关进程。
+	if c.HubURL == "" || !tokenOverride {
+		raw, readErr := os.ReadFile(c.HubConfig)
+		if readErr != nil {
+			if !os.IsNotExist(readErr) {
+				return "", "", 0, readErr
+			}
 			// hub 尚未初始化：无 token，上游调用会 401，由重连循环兜底
-			return baseURL, "", mtimeMs, nil
+		} else {
+			var hf hubFile
+			if err := json.Unmarshal(raw, &hf); err != nil {
+				return "", "", 0, err
+			}
+			if c.HubURL == "" {
+				host := strings.TrimSpace(hf.Host)
+				if host == "" {
+					host = defaultHubHost
+				}
+				port := hf.Port
+				if port == 0 {
+					port = defaultHubPort
+				}
+				baseURL = "http://" + host + ":" + strconv.Itoa(port)
+			}
+			if !tokenOverride {
+				for _, a := range hf.Agents {
+					if a.ID == "human" && strings.TrimSpace(a.Token) != "" {
+						token = strings.TrimSpace(a.Token)
+						break
+					}
+				}
+			}
 		}
-		return "", "", 0, readErr
 	}
-	var hf hubFile
-	if err := json.Unmarshal(raw, &hf); err != nil {
-		return "", "", 0, err
-	}
-	if c.HubURL == "" {
-		host := strings.TrimSpace(hf.Host)
-		if host == "" {
-			host = defaultHubHost
-		}
-		port := hf.Port
-		if port == 0 {
-			port = defaultHubPort
-		}
-		baseURL = "http://" + host + ":" + strconv.Itoa(port)
-	}
-	for _, a := range hf.Agents {
-		if a.ID == "human" && strings.TrimSpace(a.Token) != "" {
-			token = strings.TrimSpace(a.Token)
-			break
-		}
+	if tokenOverride {
+		token = c.HubToken
 	}
 	return baseURL, token, mtimeMs, nil
 }

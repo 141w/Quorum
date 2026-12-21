@@ -8,15 +8,22 @@ on:
     paths:
       - 'shell/**'
       - 'web/**'
+      - 'src/**'
+      - 'tsconfig.json'
       - 'scripts/**'
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/package-matrix.yml'
   workflow_dispatch:
 
+concurrency:
+  group: package-matrix-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   preflight:
     name: preflight (${{ matrix.os }})
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -48,6 +55,7 @@ jobs:
 
   portable:
     name: portable (${{ matrix.platform }}-${{ matrix.arch }})
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -97,6 +105,7 @@ jobs:
 
   installer:
     name: installer (${{ matrix.platform }}-${{ matrix.arch }})
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -160,10 +169,50 @@ jobs:
         run: |
           $exe = Get-ChildItem 'shell/dist-installer/win32-x64/*.exe' | Select-Object -First 1
           $dir = Join-Path $env:RUNNER_TEMP 'QuorumInstall'
-          Start-Process -FilePath $exe.FullName -ArgumentList '/S', "/D=$dir" -Wait
+          $process = Start-Process -FilePath $exe.FullName -ArgumentList '/S', "/D=$dir" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Installer failed with exit code $($process.ExitCode)" }
           if (!(Test-Path (Join-Path $dir 'Quorum.exe'))) { throw 'Quorum.exe missing after install' }
           if (!(Test-Path (Join-Path $dir 'resources/hub/main.js'))) { throw 'hub/main.js missing after install' }
           Write-Host 'silent install ok'
+      - name: Packaged runtime health smoke
+        shell: bash
+        env:
+          PKG_BIN: ${{ matrix.platform == 'linux' && 'shell/dist-installer/linux-x64/linux-unpacked/quorum' || 'shell/dist-installer/win32-x64/win-unpacked/Quorum.exe' }}
+          PKG_HUB: ${{ matrix.platform == 'linux' && 'shell/dist-installer/linux-x64/linux-unpacked/resources/hub/main.js' || 'shell/dist-installer/win32-x64/win-unpacked/resources/hub/main.js' }}
+        run: |
+          node --input-type=module - <<'NODE'
+          import { spawn } from 'node:child_process';
+          import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+          import { tmpdir } from 'node:os';
+          import { join, resolve } from 'node:path';
+
+          const bin = resolve(process.env.PKG_BIN);
+          const hub = resolve(process.env.PKG_HUB);
+          const home = mkdtempSync(join(tmpdir(), 'quorum-runtime-'));
+          const now = new Date().toISOString();
+          const human = { id: 'human', runtime: 'human', displayName: 'human', cwd: home, skills: [], wakeMode: 'manual', wake: { command: '', args: [], stdinPrompt: true, parse: 'raw' }, role: 'human', dispatchable: false, token: 'tok-human', createdAt: now };
+          writeFileSync(join(home, 'hub.json'), JSON.stringify({ port: 7842, host: '127.0.0.1', agents: [human] }, null, 2));
+          const child = spawn(bin, [hub, 'serve', '--home', home], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+          let logs = '';
+          child.stdout.on('data', (d) => { logs += d; });
+          child.stderr.on('data', (d) => { logs += d; });
+          let ok = false;
+          try {
+            for (let i = 0; i < 100; i++) {
+              try {
+                const r = await fetch('http://127.0.0.1:7842/v1/health');
+                if (r.ok && (await r.json()).ok) { ok = true; break; }
+              } catch {}
+              await new Promise((r) => setTimeout(r, 200));
+            }
+          } finally {
+            child.kill('SIGTERM');
+            setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, 2000).unref();
+            rmSync(home, { recursive: true, force: true });
+          }
+          if (!ok) { console.error('packaged Hub /v1/health failed: ' + logs.slice(-800)); process.exit(1); }
+          console.log('packaged runtime ok: /v1/health');
+          NODE
       - name: Upload installer artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -173,3 +222,38 @@ jobs:
             shell/dist-installer/${{ matrix.platform }}-${{ matrix.arch }}/*.deb
             shell/dist-installer/${{ matrix.platform }}-${{ matrix.arch }}/*.exe
           if-no-files-found: error
+
+  macos-package:
+    name: macos package
+    timeout-minutes: 60
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            shell/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+          cache-dependency-path: cmd/quorum-status/go.sum
+      - run: npm ci
+      - run: npm --prefix shell ci
+      - run: npm run build
+      - run: npm run build:status
+      - run: node scripts/hydrate-pi.mjs
+      - run: npm run build:pi
+      - run: npm --prefix shell run build
+      - run: npm --prefix shell run package:app:no-dmg
+        env:
+          SKIP_DMG: '1'
+      - name: Verify macOS bundle
+        run: |
+          APP="shell/dist-app/Quorum-darwin-arm64/Quorum.app"
+          test -x "$APP/Contents/MacOS/Quorum" || { echo "缺少主程序"; exit 1; }
+          test -f "$APP/Contents/Resources/hub/main.js" || { echo "缺少 hub/main.js"; exit 1; }
+          test -x "$APP/Contents/Resources/app.asar.unpacked/bin/quorum-status" || { echo "缺少 status 二进制"; exit 1; }
+          echo "macOS bundle ok"

@@ -122,10 +122,10 @@ export async function handleMessage(def: PluginDefinition, msg: unknown): Promis
   try {
     if (msg.method === 'initialize') {
       const params = (msg.params ?? {}) as unknown as InitializeParams;
-      if (Number(params.protocol) !== PROTOCOL) {
+      if (typeof params.protocol !== 'number' || !Number.isInteger(params.protocol) || params.protocol !== PROTOCOL) {
         return errorResponse(id, -32602, 'protocol mismatch: expected ' + PROTOCOL);
       }
-      if (params.runtime && params.runtime !== def.runtime) {
+      if (params.runtime !== undefined && (typeof params.runtime !== 'string' || params.runtime !== def.runtime)) {
         return errorResponse(id, -32602, 'runtime mismatch: expected ' + def.runtime);
       }
       await def.onInitialize?.(params);
@@ -138,9 +138,12 @@ export async function handleMessage(def: PluginDefinition, msg: unknown): Promis
     }
     if (msg.method === 'status') {
       const params = (msg.params ?? {}) as unknown as StatusParams;
+      if (typeof params.now !== 'string' || !Array.isArray(params.agents)) {
+        return errorResponse(id, -32602, 'params.now must be a string and params.agents must be an array');
+      }
       const result = validateResult(await def.status({
-        now: typeof params.now === 'string' ? params.now : new Date().toISOString(),
-        agents: Array.isArray(params.agents) ? params.agents : [],
+        now: params.now,
+        agents: params.agents,
       }));
       return { jsonrpc: '2.0', id, result };
     }
@@ -158,14 +161,17 @@ function write(message: JsonRpcResponse): void {
   try {
     process.stdout.write(JSON.stringify(message) + '\n');
   } catch {
-    // stdout 已关闭：宿主正在退出，直接结束。
-    process.exit(0);
+    // stdout 已关闭：宿主正在退出，异步错误由 stdout 的 error 处理。
   }
+}
+
+function isNotification(msg: unknown): boolean {
+  return isRecord(msg) && msg.jsonrpc === '2.0' && typeof msg.method === 'string' && msg.id === undefined;
 }
 
 /**
  * 启动插件主循环：逐行读 stdin，处理后写 stdout。
- * 收到 shutdown 或 stdin EOF 立即退出，满足宿主的防孤儿契约。
+ * 收到 shutdown 或 stdin EOF 后等待在途请求与 stdout 排空再退出，并设有兜底超时。
  */
 export function runPlugin(def: PluginDefinition): void {
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -177,8 +183,26 @@ export function runPlugin(def: PluginDefinition): void {
     if (closed) return;
     closed = true;
     rl.close();
-    setTimeout(() => process.exit(0), 10);
+    let settled = false;
+    const finish = (): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(fallback);
+      process.exit(0);
+    };
+    // 兜底超时避免卡住的处理函数让 sidecar 无法退出。
+    const fallback = setTimeout(finish, 1000);
+    fallback.unref?.();
+    void queue.then(() => {
+      try {
+        process.stdout.write('', () => finish());
+      } catch {
+        finish();
+      }
+    }, finish);
   };
+  // EPIPE 等异步 stdout 错误不应变成未捕获异常。
+  process.stdout.on('error', stop);
   rl.on('line', (line) => {
     if (shuttingDown) return;
     const trimmed = line.trim();
@@ -198,7 +222,8 @@ export function runPlugin(def: PluginDefinition): void {
         return;
       }
       if (!initialized && isRecord(msg) && msg.jsonrpc === '2.0' && msg.method === 'status' && (msg.id === undefined || validId(msg.id))) {
-        write(errorResponse(requestId(msg), -32002, 'server not initialized'));
+        // JSON-RPC 通知（无 id）不回复。
+        if (!isNotification(msg)) write(errorResponse(requestId(msg), -32002, 'server not initialized'));
         return;
       }
       let response: JsonRpcResponse | null;
@@ -208,7 +233,8 @@ export function runPlugin(def: PluginDefinition): void {
         response = errorResponse(requestId(msg), -32000, err instanceof Error ? err.message : String(err));
       }
       if (!response) return;
-      write(response);
+      // 通知不产生任何 stdout 帧；其它请求按到达顺序回复。
+      if (!isNotification(msg)) write(response);
       if (isRecord(msg) && msg.method === 'initialize' && response.result !== undefined) initialized = true;
       if (isRecord(msg) && msg.method === 'shutdown' && response.result !== undefined) {
         shuttingDown = true;

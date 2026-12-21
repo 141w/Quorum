@@ -41,6 +41,7 @@ function captureSchedule(options) {
   let initial = null;
   let interval = null;
   let intervalMs = null;
+  const cleared = [];
   const handle = { unref() {} };
   globalThis.setTimeout = (fn, delay, ...args) => {
     if (delay === 2000 && initial === null) {
@@ -54,7 +55,7 @@ function captureSchedule(options) {
     intervalMs = delay;
     return handle;
   };
-  globalThis.clearInterval = () => {};
+  globalThis.clearInterval = (timer) => { cleared.push(timer); };
   let stop;
   try {
     stop = startAuditSync(options);
@@ -74,6 +75,7 @@ function captureSchedule(options) {
       if (stopped) return;
       stopped = true;
       try { stop(); } finally { globalThis.clearInterval = old.clearInterval; }
+      assert.ok(cleared.includes(handle), "schedule.stop() must clear the periodic timer");
     },
   };
 }
@@ -123,11 +125,15 @@ test("bidirectional sync preserves request order, cursors, bodies, and auth", as
     if (url === LOCAL_URL + "/v1/plugins/audit/import") return json({ received: 1, duplicates: 0, conflicts: 0 });
     if (url === LOCAL_URL + "/v1/plugins/audit/export?since=0") return json({ events: [{ seq: 2, id: "local" }], count: 1, head: 2 });
     if (url === peer + "/v1/plugins/audit/import") return json({ received: 1, duplicates: 0, conflicts: 0 });
+    if (url === peer + "/v1/plugins/audit/export?since=1") return emptyExport();
+    if (url === LOCAL_URL + "/v1/plugins/audit/export?since=2") return emptyExport();
     return json({ error: "unexpected" }, 500);
   }, async () => {
     await withSchedule({ home, port: 7777, peers: [{ url: peer, token: "peer-token" }], log: (line) => logs.push(line) }, async (schedule) => {
       schedule.runInitial();
       await waitFor(() => logs.length === 2, "pull and push logs");
+      schedule.runInitial();
+      await waitFor(() => calls.length === 6, "second tick with advanced cursors");
     });
   });
   assert.deepEqual(calls.map((call) => [call.method, call.url]), [
@@ -135,8 +141,10 @@ test("bidirectional sync preserves request order, cursors, bodies, and auth", as
     ["POST", LOCAL_URL + "/v1/plugins/audit/import"],
     ["GET", LOCAL_URL + "/v1/plugins/audit/export?since=0"],
     ["POST", peer + "/v1/plugins/audit/import"],
+    ["GET", peer + "/v1/plugins/audit/export?since=1"],
+    ["GET", LOCAL_URL + "/v1/plugins/audit/export?since=2"],
   ]);
-  assert.deepEqual(calls.map((call) => call.headers.authorization), ["Bearer peer-token", "Bearer " + LOCAL_TOKEN, "Bearer " + LOCAL_TOKEN, "Bearer peer-token"]);
+  assert.deepEqual(calls.map((call) => call.headers.authorization), ["Bearer peer-token", "Bearer " + LOCAL_TOKEN, "Bearer " + LOCAL_TOKEN, "Bearer peer-token", "Bearer peer-token", "Bearer " + LOCAL_TOKEN]);
   assert.deepEqual(calls[1].body, { source: peer, rows: [{ seq: 1, id: "remote" }] });
   assert.deepEqual(calls[3].body, { source: LOCAL_URL, rows: [{ seq: 2, id: "local" }] });
 });
@@ -148,11 +156,19 @@ test("peer HTTP errors and timeouts do not interrupt later peers", async () => {
   const good = "http://good.test";
   const calls = [];
   const logs = [];
-  await withFetch(async (input) => {
+  const realTimeout = AbortSignal.timeout;
+  // 让生产代码的 15s 请求超时在测试中快速触发；断言 mock 确实看到了 signal。
+  AbortSignal.timeout = (ms) => realTimeout(Math.min(ms, 60));
+  try {
+  await withFetch(async (input, init = {}) => {
     const url = String(input);
     calls.push(url);
     if (url.startsWith(bad)) return json({ error: "boom" }, 500);
-    if (url.startsWith(slow)) throw new DOMException("timed out", "TimeoutError");
+    if (url.startsWith(slow)) return new Promise((resolve, reject) => {
+      const signal = init.signal;
+      if (!signal) return reject(new Error("slow peer received no timeout signal"));
+      signal.addEventListener("abort", () => reject(signal.reason ?? new DOMException("timed out", "TimeoutError")), { once: true });
+    });
     if (url.startsWith(good) || url.startsWith(LOCAL_URL)) return emptyExport();
     return json({ error: "unexpected" }, 500);
   }, async () => {
@@ -161,11 +177,14 @@ test("peer HTTP errors and timeouts do not interrupt later peers", async () => {
       await waitFor(() => calls.length === 4 && logs.length === 2, "isolated peer failures");
     });
   });
+  } finally {
+    AbortSignal.timeout = realTimeout;
+  }
   assert.equal(calls.filter((url) => url.startsWith(good)).length, 1);
   assert.equal(calls.filter((url) => url === LOCAL_URL + "/v1/plugins/audit/export?since=0").length, 1);
   assert.equal(calls.some((url) => url === LOCAL_URL + "/v1/plugins/audit/import"), false);
   assert.match(logs[0], /export HTTP 500/);
-  assert.match(logs[1], /timed out/);
+  assert.match(logs[1], /timeout|timed out/i);
 });
 
 test("local import failure skips push and retries from the unchanged cursor", async () => {
@@ -268,6 +287,7 @@ test("interval ticks cannot overlap an in-flight sync", async () => {
       schedule.runInitial();
       await waitFor(() => calls.length === 1, "first pending export");
       schedule.runInterval();
+      await flush();
       assert.equal(calls.length, 1, "overlapping interval tick must be skipped");
       releaseFirst(emptyExport());
       await waitFor(() => logs.length === 1, "completed first sync");

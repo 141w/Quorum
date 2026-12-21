@@ -8,9 +8,43 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: verify-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# 单一可信 hydration 实现：smoke 与 package 共用，避免复制粘贴漂移。
+env:
+  HYDRATE_PI_SCRIPT: |
+    import { createHash } from 'node:crypto';
+    import { cpSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+    import { dirname, join, resolve } from 'node:path';
+    import { pathToFileURL } from 'node:url';
+
+    const trusted = resolve(process.env.TRUSTED_PI);
+    const pinPath = join(trusted, 'vendor/pi/nix/model-catalog.json');
+    const catalogPath = join(trusted, 'vendor/pi-model-catalog/models.all.json');
+    const revision = JSON.parse(readFileSync(pinPath, 'utf8')).revision;
+    // pin 与 catalog 都取自可信 checkout；Windows checkout 的 CRLF 归一后再哈希。
+    const digest = 'sha256-' + createHash('sha256').update(readFileSync(catalogPath).toString().replace(/\r\n/g, '\n')).digest('hex');
+    if (digest !== revision) throw new Error('trusted catalog revision mismatch: ' + digest + ' != ' + revision);
+
+    // 脚本、provider ID 与 catalog 都来自可信 checkout；
+    // 只把生成的数据文件复制回工作 checkout，不执行 PR 内的脚本。
+    const packageRoot = join(trusted, 'vendor/pi/packages/ai');
+    const script = join(packageRoot, 'scripts/hydrate-model-catalog.ts');
+    const { hydrateModelCatalog } = await import(pathToFileURL(script).href);
+    hydrateModelCatalog(packageRoot, catalogPath);
+    const src = join(packageRoot, 'src/providers/data');
+    const dst = resolve('vendor/pi/packages/ai/src/providers/data');
+    rmSync(dst, { recursive: true, force: true });
+    mkdirSync(dirname(dst), { recursive: true });
+    cpSync(src, dst, { recursive: true });
+    console.log('pi model catalog hydrated from trusted base: ' + revision);
+
 jobs:
   smoke:
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -34,34 +68,7 @@ jobs:
           path: .trusted-pi
           persist-credentials: false
       - name: Verify pinned catalog and hydrate pi model data from trusted base
-        run: |
-          TRUSTED_PI="$GITHUB_WORKSPACE/.trusted-pi" node --input-type=module - <<'NODE'
-          import { createHash } from 'node:crypto';
-          import { cpSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
-          import { dirname, join, resolve } from 'node:path';
-          import { pathToFileURL } from 'node:url';
-
-          const trusted = resolve(process.env.TRUSTED_PI);
-          const pinPath = join(trusted, 'vendor/pi/nix/model-catalog.json');
-          const catalogPath = join(trusted, 'vendor/pi-model-catalog/models.all.json');
-          const revision = JSON.parse(readFileSync(pinPath, 'utf8')).revision;
-          // pin 与 catalog 都取自可信 checkout；Windows checkout 的 CRLF 归一后再哈希。
-          const digest = 'sha256-' + createHash('sha256').update(readFileSync(catalogPath).toString().replace(/\r\n/g, '\n')).digest('hex');
-          if (digest !== revision) throw new Error(`trusted catalog revision mismatch: ${digest} != ${revision}`);
-
-          // 脚本、provider ID 与 catalog 都来自可信 checkout；
-          // 只把生成的数据文件复制回工作 checkout，不执行 PR 内的脚本。
-          const packageRoot = join(trusted, 'vendor/pi/packages/ai');
-          const script = join(packageRoot, 'scripts/hydrate-model-catalog.ts');
-          const { hydrateModelCatalog } = await import(pathToFileURL(script).href);
-          hydrateModelCatalog(packageRoot, catalogPath);
-          const src = join(packageRoot, 'src/providers/data');
-          const dst = resolve('vendor/pi/packages/ai/src/providers/data');
-          rmSync(dst, { recursive: true, force: true });
-          mkdirSync(dirname(dst), { recursive: true });
-          cpSync(src, dst, { recursive: true });
-          console.log('pi model catalog hydrated from trusted base: ' + revision);
-          NODE
+        run: TRUSTED_PI="$GITHUB_WORKSPACE/.trusted-pi" node --input-type=module -e "$HYDRATE_PI_SCRIPT"
       - name: Build script self-checks
         run: node scripts/build-status.mjs --self-test
       - name: Build vendored pi (dist is gitignored)
@@ -72,10 +79,47 @@ jobs:
         run: npm run verify
       - name: Eval and CI regression guards
         run: node scripts/med-eval-ci-test.mjs
+      - name: Workflow and packaging regression guards
+        run: |
+          node --input-type=module - <<'NODE'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+
+          const read = (p) => readFileSync(p, 'utf8');
+          const matrix = read('.github/workflows/package-matrix.yml');
+          assert.match(matrix, /-\s+'src\/\*\*'/);
+          assert.match(matrix, /-\s+'tsconfig\.json'/);
+          assert.equal((matrix.match(/^\s*timeout-minutes:/gm) || []).length, 4, 'package-matrix 四个 job 都应有 timeout');
+          assert.match(matrix, /concurrency:/);
+          assert.match(matrix, /macos-package:[\s\S]*?package:app:no-dmg/);
+          assert.match(matrix, /ELECTRON_RUN_AS_NODE[\s\S]*\/v1\/health[\s\S]*packaged runtime ok/);
+          assert.match(matrix, /-PassThru[\s\S]*?ExitCode -ne 0/);
+
+          const release = read('.github/workflows/release-beta.yml');
+          assert.equal((release.match(/^\s*timeout-minutes:/gm) || []).length, 4, 'release-beta 四个 job 都应有 timeout');
+          assert.match(release, /-PassThru[\s\S]*?ExitCode -ne 0/);
+          assert.equal((release.match(/QUORUM_REQUIRE_STATUS: '1'/g) || []).length, 2, 'linux/windows 发布包必须强制 status sidecar');
+
+          const verify = read('.github/workflows/verify.yml');
+          assert.match(verify, /concurrency:/);
+          assert.equal((verify.match(/^\s*timeout-minutes:/gm) || []).length, 2, 'verify 两个 job 都应有 timeout');
+          assert.match(verify, /HYDRATE_PI_SCRIPT/);
+          assert.equal((verify.match(/^\s+run: TRUSTED_PI=.*HYDRATE_PI_SCRIPT/gm) || []).length, 2, '两个 job 共用同一 hydration 脚本');
+          assert.match(verify, /ELECTRON_RUN_AS_NODE=1 "\$APP\/Contents\/MacOS\/Quorum"/);
+
+          const installer = read('shell/scripts/package-installer.cjs');
+          assert.match(installer, /QUORUM_REQUIRE_STATUS === '1'/);
+          assert.match(installer, /requireStatus[\s\S]*?statusStaged[\s\S]*?release packaging requires the status sidecar/);
+
+          const statusClient = read('shell/src/main/status-client.ts');
+          assert.match(statusClient, /process\.platform === 'win32' \? 'quorum-status\.exe' : 'quorum-status'/);
+          console.log('PASS workflow and packaging regression guards');
+          NODE
 
   package:
     if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -94,31 +138,7 @@ jobs:
           path: .trusted-pi
           persist-credentials: false
       - name: Verify pinned catalog and hydrate pi model data from trusted base
-        run: |
-          TRUSTED_PI="$GITHUB_WORKSPACE/.trusted-pi" node --input-type=module - <<'NODE'
-          import { createHash } from 'node:crypto';
-          import { cpSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
-          import { dirname, join, resolve } from 'node:path';
-          import { pathToFileURL } from 'node:url';
-
-          const trusted = resolve(process.env.TRUSTED_PI);
-          const pinPath = join(trusted, 'vendor/pi/nix/model-catalog.json');
-          const catalogPath = join(trusted, 'vendor/pi-model-catalog/models.all.json');
-          const revision = JSON.parse(readFileSync(pinPath, 'utf8')).revision;
-          const digest = 'sha256-' + createHash('sha256').update(readFileSync(catalogPath).toString().replace(/\r\n/g, '\n')).digest('hex');
-          if (digest !== revision) throw new Error(`trusted catalog revision mismatch: ${digest} != ${revision}`);
-
-          const packageRoot = join(trusted, 'vendor/pi/packages/ai');
-          const script = join(packageRoot, 'scripts/hydrate-model-catalog.ts');
-          const { hydrateModelCatalog } = await import(pathToFileURL(script).href);
-          hydrateModelCatalog(packageRoot, catalogPath);
-          const src = join(packageRoot, 'src/providers/data');
-          const dst = resolve('vendor/pi/packages/ai/src/providers/data');
-          rmSync(dst, { recursive: true, force: true });
-          mkdirSync(dirname(dst), { recursive: true });
-          cpSync(src, dst, { recursive: true });
-          console.log('pi model catalog hydrated from trusted base: ' + revision);
-          NODE
+        run: TRUSTED_PI="$GITHUB_WORKSPACE/.trusted-pi" node --input-type=module -e "$HYDRATE_PI_SCRIPT"
       - run: npm run build:pi
       - run: npm --prefix shell ci
       # 打包脚本依赖 dist/ 与 dist/status/：必须先构建，否则 packager 打空壳。
@@ -137,9 +157,9 @@ jobs:
           test -x "$APP/Contents/MacOS/Quorum" || { echo "缺少主程序"; exit 1; }
           test -f "$APP/Contents/Resources/hub/main.js" || { echo "缺少 hub/main.js"; exit 1; }
           test -x "$APP/Contents/Resources/app.asar.unpacked/bin/quorum-status" || { echo "缺少 status 二进制"; exit 1; }
-          # Hub 依赖闭包必须能在脱离仓库的情况下解析
+          # 用包内 Electron 的 Node 运行时验证 Hub 依赖闭包，而不是 runner 的系统 Node
           cd "$APP/Contents/Resources/hub"
-          node --input-type=module -e "await import('@modelcontextprotocol/sdk/server/mcp.js')"
+          ELECTRON_RUN_AS_NODE=1 "$APP/Contents/MacOS/Quorum" --input-type=module -e "await import('@modelcontextprotocol/sdk/server/mcp.js')"
           echo "bundle ok"
       - uses: actions/upload-artifact@v4
         with:

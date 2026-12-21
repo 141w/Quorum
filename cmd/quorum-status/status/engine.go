@@ -103,6 +103,7 @@ func (e *Engine) Apply(snap upstream.Snapshot, hubOnline bool, meta Meta, now ti
 			states[runtimeID] = state
 		}
 	}
+	states = attributeProcessStates(snap.Agents, states)
 	e.mu.Lock()
 	in := DeriveInput{
 		Agents: snap.Agents, Threads: boundWorkingThreads(snap.Threads, now), Quorum: snap.Quorum,
@@ -206,6 +207,32 @@ func (e *Engine) Apply(snap upstream.Snapshot, hubOnline bool, meta Meta, now ti
 			select {
 			case ch <- ev:
 			default: // 慢消费者丢弃，不阻塞推导
+			}
+		}
+	}
+	return out
+}
+
+// attributeProcessStates 把 runtime/plugin 维度的观测映射到具体 agent。
+// 多个 agent 共用同一 runtime 时，只有 ID 与观测键一致者才采信，避免把
+// 一个 CLI 会话的 busy/waiting 复制给所有同 runtime 的无关 agent。
+func attributeProcessStates(agents []upstream.Agent, byKey map[string]ProcessState) map[string]ProcessState {
+	out := make(map[string]ProcessState, len(byKey))
+	for key, state := range byKey {
+		var candidates []upstream.Agent
+		for _, a := range agents {
+			if a.Runtime == key {
+				candidates = append(candidates, a)
+			}
+		}
+		if len(candidates) == 1 {
+			out[candidates[0].ID] = state
+			continue
+		}
+		for _, a := range agents {
+			if a.ID == key {
+				out[a.ID] = state
+				break
 			}
 		}
 	}

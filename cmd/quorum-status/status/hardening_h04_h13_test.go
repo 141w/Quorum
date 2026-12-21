@@ -40,10 +40,13 @@ func TestParentDeathWatchDetectsExitedProcess(t *testing.T) {
 	if pluginParentRunning(child.Process.Pid) {
 		t.Fatal("exited child must not be reported as running")
 	}
-	gone := make(chan struct{})
-	go watchParentPID(child.Process.Pid, gone)
+	result := make(chan parentWatchResult, 1)
+	go watchParentPID(context.Background(), child.Process.Pid, result)
 	select {
-	case <-gone:
+	case got := <-result:
+		if !got.exited || got.err != nil {
+			t.Fatalf("watchParentPID must report confirmed exit, got %+v", got)
+		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("watchParentPID did not report exited parent")
 	}

@@ -60,21 +60,30 @@ const apExpiryRace = createApproval(store, 'task_expiry_race', { q: 1 });
 const expires = Date.now() + 60_000;
 store.db.prepare("UPDATE approvals SET expires_at = ? WHERE task_id = 'task_expiry_race'").run(new Date(expires).toISOString());
 const RealDate = Date;
-let clock = 0;
+let clock = expires - 1;
+let ticksUntilAdvance = 0;
 globalThis.Date = class extends RealDate {
   constructor(...args) {
     if (args.length) super(...args);
-    else super(clock++ === 0 ? expires - 1 : expires + 1);
+    else {
+      // 固定时钟：只有显式放行后才推进，避免额外 peek 意外消耗刻度。
+      if (ticksUntilAdvance > 0 && --ticksUntilAdvance === 0) clock = expires + 1;
+      super(clock);
+    }
   }
-  static now() { return clock++ === 0 ? expires - 1 : expires + 1; }
+  static now() { return clock; }
 };
 try {
+  clock = expires - 1;
+  assert.equal(peekApproval(store, apExpiryRace.token).status, 'pending');
+  // 第 1 次 new Date() 是 redeem 的预检（仍 pending），第 2 次是带 expires_at > now 的 UPDATE。
+  ticksUntilAdvance = 2;
   assert.throws(() => redeemApproval(store, apExpiryRace.token, 'x'), (e) => e.code === 'approval_expired');
   assert.equal(peekApproval(store, apExpiryRace.token).status, 'expired');
 } finally {
   globalThis.Date = RealDate;
 }
-console.log('PASS peek 后跨过期边界仍被原子 UPDATE 拒绝');
+console.log('PASS 预检 pending 后跨过期边界，原子 UPDATE 拒绝 redemption');
 
 store.insertDelegation(delegation('task_atomic'));
 const apAtomic = createApproval(store, 'task_atomic', { question: '继续吗？' });
@@ -88,6 +97,10 @@ store.insertDelegation(delegation('task_rollback'));
 const apRollback = createApproval(store, 'task_rollback', { question: '继续吗？' });
 assert.throws(() => store.transaction(() => {
   redeemApproval(store, apRollback.token, '继续', 'phone');
+  const inside = peekApproval(store, apRollback.token);
+  assert.equal(inside.status, 'answered');
+  assert.equal(inside.answeredBy, 'phone');
+  assert.equal(store.getDelegation('task_rollback').pendingQuestionJson, null);
   throw new Error('force rollback');
 }), /force rollback/);
 assert.equal(peekApproval(store, apRollback.token).status, 'pending');

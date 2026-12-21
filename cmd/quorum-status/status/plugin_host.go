@@ -62,8 +62,9 @@ type PluginHost struct {
 	disabled  map[string]string
 	ctx       context.Context
 	cancel    context.CancelFunc
+	closed    bool
+	reloadCh  chan struct{}
 	signature string
-	reloadMu  sync.Mutex
 	mu        sync.RWMutex
 	wg        sync.WaitGroup
 }
@@ -79,6 +80,7 @@ func NewPluginHost(home, version string, allowDev bool, builtins []string) (*Plu
 		wanted: map[string]bool{}, agents: map[string][]PluginAgent{},
 		runners: map[string]context.CancelFunc{}, runnerGen: map[string]uint64{}, states: map[string]pluginCached{},
 		overrides: map[string]bool{}, disabled: map[string]string{},
+		reloadCh: make(chan struct{}, 1),
 	}
 	for _, b := range builtins {
 		h.builtins[b] = true
@@ -143,42 +145,32 @@ func hasCapability(m PluginManifest, name string) bool {
 // Start binds the host lifetime to the service context.
 func (h *PluginHost) Start(ctx context.Context) {
 	h.mu.Lock()
-	if h.ctx != nil {
+	if h.ctx != nil || h.closed {
 		h.mu.Unlock()
 		return
 	}
+	if h.reloadCh == nil {
+		h.reloadCh = make(chan struct{}, 1)
+	}
 	h.ctx, h.cancel = context.WithCancel(ctx)
 	h.mu.Unlock()
+	go h.reloadLoop(h.ctx)
 }
 
 // SetActiveRuntimes updates which runtime sidecars should run. Called from
-// Engine.Apply; discovery I/O runs without h.mu so snapshots stay responsive.
+// Engine.Apply; discovery I/O is queued to a background worker so the main
+// refresh path never blocks on plugin filesystem I/O.
 func (h *PluginHost) SetActiveRuntimes(wanted map[string]bool, agents map[string][]PluginAgent) {
 	h.mu.RLock()
-	started := h.ctx != nil
+	started := h.ctx != nil && !h.closed
 	h.mu.RUnlock()
 	if !started {
 		return
 	}
 
-	h.reloadMu.Lock()
-	h.mu.RLock()
-	signature := h.signature
-	h.mu.RUnlock()
-	if current := pluginSignature(h.home); current != signature {
-		records, err := discoverPluginRecordsVersion(h.home, h.allowDev, h.version)
-		nextSignature := pluginSignature(h.home)
-		h.mu.Lock()
-		if h.ctx != nil && nextSignature != h.signature {
-			h.reloadRecordsLocked(records, err, nextSignature)
-		}
-		h.mu.Unlock()
-	}
-	h.reloadMu.Unlock()
-
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.ctx == nil {
+	if h.ctx == nil || h.closed {
+		h.mu.Unlock()
 		return
 	}
 	h.wanted = make(map[string]bool, len(wanted))
@@ -189,9 +181,54 @@ func (h *PluginHost) SetActiveRuntimes(wanted map[string]bool, agents map[string
 	for k, v := range agents {
 		h.agents[k] = append([]PluginAgent{}, v...)
 	}
+	h.syncRunnersLocked()
+	h.mu.Unlock()
+	select {
+	case h.reloadCh <- struct{}{}:
+	default:
+	}
+}
+
+func (h *PluginHost) reloadLoop(ctx context.Context) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		case <-h.reloadCh:
+		}
+		h.reloadOnce(ctx)
+	}
+}
+
+func (h *PluginHost) reloadOnce(ctx context.Context) {
+	h.mu.RLock()
+	home, signature := h.home, h.signature
+	closed := h.closed
+	h.mu.RUnlock()
+	if closed || ctx.Err() != nil {
+		return
+	}
+	current := pluginSignature(home)
+	if current == signature {
+		return
+	}
+	records, err := discoverPluginRecordsVersion(home, h.allowDev, h.version)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed || current == h.signature {
+		return
+	}
+	h.reloadRecordsLocked(records, err, current)
+	h.syncRunnersLocked()
+}
+
+func (h *PluginHost) syncRunnersLocked() {
 	for id, rec := range h.byID {
 		runtimeID := rec.Manifest.Runtime
-		if wanted[runtimeID] {
+		if h.wanted[runtimeID] {
 			if _, ok := h.runners[id]; !ok {
 				h.startRunnerLocked(id, rec)
 			}
@@ -268,6 +305,9 @@ func (h *PluginHost) reloadRecordsLocked(records []PluginRecord, err error, sign
 }
 
 func (h *PluginHost) startRunnerLocked(id string, rec PluginRecord) {
+	if h.closed || h.ctx == nil {
+		return
+	}
 	ctx, cancel := context.WithCancel(h.ctx)
 	h.runners[id] = cancel
 	h.runnerSeq++
@@ -284,17 +324,21 @@ func (h *PluginHost) startRunnerLocked(id string, rec PluginRecord) {
 			}
 			h.mu.Unlock()
 		}()
-		h.runLoop(ctx, rec)
+		h.runLoop(ctx, rec, gen)
 	}()
 }
 
-func (h *PluginHost) runProbeLoop(ctx context.Context, rec PluginRecord) (bool, error) {
+func (h *PluginHost) runProbeLoop(ctx context.Context, rec PluginRecord, gen ...uint64) (bool, error) {
+	return h.runProbeLoopGen(ctx, rec, firstRunnerGen(gen))
+}
+
+func (h *PluginHost) runProbeLoopGen(ctx context.Context, rec PluginRecord, gen uint64) (bool, error) {
 	probe := rec.Manifest.Probe
 	ticker := time.NewTicker(pluginPollInterval)
 	defer ticker.Stop()
 	poll := func() {
 		state, err := readProbeState(ctx, *probe, time.Now())
-		h.applyResult(rec.Manifest.Runtime, state, err, time.Now())
+		h.applyResultGen(rec.Manifest.Runtime, gen, state, err, time.Now())
 	}
 	if !h.isWanted(rec.Manifest.Runtime) {
 		return true, nil
@@ -313,20 +357,31 @@ func (h *PluginHost) runProbeLoop(ctx context.Context, rec PluginRecord) (bool, 
 	}
 }
 
-func (h *PluginHost) runLoop(ctx context.Context, rec PluginRecord) {
+func (h *PluginHost) runLoop(ctx context.Context, rec PluginRecord, gen ...uint64) {
+	h.runLoopGen(ctx, rec, firstRunnerGen(gen))
+}
+
+func firstRunnerGen(gen []uint64) uint64 {
+	if len(gen) == 0 {
+		return 0
+	}
+	return gen[0]
+}
+
+func (h *PluginHost) runLoopGen(ctx context.Context, rec PluginRecord, gen uint64) {
 	backoff := time.Second
 	for {
 		if ctx.Err() != nil || !h.isWanted(rec.Manifest.Runtime) {
 			return
 		}
-		started, err := h.runOnce(ctx, rec)
+		started, err := h.runOnce(ctx, rec, gen)
 		if ctx.Err() != nil || !h.isWanted(rec.Manifest.Runtime) {
 			return
 		}
 		if started {
 			backoff = time.Second
 		}
-		h.applyResult(rec.Manifest.Runtime, nil, err, time.Now())
+		h.applyResultGen(rec.Manifest.Runtime, gen, nil, err, time.Now())
 		select {
 		case <-ctx.Done():
 			return
@@ -352,15 +407,19 @@ func (h *PluginHost) agentsFor(runtimeID string) []PluginAgent {
 	return append([]PluginAgent{}, h.agents[runtimeID]...)
 }
 
-func (h *PluginHost) runOnce(ctx context.Context, rec PluginRecord) (bool, error) {
+func (h *PluginHost) runOnce(ctx context.Context, rec PluginRecord, gen ...uint64) (bool, error) {
+	return h.runOnceGen(ctx, rec, firstRunnerGen(gen))
+}
+
+func (h *PluginHost) runOnceGen(ctx context.Context, rec PluginRecord, gen uint64) (bool, error) {
 	if rec.Manifest.Probe != nil {
-		return h.runProbeLoop(ctx, rec)
+		return h.runProbeLoopGen(ctx, rec, gen)
 	}
 	proc, err := startPluginProcess(rec)
 	if err != nil {
 		return false, err
 	}
-	defer proc.close()
+	defer proc.close(ctx)
 	if err := proc.initialize(pluginInitTimeout, rec.Manifest.Runtime); err != nil {
 		return false, err
 	}
@@ -368,19 +427,19 @@ func (h *PluginHost) runOnce(ctx context.Context, rec PluginRecord) (bool, error
 		return true, nil
 	}
 	startedAt := time.Now()
-	h.applyResult(rec.Manifest.Runtime, nil, nil, time.Now()) // no-op, keeps cache
+	h.applyResultGen(rec.Manifest.Runtime, gen, nil, nil, time.Now()) // no-op, keeps cache
 	ticker := time.NewTicker(pluginPollInterval)
 	defer ticker.Stop()
 	// First poll immediately.
 	if res, err := proc.status(pluginStatusTimeout, h.agentsFor(rec.Manifest.Runtime)); err == nil {
-		h.applyResult(rec.Manifest.Runtime, res, nil, time.Now())
+		h.applyResultGen(rec.Manifest.Runtime, gen, res, nil, time.Now())
 	} else {
-		h.applyResult(rec.Manifest.Runtime, nil, err, time.Now())
+		h.applyResultGen(rec.Manifest.Runtime, gen, nil, err, time.Now())
 	}
 	for {
 		select {
 		case <-ctx.Done():
-			proc.shutdown(pluginShutdownWait)
+			proc.shutdown(ctx, pluginShutdownWait)
 			return true, nil
 		case <-proc.done:
 			return time.Since(startedAt) >= pluginHealthyMin, fmt.Errorf("plugin exited")
@@ -388,18 +447,26 @@ func (h *PluginHost) runOnce(ctx context.Context, rec PluginRecord) (bool, error
 			return time.Since(startedAt) >= pluginHealthyMin, proc.readError()
 		case <-ticker.C:
 			if !h.isWanted(rec.Manifest.Runtime) {
-				proc.shutdown(pluginShutdownWait)
+				proc.shutdown(ctx, pluginShutdownWait)
 				return true, nil
 			}
 			res, err := proc.status(pluginStatusTimeout, h.agentsFor(rec.Manifest.Runtime))
-			h.applyResult(rec.Manifest.Runtime, res, err, time.Now())
+			h.applyResultGen(rec.Manifest.Runtime, gen, res, err, time.Now())
 		}
 	}
 }
 
 func (h *PluginHost) applyResult(runtimeID string, state *ProcessState, err error, now time.Time) {
+	h.applyResultGen(runtimeID, 0, state, err, now)
+}
+
+func (h *PluginHost) applyResultGen(runtimeID string, gen uint64, state *ProcessState, err error, now time.Time) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	// reloadRecordsLocked 会清空 runnerGen；旧 runner 的迟到结果不得写回新一代缓存。
+	if gen > 0 && h.runnerGen[runtimeID] != gen {
+		return
+	}
 	cur, ok := h.states[runtimeID]
 	if err != nil {
 		if !ok {
@@ -475,6 +542,7 @@ func (h *PluginHost) Disabled() map[string]string {
 
 func (h *PluginHost) Close() {
 	h.mu.Lock()
+	h.closed = true
 	if h.cancel != nil {
 		h.cancel()
 	}
@@ -505,17 +573,19 @@ type rpcResponse struct {
 }
 
 type pluginProcess struct {
-	cmd        *exec.Cmd
-	stdin      io.WriteCloser
-	done       chan struct{}
-	kill       func()
-	exitErr    error
-	mu         sync.Mutex
-	pending    map[int64]chan rpcResponse
-	nextID     int64
-	fatal      error
-	stderr     ringBuffer
-	readerDone chan struct{}
+	cmd            *exec.Cmd
+	stdin          io.WriteCloser
+	done           chan struct{}
+	kill           func()
+	killOnce       sync.Once
+	stdinCloseOnce sync.Once
+	exitErr        error
+	mu             sync.Mutex
+	pending        map[int64]chan rpcResponse
+	nextID         int64
+	fatal          error
+	stderr         ringBuffer
+	readerDone     chan struct{}
 }
 
 type ringBuffer struct {
@@ -612,8 +682,8 @@ func isElectronNodeBin(bin string) bool {
 	if strings.TrimSpace(os.Getenv("QUORUM_PLUGIN_NODE_IS_ELECTRON")) == "1" {
 		return true
 	}
-	lower := strings.ToLower(bin)
-	return strings.Contains(lower, "electron") || strings.Contains(lower, "quorum")
+	// 路径名不能证明可执行文件是 Electron；只信任壳显式注入的声明。
+	return false
 }
 
 func cleanPluginEnv() []string {
@@ -694,22 +764,39 @@ func (p *pluginProcess) write(raw []byte, timeout time.Duration) error {
 	}
 	written := make(chan error, 1)
 	go func() {
+		defer close(written)
 		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.stdin == nil {
+			written <- errors.New("stdin closed")
+			return
+		}
 		_, err := p.stdin.Write(raw)
-		p.mu.Unlock()
 		written <- err
 	}()
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {
-	case err := <-written:
+	case err, ok := <-written:
+		if !ok {
+			return errors.New("stdin writer closed")
+		}
 		return err
 	case <-timer.C:
-		_ = p.stdin.Close()
+		p.closeStdin()
 		p.terminate()
+		// 等写入 goroutine 真正退出，避免重试时 cleanup 与尚未返回的 Write 并发。
+		select {
+		case <-written:
+		case <-time.After(250 * time.Millisecond):
+		}
 		return errors.New("stdin write timeout")
 	case <-p.done:
-		_ = p.stdin.Close()
+		p.closeStdin()
+		select {
+		case <-written:
+		case <-time.After(250 * time.Millisecond):
+		}
 		return errors.New("plugin exited")
 	}
 }
@@ -817,31 +904,45 @@ func (p *pluginProcess) status(timeout time.Duration, agents []PluginAgent) (*Pr
 	return &ProcessState{State: res.State, Pid: res.Pid, Since: since}, nil
 }
 
-func (p *pluginProcess) shutdown(wait time.Duration) {
+func (p *pluginProcess) closeStdin() {
+	p.stdinCloseOnce.Do(func() {
+		if p.stdin != nil {
+			_ = p.stdin.Close()
+		}
+	})
+}
+
+func (p *pluginProcess) shutdown(ctx context.Context, wait time.Duration) {
 	_, _ = p.call("shutdown", map[string]any{}, wait)
-	_ = p.stdin.Close()
+	p.closeStdin()
 	select {
 	case <-p.done:
+	case <-ctx.Done():
+		p.terminate()
 	case <-time.After(wait):
 		p.terminate()
 	}
 }
 
-func (p *pluginProcess) close() {
-	_ = p.stdin.Close()
+func (p *pluginProcess) close(ctx context.Context) {
+	p.closeStdin()
 	select {
 	case <-p.done:
+	case <-ctx.Done():
+		p.terminate()
 	case <-time.After(pluginShutdownWait):
 		p.terminate()
 	}
 }
 
 func (p *pluginProcess) terminate() {
-	if p.kill != nil {
-		p.kill()
-		return
-	}
-	p.killGroup()
+	p.killOnce.Do(func() {
+		if p.kill != nil {
+			p.kill()
+			return
+		}
+		p.killGroup()
+	})
 }
 
 func (p *pluginProcess) killGroup() {
@@ -852,6 +953,20 @@ func (p *pluginProcess) killGroup() {
 }
 
 const pluginSupervisorFlag = "--quorum-plugin-supervisor"
+
+// parentWatchResult 区分「确认父进程退出」与「watcher 自身失败」：
+// 后者也需要 fail-closed 终止插件，但不能伪装成父进程死亡。
+type parentWatchResult struct {
+	exited bool
+	err    error
+}
+
+func sendParentWatchResult(result chan<- parentWatchResult, value parentWatchResult) {
+	select {
+	case result <- value:
+	default:
+	}
+}
 
 // RunPluginSupervisorIfRequested 让当前二进制以监督进程身份运行，供无 PDEATHSIG 的平台复用。
 func RunPluginSupervisorIfRequested() bool {
@@ -885,14 +1000,22 @@ func runPluginSupervisor(args []string) error {
 	signal.Ignore(syscall.SIGTERM)
 	done := make(chan error, 1)
 	go func() { done <- child.Wait() }()
-	parentGone := make(chan struct{})
-	go watchParentPID(parentPID, parentGone)
+	watchCtx, cancelWatch := context.WithCancel(context.Background())
+	defer cancelWatch()
+	parentGone := make(chan parentWatchResult, 1)
+	go watchParentPID(watchCtx, parentPID, parentGone)
 	select {
 	case err := <-done:
 		return err
-	case <-parentGone:
+	case result := <-parentGone:
 		killOwnProcessGroup()
 		_ = child.Process.Kill()
-		return errors.New("plugin parent exited")
+		if result.err != nil {
+			return fmt.Errorf("父进程监视失败: %w", result.err)
+		}
+		if result.exited {
+			return errors.New("plugin parent exited")
+		}
+		return errors.New("plugin parent watcher stopped unexpectedly")
 	}
 }

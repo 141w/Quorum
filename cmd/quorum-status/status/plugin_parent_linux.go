@@ -3,6 +3,7 @@
 package status
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"syscall"
@@ -40,13 +41,18 @@ func pluginParentRunning(pid int) bool {
 	return err == nil || err == syscall.EPERM
 }
 
-func watchParentPID(pid int, gone chan<- struct{}) {
-	defer close(gone)
+func watchParentPID(ctx context.Context, pid int, result chan<- parentWatchResult) {
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
-	for range ticker.C {
-		if !pluginParentRunning(pid) {
+	for {
+		select {
+		case <-ctx.Done():
 			return
+		case <-ticker.C:
+			if !pluginParentRunning(pid) {
+				sendParentWatchResult(result, parentWatchResult{exited: true})
+				return
+			}
 		}
 	}
 }

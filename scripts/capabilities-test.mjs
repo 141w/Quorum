@@ -29,7 +29,7 @@ check('claude 默认 sessionResume=true / worktree=true / structuredOutput=true'
   assert.equal(c.fork, false);
 });
 
-check('generic 运行时 worktree=false / structuredOutput=false（不再仅凭 wakeMode）', () => {
+check('generic 运行时（consult）worktree=false / structuredOutput=true（显式覆盖可关闭）', () => {
   const a = makeAgent({ id: 'g1', runtime: 'generic' });
   const c = resolveCapabilities(a);
   assert.equal(c.worktree, false);

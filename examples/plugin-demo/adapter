@@ -6,11 +6,32 @@
 """
 import json
 import os
+import re
 import sys
+from datetime import datetime
+
+
+RFC3339 = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$")
+MAX_PID = (1 << 31) - 1
 
 
 def state_path():
     return os.path.join(os.path.expanduser("~"), ".demo-agent", "session.json")
+
+
+def valid_since(value):
+    if not isinstance(value, str) or not RFC3339.match(value):
+        return False
+    try:
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return True
+    except ValueError:
+        return False
+
+
+def valid_pid(value):
+    return (isinstance(value, int) and not isinstance(value, bool)
+            and 0 < value <= MAX_PID)
 
 
 def read_state():
@@ -19,18 +40,25 @@ def read_state():
             data = json.load(fh)
     except Exception:
         return None
-    status = str(data.get("status", "")).strip().lower()
-    if status not in ("busy", "waiting", "idle"):
+    if not isinstance(data, dict):
         return None
-    out = {"state": status}
-    if data.get("since"):
-        out["since"] = data["since"]
-    if data.get("pid"):
-        out["pid"] = data["pid"]
+    status = data.get("status", "")
+    if not isinstance(status, str) or status.strip().lower() not in ("busy", "waiting", "idle"):
+        return None
+    out = {"state": status.strip().lower()}
+    since = data.get("since")
+    if valid_since(since):
+        out["since"] = since
+    pid = data.get("pid")
+    if valid_pid(pid):
+        out["pid"] = pid
     return out
 
 
-def reply(msg_id, result=None, error=None):
+def reply(msg_id, result=None, error=None, allow_null=False):
+    # 通知（无 id）不得产生响应，否则会污染 JSON Lines 协议。
+    if msg_id is None and not allow_null:
+        return
     payload = {"jsonrpc": "2.0", "id": msg_id}
     if error is not None:
         payload["error"] = error
@@ -38,6 +66,10 @@ def reply(msg_id, result=None, error=None):
         payload["result"] = result
     sys.stdout.write(json.dumps(payload) + "\n")
     sys.stdout.flush()
+
+
+def reply_error(msg_id, code, message, allow_null=False):
+    reply(msg_id, error={"code": code, "message": message}, allow_null=allow_null)
 
 
 def main():
@@ -49,23 +81,32 @@ def main():
             msg = json.loads(line)
         except Exception:
             continue
-        method = msg.get("method")
-        if method == "initialize":
-            reply(msg.get("id"), {
-                "protocol": 1,
-                "runtime": "demo-agent",
-                "capabilities": ["status"],
-            })
-        elif method == "status":
-            try:
-                reply(msg.get("id"), read_state())
-            except Exception as exc:  # 错误只影响本插件
-                reply(msg.get("id"), error={"code": -32000, "message": str(exc)})
-        elif method == "shutdown":
-            reply(msg.get("id"), {})
-            return
+        if not isinstance(msg, dict):
+            reply_error(None, -32600, "invalid request", allow_null=True)
+            continue
+        if "id" not in msg:
+            msg_id = None
         else:
-            reply(msg.get("id"), error={"code": -32601, "message": "method not found"})
+            msg_id = msg["id"]
+        method = msg.get("method")
+        try:
+            if method == "initialize":
+                reply(msg_id, {
+                    "protocol": 1,
+                    "runtime": "demo-agent",
+                    "capabilities": ["status"],
+                })
+            elif method == "status":
+                reply(msg_id, read_state())
+            elif method == "shutdown":
+                reply(msg_id, {})
+                return
+            elif isinstance(method, str):
+                reply_error(msg_id, -32601, "method not found")
+            else:
+                reply_error(msg_id, -32600, "invalid request")
+        except Exception as exc:  # 错误只影响本插件
+            reply_error(msg_id, -32000, str(exc))
 
 
 if __name__ == "__main__":

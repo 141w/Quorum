@@ -102,12 +102,19 @@ function testPortableDefault() {
 function testBuildWebHash() {
   mkdirSync(join(temp, 'scripts'), { recursive: true });
   mkdirSync(join(temp, 'web', 'app'), { recursive: true });
+  mkdirSync(join(temp, 'web', 'dist'), { recursive: true });
   copyFileSync(join(root, 'scripts', 'build-web.mjs'), join(temp, 'scripts', 'build-web.mjs'));
   writeFileSync(join(temp, 'web', 'app', 'main.jsx'), "console.log('med-eval-ci');\n");
+  writeFileSync(join(temp, 'web', 'dist', 'app.css'), '/* initial */\n');
   writeFileSync(join(temp, 'web', 'omb-data.js'), '// initial\n');
+  writeFileSync(join(temp, 'web', 'omb-brand.js'), '// brand\n');
+  writeFileSync(join(temp, 'web', 'omb-markdown.js'), '// markdown\n');
   writeFileSync(join(temp, 'web', 'app.html'), [
-    '<script src="./omb-data.js?v=old"></script>',
-    '<script src="./dist/app.js?v=old"></script>',
+    '<script src="./omb-data.js?v=00000000"></script>',
+    '<script src="./omb-brand.js?v=00000000"></script>',
+    '<script src="./omb-markdown.js?v=00000000"></script>',
+    '<link rel="stylesheet" href="./dist/app.css?v=00000000">',
+    '<script src="./dist/app.js?v=00000000"></script>',
   ].join('\n'));
 
   const first = runNode(join(temp, 'scripts', 'build-web.mjs'), [], temp);
@@ -116,6 +123,7 @@ function testBuildWebHash() {
   const firstStamp = firstHtml.match(/omb-data\.js\?v=([a-f0-9]{8})/)?.[1];
   assert.ok(firstStamp, firstHtml);
   assert.ok(firstHtml.includes('./dist/app.js?v=' + firstStamp), firstHtml);
+  assert.ok(firstHtml.includes('./dist/app.css?v=' + firstStamp), firstHtml);
 
   writeFileSync(join(temp, 'web', 'omb-data.js'), '// changed\n');
   const second = runNode(join(temp, 'scripts', 'build-web.mjs'), [], temp);
@@ -125,6 +133,7 @@ function testBuildWebHash() {
   assert.ok(secondStamp, secondHtml);
   assert.notEqual(secondStamp, firstStamp);
   assert.ok(secondHtml.includes('./dist/app.js?v=' + secondStamp), secondHtml);
+  assert.ok(secondHtml.includes('./dist/app.css?v=' + secondStamp), secondHtml);
 
   rmSync(join(temp, 'web', 'omb-data.js'));
   const missing = runNode(join(temp, 'scripts', 'build-web.mjs'), [], temp);

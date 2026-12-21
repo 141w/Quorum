@@ -292,6 +292,11 @@ vm.runInContext(read('web/omb-data.js'), dedupContext);
 const dedupOutput = await dedupContext.window.__ombData.loadMessages();
 const dedupBubbles = dedupOutput.filter((item) => item.type === 'bubble').map((item) => item.text);
 check('群聊按消息 ID 去重且保留同文不同 ID', JSON.stringify(dedupBubbles) === JSON.stringify(['same', 'same']), dedupBubbles);
-check('omb-data 参与 Web 内容哈希避免旧缓存', read('scripts/build-web.mjs').includes("['app.js', 'omb-data.js']") && read('scripts/build-web.mjs').includes('omb-data\\.js') && /omb-data\.js\?v=[a-f0-9]{8}/.test(read('web/app.html')));
+const buildWebSource = read('scripts/build-web.mjs');
+const appHtmlSource = read('web/app.html');
+check('Web 资产全部参与内容哈希避免旧缓存',
+  ["'app.js'", "'omb-data.js'", "'omb-brand.js'", "'omb-markdown.js'"].every((asset) => buildWebSource.includes(asset)) &&
+  buildWebSource.includes('app.css') &&
+  ['app.js', 'omb-data.js', 'omb-brand.js', 'omb-markdown.js'].every((asset) => new RegExp(asset.replace('.', '\\.') + '\\?v=[a-f0-9]{8}').test(appHtmlSource)));
 console.log('\nomb-react-smoke: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

@@ -12,6 +12,7 @@ jobs:
   macos:
     name: build-macos
     runs-on: macos-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -53,6 +54,7 @@ jobs:
   linux:
     name: build-linux
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -84,6 +86,8 @@ jobs:
         run: npm --prefix shell run build
       - name: Build Linux installer
         run: npm run package:installer -- --targets linux --arch x64
+        env:
+          QUORUM_REQUIRE_STATUS: '1'
       - name: Require status sidecar in release package
         shell: bash
         run: node -e "const fs=require('fs');const a=JSON.parse(fs.readFileSync('shell/dist-installer/linux-x64/artifacts.json','utf8'));if(!a.statusStaged)throw new Error('release 安装包缺少 status sidecar')"
@@ -100,6 +104,7 @@ jobs:
   windows:
     name: build-windows
     runs-on: windows-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -129,6 +134,8 @@ jobs:
         run: npm --prefix shell run build
       - name: Build Windows installer
         run: npm run package:installer -- --targets win32 --arch x64
+        env:
+          QUORUM_REQUIRE_STATUS: '1'
       - name: Require status sidecar in release package
         shell: bash
         run: node -e "const fs=require('fs');const a=JSON.parse(fs.readFileSync('shell/dist-installer/win32-x64/artifacts.json','utf8'));if(!a.statusStaged)throw new Error('release 安装包缺少 status sidecar')"
@@ -139,7 +146,8 @@ jobs:
         run: |
           $exe = Get-ChildItem 'shell/dist-installer/win32-x64/*.exe' | Select-Object -First 1
           $dir = Join-Path $env:RUNNER_TEMP 'QuorumInstall'
-          Start-Process -FilePath $exe.FullName -ArgumentList '/S', "/D=$dir" -Wait
+          $process = Start-Process -FilePath $exe.FullName -ArgumentList '/S', "/D=$dir" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Installer failed with exit code $($process.ExitCode)" }
           if (!(Test-Path (Join-Path $dir 'Quorum.exe'))) { throw 'Quorum.exe missing' }
           if (!(Test-Path (Join-Path $dir 'resources/hub/main.js'))) { throw 'hub missing' }
       - uses: actions/upload-artifact@v4
@@ -152,6 +160,7 @@ jobs:
     name: publish-beta
     needs: [macos, linux, windows]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:

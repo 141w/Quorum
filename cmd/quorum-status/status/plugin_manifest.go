@@ -145,7 +145,9 @@ func loadPluginLock(home string) (PluginLock, error) {
 		}
 		return PluginLock{}, err
 	}
-	if info.Mode().Perm()&0o077 != 0 {
+	// 历史上编辑器/备份恢复会把 lock 文件写成 0644（全局可读但不可写）。
+	// 只拒绝组/其他可写，避免一次纯元数据变化就让所有已信任插件突然失效。
+	if info.Mode().Perm()&0o022 != 0 {
 		return PluginLock{}, fmt.Errorf("plugins-lock.json 权限必须是 0600，当前为 %o", info.Mode().Perm())
 	}
 	raw, err := os.ReadFile(path)

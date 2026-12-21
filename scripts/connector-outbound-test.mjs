@@ -13,6 +13,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { signConnectorBody } from '../dist/connectors.js';
 import { Store } from '../dist/store.js';
 import { MAX_OUTBOUND_ATTEMPTS, bindReplyRef, enqueueMessageReply, flushOutbound } from '../dist/connector-outbound.js';
@@ -37,10 +38,17 @@ let failures = 0;
 const check = (n, c, extra = '') => { console.log((c ? '  PASS ' : '  FAIL ') + n + (c || !extra ? '' : ' — ' + String(extra).slice(0, 240))); if (!c) failures++; };
 
 const received = [];
+const unexpected = [];
 const replyServer = createServer((req, res) => {
   let body = '';
   req.on('data', (c) => { body += c; });
   req.on('end', () => {
+    if (req.method !== 'POST' || req.url !== '/reply') {
+      unexpected.push({ method: req.method, url: req.url });
+      res.writeHead(404);
+      res.end();
+      return;
+    }
     const ts = String(req.headers['x-quorum-timestamp'] ?? '');
     const sig = String(req.headers['x-quorum-signature'] ?? '');
     const expect = 'sha256=' + createHmac('sha256', SECRET).update(ts + '.' + body).digest('hex');
@@ -75,6 +83,7 @@ const post = async (id, body) => {
   const raw = JSON.stringify(body);
   const r = await fetch(BASE + '/v1/connectors/' + id + '/events', {
     method: 'POST', headers: { 'Content-Type': 'application/json', ...signConnectorBody(SECRET, raw) }, body: raw,
+    signal: AbortSignal.timeout(5000),
   });
   const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch {}
   return { status: r.status, json: j, text: t };
@@ -82,7 +91,7 @@ const post = async (id, body) => {
 
 try {
   let ready = false;
-  for (let i=0;i<100;i++){ if(hub.exitCode !== null || hub.signalCode !== null) break; try{ if((await fetch(BASE+'/v1/health')).ok){ready=true;break;} }catch{} await sleep(150); }
+  for (let i=0;i<100;i++){ if(hub.exitCode !== null || hub.signalCode !== null) break; try{ if((await fetch(BASE+'/v1/health', { signal: AbortSignal.timeout(2000) })).ok){ready=true;break;} }catch{} await sleep(150); }
   if(!ready) throw new Error('hub not ready: ' + logs.slice(-600));
 
   const r1 = await post('chat', { action: 'ask', to: 'w', question: 'outbound?', reply_ref: 'msg-42' });
@@ -94,11 +103,13 @@ try {
   check('回帖签名可被接收方校验', first?.ok === true, JSON.stringify(first));
   check('回帖带 reply_ref 与答复文本', first?.payload?.replyRef === 'msg-42' && String(first?.payload?.text).includes('outbound-answer'), JSON.stringify(first?.payload));
   check('回帖事件头正确', first?.event === 'connector.reply', String(first?.event));
+  check('回帖使用预期 POST /reply', unexpected.length === 0, JSON.stringify(unexpected));
 
   const before = received.length;
   const r2 = await post('chat', { action: 'ask', to: 'w', question: 'silent?' });
   check('带 replyUrl 但未带 reply_ref 时 reply_bound=false', r2.status === 200 && r2.json?.reply_bound === false, r2.text);
-  await sleep(2500);
+  // 生产 flush 间隔为 3000ms；等两个完整窗口，避免把"下一 tick 才发"误判为不外发。
+  await sleep(6500);
   check('未绑定线程不外发', received.length === before, String(received.length - before));
 } finally {
   const exited = () => hub.exitCode !== null || hub.signalCode !== null;
@@ -172,6 +183,23 @@ try {
     assert.ok(dead.done_at);
   });
 
+  await outboxCheck('outbox 非 2xx 视为失败并重试，Idempotency-Key 保持稳定', async () => {
+    assert.equal(enqueueMessageReply(outboxStore, outboundConnectors, outboundMessage('http500')), true);
+    const keys = [];
+    globalThis.fetch = async (_url, init) => {
+      keys.push(init.headers['Idempotency-Key']);
+      return new Response('{"error":"boom"}', { status: keys.length === 1 ? 500 : 200 });
+    };
+    assert.deepEqual(await flushOutbound(outboxStore, outboundConnectors), { attempted: 1, delivered: 0, failed: 1 });
+    const row = outboxStore.db.prepare("SELECT attempts, done_at FROM connector_outbox WHERE payload_json LIKE '%http500%'").get();
+    assert.equal(row.attempts, 1);
+    assert.equal(row.done_at, null);
+    assert.deepEqual(await flushOutbound(outboxStore, outboundConnectors), { attempted: 1, delivered: 1, failed: 0 });
+    assert.equal(keys.length, 2);
+    assert.ok(keys[0]);
+    assert.equal(keys[1], keys[0]);
+  });
+
   await outboxCheck('outbox 终态行按 retention 清理', async () => {
     outboxStore.db.prepare('UPDATE connector_outbox SET done_at = ? WHERE dead_lettered_at IS NOT NULL').run('2000-01-01T00:00:00.000Z');
     await flushOutbound(outboxStore, outboundConnectors);
@@ -184,22 +212,55 @@ try {
 
 const claimHome = mkdtempSync(join(tmpdir(), 'quorum-outbox-claim-'));
 try {
-  const storeA = new Store(join(claimHome, 'hub.db'));
-  const storeB = new Store(join(claimHome, 'hub.db'));
+  const db = join(claimHome, 'hub.db');
+  const seedStore = new Store(db);
   try {
-    assert.equal(bindReplyRef(storeA, 'outbox-thread', 'chat', 'msg-42'), true);
-    assert.equal(enqueueMessageReply(storeA, outboundConnectors, outboundMessage('cross')), true);
-    await outboxCheck('outbox 双 Store 并发 claim 只投递一次', async () => {
-      let delivered = 0;
-      globalThis.fetch = async () => { delivered++; await sleep(30); return new Response('{}', { status: 200 }); };
-      const results = await Promise.all([flushOutbound(storeA, outboundConnectors), flushOutbound(storeB, outboundConnectors)]);
-      assert.equal(delivered, 1);
-      assert.equal(results.reduce((sum, result) => sum + result.delivered, 0), 1);
-    });
-  } finally {
-    storeA.close();
-    storeB.close();
-  }
+    assert.equal(bindReplyRef(seedStore, 'outbox-thread', 'chat', 'msg-42'), true);
+    assert.equal(enqueueMessageReply(seedStore, outboundConnectors, outboundMessage('cross')), true);
+  } finally { seedStore.close(); }
+  const workerFile = join(claimHome, 'claim-worker.mjs');
+  const cfgFile = join(claimHome, 'claim-config.json');
+  writeFileSync(workerFile, [
+    "import { readFileSync } from 'node:fs';",
+    "const cfg = JSON.parse(readFileSync(process.argv[2], 'utf8'));",
+    "const { Store } = await import(cfg.storeUrl);",
+    "const { flushOutbound } = await import(cfg.outboundUrl);",
+    "const store = new Store(cfg.db);",
+    "let fetches = 0;",
+    "globalThis.fetch = async () => { fetches++; await new Promise((r) => setTimeout(r, 40)); return new Response('{}', { status: 200 }); };",
+    "process.once('message', async () => {",
+    "  try { const result = await flushOutbound(store, [{ id: 'chat', secret: cfg.secret, replyUrl: 'http://127.0.0.1:1/reply' }]); process.send({ result, fetches }); }",
+    "  catch (err) { process.send({ error: String(err) }); }",
+    "  store.close();",
+    "});",
+    "process.send('ready');",
+  ].join('\n'));
+  writeFileSync(cfgFile, JSON.stringify({
+    db, secret: SECRET,
+    storeUrl: pathToFileURL(join(ROOT, 'dist', 'store.js')).href,
+    outboundUrl: pathToFileURL(join(ROOT, 'dist', 'connector-outbound.js')).href,
+  }));
+  const workers = [0, 1].map(() => spawn(process.execPath, [workerFile, cfgFile], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] }));
+  await outboxCheck('outbox 跨进程并发 claim 只投递一次', async () => {
+    try {
+      await Promise.all(workers.map((w) => new Promise((resolve, reject) => { w.once('message', resolve); w.once('error', reject); })));
+      for (const w of workers) w.send('go');
+      const results = await Promise.all(workers.map((w) => new Promise((resolve, reject) => {
+        w.once('message', resolve);
+        w.once('error', reject);
+        w.once('exit', () => reject(new Error('claim worker 提前退出')));
+      })));
+      assert.equal(results.reduce((n, r) => n + (r.fetches ?? 0), 0), 1, '两个进程只能发起一次投递');
+      assert.equal(results.reduce((n, r) => n + (r.result?.delivered ?? 0), 0), 1);
+    } finally {
+      for (const w of workers) {
+        if (w.exitCode === null && w.signalCode === null) {
+          w.kill('SIGKILL');
+          await new Promise((r) => w.once('exit', r));
+        }
+      }
+    }
+  });
 } finally {
   globalThis.fetch = originalFetch;
   rmSync(claimHome, { recursive: true, force: true });

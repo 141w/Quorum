@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { spawn } from 'node:child_process';
 import { handleMessage } from '../dist/index.js';
 
 const def = {
@@ -28,13 +29,13 @@ test('status busy with agents', async () => {
 });
 
 test('status null when unknown', async () => {
-  const res = await handleMessage(def, { jsonrpc: '2.0', id: 4, method: 'status', params: { agents: [] } });
+  const res = await handleMessage(def, { jsonrpc: '2.0', id: 4, method: 'status', params: { now: '2026-12-06T05:00:00Z', agents: [] } });
   assert.equal(res.result, null);
 });
 
 test('status rejects failed/done', async () => {
   const bad = { runtime: 'demo', status: async () => ({ state: 'failed' }) };
-  const res = await handleMessage(bad, { jsonrpc: '2.0', id: 5, method: 'status', params: {} });
+  const res = await handleMessage(bad, { jsonrpc: '2.0', id: 5, method: 'status', params: { now: '2026-12-06T05:00:00Z', agents: [] } });
   assert.equal(res.error.code, -32000);
 });
 
@@ -46,4 +47,58 @@ test('unknown method is -32601', async () => {
 test('shutdown returns empty result', async () => {
   const res = await handleMessage(def, { jsonrpc: '2.0', id: 7, method: 'shutdown' });
   assert.deepEqual(res.result, {});
+});
+
+test('initialize rejects coercive protocol and empty runtime', async () => {
+  for (const protocol of [true, '1', [1], 1.5]) {
+    const res = await handleMessage(def, { jsonrpc: '2.0', id: 10, method: 'initialize', params: { protocol } });
+    assert.equal(res.error?.code, -32602, JSON.stringify(protocol));
+  }
+  for (const runtime of ['', 42, true]) {
+    const res = await handleMessage(def, { jsonrpc: '2.0', id: 11, method: 'initialize', params: { protocol: 1, runtime } });
+    assert.equal(res.error?.code, -32602, JSON.stringify(runtime));
+  }
+});
+
+test('status rejects missing now or agents', async () => {
+  const bad = { runtime: 'demo', async status() { throw new Error('should not be called'); } };
+  for (const params of [{ agents: [] }, { now: '2026-12-06T05:00:00Z' }, { now: 42, agents: [] }, { now: 'x', agents: {} }]) {
+    const res = await handleMessage(bad, { jsonrpc: '2.0', id: 12, method: 'status', params });
+    assert.equal(res.error?.code, -32602, JSON.stringify(params));
+  }
+});
+
+test('notifications receive no stdout reply', async () => {
+  const dist = new URL('../dist/index.js', import.meta.url).href;
+  const code = `import { runPlugin } from ${JSON.stringify(dist)};\nrunPlugin({ runtime: 'demo', status: () => null });`;
+  const child = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['pipe', 'pipe', 'pipe'] });
+  let stdout = '';
+  child.stdout.on('data', (chunk) => { stdout += chunk; });
+  const send = (m) => child.stdin.write(JSON.stringify(m) + '\n');
+  send({ jsonrpc: '2.0', method: 'initialize', params: { protocol: 1, runtime: 'demo' } });
+  send({ jsonrpc: '2.0', method: 'status', params: { now: '2026-12-06T05:00:00Z', agents: [] } });
+  send({ jsonrpc: '2.0', id: 1, method: 'status', params: { now: '2026-12-06T05:00:00Z', agents: [] } });
+  send({ jsonrpc: '2.0', id: 2, method: 'shutdown' });
+  const exit = await new Promise((resolve) => {
+    const timer = setTimeout(() => { child.kill('SIGKILL'); resolve(null); }, 3000);
+    child.once('exit', (code) => { clearTimeout(timer); resolve(code); });
+  });
+  assert.equal(exit, 0);
+  const replies = stdout.split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  assert.deepEqual(replies.map((m) => m.id), [1, 2], stdout);
+});
+
+test('stdout EPIPE does not crash the sidecar', async () => {
+  const dist = new URL('../dist/index.js', import.meta.url).href;
+  const code = `import { runPlugin } from ${JSON.stringify(dist)};\nrunPlugin({ runtime: 'demo', status: () => null });`;
+  const child = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['pipe', 'pipe', 'pipe'] });
+  child.stdout.destroy();
+  child.stderr.resume();
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'status', params: { now: '2026-12-06T05:00:00Z', agents: [] } }) + '\n');
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'shutdown' }) + '\n');
+  const exit = await new Promise((resolve) => {
+    const timer = setTimeout(() => { child.kill('SIGKILL'); resolve(null); }, 3000);
+    child.once('exit', (code) => { clearTimeout(timer); resolve(code); });
+  });
+  assert.equal(exit, 0);
 });

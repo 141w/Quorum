@@ -435,7 +435,7 @@ function locateBinary(): { binary: string; version: string | null } | null {
   const goarch = process.arch === 'arm64' ? 'arm64' : 'amd64';
   const candidates = [
     // 打包态：asar 内不可 spawn，必须在 unpacked 里
-    { dir: join(process.resourcesPath ?? '', 'app.asar.unpacked', 'bin'), file: 'quorum-status' },
+    { dir: join(process.resourcesPath ?? '', 'app.asar.unpacked', 'bin'), file: process.platform === 'win32' ? 'quorum-status.exe' : 'quorum-status' },
     // 开发态：仓库根的构建产物
     { dir: join(__dirname, '../../../dist/status'), file: 'quorum-status-darwin-' + goarch },
   ];

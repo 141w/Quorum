@@ -48,13 +48,30 @@ assert.throws(() => process.kill(timeoutRecord.supervisorPid, 0));
 assert.throws(() => process.kill(-timeoutRecord.supervisorPid, 0));
 console.log('PASS 超时杀掉会话且不再列出');
 
-const killId = d1.start({ threadId: 'thr_k', agentId: 'fake', command: process.execPath, args: [worker, '5000'], cwd: ROOT, env: process.env, prompt: 'killme', timeoutS: 10 }).id;
-await new Promise((r) => setTimeout(r, 200));
+const isAlive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const groupAlive = (pid) => process.platform === 'win32' ? false : isAlive(-pid);
+const killRec = d1.start({ threadId: 'thr_k', agentId: 'fake', command: process.execPath, args: [worker, '5000'], cwd: ROOT, env: process.env, prompt: 'killme', timeoutS: 10 });
+const killId = killRec.id;
+// 轮询 supervisor/进程组就绪，避免 200ms 固定 sleep 在慢 runner 上杀到未启动的子进程。
+for (let i = 0; i < 60 && !(isAlive(killRec.supervisorPid) && groupAlive(killRec.supervisorPid)); i++) {
+  await new Promise((r) => setTimeout(r, 50));
+}
+assert.equal(groupAlive(killRec.supervisorPid), true, 'kill 前 worker 进程组应已运行');
 d1.kill(killId);
 const killed = await d1.wait(killId, 3);
 assert.equal(killed.timedOut, false);
 assert.equal(d1.listRunning().some((x) => x.id === killId), false);
-console.log('PASS kill 终止会话');
+for (let i = 0; i < 40 && (isAlive(killRec.supervisorPid) || groupAlive(killRec.supervisorPid)); i++) {
+  await new Promise((r) => setTimeout(r, 50));
+}
+assert.throws(() => process.kill(killRec.supervisorPid, 0), 'supervisor PID 必须消失');
+if (process.platform !== 'win32') assert.throws(() => process.kill(-killRec.supervisorPid, 0), 'supervisor 进程组必须消失');
+if (existsSync(killRec.exitPath)) {
+  const killExit = JSON.parse(readFileSync(killRec.exitPath, 'utf8'));
+  assert.equal(killExit.signal, 'SIGKILL');
+}
+assert.equal(d1.readRecord(killId)?.status, 'killed');
+console.log('PASS kill 终止 supervisor 与进程组并留下 killed 记录');
 
 rmSync(home, { recursive: true, force: true });
 console.log('daemon-restart-test: all passed');

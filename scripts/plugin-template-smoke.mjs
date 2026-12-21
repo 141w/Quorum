@@ -145,8 +145,8 @@ try {
   ].join('\n'));
   const ordered = startPlugin(['ordering.js'], statusDir);
   ordered.send({ jsonrpc: '2.0', id: 10, method: 'initialize', params: { protocol: 1, runtime: 'ordering' } });
-  ordered.send({ jsonrpc: '2.0', id: 11, method: 'status', params: { agents: [{ id: 'slow' }] } });
-  ordered.send({ jsonrpc: '2.0', id: 12, method: 'status', params: { agents: [] } });
+  ordered.send({ jsonrpc: '2.0', id: 11, method: 'status', params: { now: new Date().toISOString(), agents: [{ id: 'slow' }] } });
+  ordered.send({ jsonrpc: '2.0', id: 12, method: 'status', params: { now: new Date().toISOString(), agents: [] } });
   ordered.send({ jsonrpc: '2.0', id: 13, method: 'shutdown' });
   for (const id of [10, 11, 12, 13]) await waitFor(ordered, (m) => m?.id === id);
   const orderedExit = await waitForExit(ordered);
@@ -181,6 +181,17 @@ try {
   const missingRuntimeDir = join(dir, 'missing-runtime');
   const missingRuntime = await runCli([missingRuntimeDir, '--id', 'valid-id', '--runtime']);
   check('拒绝缺少值的 --runtime', missingRuntime.code !== 0 && !existsSync(join(missingRuntimeDir, 'plugin.json')), missingRuntime.out);
+  const forceFirstDir = join(dir, 'force-first');
+  const forceFirst = await runCli(['--force', forceFirstDir, '--id', 'force-first']);
+  check('--force 放在目录前仍生成到指定目录', forceFirst.code === 0 && existsSync(join(forceFirstDir, 'plugin.json')), forceFirst.out);
+  const emptyNameDir = join(dir, 'empty-name');
+  const emptyName = await runCli([emptyNameDir, '--id', 'empty-name', '--name', '   ']);
+  check('拒绝空白 displayName', emptyName.code !== 0 && !existsSync(join(emptyNameDir, 'plugin.json')), emptyName.out);
+  for (const [index, id] of ['.foo', '_foo', '-foo'].entries()) {
+    const invalidDir = join(dir, 'invalid-prefix-' + index);
+    const invalid = await runCli([invalidDir, '--id', id]);
+    check('拒绝非法前缀 id ' + JSON.stringify(id), invalid.code !== 0 && !existsSync(join(invalidDir, 'plugin.json')), invalid.out);
+  }
 
   const publishedCli = join(dir, 'published', 'create-quorum-plugin', 'dist', 'index.js');
   mkdirSync(join(publishedCli, '..'), { recursive: true });

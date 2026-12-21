@@ -61,7 +61,20 @@ func TestPluginHostReloadFailureDropsStaleRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	host.SetActiveRuntimes(map[string]bool{"my-agent": true}, map[string][]PluginAgent{"my-agent": {{ID: "a"}}})
-	if len(host.records) != 0 || len(host.byID) != 0 || len(host.runners) != 0 {
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		host.mu.RLock()
+		empty := len(host.records) == 0 && len(host.byID) == 0 && len(host.runners) == 0
+		host.mu.RUnlock()
+		if empty && host.Disabled()["*"] != "" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	host.mu.RLock()
+	empty := len(host.records) == 0 && len(host.byID) == 0 && len(host.runners) == 0
+	host.mu.RUnlock()
+	if !empty {
 		t.Fatalf("failed discovery must fail closed: records=%+v byID=%+v runners=%+v", host.records, host.byID, host.runners)
 	}
 	if host.Disabled()["*"] == "" {

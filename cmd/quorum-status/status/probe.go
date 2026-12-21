@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"strconv"
@@ -147,6 +148,9 @@ func readProbeJSONL(ctx context.Context, path string, tailBytes int) (map[string
 	scanner.Buffer(make([]byte, 4096), probeMaxRowBytes)
 	var last map[string]any
 	rows := 0
+	// Tail 从字节偏移切入，第一行可能是半条记录；不能把它当作有效状态。
+	seeked := info.Size() > int64(limit)
+	first := true
 	for scanner.Scan() {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -157,8 +161,14 @@ func readProbeJSONL(ctx context.Context, path string, tailBytes int) (map[string
 		}
 		line := bytes.TrimSpace(scanner.Bytes())
 		if len(line) == 0 {
+			first = false
 			continue
 		}
+		if seeked && first {
+			first = false
+			continue
+		}
+		first = false
 		var obj map[string]any
 		if json.Unmarshal(line, &obj) == nil {
 			last = obj
@@ -260,12 +270,21 @@ func parseProbeTime(raw any) (time.Time, bool) {
 			return t, true
 		}
 		if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+			if n <= 0 {
+				return time.Time{}, false
+			}
 			return probeTimeFromNumber(n), true
 		}
 	case float64:
+		if v <= 0 || math.IsInf(v, 0) || math.IsNaN(v) || v > math.MaxInt64 {
+			return time.Time{}, false
+		}
 		return probeTimeFromNumber(int64(v)), true
 	case json.Number:
-		n, _ := v.Int64()
+		n, err := v.Int64()
+		if err != nil || n <= 0 {
+			return time.Time{}, false
+		}
 		return probeTimeFromNumber(n), true
 	}
 	return time.Time{}, false

@@ -103,12 +103,17 @@ try {
     insert.run('eff_starve_' + i, i % 2 === 0 ? 'wake.run' : 'unknown.kind', '{}', i % 2 === 0 ? MAX_EFFECT_ATTEMPTS : 0, new Date(Date.now() + i).toISOString());
   }
   insert.run('eff_starve_valid', 'wake.run', '{}', 0, new Date(Date.now() + 1000).toISOString());
+  // 批次上限：在终态/未知行之后放入 batch+1 条可执行效果，验证 LIMIT 真的生效。
+  for (let i = 0; i < 10; i++) {
+    insert.run('eff_batch_' + i, 'wake.run', '{}', 0, new Date(Date.now() + 2000 + i).toISOString());
+  }
   let starvationCalls = 0;
   const starvation = await drainOnce(starvationSink, { 'wake.run': () => { starvationCalls++; } }, 10);
-  assert.equal(starvationCalls, 1);
-  assert.equal(starvation.done, 1);
-  assert.equal(starvationSink.listPendingEffects().length, 10);
-  console.log('PASS 终态与未知意图不会占满批次饿死后续有效效果');
+  assert.equal(starvationCalls, 10, 'batch=10 一次只应处理 10 条');
+  assert.equal(starvation.done, 10);
+  assert.equal(starvationSink.listRunnableEffects(50).length, 1, '第 11 条应留到下一次 drain');
+  assert.equal(starvationSink.listPendingEffects().length, 11);
+  console.log('PASS 终态/未知意图不占批次，且 batch=10 只处理 10 条留 1 条待下次');
   starvationStore.close();
 } finally {
   rmSync(starvationHome, { recursive: true, force: true });

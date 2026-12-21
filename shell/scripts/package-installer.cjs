@@ -33,7 +33,10 @@ const LINUX_EXECUTABLE = PRODUCT_NAME.toLowerCase();
 const out = join(shellRoot, 'dist-installer', target + '-' + archName);
 const work = join(shellRoot, '.installer-work', target + '-' + archName);
 rmSync(out, { recursive: true, force: true });
-const { stage, hubResourceDir, hubInfo, statusStaged } = stageApp({ platform: target, arch: archName, out: work });
+// 发布包必须携带 status sidecar：build:status 失败 / 遗漏时不能静默产出降级安装包。
+const requireStatus = process.env.QUORUM_REQUIRE_STATUS === '1';
+const { stage, hubResourceDir, hubInfo, statusStaged } = stageApp({ platform: target, arch: archName, out: work, requireStatus });
+if (requireStatus && !statusStaged) throw new Error('release packaging requires the status sidecar');
 console.log('HUB staged: ' + hubInfo.jsCount + ' js · ' + hubInfo.depCount + ' deps · pi=' + hubInfo.piStaged + ' guard=' + hubInfo.guardStaged);
 
 const icon = join(shellRoot, 'assets', 'Quorum-icon-source.png');
