@@ -9,11 +9,12 @@
  *   或设置 QUORUM_EVAL_CMD。
  */
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
+const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
 const argv = process.argv.slice(2);
 const live = argv.includes('--live');
 const selfTest = argv.includes('--self-test');
@@ -37,12 +38,12 @@ const cases = selfTest
 
 if (cases.length === 0) throw new Error('no eval cases');
 
-let toolList = '';
-if (live) {
-  const dist = pathToFileURL(join(process.cwd(), 'dist') + '/');
-  const { MCP_TOOLS } = await import(new URL('mcp-tools.js', dist));
-  toolList = MCP_TOOLS.map((t) => '- ' + t.name + ': ' + t.description).join('\n');
+const distDir = process.env.QUORUM_EVAL_DIST || join(repoRoot, 'dist');
+if (!existsSync(join(distDir, 'mcp-tools.js'))) {
+  throw new Error('找不到 dist/mcp-tools.js：先运行 npm run build，或设置 QUORUM_EVAL_DIST');
 }
+const { MCP_TOOLS } = await import(pathToFileURL(join(distDir, 'mcp-tools.js')).href);
+const toolList = live ? MCP_TOOLS.map((t) => '- ' + t.name + ': ' + t.description).join('\n') : '';
 
 function buildPrompt(c) {
   return [
@@ -82,6 +83,49 @@ function killTree(child) {
   catch { child.kill('SIGKILL'); }
 }
 
+function valueMatchesType(def, value) {
+  if (!def || typeof def !== 'object') return true;
+  if (def.type === 'string') return typeof value === 'string';
+  if (def.type === 'number') return typeof value === 'number' && Number.isFinite(value);
+  if (def.type === 'boolean') return typeof value === 'boolean';
+  if (def.type === 'array') return Array.isArray(value);
+  if (def.type === 'object') return isObject(value);
+  return true;
+}
+
+function validateArguments(toolName, args) {
+  const tool = MCP_TOOLS.find((t) => t.name === toolName);
+  if (!tool) return '未知工具 ' + toolName;
+  const schema = tool.inputSchema || {};
+  const props = schema.properties || {};
+  let required = Array.isArray(schema.required) ? [...schema.required] : [];
+  // ask_agent 续接已有线程时，thread_id 可代替 to/question。
+  if (toolName === 'ask_agent' && typeof args.thread_id === 'string' && args.thread_id.trim()) required = [];
+  if (toolName === 'pending_request' && args.action === 'respond' && !required.includes('text')) required.push('text');
+  for (const key of required) {
+    if (args[key] === undefined || args[key] === null || args[key] === '') return '缺少参数 ' + key;
+  }
+  for (const [key, value] of Object.entries(args)) {
+    const def = props[key];
+    if (!def) continue;
+    if (!valueMatchesType(def, value)) return '参数类型错误 ' + key;
+    if (Array.isArray(def.enum) && !def.enum.includes(value)) return '参数枚举错误 ' + key;
+  }
+  return null;
+}
+
+function matchesExpected(actual, expected) {
+  if (expected === null || typeof expected !== 'object') return actual === expected;
+  if (Array.isArray(expected)) return Array.isArray(actual) && JSON.stringify(actual) === JSON.stringify(expected);
+  if (!isObject(actual)) return false;
+  for (const [key, value] of Object.entries(expected)) {
+    if (!matchesExpected(actual[key], value)) return false;
+  }
+  return true;
+}
+
+const MAX_MODEL_OUTPUT_BYTES = Number(process.env.QUORUM_EVAL_MAX_OUTPUT_BYTES) || 2 * 1024 * 1024;
+
 function runModel(prompt) {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, {
@@ -93,19 +137,39 @@ function runModel(prompt) {
     let err = '';
     let settled = false;
     let timedOut = false;
+    let graceTimer = null;
+    let totalBytes = 0;
     const finish = (error, value) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (graceTimer) clearTimeout(graceTimer);
       if (error) reject(error);
       else resolve(value);
     };
     const timer = setTimeout(() => {
       timedOut = true;
       killTree(child);
+      graceTimer = setTimeout(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        child.stdin?.destroy();
+        finish(new Error('模型命令超时'));
+      }, 2_000);
     }, 120_000);
-    child.stdout.on('data', (d) => { out += d; });
-    child.stderr.on('data', (d) => { err += d; });
+    const append = (which, chunk) => {
+      if (settled) return;
+      totalBytes += chunk.length;
+      if (totalBytes > MAX_MODEL_OUTPUT_BYTES) {
+        killTree(child);
+        finish(new Error('模型命令输出超过 ' + MAX_MODEL_OUTPUT_BYTES + ' 字节上限'));
+        return;
+      }
+      if (which === 'out') out += chunk;
+      else err += chunk;
+    };
+    child.stdout.on('data', (d) => append('out', d));
+    child.stderr.on('data', (d) => append('err', d));
     child.on('error', (e) => finish(e));
     child.on('close', (code) => {
       if (timedOut) finish(new Error('模型命令超时'));
@@ -119,7 +183,8 @@ function runModel(prompt) {
 
 let failed = 0;
 for (const c of cases) {
-  if (!c || typeof c.id !== 'string' || typeof c.expectedTool !== 'string') {
+  if (!c || typeof c.id !== 'string' || typeof c.expectedTool !== 'string' || typeof c.prompt !== 'string'
+    || (!live && typeof c.recordedOutput !== 'string')) {
     console.log('FAIL invalid-case');
     failed++;
     continue;
@@ -132,11 +197,15 @@ for (const c of cases) {
     output = c.recordedOutput;
   }
   const parsed = extractJson(output);
+  let argError = null;
+  if (isObject(parsed) && isObject(parsed.arguments)) argError = validateArguments(parsed.tool, parsed.arguments);
   const ok = isObject(parsed)
     && typeof parsed.tool === 'string'
     && isObject(parsed.arguments)
-    && parsed.tool === c.expectedTool;
-  console.log((ok ? 'PASS ' : 'FAIL ') + c.id + (ok ? '' : ' — got ' + JSON.stringify(parsed && parsed.tool)));
+    && parsed.tool === c.expectedTool
+    && !argError
+    && (c.expectedArguments === undefined || matchesExpected(parsed.arguments, c.expectedArguments));
+  console.log((ok ? 'PASS ' : 'FAIL ') + c.id + (ok ? '' : ' — got ' + JSON.stringify(parsed && parsed.tool) + (argError ? ' — ' + argError : '')));
   if (!ok) failed++;
 }
 console.log(live ? 'tool-use eval (live): ' + (cases.length - failed) + '/' + cases.length : 'tool-use eval (recorded)');

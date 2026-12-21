@@ -327,3 +327,5 @@
 ## 处理状态（2026-12-21）
 
 已按优先级处理本 backlog：security → bug → test → maintainability。覆盖 Go 状态服务、构建/web 缓存、插件 SDK/脚手架、CI/打包、测试有效性与设计原型；当前代码已修复或跳过已闭环项。设计原型回归已接入 `test:regressions` 与完整 `verify`。
+
+补充（2026-12-21）：`evals/tool-use/run.mjs` 的 3 条 medium 在上一轮漏分派；已补修（MCP_TOOLS 必需参数/类型/enum 评分、输出字节上限、timeout 兜底），并补 `eval-live-test` 回归。

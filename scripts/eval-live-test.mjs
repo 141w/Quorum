@@ -5,6 +5,8 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+process.env.QUORUM_EVAL_DIST = process.env.QUORUM_EVAL_DIST || join(process.cwd(), 'dist');
+
 const runScript = (script, args, env = {}) => spawnSync(process.execPath, [script, ...args], {
   encoding: 'utf8',
   env: { ...process.env, ...env },
@@ -53,6 +55,41 @@ try {
   assert.equal(invalid.status, 1, invalid.stdout + invalid.stderr);
   for (const c of invalidCases) assert.match(invalid.stdout, new RegExp('FAIL ' + c.id));
   console.log('PASS arguments 缺失、null 或数组时不计通过');
+
+  const requiredCases = [
+    { id: 'ask-empty', expectedTool: 'ask_agent', args: {} },
+    { id: 'delegate-missing-task', expectedTool: 'delegate_task', args: { to: 'x' } },
+    { id: 'pending-missing-task', expectedTool: 'pending_request', args: { action: 'respond', text: 'ok' } },
+  ];
+  writeFileSync(casesPath, requiredCases.map((c) => JSON.stringify({
+    id: c.id, prompt: 'x', expectedTool: c.expectedTool,
+    recordedOutput: JSON.stringify({ tool: c.expectedTool, arguments: c.args }),
+  })).join('\n') + '\n');
+  const required = runScript(runner, []);
+  assert.equal(required.status, 1, required.stdout + required.stderr);
+  for (const c of requiredCases) assert.match(required.stdout, new RegExp('FAIL ' + c.id));
+  console.log('PASS 按 MCP_TOOLS 校验 required 参数，缺参不计通过');
+
+  writeFileSync(casesPath, JSON.stringify({
+    id: 'expected-mismatch', prompt: 'x', expectedTool: 'ask_agent',
+    recordedOutput: JSON.stringify({ tool: 'ask_agent', arguments: { thread_id: 'thr_123' } }),
+    expectedArguments: { thread_id: 'other' },
+  }) + '\n');
+  const expectedMismatch = runScript(runner, []);
+  assert.equal(expectedMismatch.status, 1, expectedMismatch.stdout + expectedMismatch.stderr);
+  assert.match(expectedMismatch.stdout, /FAIL expected-mismatch/);
+  console.log('PASS 用例 expectedArguments 不匹配时不计通过');
+
+  const huge = join(temp, 'emit-huge.cjs');
+  writeFileSync(huge, "process.stdout.write('x'.repeat(200000));\n");
+  writeFileSync(casesPath, JSON.stringify({
+    id: 'huge-case', prompt: 'x', expectedTool: 'ask_agent',
+    recordedOutput: JSON.stringify({ tool: 'ask_agent', arguments: { thread_id: 'thr_123' } }),
+  }) + '\n');
+  const hugeRun = runScript(runner, ['--live', '--cmd', process.execPath + ' "' + huge + '"'], { QUORUM_EVAL_MAX_OUTPUT_BYTES: '1000' });
+  assert.equal(hugeRun.status, 1, hugeRun.stdout + hugeRun.stderr);
+  assert.match(hugeRun.stdout, /输出超过 1000 字节上限/);
+  console.log('PASS 超限输出被杀并逐用例失败');
 
   const closeStdin = join(temp, 'close-stdin.cjs');
   writeFileSync(closeStdin, [
