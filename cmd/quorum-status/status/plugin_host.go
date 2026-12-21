@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -28,6 +29,8 @@ const (
 	pluginNullGrace     = 4 * time.Second
 	pluginFailureTTL    = 6 * time.Second
 	pluginHealthyMin    = 5 * time.Second
+	// pluginStderrTail 是错误串里允许带出的 stderr 尾巴长度。
+	pluginStderrTail = 256
 )
 
 type PluginAgent struct {
@@ -442,9 +445,9 @@ func (h *PluginHost) runOnceGen(ctx context.Context, rec PluginRecord, gen uint6
 			proc.shutdown(ctx, pluginShutdownWait)
 			return true, nil
 		case <-proc.done:
-			return time.Since(startedAt) >= pluginHealthyMin, fmt.Errorf("plugin exited")
+			return time.Since(startedAt) >= pluginHealthyMin, proc.exitError()
 		case <-proc.readerDoneChan():
-			return time.Since(startedAt) >= pluginHealthyMin, proc.readError()
+			return time.Since(startedAt) >= pluginHealthyMin, proc.exitOrReadError()
 		case <-ticker.C:
 			if !h.isWanted(rec.Manifest.Runtime) {
 				proc.shutdown(ctx, pluginShutdownWait)
@@ -475,6 +478,9 @@ func (h *PluginHost) applyResultGen(runtimeID string, gen uint64, state *Process
 		cur.errors++
 		if cur.errors >= 2 || now.Sub(cur.lastOK) > pluginFailureTTL {
 			delete(h.states, runtimeID)
+			// 失败细节必须留痕：删除缓存后 HUD 只看到 idle，
+			// 没有日志就分不清「插件没跑」和「插件起不来/崩了」。
+			log.Printf("插件 %s 状态失效：%v", runtimeID, err)
 		} else {
 			h.states[runtimeID] = cur
 		}
@@ -662,8 +668,63 @@ func startPluginProcess(rec PluginRecord) (*pluginProcess, error) {
 	p := &pluginProcess{cmd: cmd, stdin: stdin, done: make(chan struct{}), pending: map[int64]chan rpcResponse{}}
 	go p.readLoop(stdout)
 	go func() { _, _ = io.Copy(&p.stderr, stderr) }()
-	go func() { p.exitErr = cmd.Wait(); close(p.done) }()
+	go func() {
+		// Wait 的错误必须在 close(p.done) 之前落库：等待方看到 done 关闭后
+		// 才能读到它，否则「起不来 / 被信号杀掉 / 自己报错退出」全都退化成
+		// 一句 plugin exited，日志与退避策略都无从判断。
+		err := cmd.Wait()
+		p.mu.Lock()
+		p.exitErr = err
+		p.mu.Unlock()
+		close(p.done)
+	}()
 	return p, nil
+}
+
+// exitError 把进程退出原因翻译成 runner 错误。exitErr 由 Wait goroutine
+// 在 close(done) 之前写入，因此 done 关闭后读取是安全的。
+func (p *pluginProcess) exitError() error {
+	p.mu.Lock()
+	err := p.exitErr
+	fatal := p.fatal
+	p.mu.Unlock()
+	if fatal != nil {
+		return fatal
+	}
+	stderr := sanitizeStderrTail(p.stderr.String())
+	if err != nil {
+		if stderr != "" {
+			return fmt.Errorf("plugin exited: %w (stderr: %s)", err, stderr)
+		}
+		return fmt.Errorf("plugin exited: %w", err)
+	}
+	if stderr != "" {
+		return fmt.Errorf("plugin exited (stderr: %s)", stderr)
+	}
+	return errors.New("plugin exited")
+}
+
+// sanitizeStderrTail 把 stderr 尾巴压成一行可安全放进错误串的诊断信息：
+// 去掉控制字符、折叠空白、截断到 pluginStderrTail 字节。
+func sanitizeStderrTail(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	cleaned := strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\r' || r == '\t' {
+			return ' '
+		}
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, raw)
+	cleaned = strings.Join(strings.Fields(cleaned), " ")
+	if len(cleaned) > pluginStderrTail {
+		cleaned = cleaned[len(cleaned)-pluginStderrTail:]
+	}
+	return cleaned
 }
 
 func nodeBinPath() string {
@@ -756,6 +817,22 @@ func (p *pluginProcess) readError() error {
 		return p.fatal
 	}
 	return errors.New("plugin stdout closed")
+}
+
+// exitOrReadError 处理「stdout 先关、进程随后退出」的常见顺序：等一小段时间
+// 让 Wait 落库真实退出原因，别把退出码/信号压成一句 plugin stdout closed。
+func (p *pluginProcess) exitOrReadError() error {
+	select {
+	case <-p.done:
+		return p.exitError()
+	case <-time.After(250 * time.Millisecond):
+	}
+	select {
+	case <-p.done:
+		return p.exitError()
+	default:
+	}
+	return p.readError()
 }
 
 func (p *pluginProcess) write(raw []byte, timeout time.Duration) error {
@@ -975,9 +1052,21 @@ func RunPluginSupervisorIfRequested() bool {
 	}
 	if err := runPluginSupervisor(os.Args[2:]); err != nil {
 		_, _ = fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		os.Exit(supervisorExitCode(err))
 	}
 	return true
+}
+
+// supervisorExitCode 把子进程的退出码透传给宿主：监督进程一律 exit 1 会把
+// 「插件自己以 3 退出」「被信号杀掉」压成同一种现象，runner 无法判断原因。
+func supervisorExitCode(err error) int {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		if code := exitErr.ExitCode(); code > 0 {
+			return code
+		}
+	}
+	return 1
 }
 
 func runPluginSupervisor(args []string) error {

@@ -80,7 +80,7 @@ input::placeholder{color:var(--t-sub)}
 <div style="flex:none;display:flex;align-items:center;gap:10px;padding:12px 22px;border-top:1px solid var(--outline)">
 <span role="status" aria-live="polite" style="font-size:11px;color:var(--green)">{{ savedNote }}</span>
 <span style="flex:1"></span>
-<button style="height:28px;padding:0 14px;border:1px solid var(--outline);border-radius:7px;color:var(--t-sub);font-size:12px">还原</button>
+<button type="button" onClick="{{ reset }}" aria-label="还原为初始设置" style="height:28px;padding:0 14px;border:1px solid var(--outline);border-radius:7px;color:var(--t-sub);font-size:12px">还原</button>
 <button type="button" onClick="{{ save }}" style="height:28px;padding:0 14px;border-radius:7px;background:var(--ac-bg);color:var(--ac-fg);font-size:12px">演示保存（不写入）</button>
 </div>
 </main>
@@ -117,7 +117,8 @@ savedNote: s.saved ? "原型演示 · 未写入 hub.json" : "",
 toggle: () => this.setState({ enabled: !s.enabled, saved: false }),
 pickAuto: () => this.setState({ mode: "auto", saved: false }),
 pickSuggest: () => this.setState({ mode: "suggest", saved: false }),
-save: () => this.setState({ saved: true })
+save: () => this.setState({ saved: true }),
+ reset: () => this.setState({ enabled: true, mode: "auto", saved: false })
 };
 }
 }

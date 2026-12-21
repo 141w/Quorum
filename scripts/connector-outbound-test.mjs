@@ -124,8 +124,21 @@ try {
   if (!exited()) hub.kill('SIGTERM');
   try { await waitExit(3000); }
   catch { try { hub.kill('SIGKILL'); } catch {} await waitExit(2000); }
-  await new Promise((resolve, reject) => replyServer.close((err) => err ? reject(err) : resolve()));
+  await closeReplyServer();
   rmSync(HOME, { recursive: true, force: true });
+}
+
+// replyServer.close() 只等空闲连接；keep-alive 或半开连接会让它无限等待，
+// 清理阶段必须给上限并强制断开残留 socket。
+async function closeReplyServer(timeoutMs = 2000) {
+  const closed = new Promise((resolve) => replyServer.close(() => resolve()));
+  replyServer.closeIdleConnections?.();
+  let timer;
+  const timedOut = new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs); });
+  await Promise.race([closed, timedOut]);
+  clearTimeout(timer);
+  replyServer.closeAllConnections?.();
+  await Promise.race([closed, new Promise((resolve) => setTimeout(resolve, 1000))]);
 }
 
 const outboundConnectors = [{ id: 'chat', secret: SECRET, replyUrl: 'http://example.invalid/reply' }];

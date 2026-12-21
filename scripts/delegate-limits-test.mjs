@@ -43,19 +43,35 @@ try {
   rateCfg.limits.ratePerMin = 1;
   rateCfg.limits.budgetTokens = 100000;
   const rateO = new Orchestrator(makeDeps(rateCfg));
-  await rateO.delegate(from, { to: 'worker', task: 'first', mode: 'async' });
-  await assert.rejects(
-    () => rateO.delegate(from, { to: 'worker', task: 'second', mode: 'async' }),
-    (e) => e?.code === 'rate_limit',
-  );
-  console.log('PASS delegate rate limit rejects second call');
+  // 限流是滚动一分钟窗口，不是永久封锁：把 Date.now 推进到窗口之外，
+  // 若限流器只会拒绝而不会放行，这条断言就会失败。
+  const realNow = Date.now;
+  let clockOffsetMs = 0;
+  Date.now = () => realNow() + clockOffsetMs;
+  try {
+    await rateO.delegate(from, { to: 'worker', task: 'first', mode: 'async' });
+    await assert.rejects(
+      () => rateO.delegate(from, { to: 'worker', task: 'second', mode: 'async' }),
+      (e) => e?.code === 'rate_limit',
+    );
+    clockOffsetMs = 61_000;
+    const afterWindow = await rateO.delegate(from, { to: 'worker', task: 'after-window', mode: 'async' });
+    assert.equal(typeof afterWindow.taskId, 'string');
+  } finally {
+    Date.now = realNow;
+  }
+  console.log('PASS delegate rate limit rejects second call and reopens after the one-minute window');
 
   const validCfg = defaultConfig(home);
   validCfg.agents = [from, target];
   validCfg.limits.ratePerMin = 1;
   validCfg.limits.budgetTokens = 100000;
   const validO = new Orchestrator(makeDeps(validCfg));
-  await assert.rejects(() => validO.delegate(from, { to: 'ghost', task: 'bad', mode: 'async' }), /找不到目标 Agent/);
+  // 断言稳定机器码而不是中文措辞：文案/本地化改动不应让这条行为断言失效。
+  await assert.rejects(
+    () => validO.delegate(from, { to: 'ghost', task: 'bad', mode: 'async' }),
+    (e) => e?.code === 'agent_not_found',
+  );
   await validO.delegate(from, { to: 'worker', task: 'valid', mode: 'async' });
   console.log('PASS invalid delegate does not consume rate quota');
 

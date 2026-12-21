@@ -253,10 +253,16 @@ test("invalid intervals fall back to 60 seconds and short intervals clamp to 5 s
   const short = captureSchedule({ home, port: 7777, peers, intervalS: 1 });
   try { assert.equal(short.intervalMs, 5_000); } finally { short.stop(); }
   const previous = process.env.QUORUM_AUDIT_SYNC_INTERVAL_S;
-  process.env.QUORUM_AUDIT_SYNC_INTERVAL_S = "not-a-number";
-  const fromEnv = captureSchedule({ home, port: 7777, peers });
-  if (previous === undefined) delete process.env.QUORUM_AUDIT_SYNC_INTERVAL_S;
-  else process.env.QUORUM_AUDIT_SYNC_INTERVAL_S = previous;
+  // 环境变量必须在 try/finally 里还原：captureSchedule 抛错时若跳过还原，
+  // 后续测试会带着 "not-a-number" 跑，把最初的失败变成顺序相关的怪现象。
+  let fromEnv;
+  try {
+    process.env.QUORUM_AUDIT_SYNC_INTERVAL_S = "not-a-number";
+    fromEnv = captureSchedule({ home, port: 7777, peers });
+  } finally {
+    if (previous === undefined) delete process.env.QUORUM_AUDIT_SYNC_INTERVAL_S;
+    else process.env.QUORUM_AUDIT_SYNC_INTERVAL_S = previous;
+  }
   try { assert.equal(fromEnv.intervalMs, 60_000); } finally { fromEnv.stop(); }
 });
 

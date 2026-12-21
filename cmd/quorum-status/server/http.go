@@ -69,9 +69,11 @@ func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 			jsonError(w, http.StatusServiceUnavailable, "未配置 token：hub.json 缺少 human agent")
 			return
 		}
-		h := r.Header.Get("Authorization")
-		if !strings.HasPrefix(h, "Bearer ") ||
-			subtle.ConstantTimeCompare([]byte(strings.TrimSpace(h[len("Bearer "):])), []byte(token)) != 1 {
+		// HTTP 认证方案名大小写不敏感（RFC 7235 §2.1）：`bearer <token>`
+		// 与 `Bearer <token>` 等价，不能只认首字母大写的写法。
+		scheme, credentials, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+		if !ok || !strings.EqualFold(scheme, "Bearer") ||
+			subtle.ConstantTimeCompare([]byte(strings.TrimSpace(credentials)), []byte(token)) != 1 {
 			jsonError(w, http.StatusUnauthorized, "未授权：需要有效的 Agent token")
 			return
 		}

@@ -95,18 +95,38 @@ func main() {
 	go refreshLoop(ctx, client, engine, cfg, listen)
 
 	srv := &http.Server{Handler: server.New(engine, client.Token, version, listen).WithContext(ctx).Handler()}
-	go func() {
-		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(shutdownCtx)
-	}()
-
 	log.Printf("v%s 已启动 listen=%s upstream=%s home=%s doneWindow=%ds",
 		version, listen, base, cfg.HubHome, cfg.DoneWindowS)
-	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err := serveUntilShutdown(ctx, srv, ln, 3*time.Second); err != nil {
 		log.Fatalf("serve: %v", err)
 	}
+}
+
+// serveUntilShutdown 让「监听结束」与「优雅关闭完成」真正串起来。
+//
+// srv.Serve 在 Shutdown 关掉 listener 的瞬间就返回 http.ErrServerClosed，
+// 并不等 in-flight 请求收尾；main 若此时直接返回，3s 宽限期形同虚设，
+// 正在写的响应会被进程退出截断。这里等 Shutdown 返回后才返回，
+// 并且 Serve 意外失败时也走同一条关闭路径，不会把关闭 goroutine 留在原地。
+func serveUntilShutdown(ctx context.Context, srv *http.Server, ln net.Listener, grace time.Duration) error {
+	shutdownCtx, cancelShutdown := context.WithCancel(ctx)
+	defer cancelShutdown()
+	shutdownDone := make(chan struct{})
+	go func() {
+		defer close(shutdownDone)
+		<-shutdownCtx.Done()
+		graceCtx, cancel := context.WithTimeout(context.Background(), grace)
+		defer cancel()
+		_ = srv.Shutdown(graceCtx)
+	}()
+	serveErr := srv.Serve(ln)
+	// 正常关闭（ctx 取消）与 Serve 意外失败都要让关闭路径跑完再返回。
+	cancelShutdown()
+	<-shutdownDone
+	if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+		return serveErr
+	}
+	return nil
 }
 
 func applyPluginSigningFlags(requireSigned, requireNotarized bool) {

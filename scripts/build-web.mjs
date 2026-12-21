@@ -1,11 +1,13 @@
 import {build} from 'esbuild';
-import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const outdir = join(root, 'web', 'dist');
+// esbuild 不会清理输出目录；打包整体复制 web/dist，残留的旧产物会跟着进安装包。
+rmSync(outdir, {recursive: true, force: true});
 mkdirSync(outdir, {recursive: true});
 
 // 生产压缩：默认开启，QUORUM_WEB_DEBUG=1 可关掉方便排查。

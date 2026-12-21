@@ -39,6 +39,13 @@ check("别名 'deepseek-harness' / 'opencode2' 均能解析", () => {
   assert.equal(findCatalogEntry('opencode2').id, 'opencode');
 });
 
+check('未知 id / 大小写 / 前后空白均不命中（精确匹配契约）', () => {
+  assert.equal(findCatalogEntry('unknown-agent'), undefined);
+  assert.equal(findCatalogEntry('CLAUDE'), undefined);
+  assert.equal(findCatalogEntry(' claude'), undefined);
+  assert.equal(findCatalogEntry('claude '), undefined);
+});
+
 check("detectCommand(claude) 返回 ['claude', '--version']", () => {
   assert.deepEqual(detectCommand(findCatalogEntry('claude')), ['claude', '--version']);
 });
@@ -47,7 +54,14 @@ check('AGENT_CATALOG 仅包含已支持 runtime 且 id 唯一', () => {
   const ids = AGENT_CATALOG.map((e) => e.id);
   assert.deepEqual(ids, ['claude', 'codex', 'opencode', 'pi', 'dsh']);
   assert.equal(new Set(ids).size, ids.length);
+  // 编译产物没有类型保护，显式断言 runtime 属于 Runtime 联合类型里的已支持值，
+  // 否则新增/拼错 runtime 仍会通过本测试。
+  const supportedRuntimes = ['dsh', 'claude', 'codex', 'opencode', 'pi', 'generic', 'human'];
+  for (const entry of AGENT_CATALOG) {
+    assert.ok(supportedRuntimes.includes(entry.runtime), '未支持的 runtime: ' + entry.id + ' -> ' + String(entry.runtime));
+  }
 });
 
 console.log(failures === 0 ? '\nagent-catalog-test: 全部通过' : '\nagent-catalog-test: ' + failures + ' 项失败');
-if (failures > 0) process.exit(1);
+// 用 exitCode 而非 exit()：让已缓冲的 stdout/stderr 在退出前刷完，避免 CI 失败输出被截断。
+if (failures > 0) process.exitCode = 1;

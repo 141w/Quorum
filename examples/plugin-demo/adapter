@@ -38,8 +38,13 @@ def read_state():
     try:
         with open(state_path(), "r", encoding="utf-8") as fh:
             data = json.load(fh)
-    except Exception:
+    except FileNotFoundError:
+        # 状态文件不存在 = 「还判断不了」，宿主按 null + 宽限期处理。
         return None
+    except (OSError, ValueError) as exc:
+        # 权限 / I/O / JSON 损坏是真实故障，必须冒泡成 JSON-RPC 错误，
+        # 不能伪装成 null：宿主会在宽限期后静默清掉状态，故障永远看不见。
+        raise RuntimeError(f"cannot read demo-agent state: {exc}") from exc
     if not isinstance(data, dict):
         return None
     status = data.get("status", "")

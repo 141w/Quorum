@@ -4,6 +4,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { fileURLToPath } from 'node:url';
 
 const FENCE = String.fromCharCode(96, 96, 96);
+const TEMPLATES: readonly Options['template'][] = ['status', 'probe'];
 const QUOTE = String.fromCharCode(39);
 
 interface Options {
@@ -20,9 +21,11 @@ function usage(): void {
   console.log('用法: create-quorum-plugin <dir> [--id <id>] [--runtime <runtime>] [--name <name>] [--template status|probe] [--force]');
 }
 
+/** 与 Node 插件安装器的 ID_PATTERN 同源（shell/src/main/plugin-meta.ts）：首字符必须是字母或数字。 */
+const IDENTIFIER_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
+
 function validIdentifier(value: string): boolean {
-  // 与 Node 插件安装器的 id/runtime 文法一致：首字符必须是字母或数字。
-  return /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(value);
+  return IDENTIFIER_PATTERN.test(value);
 }
 
 function rejectSymlink(path: string): void {
@@ -47,7 +50,10 @@ function parse(argv: string[]): Options {
   if (flags.id !== undefined && typeof flags.id !== 'string') throw new Error('--id 需要值');
   if (flags.runtime !== undefined && typeof flags.runtime !== 'string') throw new Error('--runtime 需要值');
   if (flags.name !== undefined && typeof flags.name !== 'string') throw new Error('--name 需要值');
-  if (flags.template !== undefined && typeof flags.template !== 'string') throw new Error('--template 需要值');
+  if (flags.template !== undefined && typeof flags.template !== 'string') throw new Error('--template 需要值（status|probe）');
+  if (typeof flags.template === 'string' && !(TEMPLATES as readonly string[]).includes(flags.template)) {
+    throw new Error('--template 不支持: ' + flags.template + '（可选 ' + TEMPLATES.join('|') + '）');
+  }
   const dir = resolve(positional[0] || 'my-agent-plugin');
   const id = typeof flags.id === 'string' ? flags.id : basename(dir);
   if (!validIdentifier(id)) throw new Error('id 必须以字母或数字开头，且只能包含字母数字 . _ -');
@@ -60,7 +66,7 @@ function parse(argv: string[]): Options {
     id,
     runtime,
     name,
-    template: flags.template === 'probe' ? 'probe' : 'status',
+    template: (flags.template as Options['template'] | undefined) ?? 'status',
     force: flags.force === true || flags.force === 'true',
   };
 }
@@ -82,6 +88,8 @@ function statusFiles(o: Options): Record<string, string> {
     displayName: o.name,
     version: '0.1.0',
     capabilities: ['status'],
+    // 声明协议版本：Go 加载器读 engines.protocol，缺省是 0 而不是 v1。
+    engines: { protocol: 1 },
     entry: { runtime: 'node', command: './index.js', args: [] },
     permissions: { fs: [], process: [], network: false },
   };
@@ -137,6 +145,7 @@ function probeFiles(o: Options): Record<string, string> {
     displayName: o.name,
     version: '0.1.0',
     capabilities: ['status'],
+    engines: { protocol: 1 },
     probe: {
       kind: 'json',
       path: base + '/session.json',

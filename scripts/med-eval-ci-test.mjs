@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -37,6 +38,9 @@ function testFixExtensions() {
   for (const name of ['a.js', 'side.js', 'b.js', 'c.js', 'style.css', 'already.js', 'data.json']) {
     writeFileSync(join(bots, name), '');
   }
+  for (const name of ['bot.v2.js', "it's-a-module.js"]) {
+    writeFileSync(join(bots, name), '');
+  }
   mkdirSync(join(bots, 'dir'), { recursive: true });
   writeFileSync(join(bots, 'dir', 'index.js'), '');
   writeFileSync(join(hud, 'index.js'), '');
@@ -50,8 +54,18 @@ function testFixExtensions() {
     'import "./style.css";',
     'import "./missing";',
     'import "./dir/";',
+    'import "./dir";',
     'import "./already.js?x";',
     'import "./data.json";',
+    'import "./bot.v2";',
+    'import "./it\'s-a-module";',
+    '// 注释里的示例不应被改写：import x from "./a"',
+    '/* 块注释 import "./side" */',
+    'const doc = \'from "./a"\';',
+    'const tpl = `import "./side"`;',
+    'const sprite = new URL("./assets/clawd-sprites.json", import.meta.url);',
+    'const notImport = obj.from("./a");',
+    'const notImport2 = Array.from("./a");',
   ].join('\n');
   writeFileSync(join(bots, 'index.js'), source);
 
@@ -65,9 +79,25 @@ function testFixExtensions() {
     'import "./style.css";',
     'import "./missing";',
     'import "./dir/";',
+    'import "./dir/index.js";',
     'import "./already.js?x";',
     'import "./data.json";',
+    'import "./bot.v2.js";',
+    'import "./it\'s-a-module.js";',
+    '// 注释里的示例不应被改写：import x from "./a"',
+    '/* 块注释 import "./side" */',
+    'const doc = \'from "./a"\';',
+    'const tpl = `import "./side"`;',
+    'const sprite = new URL("./assets/clawd-sprites.json", import.meta.url);',
+    'const notImport = obj.from("./a");',
+    'const notImport2 = Array.from("./a");',
   ].join('\n'));
+
+  // 全新 checkout 里 vendor 目录可能不存在：跳过而不是 ENOENT。
+  rmSync(join(temp, 'web', 'vendor'), { recursive: true, force: true });
+  const bare = runNode(join(temp, 'fix-extensions.mjs'), [], temp);
+  assert.equal(bare.status, 0, bare.stdout + bare.stderr);
+  assert.match(bare.stderr, /跳过不存在的目录/);
   console.log('PASS fix-extensions handles all ESM forms without corrupting assets');
 }
 
@@ -104,8 +134,11 @@ function testBuildWebHash() {
   mkdirSync(join(temp, 'web', 'app'), { recursive: true });
   mkdirSync(join(temp, 'web', 'dist'), { recursive: true });
   copyFileSync(join(root, 'scripts', 'build-web.mjs'), join(temp, 'scripts', 'build-web.mjs'));
-  writeFileSync(join(temp, 'web', 'app', 'main.jsx'), "console.log('med-eval-ci');\n");
-  writeFileSync(join(temp, 'web', 'dist', 'app.css'), '/* initial */\n');
+  // 真实入口会 import 样式，esbuild 因此单独产出 app.css；这里照搬该形状。
+  writeFileSync(join(temp, 'web', 'app', 'theme.css'), 'body{color:#000}\n');
+  writeFileSync(join(temp, 'web', 'app', 'main.jsx'), "import './theme.css';\nconsole.log('med-eval-ci');\n");
+  // 上一次构建的残留产物：构建后必须消失，否则会跟着进安装包。
+  writeFileSync(join(temp, 'web', 'dist', 'obsolete.js'), '// stale\n');
   writeFileSync(join(temp, 'web', 'omb-data.js'), '// initial\n');
   writeFileSync(join(temp, 'web', 'omb-brand.js'), '// brand\n');
   writeFileSync(join(temp, 'web', 'omb-markdown.js'), '// markdown\n');
@@ -119,6 +152,8 @@ function testBuildWebHash() {
 
   const first = runNode(join(temp, 'scripts', 'build-web.mjs'), [], temp);
   assert.equal(first.status, 0, first.stdout + first.stderr);
+  assert.ok(existsSync(join(temp, 'web', 'dist', 'app.css')), 'esbuild 应产出 app.css');
+  assert.ok(!existsSync(join(temp, 'web', 'dist', 'obsolete.js')), '构建应清空输出目录');
   const firstHtml = readFileSync(join(temp, 'web', 'app.html'), 'utf8');
   const firstStamp = firstHtml.match(/omb-data\.js\?v=([a-f0-9]{8})/)?.[1];
   assert.ok(firstStamp, firstHtml);
@@ -134,6 +169,14 @@ function testBuildWebHash() {
   assert.notEqual(secondStamp, firstStamp);
   assert.ok(secondHtml.includes('./dist/app.js?v=' + secondStamp), secondHtml);
   assert.ok(secondHtml.includes('./dist/app.css?v=' + secondStamp), secondHtml);
+
+  // app.html 少了一个预期引用：替换匹配不上，必须让构建失败而不是静默报“已是最新”。
+  const goodHtml = secondHtml;
+  writeFileSync(join(temp, 'web', 'app.html'), goodHtml.replace(/<script src="\.\/dist\/app\.js[^"]*"><\/script>\n?/, ''));
+  const badRef = runNode(join(temp, 'scripts', 'build-web.mjs'), [], temp);
+  assert.notEqual(badRef.status, 0);
+  assert.match(badRef.stderr, /缺少预期引用: \.\/dist\/app\.js/);
+  writeFileSync(join(temp, 'web', 'app.html'), goodHtml);
 
   rmSync(join(temp, 'web', 'omb-data.js'));
   const missing = runNode(join(temp, 'scripts', 'build-web.mjs'), [], temp);
@@ -154,7 +197,7 @@ function testReleaseWorkflow() {
 }
 
 function testEnvIgnore() {
-  for (const file of ['.env', '.env.local']) {
+  for (const file of ['.env', '.env.local', 'scripts/__pycache__/ui-diff.cpython-312.pyc', 'a.pyc', '.vscode/settings.json', '.idea/workspace.xml', 'x.swp', 'Thumbs.db']) {
     const run = spawnSync('git', ['check-ignore', '-q', file], { cwd: root, encoding: 'utf8' });
     assert.equal(run.status, 0, file + ' is not ignored');
   }

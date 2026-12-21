@@ -156,7 +156,9 @@ func (c *Client) sseLoop(ctx context.Context) {
 		}
 		base, token, _, err := c.resolve()
 		if err != nil {
-			time.Sleep(backoff)
+			if !sleepCtx(ctx, backoff) {
+				return
+			}
 			backoff = nextBackoff(backoff)
 			continue
 		}
@@ -166,16 +168,37 @@ func (c *Client) sseLoop(ctx context.Context) {
 		c.sseCancel = cancel
 		c.mu.Unlock()
 		err = c.consumeSSE(sseCtx, base, token)
+		// 区分两类取消：watchConfig 因 hub.json 变更主动取消（配置重连），
+		// 还是父 ctx 结束（进程退出）。前者不是连接失败，不该进入退避。
+		configReconnect := ctx.Err() == nil && sseCtx.Err() != nil
 		cancel()
 		if ctx.Err() != nil {
 			return
 		}
+		if configReconnect {
+			backoff = time.Second
+			continue
+		}
 		if err != nil {
-			time.Sleep(backoff)
+			if !sleepCtx(ctx, backoff) {
+				return
+			}
 			backoff = nextBackoff(backoff)
 		} else {
 			backoff = time.Second
 		}
+	}
+}
+
+// sleepCtx 等 d，ctx 取消时立刻返回 false：退避等待不能拖住进程退出。
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
 	}
 }
 
@@ -223,9 +246,11 @@ func (c *Client) consumeSSE(ctx context.Context, base, token string) error {
 		if ev.Seq > 0 && ev.Seq <= c.lastSeqLoad() {
 			continue // 补放与实流重叠，按 seq 去重
 		}
-		c.setLastSeq(ev.Seq)
 		select {
 		case c.events <- ev:
+			// 游标只在事件真正交给消费者之后推进：缓冲区满且 ctx 先取消时
+			// 这条事件被丢弃，下次重连不能从它之后开始补放，否则永久丢事件。
+			c.setLastSeq(ev.Seq)
 		case <-ctx.Done():
 			return ctx.Err()
 		}
@@ -268,9 +293,9 @@ func (c *Client) replay(ctx context.Context, base, token string) error {
 			if ev.Seq > 0 && ev.Seq <= c.lastSeqLoad() {
 				continue
 			}
-			c.setLastSeq(ev.Seq)
 			select {
 			case c.events <- ev:
+				c.setLastSeq(ev.Seq)
 			case <-ctx.Done():
 				return ctx.Err()
 			}

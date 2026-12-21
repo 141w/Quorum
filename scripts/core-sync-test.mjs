@@ -97,6 +97,16 @@ assert.deepEqual(
   buildHeadlessResumeArgs(codex(['exec', '--model', '--json', '--oss']), 'session-new'),
   ['exec', 'resume', '--json', '--model', '--json', '--oss', 'session-new'],
 );
+// 常规形态：真实 model 值必须保留，真实 --json 只出现一次。
+assert.deepEqual(
+  buildHeadlessResumeArgs(codex(['exec', '--model', 'gpt-5', '--json']), 'session-new'),
+  ['exec', 'resume', '--json', '--model', 'gpt-5', 'session-new'],
+);
+// 边界形态：option/value 对出现在参数尾部时，值必须保留且会话 ID 追加在其后。
+assert.deepEqual(
+  buildHeadlessResumeArgs(codex(['exec', '--model', 'gpt-5']), 'session-new'),
+  ['exec', 'resume', '--json', '--model', 'gpt-5', 'session-new'],
+);
 console.log('PASS Codex resume 保留 option/value 对并移除旧子命令/会话/重复 --json');
 
 console.log('core-sync-test: all passed');

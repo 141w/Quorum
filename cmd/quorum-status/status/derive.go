@@ -185,7 +185,12 @@ func DeriveAttention(in DeriveInput) []AttentionItem {
 	for i := range in.Threads {
 		t := &in.Threads[i]
 		ts, okTS := parseTS(t.UpdatedAt)
-		if isOpen(t.Status) && wake[t.ToAgent] == "manual" {
+		if !okTS {
+			// UpdatedAt 缺失或畸形时回落到 CreatedAt：不能拿零值时间算 age——
+			// 那会得到约 292 年，把这条挤到所有真正陈旧的项前面。
+			ts, okTS = parseTS(t.CreatedAt)
+		}
+		if isOpen(t.Status) && wake[t.ToAgent] == "manual" && okTS {
 			items = append(items, AttentionItem{
 				Kind: "pending_manual", ThreadID: t.ID, Title: t.Title,
 				From: t.FromAgent, To: t.ToAgent,

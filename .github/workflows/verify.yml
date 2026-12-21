@@ -93,10 +93,14 @@ jobs:
           assert.match(matrix, /concurrency:/);
           assert.match(matrix, /macos-package:[\s\S]*?package:app:no-dmg/);
           assert.match(matrix, /ELECTRON_RUN_AS_NODE[\s\S]*\/v1\/health[\s\S]*packaged runtime ok/);
-          assert.match(matrix, /-PassThru[\s\S]*?ExitCode -ne 0/);
+          assert.equal((matrix.match(/npm --prefix vendor\/pi ci --ignore-scripts/g) || []).length, 3, 'portable/installer/macos job 都必须用 npm ci 构建 vendored pi');
+          assert.ok(!matrix.includes('npm run build:pi'), 'package-matrix 不应再走 build:pi 的 npm install');
+          assert.ok(matrix.includes('npm run check:installer -- --targets'), 'installer job 仍须验收安装包');
+          assert.ok(!matrix.includes('Silent install and verify Windows app'), 'Windows 静默安装只由 check:installer 执行一次');
 
           const release = read('.github/workflows/release-beta.yml');
           assert.equal((release.match(/^\s*timeout-minutes:/gm) || []).length, 4, 'release-beta 四个 job 都应有 timeout');
+          assert.match(release, /^concurrency:\n  group: release-beta-\$\{\{ github\.ref \}\}\n  cancel-in-progress: false$/m, 'release-beta 按 tag/ref 串行且不取消发布中的 run');
           assert.match(release, /-PassThru[\s\S]*?ExitCode -ne 0/);
           assert.equal((release.match(/QUORUM_REQUIRE_STATUS: '1'/g) || []).length, 2, 'linux/windows 发布包必须强制 status sidecar');
 

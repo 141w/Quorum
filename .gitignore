@@ -31,6 +31,16 @@ archive-2026-11-09/
 # 第三方参照仓库（学习/评估用，非 Quorum 代码）
 refs/
 
+# Python 工具与 Go 测试夹具的缓存/字节码（scripts/ui-diff.py 等仍会本地运行）
+__pycache__/
+*.py[cod]
+
+# 编辑器与操作系统临时文件
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+
 # 本地运行时状态与评审产物（不入库）
 .dsh-progress/
 .sb-review/

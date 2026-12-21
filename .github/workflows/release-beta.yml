@@ -3,6 +3,10 @@ name: release-beta
 permissions:
   contents: read
 
+concurrency:
+  group: release-beta-${{ github.ref }}
+  cancel-in-progress: false
+
 on:
   push:
     tags:

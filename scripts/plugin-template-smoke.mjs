@@ -95,6 +95,7 @@ try {
   check('--force 保留无关文件', existsSync(join(statusDir, 'keep.txt')));
   const statusManifest = JSON.parse(readFileSync(join(statusDir, 'plugin.json'), 'utf8'));
   check('status 模板 manifest 合法', statusManifest.id === 'status-demo' && statusManifest.entry?.runtime === 'node' && statusManifest.capabilities.includes('status'), statusManifest);
+  check('status 模板声明 engines.protocol = 1', statusManifest.engines?.protocol === 1, statusManifest.engines);
   const pkg = JSON.parse(readFileSync(join(statusDir, 'package.json'), 'utf8'));
   check('status 模板声明本地 SDK file 依赖', typeof pkg.dependencies?.['@quorum/plugin-sdk'] === 'string' && pkg.dependencies['@quorum/plugin-sdk'].startsWith('file:'), pkg.dependencies);
 
@@ -158,6 +159,7 @@ try {
   check('probe 模板生成成功', r2.code === 0, r2.out);
   const probeManifest = JSON.parse(readFileSync(join(probeDir, 'plugin.json'), 'utf8'));
   check('probe 模板无 entry、有 probe', !probeManifest.entry && probeManifest.probe?.kind === 'json', probeManifest);
+  check('probe 模板声明 engines.protocol = 1', probeManifest.engines?.protocol === 1, probeManifest.engines);
   check('probe 路径在 permissions.fs 内', probeManifest.probe.path === '~/.probe-demo/session.json' && probeManifest.permissions.fs.includes('~/.probe-demo'), probeManifest);
   const probeReadme = readFileSync(join(probeDir, 'README.md'), 'utf8');
   const probeEcho = probeReadme.match(/echo '([^']+)' > (~\/\.probe-demo\/session\.json)/);
@@ -184,6 +186,14 @@ try {
   const forceFirstDir = join(dir, 'force-first');
   const forceFirst = await runCli(['--force', forceFirstDir, '--id', 'force-first']);
   check('--force 放在目录前仍生成到指定目录', forceFirst.code === 0 && existsSync(join(forceFirstDir, 'plugin.json')), forceFirst.out);
+  for (const [index, template] of ['prob', 'PROBE', '', 'status probe'].entries()) {
+    const badTemplateDir = join(dir, 'bad-template-' + index);
+    const badTemplate = await runCli([badTemplateDir, '--id', 'valid-id', '--template', template]);
+    check('拒绝未知 --template ' + JSON.stringify(template), badTemplate.code !== 0 && !existsSync(join(badTemplateDir, 'plugin.json')), badTemplate.out);
+  }
+  const missingTemplateDir = join(dir, 'missing-template');
+  const missingTemplate = await runCli([missingTemplateDir, '--id', 'valid-id', '--template']);
+  check('拒绝缺少值的 --template', missingTemplate.code !== 0 && !existsSync(join(missingTemplateDir, 'plugin.json')), missingTemplate.out);
   const emptyNameDir = join(dir, 'empty-name');
   const emptyName = await runCli([emptyNameDir, '--id', 'empty-name', '--name', '   ']);
   check('拒绝空白 displayName', emptyName.code !== 0 && !existsSync(join(emptyNameDir, 'plugin.json')), emptyName.out);

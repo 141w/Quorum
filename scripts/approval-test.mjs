@@ -22,6 +22,8 @@ const delegation = (id, status = 'running') => ({
 const home = mkdtempSync(join(tmpdir(), 'quorum-approval-'));
 const store = new Store(join(home, 'hub.db'));
 
+// 任何断言失败都要关掉 SQLite 句柄并删除临时目录，否则本地/CI 失败会堆积残留。
+try {
 const ap = createApproval(store, 'task_1', { question: '继续吗？' });
 assert.match(ap.token, /^apv1\.[0-9a-f]+$/);
 assert.equal(peekApproval(store, ap.token).status, 'pending');
@@ -114,6 +116,8 @@ assert.equal(peekApproval(store, apCancel.token).status, 'revoked');
 assert.throws(() => redeemApproval(store, apCancel.token, 'x'), (e) => e.code === 'approval_revoked');
 console.log('PASS 任务取消立即撤销审批 token');
 
-store.close();
-rmSync(home, { recursive: true, force: true });
+} finally {
+  store.close();
+  rmSync(home, { recursive: true, force: true });
+}
 console.log('approval-test: all passed');

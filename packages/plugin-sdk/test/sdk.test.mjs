@@ -39,6 +39,30 @@ test('status rejects failed/done', async () => {
   assert.equal(res.error.code, -32000);
 });
 
+test('status rejects malformed since/pid/cwd', async () => {
+  const cases = [
+    { since: 'yesterday' },
+    { since: '2026-12-06' },
+    { since: 1700000000 },
+    { pid: 1.5 },
+    { pid: 2 ** 53 },
+    { pid: -1 },
+    { cwd: 42 },
+  ];
+  for (const extra of cases) {
+    const bad = { runtime: 'demo', status: async () => ({ state: 'busy', ...extra }) };
+    const res = await handleMessage(bad, { jsonrpc: '2.0', id: 8, method: 'status', params: { now: '2026-12-06T05:00:00Z', agents: [] } });
+    assert.equal(res.error?.code, -32000, JSON.stringify(extra));
+  }
+});
+
+test('status accepts RFC3339 with offset and safe pid', async () => {
+  const ok = { runtime: 'demo', status: async () => ({ state: 'waiting', since: '2026-12-06T13:00:00.500+08:00', pid: 2 ** 31 }) };
+  const res = await handleMessage(ok, { jsonrpc: '2.0', id: 9, method: 'status', params: { now: '2026-12-06T05:00:00Z', agents: [] } });
+  assert.equal(res.error, undefined);
+  assert.equal(res.result.pid, 2 ** 31);
+});
+
 test('unknown method is -32601', async () => {
   const res = await handleMessage(def, { jsonrpc: '2.0', id: 6, method: 'nope' });
   assert.equal(res.error.code, -32601);

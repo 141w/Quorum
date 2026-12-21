@@ -91,16 +91,26 @@ function validState(value: unknown): value is AgentState {
   return value === 'busy' || value === 'waiting' || value === 'idle';
 }
 
+/** RFC3339 时间戳；宿主会直接 time.Parse，畸形值应在这里就被拒绝。 */
+const RFC3339 = /^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d+)?([Zz]|[+-]\d{2}:\d{2})$/;
+
+function validSince(value: string): boolean {
+  return RFC3339.test(value) && !Number.isNaN(Date.parse(value));
+}
+
 function validateResult(result: StatusResult | null): StatusResult | null {
   if (result === null || result === undefined) return null;
   if (!validState(result.state)) {
     throw new Error('status.state must be busy | waiting | idle');
   }
-  if (result.since !== undefined && typeof result.since !== 'string') {
-    throw new Error('status.since must be an RFC3339 string');
+  if (result.since !== undefined && (typeof result.since !== 'string' || !validSince(result.since))) {
+    throw new Error('status.since must be an RFC3339 timestamp');
   }
-  if (result.pid !== undefined && (!Number.isInteger(result.pid) || result.pid < 0)) {
-    throw new Error('status.pid must be a non-negative integer');
+  if (result.pid !== undefined && (!Number.isSafeInteger(result.pid) || result.pid < 0)) {
+    throw new Error('status.pid must be a non-negative safe integer');
+  }
+  if (result.cwd !== undefined && typeof result.cwd !== 'string') {
+    throw new Error('status.cwd must be a string');
   }
   return result;
 }
@@ -109,8 +119,8 @@ function errorResponse(id: JsonRpcId, code: number, message: string): JsonRpcRes
   return { jsonrpc: '2.0', id, error: { code, message } };
 }
 
-/** 纯函数：处理一条 JSON-RPC 消息，便于单测与自定义宿主复用。 */
-export async function handleMessage(def: PluginDefinition, msg: unknown): Promise<JsonRpcResponse | null> {
+/** 纯函数：处理一条 JSON-RPC 消息，便于单测与自定义宿主复用。每条消息都会得到一条响应。 */
+export async function handleMessage(def: PluginDefinition, msg: unknown): Promise<JsonRpcResponse> {
   if (!isRecord(msg)) return errorResponse(null, -32600, 'invalid request');
   const id = validId(msg.id) ? msg.id : null;
   if (msg.jsonrpc !== '2.0' || typeof msg.method !== 'string' || (msg.id !== undefined && !validId(msg.id))) {
@@ -178,6 +188,8 @@ export function runPlugin(def: PluginDefinition): void {
   let closed = false;
   let initialized = false;
   let shuttingDown = false;
+  // 宿主一次只有一个在途调用：请求按到达顺序串行执行，回复也按同样顺序写出。
+  // shutdown 必须等这条队列排空，否则排在前面的 status 回复会丢在退出之后。
   let queue: Promise<void> = Promise.resolve();
   const stop = (): void => {
     if (closed) return;
@@ -226,13 +238,12 @@ export function runPlugin(def: PluginDefinition): void {
         if (!isNotification(msg)) write(errorResponse(requestId(msg), -32002, 'server not initialized'));
         return;
       }
-      let response: JsonRpcResponse | null;
+      let response: JsonRpcResponse;
       try {
         response = await handleMessage(def, msg);
       } catch (err) {
         response = errorResponse(requestId(msg), -32000, err instanceof Error ? err.message : String(err));
       }
-      if (!response) return;
       // 通知不产生任何 stdout 帧；其它请求按到达顺序回复。
       if (!isNotification(msg)) write(response);
       if (isRecord(msg) && msg.method === 'initialize' && response.result !== undefined) initialized = true;

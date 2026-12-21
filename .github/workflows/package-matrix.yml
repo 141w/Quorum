@@ -95,7 +95,9 @@ jobs:
       - name: Hydrate pi model data
         run: node scripts/hydrate-pi.mjs
       - name: Build vendored pi
-        run: npm run build:pi
+        run: |
+          npm --prefix vendor/pi ci --ignore-scripts
+          npm --prefix vendor/pi run build:offline
       - name: Build shell
         run: npm --prefix shell run build
       - name: Package portable directory
@@ -147,7 +149,9 @@ jobs:
       - name: Hydrate pi model data
         run: node scripts/hydrate-pi.mjs
       - name: Build vendored pi
-        run: npm run build:pi
+        run: |
+          npm --prefix vendor/pi ci --ignore-scripts
+          npm --prefix vendor/pi run build:offline
       - name: Build shell
         run: npm --prefix shell run build
       - name: Build installer
@@ -163,17 +167,6 @@ jobs:
           dpkg-deb -c shell/dist-installer/linux-x64/*.deb | grep -i 'resources' | head -10 || true
       - name: Verify installer artifacts
         run: npm run check:installer -- --targets ${{ matrix.platform }} --dir shell/dist-installer/${{ matrix.platform }}-${{ matrix.arch }}
-      - name: Silent install and verify Windows app
-        if: matrix.platform == 'win32'
-        shell: pwsh
-        run: |
-          $exe = Get-ChildItem 'shell/dist-installer/win32-x64/*.exe' | Select-Object -First 1
-          $dir = Join-Path $env:RUNNER_TEMP 'QuorumInstall'
-          $process = Start-Process -FilePath $exe.FullName -ArgumentList '/S', "/D=$dir" -Wait -PassThru
-          if ($process.ExitCode -ne 0) { throw "Installer failed with exit code $($process.ExitCode)" }
-          if (!(Test-Path (Join-Path $dir 'Quorum.exe'))) { throw 'Quorum.exe missing after install' }
-          if (!(Test-Path (Join-Path $dir 'resources/hub/main.js'))) { throw 'hub/main.js missing after install' }
-          Write-Host 'silent install ok'
       - name: Packaged runtime health smoke
         shell: bash
         env:
@@ -245,7 +238,7 @@ jobs:
       - run: npm run build
       - run: npm run build:status
       - run: node scripts/hydrate-pi.mjs
-      - run: npm run build:pi
+      - run: npm --prefix vendor/pi ci --ignore-scripts && npm --prefix vendor/pi run build:offline
       - run: npm --prefix shell run build
       - run: npm --prefix shell run package:app:no-dmg
         env:

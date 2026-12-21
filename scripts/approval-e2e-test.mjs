@@ -27,7 +27,9 @@ function freePort() {
 
 writeFileSync(join(HOME, 'worker.mjs'), [
   "let s='';for await (const c of process.stdin) s+=c;",
-  "if (s.includes('对上一轮提问的答复')) process.stdout.write('resolved-ok');",
+  // 用测试自己写进审批答复里的稳定标记判断这是续接回合，而不是匹配内部提示词措辞：
+  // 提示词文案一改，这里仍能验证审批兑换 + worker 续跑是否真的生效。
+  "if (s.includes('APPROVE-7Q2X')) process.stdout.write('resolved-ok');",
   "else process.stdout.write('[[QUESTION]]' + JSON.stringify({question:'需要批准吗？'}) + '[[/QUESTION]]');",
 ].join('\n'));
 const now = new Date().toISOString();
@@ -86,7 +88,7 @@ try {
   check('无 Agent token 也能查看审批', peek.status === 200 && peekj.status === 'pending', JSON.stringify(peekj));
   check('审批带有问题', JSON.stringify(peekj.question ?? '').includes('需要批准'), JSON.stringify(peekj.question));
 
-  const ans = await req('/v1/approvals/' + token, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: '批准', by: 'phone-test' }) });
+  const ans = await req('/v1/approvals/' + token, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'APPROVE-7Q2X', by: 'phone-test' }) });
   const ansj = await ans.json();
   check('无 Agent token 也能回答审批', ans.status === 200 && ansj.ok === true, JSON.stringify(ansj));
 

@@ -94,6 +94,10 @@ try {
   const d = await req('/v1/delegate', { method: 'POST', headers: H, body: JSON.stringify({ to: 'slow', task: 'survive restart', mode: 'async', timeout_s: 30 }) });
   const dj = await d.json();
   check('委派已接受', d.status === 200 && dj.taskId, JSON.stringify(dj));
+  // 没有两个 id 就继续跑，只会去请求 /v1/threads/undefined 三十秒，把真正的失败原因埋掉。
+  if (d.status !== 200 || typeof dj.taskId !== 'string' || typeof dj.childThreadId !== 'string') {
+    throw new Error('delegate 未返回可用标识: ' + JSON.stringify(dj));
+  }
   const taskId = dj.taskId, childThreadId = dj.childThreadId;
 
   await sleep(450);
@@ -103,7 +107,19 @@ try {
 
   startHub();
   if (!await ready()) throw new Error('hub2 not ready: ' + (startupError ? String(startupError) : '') + logs.slice(-600));
-  check('Hub 重启后报告接管日志', /已接管 1 个未完成的持久会话/.test(logs), logs.slice(-300));
+
+  // 不依赖中文日志措辞：接管的结构化证据是该持久会话最终被 finalize（runtimeStatus=exited），
+  // 加上下面线程完成/答复唯一的可观察行为。日志只在失败时作为诊断输出。
+  let adopted = false;
+  for (let i = 0; i < 60 && !adopted; i++) {
+    const sr = await req('/v1/sessions?limit=50', { headers: H });
+    if (sr.ok) {
+      const sj = await sr.json();
+      adopted = (sj.sessions ?? []).some((s) => s.threadId === childThreadId && s.runtimeStatus === 'exited');
+    }
+    if (!adopted) await sleep(250);
+  }
+  check('重启后接管的持久会话已收尾（runtimeStatus=exited）', adopted, logs.slice(-300));
 
   let thread = null;
   for (let i = 0; i < 120; i++) {
