@@ -165,6 +165,12 @@ mkdirSync(binDir, { recursive: true });
 cpSync(statusBin, join(binDir, 'quorum-status'));
 const versionFile = join(repoRoot, 'dist', 'status', 'version.txt');
 if (existsSync(versionFile)) cpSync(versionFile, join(binDir, 'version.txt'));
+// QUORUM_REQUIRE_STATUS=1（发布通道）：sidecar 与 version.txt 都必须进包；
+// 缺 version.txt 会让壳静默跳过版本校验，属于同类降级。
+if (process.env.QUORUM_REQUIRE_STATUS === '1' && !existsSync(join(binDir, 'version.txt'))) {
+  console.error('QUORUM_REQUIRE_STATUS=1 但缺少 ' + versionFile + '，先跑 npm run build:status');
+  process.exit(1);
+}
 
 // 2. 最小 package.json（不把 postinstall / devDependencies 带进 app）
 const minimal = {

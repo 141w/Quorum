@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -69,5 +71,42 @@ func TestWatchConfigDetectsChangeAfterStart(t *testing.T) {
 	case <-c.Reconnects():
 	case <-time.After(time.Second):
 		t.Fatal("change during the first poll window must trigger reconnect")
+	}
+}
+
+func TestWatchConfigReconnectsWhenHubConfigFirstAppears(t *testing.T) {
+	old := configPollEvery
+	configPollEvery = 20 * time.Millisecond
+	defer func() { configPollEvery = old }()
+
+	home := t.TempDir()
+	hubConfig := filepath.Join(home, "hub.json")
+	// 与 Config.resolveHub 对齐：文件不存在返回 -1，存在时返回真实 mtime（可能为 0）。
+	resolve := func() (string, string, int64, error) {
+		st, err := os.Stat(hubConfig)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return "http://127.0.0.1:7676", "", -1, nil
+			}
+			return "", "", 0, err
+		}
+		return "http://127.0.0.1:7676", "token", st.ModTime().UnixMilli(), nil
+	}
+	c := NewClient(resolve)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go c.watchConfig(ctx)
+	time.Sleep(60 * time.Millisecond) // 记录「文件不存在」基线
+	if err := os.WriteFile(hubConfig, []byte(`{"agents":[{"id":"human","token":"t"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	epoch := time.UnixMilli(0)
+	if err := os.Chtimes(hubConfig, epoch, epoch); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-c.Reconnects():
+	case <-time.After(time.Second):
+		t.Fatal("first successful read of hub.json must trigger reconnect even with epoch-zero mtime")
 	}
 }

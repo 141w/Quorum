@@ -14,6 +14,7 @@ type indexCacheShape struct {
 	Verified  bool   `json:"verified"`
 	FetchedAt string `json:"fetchedAt"`
 	Index     struct {
+		IssuedAt  string `json:"issuedAt"`
 		ExpiresAt string `json:"expiresAt"`
 		Revoked   []struct {
 			ID      string `json:"id"`
@@ -48,6 +49,21 @@ func loadRevokedPlugins(home string) (map[string]map[string]bool, error) {
 		expiry, err := time.Parse(time.RFC3339, rawExpiry)
 		if err != nil || !time.Now().Before(expiry) {
 			return nil, fmt.Errorf("插件撤回索引已过期")
+		}
+	}
+	// 与 src/plugin-index.ts validateIndexTimestamps 对齐：issuedAt 非法、
+	// 尚未生效或晚于 expiresAt 的缓存不得视为有效撤回列表。
+	var issuedAt time.Time
+	if rawIssued := cache.Index.IssuedAt; rawIssued != "" {
+		issuedAt, err = time.Parse(time.RFC3339, rawIssued)
+		if err != nil || time.Now().Before(issuedAt) {
+			return nil, fmt.Errorf("插件撤回索引 issuedAt 非法或尚未生效")
+		}
+		if cache.Index.ExpiresAt != "" {
+			expiry, parseErr := time.Parse(time.RFC3339, cache.Index.ExpiresAt)
+			if parseErr != nil || !expiry.After(issuedAt) {
+				return nil, fmt.Errorf("插件撤回索引 expiresAt 必须晚于 issuedAt")
+			}
 		}
 	}
 	for _, r := range cache.Index.Revoked {

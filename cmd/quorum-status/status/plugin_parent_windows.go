@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"syscall"
 	"time"
 )
 
@@ -39,12 +40,20 @@ func pluginParentRunning(pid int) bool {
 	if pid <= 0 {
 		return false
 	}
-	p, err := os.FindProcess(pid)
+	// Windows 上 os.FindProcess 只是打开句柄，Release/任意 Signal(0) 都不能
+	// 用来判活（Go 的 Windows Process.signal 只支持 Kill）。用内核句柄查询
+	// 进程退出码：STILL_ACTIVE 表示父进程仍在运行。
+	const stillActive = 259
+	h, err := syscall.OpenProcess(syscall.PROCESS_QUERY_INFORMATION, false, uint32(pid))
 	if err != nil {
 		return false
 	}
-	_ = p.Release()
-	return true
+	defer syscall.CloseHandle(h)
+	var code uint32
+	if err := syscall.GetExitCodeProcess(h, &code); err != nil {
+		return false
+	}
+	return code == stillActive
 }
 
 func watchParentPID(ctx context.Context, pid int, result chan<- parentWatchResult) {

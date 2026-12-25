@@ -58,6 +58,8 @@ try {
 
   const requiredCases = [
     { id: 'ask-empty', expectedTool: 'ask_agent', args: {} },
+    // 续接线程也不能省略 to/question：router.ask 会 404 / empty_question
+    { id: 'ask-thread-only', expectedTool: 'ask_agent', args: { thread_id: 'thr_123' } },
     { id: 'delegate-missing-task', expectedTool: 'delegate_task', args: { to: 'x' } },
     { id: 'pending-missing-task', expectedTool: 'pending_request', args: { action: 'respond', text: 'ok' } },
   ];
@@ -72,7 +74,7 @@ try {
 
   writeFileSync(casesPath, JSON.stringify({
     id: 'expected-mismatch', prompt: 'x', expectedTool: 'ask_agent',
-    recordedOutput: JSON.stringify({ tool: 'ask_agent', arguments: { thread_id: 'thr_123' } }),
+    recordedOutput: JSON.stringify({ tool: 'ask_agent', arguments: { to: 'reviewer', question: 'q', thread_id: 'thr_123' } }),
     expectedArguments: { thread_id: 'other' },
   }) + '\n');
   const expectedMismatch = runScript(runner, []);

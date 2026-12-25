@@ -11,8 +11,10 @@ const home = mkdtempSync(join(tmpdir(), 'quorum-daemon-'));
 const worker = join(ROOT, 'scripts/fixtures/daemon-worker.mjs');
 const starter = join(ROOT, 'scripts/fixtures/daemon-starter.mjs');
 
+const POSIX = process.platform !== 'win32';
 const isAlive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-const groupAlive = (pid) => process.platform === 'win32' ? false : isAlive(-pid);
+// 进程组只在 POSIX 上有意义：Windows 上 groupAlive 恒为 false，不能拿来当就绪/存在断言。
+const groupAlive = (pid) => POSIX ? isAlive(-pid) : false;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // 断言失败时也要清理：遗留的 supervisor/进程组会污染后续运行，临时目录也会堆积。
@@ -70,16 +72,19 @@ try {
   assert.equal(timeoutExit.timedOut, true);
   assert.equal(timeoutExit.signal, 'SIGKILL');
   assert.throws(() => process.kill(timeoutRecord.supervisorPid, 0));
-  assert.throws(() => process.kill(-timeoutRecord.supervisorPid, 0));
+  if (POSIX) assert.throws(() => process.kill(-timeoutRecord.supervisorPid, 0));
   console.log('PASS 超时杀掉会话且不再列出');
 
   const killRec = d1.start({ threadId: 'thr_k', agentId: 'fake', command: process.execPath, args: [worker, '5000'], cwd: ROOT, env: process.env, prompt: 'killme', timeoutS: 10 });
   const killId = killRec.id;
   // 轮询 supervisor/进程组就绪，避免 200ms 固定 sleep 在慢 runner 上杀到未启动的子进程。
-  for (let i = 0; i < 60 && !(isAlive(killRec.supervisorPid) && groupAlive(killRec.supervisorPid)); i++) {
+  const ready = () => isAlive(killRec.supervisorPid) && (!POSIX || groupAlive(killRec.supervisorPid));
+  for (let i = 0; i < 60 && !ready(); i++) {
     await sleep(50);
   }
-  assert.equal(groupAlive(killRec.supervisorPid), true, 'kill 前 worker 进程组应已运行');
+  assert.equal(isAlive(killRec.supervisorPid), true, 'kill 前 supervisor 应已运行');
+  // Windows 没有进程组：只验证 supervisor PID，别让 POSIX 专属断言卡住 Windows 验证链。
+  if (POSIX) assert.equal(groupAlive(killRec.supervisorPid), true, 'kill 前 worker 进程组应已运行');
   d1.kill(killId);
   const killed = await d1.wait(killId, 3);
   assert.equal(killed.timedOut, false);
@@ -88,7 +93,7 @@ try {
     await sleep(50);
   }
   assert.throws(() => process.kill(killRec.supervisorPid, 0), 'supervisor PID 必须消失');
-  if (process.platform !== 'win32') assert.throws(() => process.kill(-killRec.supervisorPid, 0), 'supervisor 进程组必须消失');
+  if (POSIX) assert.throws(() => process.kill(-killRec.supervisorPid, 0), 'supervisor 进程组必须消失');
   if (existsSync(killRec.exitPath)) {
     const killExit = JSON.parse(readFileSync(killRec.exitPath, 'utf8'));
     assert.equal(killExit.signal, 'SIGKILL');

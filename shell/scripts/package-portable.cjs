@@ -30,7 +30,11 @@ const electronVersionPin = String(electronVersion).replace(/^[\^~]/, '');
 const buildVersion = numericBuildVersion(pkg.version);
 const out = join(shellRoot, 'dist-portable', platform + '-' + arch);
 
-const { stage, hubResourceDir, hubInfo, statusStaged } = stageApp({ platform, arch, out });
+// 发布包必须携带 status sidecar：与 package-installer.cjs 同纪律，
+// build:status 失败 / 遗漏时不能静默产出降级便携目录。
+const requireStatus = process.env.QUORUM_REQUIRE_STATUS === '1';
+const { stage, hubResourceDir, hubInfo, statusStaged } = stageApp({ platform, arch, out, requireStatus });
+if (requireStatus && !statusStaged) throw new Error('release packaging requires the status sidecar');
 console.log('HUB staged: ' + hubInfo.jsCount + ' js · ' + hubInfo.depCount + ' deps · pi=' + hubInfo.piStaged + ' guard=' + hubInfo.guardStaged);
 
 function verifyPortable(appPath, statusStaged) {

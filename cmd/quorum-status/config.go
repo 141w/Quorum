@@ -56,11 +56,14 @@ func envInt(key string, fallback int) int {
 }
 
 func loadConfig() (Config, error) {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return Config{}, fmt.Errorf("无法解析用户主目录（HOME 未设置或为空），请显式设置 AGENT_HUB_HOME: %v", err)
+	hubHome := envOr("AGENT_HUB_HOME", "")
+	if hubHome == "" {
+		home, err := os.UserHomeDir()
+		if err != nil || home == "" {
+			return Config{}, fmt.Errorf("无法解析用户主目录（HOME 未设置或为空），请显式设置 AGENT_HUB_HOME: %v", err)
+		}
+		hubHome = filepath.Join(home, defaultHubHome)
 	}
-	hubHome := envOr("AGENT_HUB_HOME", filepath.Join(home, defaultHubHome))
 	return Config{
 		HubHome:     hubHome,
 		HubURL:      strings.TrimRight(os.Getenv("AGENT_HUB_URL"), "/"),
@@ -72,7 +75,10 @@ func loadConfig() (Config, error) {
 }
 
 // resolveHub 返回上游 baseURL、token 与 hub.json 的 mtime（毫秒，热更新用）。
+// hub.json 不存在时返回 -1，与「文件存在但 mtime 为 epoch 0」区分开，
+// 确保 watchConfig 在配置文件首次创建时一定触发重连。
 func (c *Config) resolveHub() (baseURL, token string, mtimeMs int64, err error) {
+	mtimeMs = -1
 	if c.HubURL != "" {
 		baseURL = c.HubURL
 	} else {

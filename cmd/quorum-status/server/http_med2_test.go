@@ -33,11 +33,14 @@ func TestWriteSSESetsWriteDeadline(t *testing.T) {
 	if err := writeSSE(w, http.NewResponseController(w), w, ": connected\n\n"); err != nil {
 		t.Fatal(err)
 	}
-	if len(w.deadlines) != 1 || w.flushed != 1 {
-		t.Fatalf("expected exactly one deadline and flush, got %+v", w)
+	if len(w.deadlines) != 2 || w.flushed != 1 {
+		t.Fatalf("expected deadline set + clear and one flush, got %+v", w)
 	}
 	if remaining := time.Until(w.deadlines[0]); remaining <= 0 || remaining > sseWriteTimeout {
 		t.Fatalf("unexpected write deadline: %v", w.deadlines[0])
+	}
+	if !w.deadlines[1].IsZero() {
+		t.Fatalf("write deadline must be cleared after flush, got %v", w.deadlines[1])
 	}
 	if !strings.Contains(w.body.String(), "connected") {
 		t.Fatalf("missing SSE payload: %q", w.body.String())

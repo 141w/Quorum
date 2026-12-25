@@ -141,5 +141,10 @@ func writeSSE(w http.ResponseWriter, controller *http.ResponseController, flushe
 		return err
 	}
 	flusher.Flush()
+	// SetWriteDeadline 作用于整条连接：不清零会让下一个 SSE 事件在 5s 内
+	// 复用已经临近的写截止期，健康客户端也可能被误判超时。
+	if err := controller.SetWriteDeadline(time.Time{}); err != nil {
+		return err
+	}
 	return nil
 }

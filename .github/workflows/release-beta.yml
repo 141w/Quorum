@@ -45,6 +45,13 @@ jobs:
         run: npm --prefix shell run build
       - name: Package macOS app
         run: SKIP_DMG=1 npm --prefix shell run package:app:no-dmg
+        env:
+          QUORUM_REQUIRE_STATUS: '1'
+      - name: Require status sidecar in release package
+        run: |
+          APP="shell/dist-app/Quorum-darwin-arm64/Quorum.app"
+          test -x "$APP/Contents/Resources/app.asar.unpacked/bin/quorum-status" || { echo "release 包缺少 status 二进制"; exit 1; }
+          test -f "$APP/Contents/Resources/app.asar.unpacked/bin/version.txt" || { echo "release 包缺少 status version.txt"; exit 1; }
       - name: Zip macOS app
         run: |
           VERSION=$(node -p "require('./package.json').version")

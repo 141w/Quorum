@@ -112,6 +112,29 @@ test('notifications receive no stdout reply', async () => {
   assert.deepEqual(replies.map((m) => m.id), [1, 2], stdout);
 });
 
+test('host response frames are ignored instead of answered', async () => {
+  const dist = new URL('../dist/index.js', import.meta.url).href;
+  const code = `import { runPlugin } from ${JSON.stringify(dist)};\nrunPlugin({ runtime: 'demo', status: () => null });`;
+  const child = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['pipe', 'pipe', 'pipe'] });
+  let stdout = '';
+  child.stdout.on('data', (chunk) => { stdout += chunk; });
+  const send = (m) => child.stdin.write(JSON.stringify(m) + '\n');
+  send({ jsonrpc: '2.0', method: 'initialize', params: { protocol: 1, runtime: 'demo' } });
+  // 宿主只会对请求回帧；收到无 method 的响应帧（含对通知的误回帧）只能丢弃，
+  // 再回 -32600 会在协议里制造「对响应的响应」，宿主 readLoop 会当成噪声丢弃。
+  send({ jsonrpc: '2.0', id: 77, result: {} });
+  send({ jsonrpc: '2.0', id: 78, error: { code: -32000, message: 'x' } });
+  send({ jsonrpc: '2.0', id: 1, method: 'status', params: { now: '2026-12-06T05:00:00Z', agents: [] } });
+  send({ jsonrpc: '2.0', id: 2, method: 'shutdown' });
+  const exit = await new Promise((resolve) => {
+    const timer = setTimeout(() => { child.kill('SIGKILL'); resolve(null); }, 3000);
+    child.once('exit', (code) => { clearTimeout(timer); resolve(code); });
+  });
+  assert.equal(exit, 0);
+  const replies = stdout.split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  assert.deepEqual(replies.map((m) => m.id), [1, 2], stdout);
+});
+
 test('stdout EPIPE does not crash the sidecar', async () => {
   const dist = new URL('../dist/index.js', import.meta.url).href;
   const code = `import { runPlugin } from ${JSON.stringify(dist)};\nrunPlugin({ runtime: 'demo', status: () => null });`;

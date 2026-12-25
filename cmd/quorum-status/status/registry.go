@@ -72,11 +72,13 @@ func (r *ProcessRegistry) Refresh(now time.Time, runtimes map[string]bool) {
 	r.mu.RUnlock()
 	next := map[string]ProcessState{}
 	lastOK := map[string]time.Time{}
-	read := func(id string, state ProcessState, ok bool) {
+	// freshTTL 由状态来源决定：OpenCode 的 Since 是 assistant 消息创建时间，
+	// 未完成 turn 允许活跃 10 分钟，不能套用 30s 的心跳新鲜度判定。
+	read := func(id string, state ProcessState, ok bool, freshTTL time.Duration) {
 		if ok {
 			// 状态文件里的时间戳才是新鲜度依据；用扫描时间刷新 lastOK 会让
 			// 几天前的 busy 文件一直被当成刚观测到，HUD 永久停留在进行中。
-			if state.State == StateIdle || state.Since.IsZero() || now.Sub(state.Since) <= registryStaleTTL {
+			if state.State == StateIdle || state.Since.IsZero() || now.Sub(state.Since) <= freshTTL {
 				next[id] = state
 				if state.Since.IsZero() {
 					lastOK[id] = now
@@ -102,17 +104,17 @@ func (r *ProcessRegistry) Refresh(now time.Time, runtimes map[string]bool) {
 	// Claude Code：~/.claude/sessions/<pid>.json
 	if runtimes["claude"] {
 		state, ok := readClaudeRegistry(now)
-		read("claude", state, ok)
+		read("claude", state, ok, registryStaleTTL)
 	}
 	// Codex：~/.codex/sessions/**/rollout-*.jsonl 的 turn 事件
 	if runtimes["codex"] {
 		state, ok := readCodexRegistry(now)
-		read("codex", state, ok)
+		read("codex", state, ok, registryStaleTTL)
 	}
 	// OpenCode：~/.local/share/opencode/opencode.db 的最近 assistant 消息
 	if runtimes["opencode"] {
 		state, ok := readOpenCodeRegistry(now)
-		read("opencode", state, ok)
+		read("opencode", state, ok, opencodeBusyTTL)
 	}
 	r.mu.Lock()
 	r.last = next

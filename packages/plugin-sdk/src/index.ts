@@ -233,6 +233,9 @@ export function runPlugin(def: PluginDefinition): void {
         write(errorResponse(null, -32700, 'parse error'));
         return;
       }
+      // 宿主只发请求；没有 method 却带 result/error 的帧是宿主响应（本 SDK 从不发请求），
+      // 直接丢弃，避免把 -32600 错误帧回灌进 stdout 污染协议。
+      if (isRecord(msg) && typeof msg.method !== 'string' && ('result' in msg || 'error' in msg)) return;
       if (!initialized && isRecord(msg) && msg.jsonrpc === '2.0' && msg.method === 'status' && (msg.id === undefined || validId(msg.id))) {
         // JSON-RPC 通知（无 id）不回复。
         if (!isNotification(msg)) write(errorResponse(requestId(msg), -32002, 'server not initialized'));
@@ -244,7 +247,8 @@ export function runPlugin(def: PluginDefinition): void {
       } catch (err) {
         response = errorResponse(requestId(msg), -32000, err instanceof Error ? err.message : String(err));
       }
-      // 通知不产生任何 stdout 帧；其它请求按到达顺序回复。
+      // 通知不产生任何 stdout 帧：宿主 readLoop 只把整数 id 匹配到在途请求，
+      // 无 id 的帧一律丢弃（不是 fatal），回帧只会污染协议，所以这里不写。
       if (!isNotification(msg)) write(response);
       if (isRecord(msg) && msg.method === 'initialize' && response.result !== undefined) initialized = true;
       if (isRecord(msg) && msg.method === 'shutdown' && response.result !== undefined) {

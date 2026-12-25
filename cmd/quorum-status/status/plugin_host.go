@@ -73,6 +73,9 @@ type PluginHost struct {
 }
 
 func NewPluginHost(home, version string, allowDev bool, builtins []string) (*PluginHost, error) {
+	// 先采样签名再做发现/校验：签名与 records 必须来自同一轮文件系统状态，
+	// 否则校验期间被篡改的 entry 会落进初始签名，reloadOnce 永远看不到变化。
+	signature := pluginSignature(home)
 	records, err := discoverPluginRecordsVersion(home, allowDev, version)
 	if err != nil {
 		return nil, err
@@ -89,7 +92,7 @@ func NewPluginHost(home, version string, allowDev bool, builtins []string) (*Plu
 		h.builtins[b] = true
 	}
 	h.buildRecordsLocked(records)
-	h.signature = pluginSignature(home)
+	h.signature = signature
 	return h, nil
 }
 
@@ -341,7 +344,7 @@ func (h *PluginHost) runProbeLoopGen(ctx context.Context, rec PluginRecord, gen 
 	defer ticker.Stop()
 	poll := func() {
 		state, err := readProbeState(ctx, *probe, time.Now())
-		h.applyResultGen(rec.Manifest.Runtime, gen, state, err, time.Now())
+		h.applyResultForRunner(rec.Manifest.ID, rec.Manifest.Runtime, gen, state, err, time.Now())
 	}
 	if !h.isWanted(rec.Manifest.Runtime) {
 		return true, nil
@@ -384,7 +387,7 @@ func (h *PluginHost) runLoopGen(ctx context.Context, rec PluginRecord, gen uint6
 		if started {
 			backoff = time.Second
 		}
-		h.applyResultGen(rec.Manifest.Runtime, gen, nil, err, time.Now())
+		h.applyResultForRunner(rec.Manifest.ID, rec.Manifest.Runtime, gen, nil, err, time.Now())
 		select {
 		case <-ctx.Done():
 			return
@@ -430,14 +433,14 @@ func (h *PluginHost) runOnceGen(ctx context.Context, rec PluginRecord, gen uint6
 		return true, nil
 	}
 	startedAt := time.Now()
-	h.applyResultGen(rec.Manifest.Runtime, gen, nil, nil, time.Now()) // no-op, keeps cache
+	h.applyResultForRunner(rec.Manifest.ID, rec.Manifest.Runtime, gen, nil, nil, time.Now()) // no-op, keeps cache
 	ticker := time.NewTicker(pluginPollInterval)
 	defer ticker.Stop()
 	// First poll immediately.
 	if res, err := proc.status(pluginStatusTimeout, h.agentsFor(rec.Manifest.Runtime)); err == nil {
-		h.applyResultGen(rec.Manifest.Runtime, gen, res, nil, time.Now())
+		h.applyResultForRunner(rec.Manifest.ID, rec.Manifest.Runtime, gen, res, nil, time.Now())
 	} else {
-		h.applyResultGen(rec.Manifest.Runtime, gen, nil, err, time.Now())
+		h.applyResultForRunner(rec.Manifest.ID, rec.Manifest.Runtime, gen, nil, err, time.Now())
 	}
 	for {
 		select {
@@ -454,7 +457,7 @@ func (h *PluginHost) runOnceGen(ctx context.Context, rec PluginRecord, gen uint6
 				return true, nil
 			}
 			res, err := proc.status(pluginStatusTimeout, h.agentsFor(rec.Manifest.Runtime))
-			h.applyResultGen(rec.Manifest.Runtime, gen, res, err, time.Now())
+			h.applyResultForRunner(rec.Manifest.ID, rec.Manifest.Runtime, gen, res, err, time.Now())
 		}
 	}
 }
@@ -464,10 +467,16 @@ func (h *PluginHost) applyResult(runtimeID string, state *ProcessState, err erro
 }
 
 func (h *PluginHost) applyResultGen(runtimeID string, gen uint64, state *ProcessState, err error, now time.Time) {
+	h.applyResultForRunner(runtimeID, runtimeID, gen, state, err, now)
+}
+
+// applyResultForRunner 用 pluginID 校验 runner 代次（startRunnerLocked 以 pluginID 为键），
+// 用 runtimeID 写入状态缓存（HUD 按 runtime 取状态）：两者不相等时不能混用。
+func (h *PluginHost) applyResultForRunner(pluginID, runtimeID string, gen uint64, state *ProcessState, err error, now time.Time) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	// reloadRecordsLocked 会清空 runnerGen；旧 runner 的迟到结果不得写回新一代缓存。
-	if gen > 0 && h.runnerGen[runtimeID] != gen {
+	if gen > 0 && h.runnerGen[pluginID] != gen {
 		return
 	}
 	cur, ok := h.states[runtimeID]

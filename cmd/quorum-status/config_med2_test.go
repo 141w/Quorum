@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestLoadConfigRequiresHome(t *testing.T) {
@@ -11,6 +12,47 @@ func TestLoadConfigRequiresHome(t *testing.T) {
 	t.Setenv("AGENT_HUB_HOME", "")
 	if _, err := loadConfig(); err == nil {
 		t.Fatal("missing home must fail instead of falling back to /tmp")
+	}
+}
+
+func TestLoadConfigHonorsExplicitHubHomeWithoutHome(t *testing.T) {
+	t.Setenv("HOME", "")
+	hubHome := t.TempDir()
+	t.Setenv("AGENT_HUB_HOME", hubHome)
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatalf("explicit AGENT_HUB_HOME must not require HOME: %v", err)
+	}
+	if cfg.HubHome != hubHome || cfg.HubConfig != filepath.Join(hubHome, "hub.json") {
+		t.Fatalf("unexpected config home: %+v", cfg)
+	}
+}
+
+// hub.json 首次创建时即使 mtime 为 epoch 0，也必须与「文件不存在」区分，
+// 否则 watchConfig 不会取消已建立的 SSE 连接去读取新的 URL/token。
+func TestResolveHubDistinguishesMissingFromEpochZeroMtime(t *testing.T) {
+	home := t.TempDir()
+	cfg := Config{HubConfig: filepath.Join(home, "hub.json")}
+	_, _, missingMtime, err := cfg.resolveHub()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if missingMtime >= 0 {
+		t.Fatalf("missing hub.json must report a sentinel negative mtime, got %d", missingMtime)
+	}
+	if err := os.WriteFile(cfg.HubConfig, []byte(`{"agents":[{"id":"human","token":"t"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	epoch := time.UnixMilli(0)
+	if err := os.Chtimes(cfg.HubConfig, epoch, epoch); err != nil {
+		t.Fatal(err)
+	}
+	_, token, presentMtime, err := cfg.resolveHub()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token != "t" || presentMtime != missingMtime+1 || presentMtime == missingMtime {
+		t.Fatalf("created hub.json must change mtime sentinel: token=%q mtime=%d missing=%d", token, presentMtime, missingMtime)
 	}
 }
 

@@ -101,7 +101,14 @@ func readProbeState(ctx context.Context, p PluginProbe, now time.Time) (*Process
 }
 
 func readProbeJSON(ctx context.Context, path string) (map[string]any, error) {
-	raw, err := os.ReadFile(path)
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, nil
+	}
+	defer f.Close()
+	// Stat 之后再有写入也不能让 os.ReadFile 一次性读进整个文件：
+	// 有界读并且只在真正超过上限时拒绝。
+	raw, err := io.ReadAll(io.LimitReader(f, probeMaxReadBytes+1))
 	if err != nil {
 		return nil, nil
 	}
@@ -192,12 +199,29 @@ func readProbeSQLite(ctx context.Context, path, query string) (map[string]any, e
 	// 加超时：库被写锁或损坏时 sqlite3 会一直挂住，拖死整个状态轮询。
 	ctx, cancel := context.WithTimeout(ctx, probeSQLiteTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, sqlite, "-readonly", "-json", path, query).Output()
-	if err != nil || len(bytes.TrimSpace(out)) == 0 {
+	cmd := exec.CommandContext(ctx, sqlite, "-readonly", "-json", path, query)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, nil
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, nil
+	}
+	// 流式有界读取：SELECT * ... LIMIT 1 的单行也可能带超大 BLOB，
+	// 必须边读边限，超限立刻杀掉子进程，避免把整个 stdout 缓冲进内存。
+	out, err := io.ReadAll(io.LimitReader(stdout, probeMaxReadBytes+1))
+	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
 		return nil, nil
 	}
 	if len(out) > probeMaxReadBytes {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
 		return nil, fmt.Errorf("probe SQLite 输出超过大小上限")
+	}
+	if err := cmd.Wait(); err != nil || len(bytes.TrimSpace(out)) == 0 {
+		return nil, nil
 	}
 	var rows []map[string]any
 	if json.Unmarshal(out, &rows) != nil || len(rows) == 0 {

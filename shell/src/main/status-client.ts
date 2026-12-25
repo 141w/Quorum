@@ -444,7 +444,7 @@ function locateBinary(): { binary: string; version: string | null } | null {
   // 语义是**排他**的：指定了就只看这里，不再回落开发态路径，
   // 否则「二进制缺失」场景会被仓库里的真实产物兜住，测不出降级。
   const override = process.env.QUORUM_STATUS_BIN_DIR?.trim();
-  if (override) candidates.length = 0, candidates.push({ dir: override, file: 'quorum-status' });
+  if (override) candidates.length = 0, candidates.push({ dir: override, file: process.platform === 'win32' ? 'quorum-status.exe' : 'quorum-status' });
   for (const c of candidates) {
     const binary = join(c.dir, c.file);
     if (!existsSync(binary)) continue;

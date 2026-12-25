@@ -83,7 +83,9 @@ func readCodexRegistry(now time.Time) (ProcessState, bool) {
 // 一次持久失败会被当成「没有会话」，30s 后把有效的 busy 状态清掉。
 func recentCodexRollouts(root string, now time.Time) ([]codexRolloutEntry, error) {
 	codexRollouts.mu.Lock()
-	if codexRollouts.root == root && now.Sub(codexRollouts.scannedAt) < codexScanTTL {
+	// TTL 用单调时钟衡量：调用方的 now 可能因 NTP/手动校时回拨，
+	// 用 now.Sub(scannedAt) 会让缓存无限期不失效，掩盖新开的 Codex turn。
+	if codexRollouts.root == root && time.Since(codexRollouts.scannedAt) < codexScanTTL {
 		entries := append([]codexRolloutEntry(nil), codexRollouts.entries...)
 		codexRollouts.mu.Unlock()
 		return entries, nil
@@ -92,10 +94,12 @@ func recentCodexRollouts(root string, now time.Time) ([]codexRolloutEntry, error
 
 	// 根目录被普通文件顶替时 WalkDir 只把它当成一个非目录条目、不报错；
 	// 先显式判一次目录，才能把这种「读不动」与「没装 Codex」分开。
+	rootMissing := false
 	if info, err := os.Stat(root); err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
+		rootMissing = true
 	} else if !info.IsDir() {
 		return nil, fmt.Errorf("codex sessions 根目录不是目录: %s", root)
 	}
@@ -115,9 +119,10 @@ func recentCodexRollouts(root string, now time.Time) ([]codexRolloutEntry, error
 		return nil
 	})
 	if walkErr != nil {
-		if errors.Is(walkErr, fs.ErrNotExist) {
-			// 根目录不存在：没有 Codex 会话，按正常空结果缓存。
-			walkErr = nil
+		if rootMissing && errors.Is(walkErr, fs.ErrNotExist) {
+			// 只有确认根目录从一开始就不存在，才按「没有 Codex 会话」缓存空结果。
+			// 遍历途中子目录消失不能把已发现的会话抹成空 registry。
+			entries = nil
 		} else {
 			// 失败不进缓存：下一次刷新会重试，而不是在 15s 内复用空结果。
 			return nil, walkErr
@@ -129,7 +134,7 @@ func recentCodexRollouts(root string, now time.Time) ([]codexRolloutEntry, error
 	}
 	codexRollouts.mu.Lock()
 	codexRollouts.root = root
-	codexRollouts.scannedAt = now
+	codexRollouts.scannedAt = time.Now()
 	codexRollouts.entries = append([]codexRolloutEntry(nil), entries...)
 	codexRollouts.mu.Unlock()
 	return entries, nil

@@ -83,6 +83,8 @@ try {
   assert.match(portableSource, /result\.length === 0/);
   assert.match(portableSource, /verifyPortable\(appPath, statusStaged\)/);
   assert.match(portableSource, /rmSync\(out, \{ recursive: true, force: true \}\)/);
+  assert.match(portableSource, /QUORUM_REQUIRE_STATUS === '1'/);
+  assert.match(portableSource, /requireStatus[\s\S]*?release packaging requires the status sidecar/);
   const installerSource = readFileSync(join(__dirname, 'package-installer.cjs'), 'utf8');
   assert.match(installerSource, /libasound2t64 \| libasound2/);
   assert.match(installerSource, /executableName: LINUX_EXECUTABLE/);
@@ -91,6 +93,7 @@ try {
   assert.match(installerSource, /win-unpacked 缺少或为空/);
   const appSource = readFileSync(join(__dirname, 'package-app.cjs'), 'utf8');
   assert.match(appSource, /buildVersion,/);
+  assert.match(appSource, /QUORUM_REQUIRE_STATUS === '1'/);
   assert.doesNotMatch(appSource, /buildVersion: pkg\.version/);
   const stageSource = readFileSync(join(__dirname, 'stage-app.cjs'), 'utf8');
   assert.match(stageSource, /requireStatus/);

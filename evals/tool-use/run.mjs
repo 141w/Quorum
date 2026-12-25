@@ -98,9 +98,10 @@ function validateArguments(toolName, args) {
   if (!tool) return '未知工具 ' + toolName;
   const schema = tool.inputSchema || {};
   const props = schema.properties || {};
-  let required = Array.isArray(schema.required) ? [...schema.required] : [];
-  // ask_agent 续接已有线程时，thread_id 可代替 to/question。
-  if (toolName === 'ask_agent' && typeof args.thread_id === 'string' && args.thread_id.trim()) required = [];
+  const required = Array.isArray(schema.required) ? [...schema.required] : [];
+  // ask_agent 续接已有线程时 thread_id 也不能顶替 to/question：callMcpTool 仍把 to
+  // 交给 router.ask（resolveAgent(to) 找不到就 404），question 为空则 empty_question。
+  // 所以 required 保持 schema 原样，thread_id 只作续接标记。
   if (toolName === 'pending_request' && args.action === 'respond' && !required.includes('text')) required.push('text');
   for (const key of required) {
     if (args[key] === undefined || args[key] === null || args[key] === '') return '缺少参数 ' + key;
@@ -137,6 +138,7 @@ function runModel(prompt) {
     let err = '';
     let settled = false;
     let timedOut = false;
+    let killRequested = false;
     let graceTimer = null;
     let totalBytes = 0;
     const finish = (error, value) => {
@@ -147,21 +149,31 @@ function runModel(prompt) {
       if (error) reject(error);
       else resolve(value);
     };
+    // killTree 是尽力而为：taskkill 失败没有回调、POSIX 的 kill 也可能抛错，
+    // 所以记住「杀过」，在退出事件里再补一刀，避免残留命令或后代继续跑。
+    const killTreeNow = () => {
+      killRequested = true;
+      killTree(child);
+    };
+    // 强制结算不能等 child 的 close：后代进程继承了 stdout/stderr 时管道不会关闭，
+    // close 可能永不到来，整个 eval 会挂在超时之外。这里独立结算并自己兜底杀树。
+    const forceFinish = (message) => {
+      killTreeNow();
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      child.stdin?.destroy();
+      finish(new Error(message));
+    };
     const timer = setTimeout(() => {
       timedOut = true;
-      killTree(child);
-      graceTimer = setTimeout(() => {
-        child.stdout?.destroy();
-        child.stderr?.destroy();
-        child.stdin?.destroy();
-        finish(new Error('模型命令超时'));
-      }, 2_000);
+      killTreeNow();
+      graceTimer = setTimeout(() => forceFinish('模型命令超时'), 2_000);
     }, 120_000);
     const append = (which, chunk) => {
       if (settled) return;
       totalBytes += chunk.length;
       if (totalBytes > MAX_MODEL_OUTPUT_BYTES) {
-        killTree(child);
+        killTreeNow();
         finish(new Error('模型命令输出超过 ' + MAX_MODEL_OUTPUT_BYTES + ' 字节上限'));
         return;
       }
@@ -170,13 +182,16 @@ function runModel(prompt) {
     };
     child.stdout.on('data', (d) => append('out', d));
     child.stderr.on('data', (d) => append('err', d));
-    child.on('error', (e) => finish(e));
+    child.on('error', (e) => { killTreeNow(); finish(e); });
+    // 结算后 error/close 不再处理，进程组清理只能放在这里：被杀过的话补一次，
+    // 让 timeout / 输出超限之后残留的命令与后代也退出。
+    child.on('exit', () => { if (killRequested) killTree(child); });
     child.on('close', (code) => {
       if (timedOut) finish(new Error('模型命令超时'));
       else if (code !== 0) finish(new Error('模型命令退出码 ' + code + ': ' + err.slice(-300)));
       else finish(null, out);
     });
-    child.stdin.on('error', (e) => { killTree(child); finish(e); });
+    child.stdin.on('error', (e) => { killTreeNow(); finish(e); });
     child.stdin.end(prompt);
   });
 }
