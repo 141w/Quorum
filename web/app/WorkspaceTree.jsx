@@ -81,7 +81,12 @@ const TREE_COLLAPSED_KEY = 'quorum.omb.treeCollapsed';
 function readTreeCollapsed() {
   try {
     const raw = JSON.parse(window.localStorage.getItem(TREE_COLLAPSED_KEY) || '{}');
-    return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if ((k.startsWith('p:') || k.startsWith('w:')) && v === true) out[k] = true;
+    }
+    return out;
   } catch { return {}; }
 }
 
@@ -147,11 +152,12 @@ export default function WorkspaceTree({agents = [], workspaces = [], quorum, sel
     return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
   }, [agents, workspaces]);
   if (!projects.length) return null;
-  const toggle = (key) => setCollapsed((prev) => {
-    const next = {...prev, [key]: !prev[key]};
+  const toggle = (key) => {
+    const next = {...collapsed, [key]: !collapsed[key]};
+    if (!next[key]) delete next[key];
+    setCollapsed(next);
     try { window.localStorage.setItem(TREE_COLLAPSED_KEY, JSON.stringify(next)); } catch { /* 隐私模式忽略 */ }
-    return next;
-  });
+  };
 
   return (
     <Card variant="workspace-tree" role="tree" aria-label="项目">

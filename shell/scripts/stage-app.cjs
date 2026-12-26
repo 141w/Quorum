@@ -47,6 +47,8 @@ function stageStatusVersion(versionFile, binDir, { requireStatus = false, expect
 function stageApp({ platform, arch, out, requireStatus = false, shellRoot: shellDir = shellRoot, repoRoot: repoDir = repoRoot }) {
   assertPackageTarget(platform, arch);
   const pkg = pkgJson(shellDir);
+  const rootPkg = pkgJson(repoDir);
+  const expectedStatusVersion = rootPkg.version;
   const stage = join(out, 'stage');
   rmSync(out, { recursive: true, force: true });
   try {
@@ -96,7 +98,7 @@ function stageApp({ platform, arch, out, requireStatus = false, shellRoot: shell
       const versionFile = join(repoDir, 'dist', 'status', 'version.txt');
       // 空首行会让壳静默跳过版本校验，旧版本则只能在运行时告警；
       // versionStaged 必须在首行与当前包版本一致时才为真，发布通道缺/错即 fail closed。
-      versionStaged = stageStatusVersion(versionFile, binDir, { requireStatus, expectedVersion: pkg.version });
+      versionStaged = stageStatusVersion(versionFile, binDir, { requireStatus, expectedVersion: expectedStatusVersion });
     } else if (requireStatus) {
       throw new Error('缺少 ' + statusBin + '，先跑 npm run build:status');
     } else {

@@ -7,7 +7,7 @@ import {Popover} from '@astryxdesign/core/Popover';
 import {TextArea} from '@astryxdesign/core/TextArea';
 import {TextInput} from '@astryxdesign/core/TextInput';
 import {Icon} from '@astryxdesign/core/Icon';
-import {CheckIcon, ClipboardDocumentIcon} from '@heroicons/react/24/outline';
+import {CheckIcon, ClipboardDocumentIcon, ExclamationCircleIcon} from '@heroicons/react/24/outline';
 import {brandSrc} from './bridge';
 import {stateMeta, needsYouBadge} from './agent-state';
 
@@ -54,7 +54,9 @@ function ClickableCard({label, role = 'button', isDisabled = false, hoverOpacity
 
 const Bubble = React.memo(function Bubble({type, text, joined = false}) {
   const ref = useRef(null);
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState('');
+  const copyTimerRef = useRef(0);
+  useEffect(() => () => { if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current); }, []);
   useEffect(() => {
     if (!ref.current) return;
     const host = document.createElement('div');
@@ -67,27 +69,43 @@ const Bubble = React.memo(function Bubble({type, text, joined = false}) {
     ref.current.querySelectorAll('.md-p').forEach((node) => { if (node.parentElement?.lastElementChild === node) node.style.marginBottom = '0'; });
   }, [type, text]);
   async function copyText() {
+    const value = String(text ?? '');
+    let ok = false;
     try {
-      await navigator.clipboard.writeText(String(text ?? ''));
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1400);
-    } catch { /* 无剪贴板权限时忽略 */ }
+      if (typeof window.OmbMarkdown?.copyText === 'function') {
+        ok = Boolean(await window.OmbMarkdown.copyText(value));
+      } else if (typeof window.shell?.copyText === 'function') {
+        await window.shell.copyText(value);
+        ok = true;
+      } else if (typeof navigator.clipboard?.writeText === 'function') {
+        await navigator.clipboard.writeText(value);
+        ok = true;
+      }
+    } catch {
+      ok = false;
+    }
+    setCopyState(ok ? 'ok' : 'error');
+    if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => setCopyState(''), 1400);
   }
+  const copyLabel = copyState === 'ok' ? '已复制' : copyState === 'error' ? '复制失败' : '复制消息';
+  const copyIcon = copyState === 'ok' ? CheckIcon : copyState === 'error' ? ExclamationCircleIcon : ClipboardDocumentIcon;
+  const copyColor = copyState === 'ok' ? 'success' : copyState === 'error' ? 'error' : 'secondary';
   const variant = joined ? (type === 'bubble-user' ? 'bubble-user-joined' : 'bubble-agent-joined') : (type === 'bubble-user' ? 'bubble-user' : 'bubble-agent');
   return (
     <Card variant="bubble-wrap">
       <Card ref={ref} variant={variant} />
       <Card
         variant={type === 'bubble-user' ? 'bubble-copy-user' : 'bubble-copy'}
-        data-copied={copied ? '1' : '0'}
+        data-copied={copyState ? '1' : '0'}
         role="button"
         tabIndex={0}
-        aria-label={copied ? '已复制' : '复制消息'}
-        title={copied ? '已复制' : '复制消息'}
+        aria-label={copyLabel}
+        title={copyLabel}
         onClick={() => void copyText()}
         onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); void copyText(); } }}
       >
-        <Icon icon={copied ? CheckIcon : ClipboardDocumentIcon} size="xsm" color={copied ? 'success' : 'secondary'} />
+        <Icon icon={copyIcon} size="xsm" color={copyColor} />
       </Card>
     </Card>
   );

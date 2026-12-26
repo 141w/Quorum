@@ -2,7 +2,7 @@
  * 生成 Windows / Linux 便携目录（不产安装包、不签名）。
  * 暂存逻辑复用 stage-app.cjs。
  */
-const { existsSync, rmSync, statSync } = require('node:fs');
+const { existsSync, readFileSync, rmSync, statSync } = require('node:fs');
 const { join, resolve } = require('node:path');
 
 const { stageApp, shellRoot, repoRoot, PRODUCT_NAME, pkgJson, numericBuildVersion } = require('./stage-app.cjs');
@@ -10,20 +10,28 @@ process.env.ELECTRON_CACHE = process.env.ELECTRON_CACHE || join(repoRoot, '.elec
 process.env.electron_config_cache = process.env.electron_config_cache || join(repoRoot, '.electron-cache');
 
 /** 便携产物自检：导出以便 packaging-test 用最小目录执行，不依赖 Electron packager。 */
-function verifyPortable(appPath, statusStaged, targetPlatform = process.platform) {
+function verifyPortable(appPath, statusStaged, targetPlatform = process.platform, expectedVersion) {
   const executable = targetPlatform === 'win32' ? 'Quorum.exe' : 'Quorum';
   const required = [
     join(appPath, executable),
     join(appPath, 'resources', 'app.asar'),
     join(appPath, 'resources', 'hub', 'main.js'),
   ];
+  const versionFile = join(appPath, 'resources', 'app.asar.unpacked', 'bin', 'version.txt');
   if (statusStaged) {
     required.push(join(appPath, 'resources', 'app.asar.unpacked', 'bin', targetPlatform === 'win32' ? 'quorum-status.exe' : 'quorum-status'));
-    required.push(join(appPath, 'resources', 'app.asar.unpacked', 'bin', 'version.txt'));
+    required.push(versionFile);
   }
   for (const file of required) {
     if (!existsSync(file) || !statSync(file).isFile() || statSync(file).size === 0) {
       throw new Error('便携产物缺少或为空: ' + file);
+    }
+  }
+  if (statusStaged) {
+    const firstLine = readFileSync(versionFile, 'utf8').split(/\r?\n/)[0]?.trim() || '';
+    if (!firstLine) throw new Error('便携产物 status version.txt 首行为空: ' + versionFile);
+    if (expectedVersion && firstLine !== 'quorum-status ' + expectedVersion) {
+      throw new Error('便携产物 status version.txt 首行不匹配（期望 quorum-status ' + expectedVersion + '）: ' + firstLine);
     }
   }
 }
@@ -44,6 +52,7 @@ function main() {
   }
 
   const pkg = pkgJson();
+  const rootPkg = pkgJson(repoRoot);
   const electronVersion = pkg.devDependencies?.electron;
   if (!electronVersion) { console.error('shell/package.json 缺少 electron 版本'); process.exit(1); }
   const electronVersionPin = String(electronVersion).replace(/^[\^~]/, '');
@@ -77,7 +86,7 @@ function main() {
   }).then((result) => {
     if (!Array.isArray(result) || result.length === 0) throw new Error('packager 没有产出任何便携目录');
     const appPath = result[0];
-    verifyPortable(appPath, statusStaged, platform);
+    verifyPortable(appPath, statusStaged, platform, rootPkg.version);
     console.log(JSON.stringify({ ok: true, platform, arch, appPath, statusStaged, versionStaged, hub: { js: hubInfo.jsCount, deps: hubInfo.depCount } }, null, 2));
   }).catch((err) => {
     console.error('PORTABLE FAILED: ' + String(err instanceof Error ? err.message : err));

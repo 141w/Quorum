@@ -168,11 +168,7 @@ cpSync(statusBin, join(binDir, 'quorum-status'));
 const versionFile = join(repoRoot, 'dist', 'status', 'version.txt');
 const requireStatus = process.env.QUORUM_REQUIRE_STATUS === '1';
 const rootPkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'));
-const versionStaged = stageStatusVersion(versionFile, binDir, { requireStatus, expectedVersion: rootPkg.version });
-if (requireStatus && !versionStaged) {
-  console.error('QUORUM_REQUIRE_STATUS=1 但缺少或过期的 ' + versionFile + '（期望首行 quorum-status ' + rootPkg.version + '），先跑 npm run build:status');
-  process.exit(1);
-}
+stageStatusVersion(versionFile, binDir, { requireStatus, expectedVersion: rootPkg.version });
 
 // 2. 最小 package.json（不把 postinstall / devDependencies 带进 app）
 const minimal = {

@@ -47,6 +47,12 @@ jobs:
         run: SKIP_DMG=1 npm --prefix shell run package:app:no-dmg
         env:
           QUORUM_REQUIRE_STATUS: '1'
+      - name: Verify release tag matches package versions
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          ROOT_VER="$(node -p "require('./package.json').version")"
+          SHELL_VER="$(node -p "require('./shell/package.json').version")"
+          test "$TAG" = "$ROOT_VER" && test "$TAG" = "$SHELL_VER" || { echo "release tag ($TAG) 与 package.json ($ROOT_VER) / shell/package.json ($SHELL_VER) 不一致"; exit 1; }
       - name: Require status sidecar in release package
         run: |
           APP="shell/dist-app/Quorum-darwin-arm64/Quorum.app"
@@ -54,7 +60,7 @@ jobs:
           FILE="$APP/Contents/Resources/app.asar.unpacked/bin/version.txt"
           EXPECTED="quorum-status $(node -p "require('./package.json').version")"
           test -s "$FILE" || { echo "release 包缺少或为空 status version.txt"; exit 1; }
-          test "$(head -n 1 "$FILE" | tr -d '\r')" = "$EXPECTED" || { echo "release 包 status version.txt 首行与当前版本不一致（期望 $EXPECTED）"; exit 1; }
+          test "$(head -n 1 "$FILE" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')" = "$EXPECTED" || { echo "release 包 status version.txt 首行与当前版本不一致（期望 $EXPECTED）"; exit 1; }
       - name: Zip macOS app
         run: |
           VERSION=$(node -p "require('./package.json').version")
@@ -102,6 +108,13 @@ jobs:
         run: npm run package:installer -- --targets linux --arch x64
         env:
           QUORUM_REQUIRE_STATUS: '1'
+      - name: Verify release tag matches package versions
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          ROOT_VER="$(node -p "require('./package.json').version")"
+          SHELL_VER="$(node -p "require('./shell/package.json').version")"
+          test "$TAG" = "$ROOT_VER" && test "$TAG" = "$SHELL_VER" || { echo "release tag ($TAG) 与 package.json ($ROOT_VER) / shell/package.json ($SHELL_VER) 不一致"; exit 1; }
       - name: Require status sidecar in release package
         shell: bash
         run: |
@@ -109,7 +122,7 @@ jobs:
           FILE="shell/dist-installer/linux-x64/linux-unpacked/resources/app.asar.unpacked/bin/version.txt"
           EXPECTED="quorum-status $(node -p "require('./package.json').version")"
           test -s "$FILE" || { echo "release 安装包缺少或为空 status version.txt"; exit 1; }
-          test "$(head -n 1 "$FILE" | tr -d '\r')" = "$EXPECTED" || { echo "release 安装包 status version.txt 首行与当前版本不一致（期望 $EXPECTED）"; exit 1; }
+          test "$(head -n 1 "$FILE" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')" = "$EXPECTED" || { echo "release 安装包 status version.txt 首行与当前版本不一致（期望 $EXPECTED）"; exit 1; }
       - name: Verify Linux installer
         run: npm run check:installer -- --targets linux --dir shell/dist-installer/linux-x64
       - uses: actions/upload-artifact@v4
@@ -155,6 +168,13 @@ jobs:
         run: npm run package:installer -- --targets win32 --arch x64
         env:
           QUORUM_REQUIRE_STATUS: '1'
+      - name: Verify release tag matches package versions
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          ROOT_VER="$(node -p "require('./package.json').version")"
+          SHELL_VER="$(node -p "require('./shell/package.json').version")"
+          test "$TAG" = "$ROOT_VER" && test "$TAG" = "$SHELL_VER" || { echo "release tag ($TAG) 与 package.json ($ROOT_VER) / shell/package.json ($SHELL_VER) 不一致"; exit 1; }
       - name: Require status sidecar in release package
         shell: bash
         run: |
@@ -162,7 +182,7 @@ jobs:
           FILE="shell/dist-installer/win32-x64/win-unpacked/resources/app.asar.unpacked/bin/version.txt"
           EXPECTED="quorum-status $(node -p "require('./package.json').version")"
           test -s "$FILE" || { echo "release 安装包缺少或为空 status version.txt"; exit 1; }
-          test "$(head -n 1 "$FILE" | tr -d '\r')" = "$EXPECTED" || { echo "release 安装包 status version.txt 首行与当前版本不一致（期望 $EXPECTED）"; exit 1; }
+          test "$(head -n 1 "$FILE" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')" = "$EXPECTED" || { echo "release 安装包 status version.txt 首行与当前版本不一致（期望 $EXPECTED）"; exit 1; }
       - name: Verify Windows installer
         run: npm run check:installer -- --targets win32 --dir shell/dist-installer/win32-x64
       - name: Silent install and verify

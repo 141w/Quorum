@@ -433,6 +433,14 @@ export default function App({skin, setSkin}) {
     try { return window.localStorage.getItem('quorum.omb.onboarded') === '1'; } catch { return true; }
   });
 
+  const toggleRail = useCallback(() => {
+    setSize((prev) => {
+      const next = prev < 168 ? 280 : 64;
+      try { window.localStorage.setItem('quorum.omb.sidebarWidth', String(next)); } catch { /* 隐私模式忽略 */ }
+      return next;
+    });
+  }, []);
+
   // F25：⌘B / Ctrl+B 在展开(280)与 rail(64)之间切换，并记住宽度。
   useEffect(() => {
     function onKeyDown(e) {
@@ -440,15 +448,11 @@ export default function App({skin, setSkin}) {
       const tag = String(e.target?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea') return;
       e.preventDefault();
-      setSize((prev) => {
-        const next = prev < 168 ? 280 : 64;
-        try { window.localStorage.setItem('quorum.omb.sidebarWidth', String(next)); } catch { /* 隐私模式忽略 */ }
-        return next;
-      });
+      toggleRail();
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [toggleRail]);
 
   async function refreshModel() {
     try {
@@ -932,6 +936,7 @@ export default function App({skin, setSkin}) {
         onCreateProject={() => openWorkspaceForm(null, 'project')}
         selectedWorkspaceId={workspacePane?.workspace?.id || ''}
         onExpandRail={() => { setSize(280); try { window.localStorage.setItem('quorum.omb.sidebarWidth', '280'); } catch { /* ignore */ } }}
+        onToggleRail={toggleRail}
         filter={filter}
         setFilter={setFilter}
         size={size}

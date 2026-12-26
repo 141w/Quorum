@@ -657,7 +657,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                   {installedTerminals.map((terminal) => <option key={terminal.id} value={terminal.id}>{terminal.name || terminal.id}</option>)}
                 </NativeSelect>
                 <ClickableCard label="重新扫描" variant="settings-ctl" hoverVariant="settings-ctl-hover" onClick={() => void scanHosts()}>重新扫描</ClickableCard>
-                {terminalStatus && installedTerminals.length > 0 ? <Text type="settings-status" color="primary" role="status">{terminalStatus}</Text> : null}
+                {terminalStatus ? <Text type="settings-status" color="primary" role="status">{terminalStatus}</Text> : null}
               </Card>
             </Section>
 

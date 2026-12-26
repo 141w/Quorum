@@ -9,14 +9,7 @@ import {Item} from '@astryxdesign/core/Item';
 import {ArrowPathIcon, BellIcon, Cog6ToothIcon, FolderIcon, ListBulletIcon, MagnifyingGlassIcon, PlusIcon, PuzzlePieceIcon, Squares2X2Icon, ViewColumnsIcon} from '@heroicons/react/24/outline';
 import AgentHud from './AgentHud';
 import WorkspaceTree from './WorkspaceTree';
-
-const STATE_META = {
-  busy: ['进行中', 'warning'],
-  waiting: ['等你', 'warning'],
-  done: ['完成', 'success'],
-  failed: ['失败', 'error'],
-  idle: ['空闲', 'muted'],
-};
+import {stateMeta} from './agent-state';
 
 function relTime(seconds) {
   if (seconds == null) return '';
@@ -27,17 +20,20 @@ function relTime(seconds) {
 }
 
 function AgentRow({agent, selected, onSelect, primary, rail, doneInfo, unread = 0, busyCount = 0}) {
-  const [label] = STATE_META[agent.state] || STATE_META.idle;
+  const [label] = stateMeta(agent);
   const meta = primary ? '' : relTime(agent.last_event_age_s);
   const name = agent.display_name || agent.id;
   const subtitle = agent.last_thread_title || (primary ? (busyCount || 0) + ' 个进行中' : '');
-  const stateChip = agent.waiting_on_you
-    ? <Text type="row-badge" color="warning">待你回复</Text>
-    : unread > 0
-      ? <Text type="row-badge" color="accent">{(unread > 99 ? '99+' : unread) + ' 条新消息'}</Text>
-      : doneInfo
-        ? <Text type="row-state-done" color="success">完成{doneInfo.durationS != null ? ' · 已用时 ' + doneInfo.durationS + 's' : ''}</Text>
-        : <Text type={'row-state-' + (agent.state || 'idle')} color={agent.state === 'busy' || agent.state === 'done' ? 'success' : agent.state === 'failed' ? 'error' : 'disabled'}>{label}</Text>;
+  function renderStateChip() {
+    if (agent.waiting_on_you) return <Text type="row-badge" color="warning">待你回复</Text>;
+    if (unread > 0) return <Text type="row-badge" color="accent">{(unread > 99 ? '99+' : unread) + ' 条新消息'}</Text>;
+    if (doneInfo) return <Text type="row-state-done" color="success">完成{doneInfo.durationS != null ? ' · 已用时 ' + doneInfo.durationS + 's' : ''}</Text>;
+    let tone = 'disabled';
+    if (agent.state === 'busy' || agent.state === 'done') tone = 'success';
+    else if (agent.state === 'failed') tone = 'error';
+    return <Text type={'row-state-' + (agent.state || 'idle')} color={tone}>{label}</Text>;
+  }
+  const stateChip = renderStateChip();
   return (
     <Card
       data-testid="roster-row"
@@ -113,7 +109,7 @@ function NotificationPanel({notifications, onClear, onOpen, onItemClick}) {
   );
 }
 
-export default function Sidebar({quorum, members, selected, selectedWorkspaceId, settingsOpen = false, marketOpen = false, onSelect, onQuorum, onSettings, onMarket, onRefresh, onExpandRail, onOpenWorkspace, onViewAgent, onProjectViewChange, workspaces = [], onCreateWorkspace, onCreateProject, filter, setFilter, size, onResizeStart, doneAgents = {}, groupUnread = 0, notifications = [], unreadNotifications = 0, onNotificationsOpen, onNotificationClear, onNotificationOpen}) {
+export default function Sidebar({quorum, members, selected, selectedWorkspaceId, settingsOpen = false, marketOpen = false, onSelect, onQuorum, onSettings, onMarket, onRefresh, onExpandRail, onToggleRail, onOpenWorkspace, onViewAgent, onProjectViewChange, workspaces = [], onCreateWorkspace, onCreateProject, filter, setFilter, size, onResizeStart, doneAgents = {}, groupUnread = 0, notifications = [], unreadNotifications = 0, onNotificationsOpen, onNotificationClear, onNotificationOpen}) {
   const q = filter.trim().toLowerCase();
   const visible = members.filter((a) => !q || String(a.display_name || a.id).toLowerCase().includes(q) || String(a.id).toLowerCase().includes(q));
   const rail = size < 168;
@@ -136,9 +132,13 @@ export default function Sidebar({quorum, members, selected, selectedWorkspaceId,
     onProjectViewChange?.(next);
   }
   function openWorkspacesQuick() {
-    changeProjectView(true);
     const target = (workspaces || []).find((w) => String(w.id) === String(selectedWorkspaceId || '')) || (workspaces || [])[0];
-    if (!target || !onOpenWorkspace) return;
+    if (!target || !onOpenWorkspace) {
+      changeProjectView(true);
+      return;
+    }
+    // 直接切到项目视图并打开目标工作区，避免与 handleProjectViewChange 的异步 closeNativeView 竞态清掉 pane。
+    setProjectView(true);
     const wsAgents = members.filter((agent) => (target.agentIds || []).some((id) => String(id) === String(agent.id)));
     onOpenWorkspace({
       key: target.cwd || target.id,
@@ -157,10 +157,11 @@ export default function Sidebar({quorum, members, selected, selectedWorkspaceId,
     const idx = items.indexOf(document.activeElement);
     if (idx === -1) return;
     event.preventDefault();
-    const next = event.key === 'Home' ? 0
-      : event.key === 'End' ? items.length - 1
-        : event.key === 'ArrowDown' ? (idx + 1) % items.length
-          : (idx - 1 + items.length) % items.length;
+    let next;
+    if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = items.length - 1;
+    else if (event.key === 'ArrowDown') next = (idx + 1) % items.length;
+    else next = (idx - 1 + items.length) % items.length;
     items[next].focus();
   }
   function newWorkspace(group) { onCreateWorkspace?.({name: '新工作区', cwd: group?.cwd || '', agents: []}); }
@@ -190,8 +191,8 @@ export default function Sidebar({quorum, members, selected, selectedWorkspaceId,
             tabIndex={0}
             aria-label="切换侧边栏"
             title="切换侧边栏（⌘B）"
-            onClick={() => window.dispatchEvent(new KeyboardEvent('keydown', {key: 'b', metaKey: true, ctrlKey: true, bubbles: true}))}
-            onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); window.dispatchEvent(new KeyboardEvent('keydown', {key: 'b', metaKey: true, ctrlKey: true, bubbles: true})); } }}
+            onClick={onToggleRail}
+            onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onToggleRail?.(); } }}
           >
             <Icon icon={ViewColumnsIcon} size="sm" color="secondary" />
           </Card>

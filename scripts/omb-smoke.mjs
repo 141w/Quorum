@@ -162,6 +162,7 @@ async function behaviorTests({js, data}) {
     const React = {
       createElement: (type, props, ...children) => ({type, props: {...props, children}}),
       memo: (component) => component,
+      forwardRef: (component) => component,
       useRef: (initial) => { const i = cursor++; if (!slots[i]) slots[i] = {current: initial}; return slots[i]; },
       useState: (initial) => {
         const i = cursor++;

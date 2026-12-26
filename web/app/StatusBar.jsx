@@ -13,19 +13,15 @@ function percentOf(value, max) {
   return Math.max(0, Math.min(100, Math.round((n / m) * 100)));
 }
 
-function meterLevel(pct) {
-  if (pct >= 100) return 4;
-  if (pct >= 50) return 3;
-  if (pct >= 25) return 2;
-  if (pct > 0) return 1;
-  return 0;
+function meterStyle(pct) {
+  return {width: pct + '%', minWidth: pct > 0 ? '3px' : '0px'};
 }
 
 function UsageRow({label, value, max, pct}) {
   return (
     <Card variant="usage-panel-row">
       <Text type="usage-panel-name">{label}</Text>
-      <Card variant="usage-panel-track"><Card variant={'usage-fill-' + meterLevel(pct)} style={{width: pct + '%'}} /></Card>
+      <Card variant="usage-panel-track"><Card variant="usage-fill" style={meterStyle(pct)} /></Card>
       <StackItem size="fill" />
       <Text type="usage-panel-val">{value}/{max}</Text>
       <Text type="usage-panel-pct">{pct}%</Text>
@@ -127,11 +123,11 @@ export default function StatusBar({online, model, snapshot, onRefresh}) {
         <Card variant="statusbar-usage-trigger" role="button" tabIndex={0} aria-label="用量详情" aria-expanded={usageOpen}>
           <Card variant="statusbar-meter" aria-label={'评审额度 ' + reviewPct + '%'}>
             <Icon icon={SparklesIcon} size="xsm" color="secondary" />
-            <Card variant="statusbar-track"><Card variant={'statusbar-fill-' + meterLevel(reviewPct)} style={{width: reviewPct + '%'}} /></Card>
+            <Card variant="statusbar-track"><Card variant="statusbar-fill" style={meterStyle(reviewPct)} /></Card>
             <Text type="statusbar-value">{reviewPct}% · {reviews}/{maxReviews}</Text>
           </Card>
           <Card variant="statusbar-meter" aria-label={'提及额度 ' + mentionPct + '%'}>
-            <Card variant="statusbar-track"><Card variant={'statusbar-fill-' + meterLevel(mentionPct)} style={{width: mentionPct + '%'}} /></Card>
+            <Card variant="statusbar-track"><Card variant="statusbar-fill" style={meterStyle(mentionPct)} /></Card>
             <Text type="statusbar-value">{mentionPct}% · {mentions}/{maxMentions}</Text>
           </Card>
         </Card>

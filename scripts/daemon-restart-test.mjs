@@ -12,7 +12,10 @@ const worker = join(ROOT, 'scripts/fixtures/daemon-worker.mjs');
 const starter = join(ROOT, 'scripts/fixtures/daemon-starter.mjs');
 
 const POSIX = process.platform !== 'win32';
-const isAlive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const isAlive = (pid) => {
+  if (!Number.isInteger(pid) || pid === 0) return false;
+  try { process.kill(pid, 0); return true; } catch { return false; }
+};
 // 进程组只在 POSIX 上有意义：Windows 上 groupAlive 恒为 false，不能拿来当就绪/存在断言。
 const groupAlive = (pid) => POSIX ? isAlive(-pid) : false;
 const workerMarker = join(home, 'sessions', 'kill-worker.started');
@@ -23,7 +26,10 @@ const workerPid = () => {
   } catch { return 0; }
 };
 // Windows 上 supervisor 存活不等于 worker 已启动：必须以 fixture 写的启动标记为准。
-const workerStarted = () => isAlive(workerPid());
+const workerStarted = () => {
+  const pid = workerPid();
+  return pid > 0 && isAlive(pid);
+};
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // 断言失败时也要清理：遗留的 supervisor/进程组会污染后续运行，临时目录也会堆积。

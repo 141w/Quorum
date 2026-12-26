@@ -193,7 +193,7 @@ export default function PluginMarketView({ onBack }) {
         <Card variant="market-empty">
           <Icon icon={PuzzlePieceIcon} size="lg" />
           <Text type="market-empty-title" color="primary">{plugins.length === 0 ? '尚未加载插件索引' : '没有匹配的插件'}</Text>
-          <Text type="market-card-desc" color="secondary">{plugins.length === 0 ? '在上方填入插件索引地址并点击「加载索引」，或运行 agent-hub plugin index <url>。' : '换一个关键词，或清空搜索框查看全部插件。'}</Text>
+          <Text type="market-card-desc" color="secondary">{plugins.length === 0 ? '在上方填入插件索引地址并点击「加载索引」，或运行 agent-hub plugin index 索引地址。' : '换一个关键词，或清空搜索框查看全部插件。'}</Text>
         </Card>
       )}
     </Card>
