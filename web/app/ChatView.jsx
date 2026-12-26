@@ -6,6 +6,8 @@ import {Button} from '@astryxdesign/core/Button';
 import {Popover} from '@astryxdesign/core/Popover';
 import {TextArea} from '@astryxdesign/core/TextArea';
 import {TextInput} from '@astryxdesign/core/TextInput';
+import {Icon} from '@astryxdesign/core/Icon';
+import {CheckIcon, ClipboardDocumentIcon} from '@heroicons/react/24/outline';
 import {brandSrc} from './bridge';
 import {stateMeta, needsYouBadge} from './agent-state';
 
@@ -52,6 +54,7 @@ function ClickableCard({label, role = 'button', isDisabled = false, hoverOpacity
 
 const Bubble = React.memo(function Bubble({type, text, joined = false}) {
   const ref = useRef(null);
+  const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!ref.current) return;
     const host = document.createElement('div');
@@ -63,8 +66,31 @@ const Bubble = React.memo(function Bubble({type, text, joined = false}) {
     ref.current.replaceChildren(...Array.from(host.childNodes));
     ref.current.querySelectorAll('.md-p').forEach((node) => { if (node.parentElement?.lastElementChild === node) node.style.marginBottom = '0'; });
   }, [type, text]);
+  async function copyText() {
+    try {
+      await navigator.clipboard.writeText(String(text ?? ''));
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1400);
+    } catch { /* 无剪贴板权限时忽略 */ }
+  }
   const variant = joined ? (type === 'bubble-user' ? 'bubble-user-joined' : 'bubble-agent-joined') : (type === 'bubble-user' ? 'bubble-user' : 'bubble-agent');
-  return <Card ref={ref} variant={variant} />;
+  return (
+    <Card variant="bubble-wrap">
+      <Card ref={ref} variant={variant} />
+      <Card
+        variant={type === 'bubble-user' ? 'bubble-copy-user' : 'bubble-copy'}
+        data-copied={copied ? '1' : '0'}
+        role="button"
+        tabIndex={0}
+        aria-label={copied ? '已复制' : '复制消息'}
+        title={copied ? '已复制' : '复制消息'}
+        onClick={() => void copyText()}
+        onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); void copyText(); } }}
+      >
+        <Icon icon={copied ? CheckIcon : ClipboardDocumentIcon} size="xsm" color={copied ? 'success' : 'secondary'} />
+      </Card>
+    </Card>
+  );
 }, (prev, next) => prev.type === next.type && prev.text === next.text && prev.joined === next.joined);
 
 function Approval({token, onAnswer}) {
@@ -208,8 +234,10 @@ function ModelPickerPill({model, onOpenSettings, onModelSaved}) {
                 data-model-row
                 aria-pressed={choice.value === model}
                 onClick={() => void pick(choice.value)}>
-                <Text type="row-title" color={choice.value === model ? 'accent' : 'row-primary'} maxLines={1}>{choice.label}</Text>
-                {choice.value !== choice.label ? <Text type="row-sub" color="secondary" maxLines={1}>{choice.value}</Text> : null}
+                <Card variant="agent-menu-info">
+                  <Text type="row-title" color={choice.value === model ? 'primary' : 'row-primary'} maxLines={1}>{choice.label}</Text>
+                  {choice.value !== choice.label ? <Text type="row-sub" color="secondary" maxLines={1}>{choice.value}</Text> : null}
+                </Card>
                 {choice.value === model ? <Text type="row-state-done" color="success">✓</Text> : null}
               </ClickableCard>
             ))}
@@ -467,7 +495,6 @@ export default function ChatView({view, messages, quorum, members, threads, send
       <Card variant="quorum-mark"><BrandImage kind="mark" src={workspace ? './assets/quorum-logo-256.png' : './assets/quorum-logo-256.png'} alt="" /></Card>
       <Text type="head-title" color="row-primary">{title}</Text>
           {workspace ? <Text type="head-model" color="row-primary">· {workspace.defaultAgent === 'quorum' ? ((workspace.agents?.length || 0) + 1) + ' 个会话' : (workspace.agents?.length || 0) + ' 个 Agent'}</Text> : null}
-      {model ? <Text type="head-model" color="row-primary">{model}</Text> : null}
       <Text type="head-chev">›</Text>
     </>
   );
@@ -567,9 +594,11 @@ export default function ChatView({view, messages, quorum, members, threads, send
           ) : null}
           <ModelPickerPill model={model} onOpenSettings={onOpenSettings} onModelSaved={onModelSaved} />
           <Card variant="member-faces">
-            {(members || []).slice(0, 3).map((m) => (
-              <Card variant="member-face" key={m.id}><BrandImage kind="member" src={brandSrc(m.runtime || m.id)} alt={m.display_name || m.id} /></Card>
-            ))}
+            {(members || []).slice(0, 3).map((m) => {
+              const [label] = stateMeta(m);
+              const tip = (m.display_name || m.id) + ' · ' + label;
+              return <Card variant="member-face" key={m.id} title={tip} aria-label={tip}><BrandImage kind="member" src={brandSrc(m.runtime || m.id)} alt={m.display_name || m.id} /></Card>;
+            })}
           </Card>
           {busy ? <ClickableCard label="急停" variant="ctl-danger" onClick={() => window.shell?.emergencyStop?.()}>■ 急停</ClickableCard> : null}
         </Card>
@@ -663,7 +692,7 @@ export default function ChatView({view, messages, quorum, members, threads, send
               }
               if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void submit(); }
             }}
-            placeholder="Message Quorum…（输入 @ 选择 Agent）"
+            placeholder="给 Quorum 发消息…（输入 @ 选择 Agent）"
           />
           <Card variant="composer-actions">
             <ClickableCard label="附加" variant={plusOpen ? 'composer-plus-active' : 'composer-plus'} onClick={() => setPlusOpen((v) => !v)} aria-expanded={plusOpen}>+</ClickableCard>

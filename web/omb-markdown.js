@@ -232,13 +232,13 @@
     const table = el('table', 'md-table');
     const thead = el('thead');
     const tr = el('tr');
-    head.forEach(function (h) { tr.appendChild(el('th', '', h)); });
+    head.forEach(function (h) { const th = el('th'); th.appendChild(renderInline(h)); tr.appendChild(th); });
     thead.appendChild(tr);
     table.appendChild(thead);
     const tbody = el('tbody');
     rows.forEach(function (r) {
       const row = el('tr');
-      for (let c = 0; c < head.length; c++) row.appendChild(el('td', '', r[c] === undefined ? '' : r[c]));
+      for (let c = 0; c < head.length; c++) { const td = el('td'); td.appendChild(renderInline(r[c] === undefined ? '' : r[c])); row.appendChild(td); }
       tbody.appendChild(row);
     });
     table.appendChild(tbody);

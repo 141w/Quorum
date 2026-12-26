@@ -18,7 +18,8 @@ export function createMainWindow(preloadPath: string): BrowserWindow {
     ...(process.platform === 'darwin' ? { transparent: true } : {}),
     title: 'Quorum',
     titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 14, y: 18 },
+    // 与 Orca（refs/orca）顶部 chrome 对齐：红黄绿圆点居中在 44px 顶栏内（x=16, y=16..28, cy=22）。
+    trafficLightPosition: { x: 16, y: 16 },
     // 原生 pane 在终端/桌面 App 上时，OMB 常不是前台窗口。macOS 默认会
     // 吞掉“激活窗口”的第一下点击，导致点设置/其他 Agent 没反应。
     acceptFirstMouse: true,

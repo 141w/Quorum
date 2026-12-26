@@ -25,7 +25,7 @@ function UsageRow({label, value, max, pct}) {
   return (
     <Card variant="usage-panel-row">
       <Text type="usage-panel-name">{label}</Text>
-      <Card variant="usage-panel-track"><Card variant={'usage-fill-' + meterLevel(pct)} /></Card>
+      <Card variant="usage-panel-track"><Card variant={'usage-fill-' + meterLevel(pct)} style={{width: pct + '%'}} /></Card>
       <StackItem size="fill" />
       <Text type="usage-panel-val">{value}/{max}</Text>
       <Text type="usage-panel-pct">{pct}%</Text>
@@ -108,7 +108,7 @@ export default function StatusBar({online, model, snapshot, onRefresh}) {
   return (
     <Card data-testid="statusbar" role="contentinfo" aria-label="状态栏" variant="statusbar">
       <Card variant="statusbar-status">
-        <Card variant="statusbar-dot" />
+        <Card variant={isOnline ? 'statusbar-dot' : 'statusbar-dot-offline'} />
         <Text type="statusbar-strong">{isOnline ? 'Quorum 在线' : 'Quorum 离线'}</Text>
       </Card>
       <Text type="statusbar-label">{quorumState}</Text>
@@ -127,11 +127,11 @@ export default function StatusBar({online, model, snapshot, onRefresh}) {
         <Card variant="statusbar-usage-trigger" role="button" tabIndex={0} aria-label="用量详情" aria-expanded={usageOpen}>
           <Card variant="statusbar-meter" aria-label={'评审额度 ' + reviewPct + '%'}>
             <Icon icon={SparklesIcon} size="xsm" color="secondary" />
-            <Card variant="statusbar-track"><Card variant={'statusbar-fill-' + meterLevel(reviewPct)} /></Card>
+            <Card variant="statusbar-track"><Card variant={'statusbar-fill-' + meterLevel(reviewPct)} style={{width: reviewPct + '%'}} /></Card>
             <Text type="statusbar-value">{reviewPct}% · {reviews}/{maxReviews}</Text>
           </Card>
           <Card variant="statusbar-meter" aria-label={'提及额度 ' + mentionPct + '%'}>
-            <Card variant="statusbar-track"><Card variant={'statusbar-fill-' + meterLevel(mentionPct)} /></Card>
+            <Card variant="statusbar-track"><Card variant={'statusbar-fill-' + meterLevel(mentionPct)} style={{width: mentionPct + '%'}} /></Card>
             <Text type="statusbar-value">{mentionPct}% · {mentions}/{maxMentions}</Text>
           </Card>
         </Card>
@@ -140,8 +140,8 @@ export default function StatusBar({online, model, snapshot, onRefresh}) {
 
       <Card variant="statusbar-spacer" />
       <Text type="statusbar-label">模型</Text>
-      <Text type="statusbar-value">{model || '未配置'}</Text>
-      {host ? <Text type="statusbar-label">{host}</Text> : null}
+      <Text type="statusbar-value" data-statusbar-model>{model || '未配置'}</Text>
+      {host ? <Text type="statusbar-label" data-statusbar-host>{host}</Text> : null}
       <Card variant="statusbar-refresh" role="button" tabIndex={0} aria-label="刷新状态" title="刷新状态" onClick={refreshAll} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); refreshAll(); } }}>
         <Icon icon={ArrowPathIcon} size="xsm" color="secondary" />
       </Card>

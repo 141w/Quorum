@@ -3274,6 +3274,12 @@
 html, body, #root { height: 100%; margin: 0; }
 body { font-family: var(--font-family-body); font-weight: var(--fw-normal); letter-spacing: var(--tracking-ui); font-size: 13px; color: CanvasText; background: Canvas; overflow: hidden; -webkit-font-smoothing: antialiased; }
 html[data-shell="1"], html[data-shell="1"] body, html[data-shell="1"] #root { background: transparent; }
+/* macOS Electron hiddenInset traffic lights sit at x=16..68, y=16..28 inside the 44px topbar (cy=22, aligned with stage-head pills). */
+html[data-shell="1"] [data-variant="sidebar-topbar"],
+html[data-shell="1"] [data-variant="sidebar-topbar-rail"] {
+  padding-inline-start: 80px !important;
+  --astryx-card-padding-inline-start: 80px !important;
+}
 html[data-skin="midnight"] #root, html[data-skin="midnight"] #root *, html[data-skin="midnight"] [data-astryx-theme] { color-scheme: dark; }
 html[data-skin="daylight"] #root, html[data-skin="daylight"] #root *, html[data-skin="daylight"] [data-astryx-theme] { color-scheme: light; }
 button, input, textarea { font: inherit; color: inherit; }
@@ -3332,7 +3338,7 @@ input::placeholder, textarea::placeholder { color: var(--color-text-disabled); o
   background-color: color-mix(in srgb, var(--quorum-sidebar-fg) 10%, transparent);
 }
 [data-variant="sidebar-section-actions"] {
-  opacity: 0.35;
+  opacity: 0.65;
   transition: opacity 120ms ease;
 }
 [data-variant="sidebar-section-row"]:hover [data-variant="sidebar-section-actions"],
@@ -3342,6 +3348,229 @@ input::placeholder, textarea::placeholder { color: var(--color-text-disabled); o
 [data-variant="foot-icon-btn"]:hover,
 [data-variant="foot-icon-btn-active"]:hover {
   background-color: color-mix(in srgb, var(--quorum-sidebar-fg) 10%, transparent);
+}
+
+/* Orca-style shell card framing: unified left chrome + inset rounded main pane (no duplicate vertical seam). */
+[data-testid="sidebar"][data-state="expanded"] {
+  background-color: transparent !important;
+  backdrop-filter: none !important;
+  border-inline-end: 0 !important;
+}
+[data-testid="sidebar"][data-state="expanded"] [data-variant="sidebar-toolrail"]::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  right: 0;
+  bottom: 8px;
+  width: 1px;
+  background-color: var(--quorum-sidebar-border);
+  pointer-events: none;
+}
+
+/* Rail collapse: keep the top 44px header strip on the unified frame with the rounded card starting right below it (Orca cardBelowHeader). */
+[data-testid="sidebar"] [data-collapsed="true"] {
+  display: none !important;
+}
+[data-testid="sidebar"][data-state="rail"] {
+  overflow: visible !important;
+  z-index: 25 !important;
+  background-color: transparent !important;
+  backdrop-filter: none !important;
+  border-inline-end: 0 !important;
+}
+[data-testid="sidebar"][data-state="rail"] [data-variant="sidebar-body-row"] {
+  margin-top: 44px;
+  background-color: transparent;
+  border-inline-end: 0;
+}
+[data-testid="sidebar"][data-state="rail"] [data-variant="sidebar-toolrail"] {
+  width: 100%;
+  min-width: 0;
+  flex: 1 1 auto;
+  border-inline-end: 0;
+}
+[data-testid="sidebar"][data-state="rail"] [data-variant="sidebar-tool"],
+[data-testid="sidebar"][data-state="rail"] [data-variant="sidebar-tool-active"] {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+}
+[data-rail="1"] [data-variant="app-main"] {
+  margin-top: 44px !important;
+  padding-top: 0 !important;
+  border-top: 1px solid var(--quorum-sidebar-border) !important;
+  border-radius: 10px !important;
+}
+[data-rail="1"] [data-variant="group-unread-bar"],
+[data-rail="1"] [data-variant="group-unread-bar-hover"] {
+  top: 56px;
+}
+
+/* Hover copy affordance on chat bubbles (zero resting layout shift). */
+[data-variant="bubble-copy"],
+[data-variant="bubble-copy-user"] {
+  opacity: 0;
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+[data-variant="bubble-wrap"]:hover [data-variant="bubble-copy"],
+[data-variant="bubble-wrap"]:hover [data-variant="bubble-copy-user"],
+[data-variant="bubble-wrap"]:focus-within [data-variant="bubble-copy"],
+[data-variant="bubble-wrap"]:focus-within [data-variant="bubble-copy-user"],
+[data-variant="bubble-copy"][data-copied="1"],
+[data-variant="bubble-copy-user"][data-copied="1"] {
+  opacity: 1;
+}
+[data-variant="bubble-copy"]:hover,
+[data-variant="bubble-copy-user"]:hover {
+  background-color: var(--quorum-raised) !important;
+  color: var(--color-text-primary);
+}
+
+/* Scoped pill styling for the sidebar search input so global size="sm" TextInputs stay clean. */
+[data-variant="sidebar-search-wrap"] .astryx-text-input-control,
+[data-variant="sidebar-search-wrap"] input {
+  border-radius: 9999px;
+  border: 0;
+  padding-inline-start: 30px;
+  padding-inline-end: 10px;
+  margin: 0;
+  background-color: var(--color-background-muted);
+}
+[data-variant="sidebar-search-wrap"] .astryx-text-input {
+  border-radius: 9999px;
+  border: 0;
+  padding-inline-start: 30px;
+  padding-inline-end: 10px;
+  margin: 0;
+  background-color: var(--color-background-muted);
+}
+#sidebarSearch {
+  min-width: 0;
+  background: transparent;
+  padding-inline-start: 0;
+}
+
+/* Markdown lists & tables inside chat bubbles (overrides @layer reset). */
+ul.md-list {
+  list-style: disc;
+  margin: 6px 0;
+  padding-inline-start: 20px;
+}
+ol.md-list {
+  list-style: decimal;
+  margin: 6px 0;
+  padding-inline-start: 20px;
+}
+.md-list li {
+  margin: 3px 0;
+  line-height: 1.55;
+}
+.md-table {
+  border-collapse: collapse;
+  margin: 8px 0;
+  font-size: 12px;
+  width: 100%;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+}
+.md-table th,
+.md-table td {
+  border: 1px solid var(--color-border);
+  padding: 6px 10px;
+  text-align: start;
+  line-height: 1.45;
+  vertical-align: top;
+}
+.md-table th {
+  background: color-mix(in srgb, var(--color-text-primary) 6%, transparent);
+  font-weight: 600;
+}
+.md-p:last-child {
+  margin-bottom: 0;
+}
+
+/* Dark-mode legibility for pure-black transparent brand marks (Pi, Codex/ChatGPT). */
+html[data-skin="midnight"] img[src*="pi.png"],
+html[data-skin="midnight"] img[src*="chatgpt.png"] {
+  filter: invert(1);
+  opacity: 0.92;
+}
+[data-variant="member-face"] img[src*="pi.png"] {
+  transform: scale(0.58);
+  border-radius: 2px;
+}
+[data-variant="msg-avatar"] img[src*="pi.png"],
+[data-variant="agent-menu-avatar"] img[src*="pi.png"] {
+  transform: scale(0.76);
+}
+
+/* Keep Astryx Dialog / AlertDialog opaque (quorum-theme sets --color-background-surface translucent for cards). */
+.astryx-dialog {
+  background-color: var(--color-background-popover) !important;
+}
+
+/* Subtle interactive hover states across controls. */
+[data-variant="sidebar-tool"]:hover {
+  background-color: color-mix(in srgb, var(--quorum-sidebar-fg) 6%, transparent);
+  color: var(--quorum-sidebar-fg);
+}
+[data-variant="sidebar-chrome-btn"]:hover {
+  background-color: color-mix(in srgb, var(--quorum-sidebar-fg) 8%, transparent);
+}
+[data-variant="sidebar-tool-active"]:hover {
+  background-color: color-mix(in srgb, var(--quorum-sidebar-fg) 14%, transparent);
+}
+[data-variant="workspace-agent-row"]:hover,
+[data-variant="workspace-project-toggle"]:hover,
+[data-variant="workspace-card-toggle"]:hover,
+[data-variant="workspace-new-session"]:hover,
+[data-variant="workspace-view-agent"]:hover,
+[data-variant="workspace-project-add"]:hover,
+[data-variant="notification-clear"]:hover,
+[data-variant="model-menu-close"]:hover,
+[data-variant="model-menu-manage"]:hover,
+[data-variant="agent-menu-row"]:hover,
+[data-variant="agent-menu-action"]:hover,
+[data-variant="statusbar-refresh"]:hover,
+[data-variant="statusbar-usage-trigger"]:hover,
+[data-variant="plus-item"]:hover {
+  background-color: var(--quorum-panel-hover);
+}
+[data-variant="head-pill"]:hover {
+  background-color: var(--quorum-raised) !important;
+}
+[data-variant="head-pill"]:hover [data-variant="head-chev"] {
+  opacity: 1;
+}
+[data-variant="ctl-pill"]:hover {
+  background-color: var(--quorum-raised) !important;
+  color: var(--color-text-primary) !important;
+}
+[data-variant="settings-skin-item"]:hover {
+  color: var(--color-text-primary);
+}
+[data-variant="notification-panel"] .astryx-item:hover {
+  background-color: var(--quorum-panel-hover);
+}
+
+/* Keyboard-only focus rings matching F12 focus-modality contract. */
+html[data-focus-modality="key"] [role="button"]:focus-visible,
+html[data-focus-modality="key"] button:focus-visible,
+html[data-focus-modality="key"] a:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* Keep StatusBar readable and unclipped at narrower desktop window widths. */
+@media (max-width: 1080px) {
+  [data-statusbar-host] {
+    display: none;
+  }
+}
+[data-statusbar-model] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /* 让玻璃透出桌面：侧栏背景层不再被实色 body 盖住 */
 html[data-skin="daylight"] body,

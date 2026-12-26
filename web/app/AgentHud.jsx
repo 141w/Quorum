@@ -65,7 +65,7 @@ export default function AgentHud({agent, rail = false, label}) {
         width: metrics.size + 'px',
         height: metrics.size + 'px',
         flex: 'none',
-        marginInlineEnd: rail ? 0 : 10,
+        marginInlineEnd: rail ? 0 : 8,
         borderRadius: '50%',
         display: 'flex',
         alignItems: 'center',

@@ -656,8 +656,8 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                   {installedTerminals.length === 0 ? <option value="">未检测到已安装终端</option> : null}
                   {installedTerminals.map((terminal) => <option key={terminal.id} value={terminal.id}>{terminal.name || terminal.id}</option>)}
                 </NativeSelect>
-                <ClickableCard label="重新扫描" variant="settings-ctl" onClick={() => void scanHosts()}>重新扫描</ClickableCard>
-                {terminalStatus ? <Text type="settings-status" color="primary" role="status">{terminalStatus}</Text> : null}
+                <ClickableCard label="重新扫描" variant="settings-ctl" hoverVariant="settings-ctl-hover" onClick={() => void scanHosts()}>重新扫描</ClickableCard>
+                {terminalStatus && installedTerminals.length > 0 ? <Text type="settings-status" color="primary" role="status">{terminalStatus}</Text> : null}
               </Card>
             </Section>
 
@@ -712,9 +712,11 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
 
             <Section title="群主行为" hidden={tab !== 'model'}>
               <Card variant="settings-row">
-                <Text as="label" htmlFor="quorumEnabled" type="settings-label" color="primary">启用群主</Text>
-                <NativeCheckbox id="quorumEnabled" label="启用群主" checked={Boolean(quorumEnabled)} onChange={(e) => void saveQuorum({ enabled: e.target.checked })} />
-                <Text type="settings-hint" color="secondary">关闭后 @成员 仍可直接派发，只是不再自动巡检</Text>
+                <Text as="label" htmlFor="quorumEnabled" type="settings-check-label" color="primary">
+                  <NativeCheckbox id="quorumEnabled" label="启用群主" checked={Boolean(quorumEnabled)} onChange={(e) => void saveQuorum({ enabled: e.target.checked })} />
+                  <span>启用群主</span>
+                </Text>
+                <Text type="settings-inline-hint" color="secondary">关闭后 @成员 仍可直接派发，只是不再自动巡检</Text>
               </Card>
               <Card variant="settings-row">
                 <Text as="label" htmlFor="quorumMode" type="settings-label" color="primary">运行模式</Text>
@@ -726,14 +728,13 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
               <Card variant="settings-row">
                 <Text as="label" htmlFor="maxReviews" type="settings-label" color="primary">巡检配额</Text>
                 <NativeInput id="maxReviews" label="巡检配额" type="number" min="1" max="120" value={maxReviews} onChange={(e) => setMaxReviews(e.target.value)} onBlur={(e) => void saveQuorum({ maxReviewsPerHour: Number(e.target.value) })} />
-                <Text type="settings-hint" color="secondary">次 / 小时</Text>
+                <Text type="settings-inline-hint" color="secondary">次 / 小时</Text>
               </Card>
               <Card variant="settings-row">
                 <Text as="label" htmlFor="maxMentions" type="settings-label" color="primary">@提及配额</Text>
                 <NativeInput id="maxMentions" label="@提及配额" type="number" min="1" max="300" value={maxMentions} onChange={(e) => setMaxMentions(e.target.value)} onBlur={(e) => void saveQuorum({ maxMentionsPerHour: Number(e.target.value) })} />
-                <Text type="settings-hint" color="secondary">次 / 小时（与巡检独立）</Text>
+                <Text type="settings-inline-hint" color="secondary">次 / 小时（与巡检独立）</Text>
               </Card>
-              {status ? <Text as="p" type="settings-inline-status" color={statusTone(status) === 'error' ? 'error' : statusTone(status) === 'ok' ? 'success' : 'secondary'} {...toneAria(statusTone(status))}>{status}</Text> : null}
             </Section>
 
             <Section title="群主 Quorum 与模型" hidden={tab !== 'model'}>
@@ -748,10 +749,10 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                       <Card variant={provider.configured ? 'settings-provider-dot-ok' : 'settings-provider-dot'} />
                       <Text type="settings-provider-name" color="primary">{provider.displayName || provider.id}</Text>
                       <Text type={'settings-badge-' + (provider.kind || 'custom')} color={provider.kind === 'builtin' ? 'accent' : provider.kind === 'third-party' ? 'warning' : 'disabled'}>{KIND_LABEL[provider.kind] || '自定义'}</Text>
-                      {provider.active ? <Text type="settings-hint" color="secondary">当前</Text> : null}
+                      {provider.active ? <Text type="settings-inline-hint" color="secondary">当前</Text> : null}
                       <Card variant="settings-spacer" />
-                      <ClickableCard label="编辑" variant="settings-ctl" onClick={() => startEditProvider(provider)}>编辑</ClickableCard>
-                      <ClickableCard label="删除" variant="settings-ctl-danger" onClick={() => void deleteProvider(provider)}>删除</ClickableCard>
+                      <ClickableCard label="编辑" variant="settings-ctl" hoverVariant="settings-ctl-hover" onClick={() => startEditProvider(provider)}>编辑</ClickableCard>
+                      <ClickableCard label="删除" variant="settings-ctl-danger" hoverVariant="settings-ctl-danger-hover" onClick={() => void deleteProvider(provider)}>删除</ClickableCard>
                     </Card>
                   ))}
                   {!providers.length ? <Text type="settings-hint" color="secondary">还没有模型提供商。</Text> : null}
@@ -846,7 +847,9 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                     <ClickableCard label="保存限制" variant="settings-ctl" onClick={() => void saveLimits()}>保存限制</ClickableCard>
                   </Card>
                 </>
-              ) : null}
+              ) : (
+                <Text type="settings-hint" color="secondary">暂未读取到运行限制配置，连接 Hub 后重试。</Text>
+              )}
             </Section>
 
             <Section title="清理历史数据" hidden={tab !== 'general'}>
@@ -858,24 +861,27 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 ['purgeDelegations', '委派记录', 'delegations'],
               ].map(([id, label, key]) => (
                 <Card variant="settings-row" key={id}>
-                  <Text as="label" htmlFor={id} type="settings-label" color="primary">{label}</Text>
-                  <NativeCheckbox id={id} label={label} checked={purgeScope[key]} onChange={(e) => setPurgeScope({...purgeScope, [key]: e.target.checked})} />
+                  <Text as="label" htmlFor={id} type="settings-check-label" color="primary">
+                    <NativeCheckbox id={id} label={label} checked={purgeScope[key]} onChange={(e) => setPurgeScope({...purgeScope, [key]: e.target.checked})} />
+                    <span>{label}</span>
+                  </Text>
                 </Card>
               ))}
               <Card variant="settings-row">
-                <ClickableCard label="清理选中的数据" variant="settings-ctl" onClick={() => void purgeSelected()}>清理选中的数据</ClickableCard>
+                <ClickableCard label="清理选中的数据" variant="settings-ctl" hoverVariant="settings-ctl-hover" onClick={() => void purgeSelected()}>清理选中的数据</ClickableCard>
               </Card>
-              {status ? <Text as="p" type="settings-inline-status" color={statusTone(status) === 'error' ? 'error' : statusTone(status) === 'ok' ? 'success' : 'secondary'} {...toneAria(statusTone(status))}>{status}</Text> : null}
             </Section>
 
             <Section title={null} hidden={tab !== 'general'} danger>
               <Card variant="settings-danger-row">
                 <Heading level={2} type="settings-row-title" accessibilityLevel={2} color="error">恢复出厂设置</Heading>
-                <ClickableCard label="恢复出厂设置" variant="settings-ctl-danger" onClick={() => void reset()}>恢复出厂设置</ClickableCard>
+                <ClickableCard label="恢复出厂设置" variant="settings-ctl-danger" hoverVariant="settings-ctl-danger-hover" onClick={() => void reset()}>恢复出厂设置</ClickableCard>
               </Card>
               <Card variant="settings-row">
-                <Text as="label" htmlFor="keepAgents" type="settings-label" color="primary">保留已添加的 Agent</Text>
-                <NativeCheckbox id="keepAgents" label="保留已添加的 Agent" checked={keepAgentsOnReset} onChange={(e) => setKeepAgentsOnReset(e.target.checked)} />
+                <Text as="label" htmlFor="keepAgents" type="settings-check-label" color="primary">
+                  <NativeCheckbox id="keepAgents" label="保留已添加的 Agent" checked={keepAgentsOnReset} onChange={(e) => setKeepAgentsOnReset(e.target.checked)} />
+                  <span>保留已添加的 Agent</span>
+                </Text>
               </Card>
             </Section>
           </Card>

@@ -194,7 +194,7 @@
       id:'quorum', display_name:'Quorum 会诊群', runtime:'quorum', role:'quorum',
       wake_mode:'consult', state: snap && snap.hub && snap.hub.quorum_running ? 'busy' : 'idle',
       open_threads: openThreads,
-      last_thread_title: '联合会诊 · ' + openThreads + ' 个进行中',
+      last_thread_title: openThreads + ' 个进行中',
       snapshot: snap,
     };
     const grouped = new Map();

@@ -799,6 +799,8 @@ export default function App({skin, setSkin}) {
   async function handleProjectViewChange(next) {
     // 进入/离开项目视图都清掉工作区窗格：否则返回会话后主区仍显示 workspaceMessages。
     if (native) await closeNativeView();
+    setSettingsOpen(false);
+    setMarketOpen(false);
     setWorkspacePane(null);
     setSelected('quorum');
     writeLastView('quorum');
@@ -908,11 +910,13 @@ export default function App({skin, setSkin}) {
   return (
     <Card variant="app-shell">
       <Card variant="app-backdrop" aria-hidden="true" />
-      <Card variant="app-body">
+      <Card variant="app-body" data-rail={size < 168 ? '1' : '0'}>
       <Sidebar
         quorum={omb.quorum}
         members={omb.members}
         selected={settingsOpen || marketOpen ? '' : selected}
+        settingsOpen={settingsOpen}
+        marketOpen={marketOpen}
         onSelect={selectAgent}
         onQuorum={selectQuorum}
         // Sidebar 接收的 prop 名是 onSettings；这里写成 onOpenSettings 会让

@@ -40,11 +40,12 @@ function ClickableCard({label, role = 'button', variant, hoverVariant, isDisable
 }
 
 const marketCtlStyle = {
-  height: '36px', borderRadius: '9999px', background: 'var(--quorum-composer)',
+  height: '34px', borderRadius: '9999px', background: 'var(--quorum-composer)',
   border: '0.5px solid var(--color-border)', color: 'var(--color-text-secondary)',
-  fontSize: '13px', fontWeight: 415, lineHeight: '19.5px', letterSpacing: 'normal',
-  display: 'inline-flex', alignItems: 'center', justifyContent: 'flex-start', gap: '8px',
-  padding: '0 12px', cursor: 'pointer', fontFamily: 'inherit', boxSizing: 'border-box',
+  fontSize: '13px', fontWeight: 415, lineHeight: '19px', letterSpacing: 'normal',
+  display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px',
+  padding: '0 14px', cursor: 'pointer', fontFamily: 'inherit', boxSizing: 'border-box',
+  whiteSpace: 'nowrap', flexShrink: 0,
 };
 const marketCtlHoverStyle = {...marketCtlStyle, background: 'var(--quorum-raised)', color: 'var(--color-text-primary)'};
 function NativeMarketButton({label, isDisabled = false, onClick, children}) {
@@ -172,17 +173,17 @@ export default function PluginMarketView({ onBack }) {
                   <Card variant="market-card-row">
                     <Text type="market-card-title" color="primary">{plugin.displayName || plugin.id}</Text>
                     <Text type="market-version" color="disabled">{plugin.version}</Text>
-                    {plugin.rating ? <Text type="settings-hint" color="disabled">★ {Number(plugin.rating).toFixed(1)} ({plugin.ratingCount || 0})</Text> : null}
+                    {plugin.rating ? <Text type="market-rating" color="secondary">★ {Number(plugin.rating).toFixed(1)} ({plugin.ratingCount || 0})</Text> : null}
                   </Card>
-                  <Text type="settings-hint" color="disabled">{plugin.description || plugin.id + ' · ' + plugin.runtime}</Text>
+                  <Text type="market-card-desc" color="secondary">{plugin.description || plugin.id + ' · ' + plugin.runtime}</Text>
                   <Card variant="market-card-row">
                     {isInstalled ? (
                       <Text type="market-installed" color="success">已安装</Text>
                     ) : (
                       <NativeMarketButton label={'安装 ' + plugin.id} isDisabled={Boolean(busy)} onClick={() => void install(plugin)}>{busy === plugin.id ? '安装中…' : '安装'}</NativeMarketButton>
                     )}
-                    <Text type="settings-hint" color="disabled">agent-hub plugin install {plugin.id}</Text>
                   </Card>
+                  <Text type="market-card-cmd" color="disabled">agent-hub plugin install {plugin.id}</Text>
                 </Card>
               </Card>
             );
@@ -191,8 +192,8 @@ export default function PluginMarketView({ onBack }) {
       ) : (
         <Card variant="market-empty">
           <Icon icon={PuzzlePieceIcon} size="lg" />
-          <Text type="market-empty-title" color="primary">没有匹配的插件</Text>
-          <Text type="settings-hint" color="disabled">换一个关键词，或先运行 agent-hub plugin index &lt;url&gt;。</Text>
+          <Text type="market-empty-title" color="primary">{plugins.length === 0 ? '尚未加载插件索引' : '没有匹配的插件'}</Text>
+          <Text type="market-card-desc" color="secondary">{plugins.length === 0 ? '在上方填入插件索引地址并点击「加载索引」，或运行 agent-hub plugin index <url>。' : '换一个关键词，或清空搜索框查看全部插件。'}</Text>
         </Card>
       )}
     </Card>

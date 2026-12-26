@@ -76,8 +76,17 @@ function NewSessionRow({group, onOpenWorkspace}) {
  *   4. Agent 行（状态点 + 任务 + 模型 + 时间）
  * Quorum 没有 git worktree，卡片层用「运行时（runtime）」聚合，代表同一目录下的一个工作区。
  */
+const TREE_COLLAPSED_KEY = 'quorum.omb.treeCollapsed';
+
+function readTreeCollapsed() {
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(TREE_COLLAPSED_KEY) || '{}');
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  } catch { return {}; }
+}
+
 export default function WorkspaceTree({agents = [], workspaces = [], quorum, selected, selectedWorkspaceId, onOpenWorkspace, onViewAgent, onCreateWorkspace}) {
-  const [collapsed, setCollapsed] = useState({});
+  const [collapsed, setCollapsed] = useState(readTreeCollapsed);
   const quorumAgent = useMemo(() => ({id: 'quorum', display_name: quorum?.display_name || quorum?.name || 'Quorum', runtime: 'quorum', state: 'idle', cwd: ''}), [quorum]);
   const projects = useMemo(() => {
     const map = new Map();
@@ -138,7 +147,11 @@ export default function WorkspaceTree({agents = [], workspaces = [], quorum, sel
     return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
   }, [agents, workspaces]);
   if (!projects.length) return null;
-  const toggle = (key) => setCollapsed((prev) => ({...prev, [key]: !prev[key]}));
+  const toggle = (key) => setCollapsed((prev) => {
+    const next = {...prev, [key]: !prev[key]};
+    try { window.localStorage.setItem(TREE_COLLAPSED_KEY, JSON.stringify(next)); } catch { /* 隐私模式忽略 */ }
+    return next;
+  });
 
   return (
     <Card variant="workspace-tree" role="tree" aria-label="项目">
