@@ -102,9 +102,10 @@ jobs:
           assert.equal((matrix.match(/HUSKY: '0'/g) || []).length, 3, 'portable/installer/macos 三个 job 都须 HUSKY=0');
           assert.equal((matrix.match(/^\s+- name: Build status sidecar$/gm) || []).length, 2, 'portable/installer job 都须先 build:status');
           assert.equal((matrix.match(/QUORUM_REQUIRE_STATUS: '1'/g) || []).length, 3, 'portable/installer/macos 打包须强制 QUORUM_REQUIRE_STATUS');
-          assert.match(matrix, /Require status sidecar in portable package[\s\S]*?quorum-status[\s\S]*?test -s "\$VERSION"/);
-          assert.match(matrix, /Require status sidecar in installer package[\s\S]*?statusStaged[\s\S]*?test -s "\$UNPACKED\/resources\/app\.asar\.unpacked\/bin\/version\.txt"/);
-          assert.match(matrix, /Verify macOS bundle[\s\S]*?quorum-status[\s\S]*?test -s "\$APP\/Contents\/Resources\/app\.asar\.unpacked\/bin\/version\.txt"/);
+          assert.match(matrix, /Require status sidecar in portable package[\s\S]*?quorum-status[\s\S]*?test -s "\$VERSION"[\s\S]*?head -n 1 "\$VERSION"[\s\S]*?= "\$EXPECTED"/);
+          assert.match(matrix, /Require status sidecar in installer package[\s\S]*?statusStaged[\s\S]*?test -s "\$FILE"[\s\S]*?head -n 1 "\$FILE"[\s\S]*?= "\$EXPECTED"/);
+          assert.match(matrix, /Verify macOS bundle[\s\S]*?quorum-status[\s\S]*?test -s "\$FILE"[\s\S]*?head -n 1 "\$FILE"[\s\S]*?= "\$EXPECTED"/);
+          assert.equal((matrix.match(/EXPECTED="quorum-status \$\(node -p "require\('\.\/package\.json'\)\.version"\)"/g) || []).length, 3, 'portable/installer/macos 须按当前根包版本校验 version.txt 首行');
           assert.ok(!matrix.includes('npm run build:pi'), 'package-matrix 不应再走 build:pi 的 npm install');
           assert.ok(matrix.includes('npm run check:installer -- --targets'), 'installer job 仍须验收安装包');
           assert.ok(!matrix.includes('Silent install and verify Windows app'), 'Windows 静默安装只由 check:installer 执行一次');
@@ -143,9 +144,14 @@ jobs:
           assert.match(statusClient, /QUORUM_STATUS_BIN_DIR[\s\S]*?process\.platform === 'win32' \? 'quorum-status\.exe' : 'quorum-status'/);
           const stageScript = read('shell/scripts/stage-app.cjs');
           assert.match(stageScript, /versionStaged/);
-          assert.match(stageScript, /expectedVersionLine = 'quorum-status ' \+ pkg\.version/);
-          assert.match(stageScript, /requireStatus && firstVersionLine !== expectedVersionLine/);
+          assert.match(stageScript, /expectedLine = 'quorum-status ' \+ expectedVersion/);
+          assert.match(stageScript, /requireStatus && firstLine !== expectedLine/);
+          assert.match(stageScript, /stageStatusVersion\(versionFile, binDir, \{ requireStatus, expectedVersion: pkg\.version \}\)/);
+          assert.match(stageScript, /module\.exports = \{[^}]*stageStatusVersion/);
           const app = read('shell/scripts/package-app.cjs');
+          assert.match(app, /QUORUM_REQUIRE_STATUS === '1'/);
+          assert.match(app, /readFileSync\(join\(repoRoot, 'package\.json'\)/);
+          assert.match(app, /stageStatusVersion\(versionFile, binDir, \{ requireStatus, expectedVersion: rootPkg\.version \}\)/);
           assert.match(app, /QUORUM_REQUIRE_STATUS === '1'[\s\S]*?bin', 'version\.txt'/);
           const portable = read('shell/scripts/package-portable.cjs');
           assert.match(portable, /QUORUM_REQUIRE_STATUS === '1'/);
@@ -155,6 +161,9 @@ jobs:
           const packagingTest = read('shell/scripts/packaging-test.cjs');
           assert.match(packagingTest, /stageApp\(stageOpts\)/);
           assert.match(packagingTest, /verifyPortable\(portableApp, true, 'linux'\)/);
+          assert.match(packagingTest, /platform: 'win32'/);
+          assert.match(packagingTest, /verifyPortable\(portableWin, true, 'win32'\)/);
+          assert.match(packagingTest, /stageStatusVersion\(appVersion, appBin/);
           console.log('PASS workflow and packaging regression guards');
           NODE
 

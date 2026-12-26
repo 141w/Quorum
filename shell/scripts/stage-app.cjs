@@ -29,6 +29,20 @@ function assertPackageTarget(platform, arch) {
   }
 }
 
+/** 校验 version.txt 首行（trim 后为当前版本）并暂存；严格通道缺/空/过期即抛错。 */
+function stageStatusVersion(versionFile, binDir, { requireStatus = false, expectedVersion } = {}) {
+  const expectedLine = 'quorum-status ' + expectedVersion;
+  const firstLine = existsSync(versionFile)
+    ? (readFileSync(versionFile, 'utf8').split(/\r?\n/)[0]?.trim() || '')
+    : '';
+  if (requireStatus && firstLine !== expectedLine) {
+    throw new Error('缺少或过期的 status version.txt（期望首行 ' + expectedLine + '）：' + versionFile + '，先跑 npm run build:status');
+  }
+  if (firstLine !== expectedLine) return false;
+  cpSync(versionFile, join(binDir, 'version.txt'));
+  return true;
+}
+
 /** shellRoot/repoRoot 可注入以便测试用最小 fixture 执行 staging，不改真实仓库。 */
 function stageApp({ platform, arch, out, requireStatus = false, shellRoot: shellDir = shellRoot, repoRoot: repoDir = repoRoot }) {
   assertPackageTarget(platform, arch);
@@ -80,18 +94,9 @@ function stageApp({ platform, arch, out, requireStatus = false, shellRoot: shell
       if (platform === 'win32') cpSync(statusBin, join(binDir, 'quorum-status'));
       statusStaged = true;
       const versionFile = join(repoDir, 'dist', 'status', 'version.txt');
-      const versionContents = existsSync(versionFile) ? readFileSync(versionFile, 'utf8') : '';
-      const firstVersionLine = versionContents.split(/\r?\n/)[0]?.trim() || '';
-      const expectedVersionLine = 'quorum-status ' + pkg.version;
       // 空首行会让壳静默跳过版本校验，旧版本则只能在运行时告警；
       // versionStaged 必须在首行与当前包版本一致时才为真，发布通道缺/错即 fail closed。
-      if (requireStatus && firstVersionLine !== expectedVersionLine) {
-        throw new Error('缺少或过期的 status version.txt（期望首行 ' + expectedVersionLine + '）：' + versionFile + '，先跑 npm run build:status');
-      }
-      if (firstVersionLine === expectedVersionLine) {
-        cpSync(versionFile, join(binDir, 'version.txt'));
-        versionStaged = true;
-      }
+      versionStaged = stageStatusVersion(versionFile, binDir, { requireStatus, expectedVersion: pkg.version });
     } else if (requireStatus) {
       throw new Error('缺少 ' + statusBin + '，先跑 npm run build:status');
     } else {
@@ -119,4 +124,4 @@ function stageApp({ platform, arch, out, requireStatus = false, shellRoot: shell
   }
 }
 
-module.exports = { stageApp, shellRoot, repoRoot, PRODUCT_NAME, pkgJson, numericBuildVersion, assertPackageTarget };
+module.exports = { stageApp, shellRoot, repoRoot, PRODUCT_NAME, pkgJson, numericBuildVersion, assertPackageTarget, stageStatusVersion };

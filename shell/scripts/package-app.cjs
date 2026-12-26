@@ -9,7 +9,7 @@ const { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } = r
 const { join, resolve } = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { createDmg } = require('./dmg-lib.cjs');
-const { numericBuildVersion } = require('./stage-app.cjs');
+const { numericBuildVersion, stageStatusVersion } = require('./stage-app.cjs');
 
 const shellRoot = resolve(__dirname, '..');
 const repoRoot = resolve(shellRoot, '..');
@@ -163,12 +163,14 @@ if (!existsSync(statusBin)) {
 const binDir = join(stage, 'bin');
 mkdirSync(binDir, { recursive: true });
 cpSync(statusBin, join(binDir, 'quorum-status'));
+// macOS .app 不走 stageApp，但必须遵守同一版本合同：非空首行 trim 后等于根包版本。
+// 空/旧首行会让壳静默跳过或误报版本校验，属于与缺 sidecar 同级的降级。
 const versionFile = join(repoRoot, 'dist', 'status', 'version.txt');
-if (existsSync(versionFile)) cpSync(versionFile, join(binDir, 'version.txt'));
-// QUORUM_REQUIRE_STATUS=1（发布通道）：sidecar 与 version.txt 都必须进包；
-// 缺 version.txt 会让壳静默跳过版本校验，属于同类降级。
-if (process.env.QUORUM_REQUIRE_STATUS === '1' && !existsSync(join(binDir, 'version.txt'))) {
-  console.error('QUORUM_REQUIRE_STATUS=1 但缺少 ' + versionFile + '，先跑 npm run build:status');
+const requireStatus = process.env.QUORUM_REQUIRE_STATUS === '1';
+const rootPkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'));
+const versionStaged = stageStatusVersion(versionFile, binDir, { requireStatus, expectedVersion: rootPkg.version });
+if (requireStatus && !versionStaged) {
+  console.error('QUORUM_REQUIRE_STATUS=1 但缺少或过期的 ' + versionFile + '（期望首行 quorum-status ' + rootPkg.version + '），先跑 npm run build:status');
   process.exit(1);
 }
 

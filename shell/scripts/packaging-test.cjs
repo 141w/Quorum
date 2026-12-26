@@ -5,7 +5,7 @@ const { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 
-const { stageApp, numericBuildVersion, assertPackageTarget } = require('./stage-app.cjs');
+const { stageApp, numericBuildVersion, assertPackageTarget, stageStatusVersion } = require('./stage-app.cjs');
 const stageHub = require('./hub-bundle.cjs');
 const repoRoot = resolve(__dirname, '..', '..');
 const temp = mkdtempSync(join(tmpdir(), 'quorum-packaging-test-'));
@@ -123,7 +123,33 @@ try {
     assert.equal(nonStrict.statusStaged, true);
     assert.equal(nonStrict.versionStaged, false);
   }
-  console.log('PASS stageApp fixture gates status/version pair and rejects missing, empty, stale version.txt');
+  // Windows 分支：quorum-status.exe + 无扩展名兼容副本 + versionStaged。
+  writeFileSync(join(fixtureStatus, 'quorum-status-windows-x64.exe'), 'sidecar');
+  writeFileSync(fixtureVersion, 'quorum-status 1.0.0\nlinux/x64\n');
+  const okWindows = stageApp({ ...stageOpts, platform: 'win32' });
+  assert.equal(okWindows.statusStaged, true);
+  assert.equal(okWindows.versionStaged, true);
+  assert.ok(existsSync(join(okWindows.stage, 'bin', 'quorum-status.exe')));
+  assert.ok(existsSync(join(okWindows.stage, 'bin', 'quorum-status')));
+  assert.ok(existsSync(join(okWindows.stage, 'bin', 'version.txt')));
+  rmSync(fixtureVersion);
+  assert.throws(() => stageApp({ ...stageOpts, platform: 'win32' }), /version\.txt/);
+  writeFileSync(fixtureVersion, 'quorum-status 1.0.0\nlinux/x64\n');
+  console.log('PASS stageApp fixture gates Linux/Windows sidecar, compat copy and version.txt');
+
+  // macOS .app 不走 stageApp，但共用 stageStatusVersion：空/旧首行必须拒绝，trim 后匹配才暂存。
+  const appBin = join(temp, 'app-bin');
+  mkdirSync(appBin, { recursive: true });
+  const appVersion = join(temp, 'app-version.txt');
+  for (const stale of ['', '   \n', 'quorum-status 0.9.0\nlinux/x64\n']) {
+    writeFileSync(appVersion, stale);
+    assert.throws(() => stageStatusVersion(appVersion, appBin, { requireStatus: true, expectedVersion: '1.0.0' }), /version\.txt/);
+    assert.equal(stageStatusVersion(appVersion, appBin, { requireStatus: false, expectedVersion: '1.0.0' }), false);
+  }
+  writeFileSync(appVersion, '  quorum-status 1.0.0  \r\nlinux/x64\n');
+  assert.equal(stageStatusVersion(appVersion, appBin, { requireStatus: true, expectedVersion: '1.0.0' }), true);
+  assert.ok(existsSync(join(appBin, 'version.txt')));
+  console.log('PASS stageStatusVersion rejects empty/whitespace/stale first line and accepts trimmed current version');
 
   const { verifyPortable } = require('./package-portable.cjs');
   const portableApp = join(temp, 'portable-app');
@@ -139,7 +165,20 @@ try {
   assert.throws(() => verifyPortable(portableApp, true, 'linux'), /version\.txt/);
   writeFileSync(join(portableBin, 'version.txt'), 'quorum-status 1.0.0\n');
   assert.doesNotThrow(() => verifyPortable(portableApp, true, 'linux'));
-  console.log('PASS portable verifier rejects missing or empty status version.txt');
+  const portableWin = join(temp, 'portable-win32');
+  const winBin = join(portableWin, 'resources', 'app.asar.unpacked', 'bin');
+  mkdirSync(join(portableWin, 'resources', 'hub'), { recursive: true });
+  mkdirSync(winBin, { recursive: true });
+  writeFileSync(join(portableWin, 'Quorum.exe'), 'exe');
+  writeFileSync(join(portableWin, 'resources', 'app.asar'), 'asar');
+  writeFileSync(join(portableWin, 'resources', 'hub', 'main.js'), 'hub');
+  writeFileSync(join(winBin, 'quorum-status.exe'), 'sidecar');
+  assert.throws(() => verifyPortable(portableWin, true, 'win32'), /version\.txt/);
+  writeFileSync(join(winBin, 'version.txt'), 'quorum-status 1.0.0\n');
+  assert.doesNotThrow(() => verifyPortable(portableWin, true, 'win32'));
+  assert.throws(() => verifyPortable(portableApp, true, 'win32'), /Quorum\.exe/);
+  assert.throws(() => verifyPortable(portableWin, true, 'linux'), /Quorum/);
+  console.log('PASS portable verifier enforces Linux/Windows names and status version.txt');
 
   const portableSource = readFileSync(join(__dirname, 'package-portable.cjs'), 'utf8');
   assert.match(portableSource, /result\.length === 0/);
@@ -157,12 +196,15 @@ try {
   const appSource = readFileSync(join(__dirname, 'package-app.cjs'), 'utf8');
   assert.match(appSource, /buildVersion,/);
   assert.match(appSource, /QUORUM_REQUIRE_STATUS === '1'/);
+  assert.match(appSource, /readFileSync\(join\(repoRoot, 'package\.json'\)/);
+  assert.match(appSource, /stageStatusVersion\(versionFile, binDir, \{ requireStatus, expectedVersion: rootPkg\.version \}\)/);
   assert.match(appSource, /bin', 'version\.txt'/);
   assert.doesNotMatch(appSource, /buildVersion: pkg\.version/);
   const stageSource = readFileSync(join(__dirname, 'stage-app.cjs'), 'utf8');
   assert.match(stageSource, /requireStatus/);
   assert.match(stageSource, /versionStaged/);
-  assert.match(stageSource, /requireStatus && firstVersionLine !== expectedVersionLine/);
+  assert.match(stageSource, /stageStatusVersion\(versionFile, binDir, \{ requireStatus, expectedVersion: pkg\.version \}\)/);
+  assert.match(stageSource, /module\.exports = \{[^}]*stageStatusVersion/);
   assert.match(stageSource, /web 构建产物缺少/);
   console.log('PASS packaging scripts retain artifact and metadata regressions guards');
   console.log('packaging-test: all passed');

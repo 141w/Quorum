@@ -124,6 +124,8 @@ jobs:
           VERSION="shell/dist-portable/${{ matrix.platform }}-${{ matrix.arch }}/Quorum-${{ matrix.platform }}-${{ matrix.arch }}/resources/app.asar.unpacked/bin/version.txt"
           test -f "$BIN" || test -f "$BIN.exe" || { echo "便携包缺少 status sidecar"; exit 1; }
           test -s "$VERSION" || { echo "便携包缺少或为空 status version.txt"; exit 1; }
+          EXPECTED="quorum-status $(node -p "require('./package.json').version")"
+          test "$(head -n 1 "$VERSION" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')" = "$EXPECTED" || { echo "便携包 status version.txt 首行与当前版本不一致"; exit 1; }
 
   installer:
     name: installer (${{ matrix.platform }}-${{ matrix.arch }})
@@ -200,7 +202,10 @@ jobs:
         run: |
           node -e "const fs=require('fs');const a=JSON.parse(fs.readFileSync('shell/dist-installer/${{ matrix.platform }}-${{ matrix.arch }}/artifacts.json','utf8'));if(!a.statusStaged)throw new Error('安装包缺少 status sidecar')"
           UNPACKED="${{ matrix.platform == 'linux' && 'shell/dist-installer/linux-x64/linux-unpacked' || 'shell/dist-installer/win32-x64/win-unpacked' }}"
-          test -s "$UNPACKED/resources/app.asar.unpacked/bin/version.txt" || { echo "安装包缺少或为空 status version.txt"; exit 1; }
+          FILE="$UNPACKED/resources/app.asar.unpacked/bin/version.txt"
+          test -s "$FILE" || { echo "安装包缺少或为空 status version.txt"; exit 1; }
+          EXPECTED="quorum-status $(node -p "require('./package.json').version")"
+          test "$(head -n 1 "$FILE" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')" = "$EXPECTED" || { echo "安装包 status version.txt 首行与当前版本不一致"; exit 1; }
       - name: Verify installer artifacts
         run: npm run check:installer -- --targets ${{ matrix.platform }} --dir shell/dist-installer/${{ matrix.platform }}-${{ matrix.arch }}
       - name: Packaged runtime health smoke
@@ -293,5 +298,8 @@ jobs:
           test -x "$APP/Contents/MacOS/Quorum" || { echo "缺少主程序"; exit 1; }
           test -f "$APP/Contents/Resources/hub/main.js" || { echo "缺少 hub/main.js"; exit 1; }
           test -x "$APP/Contents/Resources/app.asar.unpacked/bin/quorum-status" || { echo "缺少 status 二进制"; exit 1; }
-          test -s "$APP/Contents/Resources/app.asar.unpacked/bin/version.txt" || { echo "缺少或为空 status version.txt"; exit 1; }
+          FILE="$APP/Contents/Resources/app.asar.unpacked/bin/version.txt"
+          test -s "$FILE" || { echo "缺少或为空 status version.txt"; exit 1; }
+          EXPECTED="quorum-status $(node -p "require('./package.json').version")"
+          test "$(head -n 1 "$FILE" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')" = "$EXPECTED" || { echo "macOS 包 status version.txt 首行与当前版本不一致"; exit 1; }
           echo "macOS bundle ok"
