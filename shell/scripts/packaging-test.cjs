@@ -5,7 +5,7 @@ const { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 
-const { numericBuildVersion, assertPackageTarget } = require('./stage-app.cjs');
+const { stageApp, numericBuildVersion, assertPackageTarget } = require('./stage-app.cjs');
 const stageHub = require('./hub-bundle.cjs');
 const repoRoot = resolve(__dirname, '..', '..');
 const temp = mkdtempSync(join(tmpdir(), 'quorum-packaging-test-'));
@@ -79,9 +79,71 @@ try {
   }
   console.log('PASS portable and installer reject unsupported matrix entries');
 
+  // 可执行 fixture：在临时 repo 上跑真实 stageApp 与 verifyPortable，覆盖 sidecar/version 配对。
+  const stagedFixture = join(temp, 'stage-fixture');
+  const fixtureShell = join(stagedFixture, 'shell');
+  const fixtureWeb = join(stagedFixture, 'web');
+  const fixtureStatus = join(stagedFixture, 'dist', 'status');
+  mkdirSync(join(fixtureShell, 'dist-electron', 'main'), { recursive: true });
+  mkdirSync(join(fixtureWeb, 'dist'), { recursive: true });
+  mkdirSync(join(stagedFixture, 'scripts'), { recursive: true });
+  mkdirSync(fixtureStatus, { recursive: true });
+  writePackage(stagedFixture, { name: 'fixture-hub', version: '1.0.0', main: 'dist/main.js' });
+  writeFileSync(join(stagedFixture, 'dist', 'main.js'), 'console.log("fixture");\n');
+  writeFileSync(join(stagedFixture, 'scripts', 'build-web.mjs'), '// no-op fixture web build\n');
+  writePackage(fixtureShell, { name: 'fixture-shell', version: '1.0.0', main: 'dist-electron/main/index.js' });
+  writeFileSync(join(fixtureShell, 'dist-electron', 'main', 'index.js'), 'console.log("shell");\n');
+  writeFileSync(join(fixtureWeb, 'app.html'), '<html></html>\n');
+  writeFileSync(join(fixtureWeb, 'dist', 'app.js'), 'console.log("web");\n');
+  const fixtureVersion = join(fixtureStatus, 'version.txt');
+  const stageOpts = {
+    platform: 'linux', arch: 'x64', out: join(temp, 'stage-out'), requireStatus: true,
+    shellRoot: fixtureShell, repoRoot: stagedFixture,
+  };
+  writeFileSync(join(fixtureStatus, 'quorum-status-linux-x64'), 'sidecar');
+  writeFileSync(fixtureVersion, 'quorum-status 1.0.0\nlinux/x64\n');
+  const okStaged = stageApp(stageOpts);
+  assert.equal(okStaged.statusStaged, true);
+  assert.equal(okStaged.versionStaged, true);
+  assert.ok(existsSync(join(okStaged.stage, 'bin', 'version.txt')));
+
+  // 缺 version.txt：非严格通道允许降级但 versionStaged=false；严格通道必须抛错。
+  rmSync(fixtureVersion);
+  assert.throws(() => stageApp(stageOpts), /version\.txt/);
+  const degraded = stageApp({ ...stageOpts, requireStatus: false });
+  assert.equal(degraded.statusStaged, true);
+  assert.equal(degraded.versionStaged, false);
+  assert.equal(existsSync(join(degraded.stage, 'bin', 'version.txt')), false);
+
+  // 空首行与过期版本都不能算 versionStaged。
+  for (const stale of ['\nlinux/x64\n', 'quorum-status 0.9.0\nlinux/x64\n']) {
+    writeFileSync(fixtureVersion, stale);
+    assert.throws(() => stageApp(stageOpts), /version\.txt/);
+    const nonStrict = stageApp({ ...stageOpts, requireStatus: false });
+    assert.equal(nonStrict.statusStaged, true);
+    assert.equal(nonStrict.versionStaged, false);
+  }
+  console.log('PASS stageApp fixture gates status/version pair and rejects missing, empty, stale version.txt');
+
+  const { verifyPortable } = require('./package-portable.cjs');
+  const portableApp = join(temp, 'portable-app');
+  const portableBin = join(portableApp, 'resources', 'app.asar.unpacked', 'bin');
+  mkdirSync(join(portableApp, 'resources', 'hub'), { recursive: true });
+  mkdirSync(portableBin, { recursive: true });
+  writeFileSync(join(portableApp, 'Quorum'), 'exe');
+  writeFileSync(join(portableApp, 'resources', 'app.asar'), 'asar');
+  writeFileSync(join(portableApp, 'resources', 'hub', 'main.js'), 'hub');
+  writeFileSync(join(portableBin, 'quorum-status'), 'sidecar');
+  assert.throws(() => verifyPortable(portableApp, true, 'linux'), /version\.txt/);
+  writeFileSync(join(portableBin, 'version.txt'), '');
+  assert.throws(() => verifyPortable(portableApp, true, 'linux'), /version\.txt/);
+  writeFileSync(join(portableBin, 'version.txt'), 'quorum-status 1.0.0\n');
+  assert.doesNotThrow(() => verifyPortable(portableApp, true, 'linux'));
+  console.log('PASS portable verifier rejects missing or empty status version.txt');
+
   const portableSource = readFileSync(join(__dirname, 'package-portable.cjs'), 'utf8');
   assert.match(portableSource, /result\.length === 0/);
-  assert.match(portableSource, /verifyPortable\(appPath, statusStaged\)/);
+  assert.match(portableSource, /verifyPortable\(appPath, statusStaged, platform\)/);
   assert.match(portableSource, /rmSync\(out, \{ recursive: true, force: true \}\)/);
   assert.match(portableSource, /QUORUM_REQUIRE_STATUS === '1'/);
   assert.match(portableSource, /requireStatus[\s\S]*?statusStaged[\s\S]*?versionStaged[\s\S]*?release packaging requires the status sidecar and version\.txt/);
@@ -100,7 +162,7 @@ try {
   const stageSource = readFileSync(join(__dirname, 'stage-app.cjs'), 'utf8');
   assert.match(stageSource, /requireStatus/);
   assert.match(stageSource, /versionStaged/);
-  assert.match(stageSource, /requireStatus && !versionStaged/);
+  assert.match(stageSource, /requireStatus && firstVersionLine !== expectedVersionLine/);
   assert.match(stageSource, /web 构建产物缺少/);
   console.log('PASS packaging scripts retain artifact and metadata regressions guards');
   console.log('packaging-test: all passed');

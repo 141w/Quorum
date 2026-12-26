@@ -13,8 +13,8 @@ const WEB_WHITELIST = ['app.html', 'dist', 'omb-data.js', 'omb-brand.js', 'omb-m
 const SUPPORTED_PLATFORMS = new Set(['darwin', 'linux', 'win32']);
 const SUPPORTED_ARCHES = new Set(['x64', 'arm64']);
 
-function pkgJson() {
-  return JSON.parse(readFileSync(join(shellRoot, 'package.json'), 'utf8'));
+function pkgJson(root = shellRoot) {
+  return JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 }
 
 function numericBuildVersion(version) {
@@ -29,26 +29,27 @@ function assertPackageTarget(platform, arch) {
   }
 }
 
-function stageApp({ platform, arch, out, requireStatus = false }) {
+/** shellRoot/repoRoot 可注入以便测试用最小 fixture 执行 staging，不改真实仓库。 */
+function stageApp({ platform, arch, out, requireStatus = false, shellRoot: shellDir = shellRoot, repoRoot: repoDir = repoRoot }) {
   assertPackageTarget(platform, arch);
-  const pkg = pkgJson();
+  const pkg = pkgJson(shellDir);
   const stage = join(out, 'stage');
   rmSync(out, { recursive: true, force: true });
   try {
     mkdirSync(join(stage, 'node_modules'), { recursive: true });
 
-    if (!existsSync(join(shellRoot, 'dist-electron', 'main', 'index.js'))) {
+    if (!existsSync(join(shellDir, 'dist-electron', 'main', 'index.js'))) {
       throw new Error('缺少 shell/dist-electron/main/index.js，先跑 npm --prefix shell run build');
     }
-    cpSync(join(shellRoot, 'dist-electron'), join(stage, 'dist-electron'), { recursive: true });
+    cpSync(join(shellDir, 'dist-electron'), join(stage, 'dist-electron'), { recursive: true });
 
-    const webBuild = spawnSync(process.execPath, [join(repoRoot, 'scripts', 'build-web.mjs')], { cwd: repoRoot, stdio: 'inherit' });
+    const webBuild = spawnSync(process.execPath, [join(repoDir, 'scripts', 'build-web.mjs')], { cwd: repoDir, stdio: 'inherit' });
     if (webBuild.error) throw webBuild.error;
     if (webBuild.status !== 0) throw new Error('web 前端构建失败');
     const webStage = join(stage, 'web');
     mkdirSync(webStage, { recursive: true });
     for (const name of WEB_WHITELIST) {
-      const from = join(repoRoot, 'web', name);
+      const from = join(repoDir, 'web', name);
       if (existsSync(from)) cpSync(from, join(webStage, name), { recursive: true });
     }
     for (const legacy of ['omb.html', 'omb.js', 'omb.css', 'app']) {
@@ -59,7 +60,7 @@ function stageApp({ platform, arch, out, requireStatus = false }) {
     }
 
     const hubResourceDir = join(out, 'hub');
-    const hubInfo = require('./hub-bundle.cjs')(repoRoot, hubResourceDir);
+    const hubInfo = require('./hub-bundle.cjs')(repoDir, hubResourceDir);
     if (!existsSync(join(hubResourceDir, 'main.js'))) throw new Error('Hub 构建产物缺少 main.js');
 
     const binDir = join(stage, 'bin');
@@ -69,7 +70,7 @@ function stageApp({ platform, arch, out, requireStatus = false }) {
       : platform === 'darwin'
         ? 'quorum-status-darwin-' + (arch === 'arm64' ? 'arm64' : 'amd64')
         : 'quorum-status-linux-' + arch;
-    const statusBin = join(repoRoot, 'dist', 'status', statusName);
+    const statusBin = join(repoDir, 'dist', 'status', statusName);
     let statusStaged = false;
     let versionStaged = false;
     if (existsSync(statusBin)) {
@@ -78,15 +79,18 @@ function stageApp({ platform, arch, out, requireStatus = false }) {
       // Windows 的壳按无扩展名路径探测，便携验收则优先认 .exe。
       if (platform === 'win32') cpSync(statusBin, join(binDir, 'quorum-status'));
       statusStaged = true;
-      const versionFile = join(repoRoot, 'dist', 'status', 'version.txt');
-      if (existsSync(versionFile)) {
+      const versionFile = join(repoDir, 'dist', 'status', 'version.txt');
+      const versionContents = existsSync(versionFile) ? readFileSync(versionFile, 'utf8') : '';
+      const firstVersionLine = versionContents.split(/\r?\n/)[0]?.trim() || '';
+      const expectedVersionLine = 'quorum-status ' + pkg.version;
+      // 空首行会让壳静默跳过版本校验，旧版本则只能在运行时告警；
+      // versionStaged 必须在首行与当前包版本一致时才为真，发布通道缺/错即 fail closed。
+      if (requireStatus && firstVersionLine !== expectedVersionLine) {
+        throw new Error('缺少或过期的 status version.txt（期望首行 ' + expectedVersionLine + '）：' + versionFile + '，先跑 npm run build:status');
+      }
+      if (firstVersionLine === expectedVersionLine) {
         cpSync(versionFile, join(binDir, 'version.txt'));
         versionStaged = true;
-      }
-      // QUORUM_REQUIRE_STATUS=1（发布通道）：缺 version.txt 会让壳静默跳过版本校验，
-      // 与缺 sidecar 同属降级，必须 fail closed。
-      if (requireStatus && !versionStaged) {
-        throw new Error('缺少 ' + versionFile + '，先跑 npm run build:status');
       }
     } else if (requireStatus) {
       throw new Error('缺少 ' + statusBin + '，先跑 npm run build:status');

@@ -51,7 +51,10 @@ jobs:
         run: |
           APP="shell/dist-app/Quorum-darwin-arm64/Quorum.app"
           test -x "$APP/Contents/Resources/app.asar.unpacked/bin/quorum-status" || { echo "release 包缺少 status 二进制"; exit 1; }
-          test -f "$APP/Contents/Resources/app.asar.unpacked/bin/version.txt" || { echo "release 包缺少 status version.txt"; exit 1; }
+          FILE="$APP/Contents/Resources/app.asar.unpacked/bin/version.txt"
+          EXPECTED="quorum-status $(node -p "require('./package.json').version")"
+          test -s "$FILE" || { echo "release 包缺少或为空 status version.txt"; exit 1; }
+          test "$(head -n 1 "$FILE" | tr -d '\r')" = "$EXPECTED" || { echo "release 包 status version.txt 首行与当前版本不一致（期望 $EXPECTED）"; exit 1; }
       - name: Zip macOS app
         run: |
           VERSION=$(node -p "require('./package.json').version")
@@ -103,7 +106,10 @@ jobs:
         shell: bash
         run: |
           node -e "const fs=require('fs');const a=JSON.parse(fs.readFileSync('shell/dist-installer/linux-x64/artifacts.json','utf8'));if(!a.statusStaged)throw new Error('release 安装包缺少 status sidecar')"
-          test -f "shell/dist-installer/linux-x64/linux-unpacked/resources/app.asar.unpacked/bin/version.txt" || { echo "release 安装包缺少 status version.txt"; exit 1; }
+          FILE="shell/dist-installer/linux-x64/linux-unpacked/resources/app.asar.unpacked/bin/version.txt"
+          EXPECTED="quorum-status $(node -p "require('./package.json').version")"
+          test -s "$FILE" || { echo "release 安装包缺少或为空 status version.txt"; exit 1; }
+          test "$(head -n 1 "$FILE" | tr -d '\r')" = "$EXPECTED" || { echo "release 安装包 status version.txt 首行与当前版本不一致（期望 $EXPECTED）"; exit 1; }
       - name: Verify Linux installer
         run: npm run check:installer -- --targets linux --dir shell/dist-installer/linux-x64
       - uses: actions/upload-artifact@v4
@@ -153,7 +159,10 @@ jobs:
         shell: bash
         run: |
           node -e "const fs=require('fs');const a=JSON.parse(fs.readFileSync('shell/dist-installer/win32-x64/artifacts.json','utf8'));if(!a.statusStaged)throw new Error('release 安装包缺少 status sidecar')"
-          test -f "shell/dist-installer/win32-x64/win-unpacked/resources/app.asar.unpacked/bin/version.txt" || { echo "release 安装包缺少 status version.txt"; exit 1; }
+          FILE="shell/dist-installer/win32-x64/win-unpacked/resources/app.asar.unpacked/bin/version.txt"
+          EXPECTED="quorum-status $(node -p "require('./package.json').version")"
+          test -s "$FILE" || { echo "release 安装包缺少或为空 status version.txt"; exit 1; }
+          test "$(head -n 1 "$FILE" | tr -d '\r')" = "$EXPECTED" || { echo "release 安装包 status version.txt 首行与当前版本不一致（期望 $EXPECTED）"; exit 1; }
       - name: Verify Windows installer
         run: npm run check:installer -- --targets win32 --dir shell/dist-installer/win32-x64
       - name: Silent install and verify
@@ -165,7 +174,10 @@ jobs:
           if ($process.ExitCode -ne 0) { throw "Installer failed with exit code $($process.ExitCode)" }
           if (!(Test-Path (Join-Path $dir 'Quorum.exe'))) { throw 'Quorum.exe missing' }
           if (!(Test-Path (Join-Path $dir 'resources/hub/main.js'))) { throw 'hub missing' }
-          if (!(Test-Path (Join-Path $dir 'resources/app.asar.unpacked/bin/version.txt'))) { throw 'status version.txt missing' }
+          $versionFile = Join-Path $dir 'resources/app.asar.unpacked/bin/version.txt'
+          $expected = 'quorum-status ' + (node -p "require('./package.json').version")
+          if (!(Test-Path $versionFile) -or ((Get-Item $versionFile).Length -le 0)) { throw 'status version.txt missing or empty' }
+          if (((Get-Content $versionFile -TotalCount 1).Trim()) -ne $expected) { throw "status version.txt mismatch: expected $expected" }
       - uses: actions/upload-artifact@v4
         with:
           name: release-windows
