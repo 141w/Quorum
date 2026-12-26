@@ -30,11 +30,13 @@ const electronVersionPin = String(electronVersion).replace(/^[\^~]/, '');
 const buildVersion = numericBuildVersion(pkg.version);
 const out = join(shellRoot, 'dist-portable', platform + '-' + arch);
 
-// 发布包必须携带 status sidecar：与 package-installer.cjs 同纪律，
+// 发布包必须携带 status sidecar 与 version.txt：与 package-installer.cjs 同纪律，
 // build:status 失败 / 遗漏时不能静默产出降级便携目录。
 const requireStatus = process.env.QUORUM_REQUIRE_STATUS === '1';
-const { stage, hubResourceDir, hubInfo, statusStaged } = stageApp({ platform, arch, out, requireStatus });
-if (requireStatus && !statusStaged) throw new Error('release packaging requires the status sidecar');
+const { stage, hubResourceDir, hubInfo, statusStaged, versionStaged } = stageApp({ platform, arch, out, requireStatus });
+if (requireStatus && (!statusStaged || !versionStaged)) {
+  throw new Error('release packaging requires the status sidecar and version.txt');
+}
 console.log('HUB staged: ' + hubInfo.jsCount + ' js · ' + hubInfo.depCount + ' deps · pi=' + hubInfo.piStaged + ' guard=' + hubInfo.guardStaged);
 
 function verifyPortable(appPath, statusStaged) {
@@ -46,6 +48,7 @@ function verifyPortable(appPath, statusStaged) {
   ];
   if (statusStaged) {
     required.push(join(appPath, 'resources', 'app.asar.unpacked', 'bin', platform === 'win32' ? 'quorum-status.exe' : 'quorum-status'));
+    required.push(join(appPath, 'resources', 'app.asar.unpacked', 'bin', 'version.txt'));
   }
   for (const file of required) {
     if (!existsSync(file) || !statSync(file).isFile() || statSync(file).size === 0) {
@@ -73,7 +76,7 @@ packager({
   if (!Array.isArray(result) || result.length === 0) throw new Error('packager 没有产出任何便携目录');
   const appPath = result[0];
   verifyPortable(appPath, statusStaged);
-  console.log(JSON.stringify({ ok: true, platform, arch, appPath, statusStaged, hub: { js: hubInfo.jsCount, deps: hubInfo.depCount } }, null, 2));
+  console.log(JSON.stringify({ ok: true, platform, arch, appPath, statusStaged, versionStaged, hub: { js: hubInfo.jsCount, deps: hubInfo.depCount } }, null, 2));
 }).catch((err) => {
   console.error('PORTABLE FAILED: ' + String(err instanceof Error ? err.message : err));
   rmSync(out, { recursive: true, force: true });

@@ -14,6 +14,11 @@ import (
 
 const sseWriteTimeout = 5 * time.Second
 
+// 空闲 SSE 订阅也要周期性写心跳：一方面维持长连接，另一方面让停止读取的
+// 客户端在写截止期内暴露出来，避免 handler 因无事件而永久挂在订阅上。
+// 用 var 便于测试缩短等待，生产值为 15s。
+var sseKeepaliveInterval = 15 * time.Second
+
 type Server struct {
 	engine  *status.Engine
 	tokenFn func() string
@@ -102,6 +107,11 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	keepalive := time.NewTicker(sseKeepaliveInterval)
+	defer keepalive.Stop()
+	writeKeepalive := func() bool {
+		return writeSSE(w, controller, flusher, ": keepalive\n\n") == nil
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -116,6 +126,10 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		case <-s.ctx.Done():
 			// 服务正在关闭：立刻返回，让 Shutdown 在毫秒级完成。
 			return
+		case <-keepalive.C:
+			if !writeKeepalive() {
+				return
+			}
 		case ev, ok := <-ch:
 			if !ok {
 				return
@@ -133,6 +147,8 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 
 // writeSSE 给每次写/Flush 设置短写超时：客户端停止读取时不会把 SSE handler
 // 永久钉在 socket 上，从而绕过 s.ctx 取消和 srv.Shutdown 的 3s 上限。
+// 写完后保留一个覆盖空闲心跳周期的写截止期，绝不清零为 time.Time{}；
+// 下一次写入前会重新收紧到 sseWriteTimeout，健康客户端不会复用临近截止期。
 func writeSSE(w http.ResponseWriter, controller *http.ResponseController, flusher http.Flusher, format string, args ...any) error {
 	if err := controller.SetWriteDeadline(time.Now().Add(sseWriteTimeout)); err != nil {
 		return err
@@ -141,10 +157,5 @@ func writeSSE(w http.ResponseWriter, controller *http.ResponseController, flushe
 		return err
 	}
 	flusher.Flush()
-	// SetWriteDeadline 作用于整条连接：不清零会让下一个 SSE 事件在 5s 内
-	// 复用已经临近的写截止期，健康客户端也可能被误判超时。
-	if err := controller.SetWriteDeadline(time.Time{}); err != nil {
-		return err
-	}
-	return nil
+	return controller.SetWriteDeadline(time.Now().Add(sseKeepaliveInterval + sseWriteTimeout))
 }

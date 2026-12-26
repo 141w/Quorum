@@ -93,13 +93,17 @@ jobs:
           assert.match(matrix, /concurrency:/);
           assert.match(matrix, /macos-package:[\s\S]*?package:app:no-dmg/);
           assert.match(matrix, /ELECTRON_RUN_AS_NODE[\s\S]*\/v1\/health[\s\S]*packaged runtime ok/);
-          assert.equal((matrix.match(/npm --prefix vendor\/pi ci$/gm) || []).length, 3, 'portable/installer/macos job 都必须用 npm ci 构建 vendored pi');
-          assert.ok(!/vendor\/pi ci --ignore-scripts/.test(matrix), 'HUSKY=0 已足够，--ignore-scripts 会连带抑制 esbuild postinstall');
+          assert.equal((matrix.match(/npm --prefix vendor\/pi ci --ignore-scripts$/gm) || []).length, 3, 'portable/installer/macos job 都必须用 npm ci --ignore-scripts 构建 vendored pi');
+          assert.equal((matrix.match(/npm --prefix vendor\/pi rebuild esbuild$/gm) || []).length, 3, '三处都要单独 rebuild esbuild 恢复禁用的 install 脚本');
+          assert.equal((matrix.match(/npm --prefix vendor\/pi run build:offline$/gm) || []).length, 3, '三处都要 build:offline');
+          assert.equal((matrix.match(/vendor\/pi ci\s*$/gm) || []).length, 0, '不能裸跑 vendor/pi ci：HUSKY=0 的 prepare 生命周期仍会吞掉 esbuild install 脚本');
+          assert.match(matrix, /npm --prefix vendor\/pi ci --ignore-scripts\n\s+npm --prefix vendor\/pi rebuild esbuild\n\s+npm --prefix vendor\/pi run build:offline/);
           assert.equal((matrix.match(/HUSKY: '0'/g) || []).length, 3, 'portable/installer/macos 三个 job 都须 HUSKY=0');
           assert.equal((matrix.match(/^\s+- name: Build status sidecar$/gm) || []).length, 2, 'portable/installer job 都须先 build:status');
-          assert.equal((matrix.match(/QUORUM_REQUIRE_STATUS: '1'/g) || []).length, 2, 'portable/installer 打包须强制 QUORUM_REQUIRE_STATUS');
-          assert.match(matrix, /Require status sidecar in portable package[\s\S]*?quorum-status/);
-          assert.match(matrix, /Require status sidecar in installer package[\s\S]*?statusStaged/);
+          assert.equal((matrix.match(/QUORUM_REQUIRE_STATUS: '1'/g) || []).length, 3, 'portable/installer/macos 打包须强制 QUORUM_REQUIRE_STATUS');
+          assert.match(matrix, /Require status sidecar in portable package[\s\S]*?quorum-status[\s\S]*?version\.txt/);
+          assert.match(matrix, /Require status sidecar in installer package[\s\S]*?statusStaged[\s\S]*?version\.txt/);
+          assert.match(matrix, /Verify macOS bundle[\s\S]*?quorum-status[\s\S]*?version\.txt/);
           assert.ok(!matrix.includes('npm run build:pi'), 'package-matrix 不应再走 build:pi 的 npm install');
           assert.ok(matrix.includes('npm run check:installer -- --targets'), 'installer job 仍须验收安装包');
           assert.ok(!matrix.includes('Silent install and verify Windows app'), 'Windows 静默安装只由 check:installer 执行一次');
@@ -110,6 +114,7 @@ jobs:
           assert.match(release, /-PassThru[\s\S]*?ExitCode -ne 0/);
           assert.equal((release.match(/QUORUM_REQUIRE_STATUS: '1'/g) || []).length, 3, 'macOS/linux/windows 发布包必须强制 status sidecar');
           assert.match(release, /Require status sidecar in release package[\s\S]*?bin\/quorum-status/);
+          assert.ok((release.match(/status version\.txt/g) || []).length >= 3, 'macOS/linux/windows 发布包都必须断言 status version.txt');
 
           const verify = read('.github/workflows/verify.yml');
           assert.match(verify, /concurrency:/);
@@ -125,9 +130,15 @@ jobs:
           const statusClient = read('shell/src/main/status-client.ts');
           assert.match(statusClient, /process\.platform === 'win32' \? 'quorum-status\.exe' : 'quorum-status'/);
           assert.match(statusClient, /QUORUM_STATUS_BIN_DIR[\s\S]*?process\.platform === 'win32' \? 'quorum-status\.exe' : 'quorum-status'/);
+          const stageScript = read('shell/scripts/stage-app.cjs');
+          assert.match(stageScript, /versionStaged/);
+          assert.match(stageScript, /requireStatus && !versionStaged/);
+          const app = read('shell/scripts/package-app.cjs');
+          assert.match(app, /QUORUM_REQUIRE_STATUS === '1'[\s\S]*?bin', 'version\.txt'/);
           const portable = read('shell/scripts/package-portable.cjs');
           assert.match(portable, /QUORUM_REQUIRE_STATUS === '1'/);
-          assert.match(portable, /requireStatus[\s\S]*?statusStaged[\s\S]*?release packaging requires the status sidecar/);
+          assert.match(portable, /requireStatus[\s\S]*?statusStaged[\s\S]*?versionStaged[\s\S]*?release packaging requires the status sidecar and version\.txt/);
+          assert.match(portable, /app\.asar\.unpacked', 'bin', 'version\.txt'/);
           console.log('PASS workflow and packaging regression guards');
           NODE
 

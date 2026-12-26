@@ -84,7 +84,8 @@ try {
   assert.match(portableSource, /verifyPortable\(appPath, statusStaged\)/);
   assert.match(portableSource, /rmSync\(out, \{ recursive: true, force: true \}\)/);
   assert.match(portableSource, /QUORUM_REQUIRE_STATUS === '1'/);
-  assert.match(portableSource, /requireStatus[\s\S]*?release packaging requires the status sidecar/);
+  assert.match(portableSource, /requireStatus[\s\S]*?statusStaged[\s\S]*?versionStaged[\s\S]*?release packaging requires the status sidecar and version\.txt/);
+  assert.match(portableSource, /app\.asar\.unpacked', 'bin', 'version\.txt'/);
   const installerSource = readFileSync(join(__dirname, 'package-installer.cjs'), 'utf8');
   assert.match(installerSource, /libasound2t64 \| libasound2/);
   assert.match(installerSource, /executableName: LINUX_EXECUTABLE/);
@@ -94,9 +95,12 @@ try {
   const appSource = readFileSync(join(__dirname, 'package-app.cjs'), 'utf8');
   assert.match(appSource, /buildVersion,/);
   assert.match(appSource, /QUORUM_REQUIRE_STATUS === '1'/);
+  assert.match(appSource, /bin', 'version\.txt'/);
   assert.doesNotMatch(appSource, /buildVersion: pkg\.version/);
   const stageSource = readFileSync(join(__dirname, 'stage-app.cjs'), 'utf8');
   assert.match(stageSource, /requireStatus/);
+  assert.match(stageSource, /versionStaged/);
+  assert.match(stageSource, /requireStatus && !versionStaged/);
   assert.match(stageSource, /web 构建产物缺少/);
   console.log('PASS packaging scripts retain artifact and metadata regressions guards');
   console.log('packaging-test: all passed');

@@ -101,7 +101,9 @@ jobs:
           QUORUM_REQUIRE_STATUS: '1'
       - name: Require status sidecar in release package
         shell: bash
-        run: node -e "const fs=require('fs');const a=JSON.parse(fs.readFileSync('shell/dist-installer/linux-x64/artifacts.json','utf8'));if(!a.statusStaged)throw new Error('release 安装包缺少 status sidecar')"
+        run: |
+          node -e "const fs=require('fs');const a=JSON.parse(fs.readFileSync('shell/dist-installer/linux-x64/artifacts.json','utf8'));if(!a.statusStaged)throw new Error('release 安装包缺少 status sidecar')"
+          test -f "shell/dist-installer/linux-x64/linux-unpacked/resources/app.asar.unpacked/bin/version.txt" || { echo "release 安装包缺少 status version.txt"; exit 1; }
       - name: Verify Linux installer
         run: npm run check:installer -- --targets linux --dir shell/dist-installer/linux-x64
       - uses: actions/upload-artifact@v4
@@ -149,7 +151,9 @@ jobs:
           QUORUM_REQUIRE_STATUS: '1'
       - name: Require status sidecar in release package
         shell: bash
-        run: node -e "const fs=require('fs');const a=JSON.parse(fs.readFileSync('shell/dist-installer/win32-x64/artifacts.json','utf8'));if(!a.statusStaged)throw new Error('release 安装包缺少 status sidecar')"
+        run: |
+          node -e "const fs=require('fs');const a=JSON.parse(fs.readFileSync('shell/dist-installer/win32-x64/artifacts.json','utf8'));if(!a.statusStaged)throw new Error('release 安装包缺少 status sidecar')"
+          test -f "shell/dist-installer/win32-x64/win-unpacked/resources/app.asar.unpacked/bin/version.txt" || { echo "release 安装包缺少 status version.txt"; exit 1; }
       - name: Verify Windows installer
         run: npm run check:installer -- --targets win32 --dir shell/dist-installer/win32-x64
       - name: Silent install and verify
@@ -161,6 +165,7 @@ jobs:
           if ($process.ExitCode -ne 0) { throw "Installer failed with exit code $($process.ExitCode)" }
           if (!(Test-Path (Join-Path $dir 'Quorum.exe'))) { throw 'Quorum.exe missing' }
           if (!(Test-Path (Join-Path $dir 'resources/hub/main.js'))) { throw 'hub missing' }
+          if (!(Test-Path (Join-Path $dir 'resources/app.asar.unpacked/bin/version.txt'))) { throw 'status version.txt missing' }
       - uses: actions/upload-artifact@v4
         with:
           name: release-windows

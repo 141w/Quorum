@@ -71,6 +71,7 @@ function stageApp({ platform, arch, out, requireStatus = false }) {
         : 'quorum-status-linux-' + arch;
     const statusBin = join(repoRoot, 'dist', 'status', statusName);
     let statusStaged = false;
+    let versionStaged = false;
     if (existsSync(statusBin)) {
       const stagedName = platform === 'win32' ? 'quorum-status.exe' : 'quorum-status';
       cpSync(statusBin, join(binDir, stagedName));
@@ -78,7 +79,15 @@ function stageApp({ platform, arch, out, requireStatus = false }) {
       if (platform === 'win32') cpSync(statusBin, join(binDir, 'quorum-status'));
       statusStaged = true;
       const versionFile = join(repoRoot, 'dist', 'status', 'version.txt');
-      if (existsSync(versionFile)) cpSync(versionFile, join(binDir, 'version.txt'));
+      if (existsSync(versionFile)) {
+        cpSync(versionFile, join(binDir, 'version.txt'));
+        versionStaged = true;
+      }
+      // QUORUM_REQUIRE_STATUS=1（发布通道）：缺 version.txt 会让壳静默跳过版本校验，
+      // 与缺 sidecar 同属降级，必须 fail closed。
+      if (requireStatus && !versionStaged) {
+        throw new Error('缺少 ' + versionFile + '，先跑 npm run build:status');
+      }
     } else if (requireStatus) {
       throw new Error('缺少 ' + statusBin + '，先跑 npm run build:status');
     } else {
@@ -99,7 +108,7 @@ function stageApp({ platform, arch, out, requireStatus = false }) {
     writeFileSync(join(stage, 'package.json'), JSON.stringify(minimal, null, 2) + '\n');
     if (!existsSync(join(stage, pkg.main))) throw new Error('暂存产物缺少主入口 ' + pkg.main);
 
-    return { stage, hubResourceDir, hubInfo, statusStaged, pkg };
+    return { stage, hubResourceDir, hubInfo, statusStaged, versionStaged, pkg };
   } catch (err) {
     rmSync(out, { recursive: true, force: true });
     throw err;

@@ -69,8 +69,8 @@ jobs:
             arch: x64
             flag: '--win32'
     runs-on: ${{ matrix.os }}
-    # vendor/pi 的 prepare 钩子是 husky；HUSKY=0 让依赖安装完全不调用 git，
-    # 便携/安装器 job 不再依赖 runner 上的 git 元数据。
+    # HUSKY=0 关掉 vendor/pi 的 husky prepare（不碰 runner 的 git 元数据）；
+    # vendor/pi 的 npm ci 另用 --ignore-scripts 关闭全部安装脚本，再按需 rebuild esbuild。
     env:
       HUSKY: '0'
     steps:
@@ -101,9 +101,11 @@ jobs:
         run: node scripts/hydrate-pi.mjs
       - name: Build vendored pi
         run: |
-          # HUSKY=0 已让 prepare 里的 husky 变成空操作，这里不能再加 --ignore-scripts：
-          # 那会连 esbuild 的 postinstall 一起抑制，build:offline 用到 esbuild 时缺平台二进制。
-          npm --prefix vendor/pi ci
+          # HUSKY=0 只让 husky 的 prepare 空转，npm ci 的 prepare 生命周期仍会吞掉
+          # esbuild 的 install 脚本，build:offline 就会缺平台二进制。
+          # --ignore-scripts 关掉全部生命周期脚本后，单独 rebuild esbuild 补回二进制。
+          npm --prefix vendor/pi ci --ignore-scripts
+          npm --prefix vendor/pi rebuild esbuild
           npm --prefix vendor/pi run build:offline
       - name: Build shell
         run: npm --prefix shell run build
@@ -117,7 +119,9 @@ jobs:
         shell: bash
         run: |
           BIN="shell/dist-portable/${{ matrix.platform }}-${{ matrix.arch }}/Quorum-${{ matrix.platform }}-${{ matrix.arch }}/resources/app.asar.unpacked/bin/quorum-status"
+          VERSION="shell/dist-portable/${{ matrix.platform }}-${{ matrix.arch }}/Quorum-${{ matrix.platform }}-${{ matrix.arch }}/resources/app.asar.unpacked/bin/version.txt"
           test -f "$BIN" || test -f "$BIN.exe" || { echo "便携包缺少 status sidecar"; exit 1; }
+          test -f "$VERSION" || { echo "便携包缺少 status version.txt"; exit 1; }
 
   installer:
     name: installer (${{ matrix.platform }}-${{ matrix.arch }})
@@ -135,7 +139,7 @@ jobs:
             arch: x64
             check_flag: ''
     runs-on: ${{ matrix.os }}
-    # 与 portable job 相同：prepare: husky 不得触发 git。
+    # 与 portable job 相同：HUSKY=0 + vendor/pi ci --ignore-scripts 不触发 husky 的 git 探测。
     env:
       HUSKY: '0'
     steps:
@@ -169,8 +173,9 @@ jobs:
         run: node scripts/hydrate-pi.mjs
       - name: Build vendored pi
         run: |
-          # 同 portable job：HUSKY=0 足以避免 husky，不需要抑制 esbuild 的 postinstall。
-          npm --prefix vendor/pi ci
+          # 同 portable job：--ignore-scripts 关掉生命周期脚本，再单独 rebuild esbuild。
+          npm --prefix vendor/pi ci --ignore-scripts
+          npm --prefix vendor/pi rebuild esbuild
           npm --prefix vendor/pi run build:offline
       - name: Build shell
         run: npm --prefix shell run build
@@ -191,6 +196,8 @@ jobs:
         shell: bash
         run: |
           node -e "const fs=require('fs');const a=JSON.parse(fs.readFileSync('shell/dist-installer/${{ matrix.platform }}-${{ matrix.arch }}/artifacts.json','utf8'));if(!a.statusStaged)throw new Error('安装包缺少 status sidecar')"
+          UNPACKED="${{ matrix.platform == 'linux' && 'shell/dist-installer/linux-x64/linux-unpacked' || 'shell/dist-installer/win32-x64/win-unpacked' }}"
+          test -f "$UNPACKED/resources/app.asar.unpacked/bin/version.txt" || { echo "安装包缺少 status version.txt"; exit 1; }
       - name: Verify installer artifacts
         run: npm run check:installer -- --targets ${{ matrix.platform }} --dir shell/dist-installer/${{ matrix.platform }}-${{ matrix.arch }}
       - name: Packaged runtime health smoke
@@ -246,8 +253,8 @@ jobs:
     name: macos package
     timeout-minutes: 60
     runs-on: macos-latest
-    # 同 portable/installer：HUSKY=0 让 vendor/pi 的 prepare(husky) 不碰 git，
-    # 从而不必用 --ignore-scripts（那会一并抑制 esbuild 的 postinstall）。
+    # 同 portable/installer：HUSKY=0 + vendor/pi ci --ignore-scripts，
+    # 再用 rebuild esbuild 恢复 build:offline 所需的平台二进制。
     env:
       HUSKY: '0'
     steps:
@@ -268,16 +275,19 @@ jobs:
       - run: npm run build
       - run: npm run build:status
       - run: node scripts/hydrate-pi.mjs
-      - run: npm --prefix vendor/pi ci
+      - run: npm --prefix vendor/pi ci --ignore-scripts
+      - run: npm --prefix vendor/pi rebuild esbuild
       - run: npm --prefix vendor/pi run build:offline
       - run: npm --prefix shell run build
       - run: npm --prefix shell run package:app:no-dmg
         env:
           SKIP_DMG: '1'
+          QUORUM_REQUIRE_STATUS: '1'
       - name: Verify macOS bundle
         run: |
           APP="shell/dist-app/Quorum-darwin-arm64/Quorum.app"
           test -x "$APP/Contents/MacOS/Quorum" || { echo "缺少主程序"; exit 1; }
           test -f "$APP/Contents/Resources/hub/main.js" || { echo "缺少 hub/main.js"; exit 1; }
           test -x "$APP/Contents/Resources/app.asar.unpacked/bin/quorum-status" || { echo "缺少 status 二进制"; exit 1; }
+          test -f "$APP/Contents/Resources/app.asar.unpacked/bin/version.txt" || { echo "缺少 status version.txt"; exit 1; }
           echo "macOS bundle ok"

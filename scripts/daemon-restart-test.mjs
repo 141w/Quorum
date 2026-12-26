@@ -15,11 +15,22 @@ const POSIX = process.platform !== 'win32';
 const isAlive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 // 进程组只在 POSIX 上有意义：Windows 上 groupAlive 恒为 false，不能拿来当就绪/存在断言。
 const groupAlive = (pid) => POSIX ? isAlive(-pid) : false;
+const workerMarker = join(home, 'sessions', 'kill-worker.started');
+const workerPid = () => {
+  try {
+    const pid = Number(readFileSync(workerMarker, 'utf8').trim());
+    return Number.isInteger(pid) && pid > 0 ? pid : 0;
+  } catch { return 0; }
+};
+// Windows 上 supervisor 存活不等于 worker 已启动：必须以 fixture 写的启动标记为准。
+const workerStarted = () => isAlive(workerPid());
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // 断言失败时也要清理：遗留的 supervisor/进程组会污染后续运行，临时目录也会堆积。
 async function cleanup() {
   try {
+    const wpid = workerPid();
+    if (wpid > 0) { try { process.kill(wpid, 'SIGKILL'); } catch {} }
     const daemon = new SessionDaemon(home);
     for (const rec of daemon.listRunning()) {
       daemon.kill(rec.id);
@@ -75,14 +86,20 @@ try {
   if (POSIX) assert.throws(() => process.kill(-timeoutRecord.supervisorPid, 0));
   console.log('PASS 超时杀掉会话且不再列出');
 
-  const killRec = d1.start({ threadId: 'thr_k', agentId: 'fake', command: process.execPath, args: [worker, '5000'], cwd: ROOT, env: process.env, prompt: 'killme', timeoutS: 10 });
+  const killRec = d1.start({
+    threadId: 'thr_k', agentId: 'fake', command: process.execPath, args: [worker, '5000'], cwd: ROOT,
+    env: { ...process.env, QUORUM_DAEMON_WORKER_MARKER: workerMarker },
+    prompt: 'killme', timeoutS: 10,
+  });
   const killId = killRec.id;
-  // 轮询 supervisor/进程组就绪，避免 200ms 固定 sleep 在慢 runner 上杀到未启动的子进程。
-  const ready = () => isAlive(killRec.supervisorPid) && (!POSIX || groupAlive(killRec.supervisorPid));
+  // 轮询 supervisor/worker/进程组就绪，避免 200ms 固定 sleep 在慢 runner 上杀到未启动的子进程；
+  // Windows 无进程组，必须等 worker 自己写出启动标记且进程存活后才发 kill。
+  const ready = () => isAlive(killRec.supervisorPid) && workerStarted() && (!POSIX || groupAlive(killRec.supervisorPid));
   for (let i = 0; i < 60 && !ready(); i++) {
     await sleep(50);
   }
   assert.equal(isAlive(killRec.supervisorPid), true, 'kill 前 supervisor 应已运行');
+  assert.equal(workerStarted(), true, 'kill 前 worker 应已启动并存活（Windows 不能只探 supervisor PID）');
   // Windows 没有进程组：只验证 supervisor PID，别让 POSIX 专属断言卡住 Windows 验证链。
   if (POSIX) assert.equal(groupAlive(killRec.supervisorPid), true, 'kill 前 worker 进程组应已运行');
   d1.kill(killId);

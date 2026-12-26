@@ -220,6 +220,9 @@ async function main() {
       join(bundle, 'Contents', 'Resources', 'app.asar'),
       join(bundle, 'Contents', 'Resources', 'hub', 'main.js'),
       join(bundle, 'Contents', 'Resources', 'app.asar.unpacked', 'bin', 'quorum-status'),
+      ...(process.env.QUORUM_REQUIRE_STATUS === '1'
+        ? [join(bundle, 'Contents', 'Resources', 'app.asar.unpacked', 'bin', 'version.txt')]
+        : []),
     ];
     for (const p of checks) {
       if (!existsSync(p)) throw new Error('打包产物缺少 ' + p + '（.app 结构不完整，拒绝签名/出 dmg）');
