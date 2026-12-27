@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { HubClient } from './hub-client';
+import { HubSupervisor } from './hub-supervisor';
 import { createMainWindow } from './window';
 import { registerIpc } from './ipc';
 import { WebPaneHost } from './web-pane';
@@ -38,12 +39,14 @@ loadHomeEnv(process.env.AGENT_HUB_HOME);
 
 let mainWindow: BrowserWindow | null = null;
 let hub: HubClient | null = null;
+let hubSupervisor: HubSupervisor | null = null;
 let webPane: WebPaneHost | null = null;
 let desktopPane: DesktopPaneHost | null = null;
 /** app 级单例：多窗口时只能有一个 Go 进程（设计稿 §5.1）。 */
 let status: StatusClient | null = null;
 /** before-quit 会重入：收尾完成后放行，避免无限 preventDefault。 */
-let statusStopped = false;
+let shutdownDone = false;
+let shuttingDown = false;
 let ipcReady = false;
 let pluginWatchTimer: NodeJS.Timeout | null = null;
 
@@ -150,13 +153,17 @@ function openWindow(): BrowserWindow {
 app.whenReady().then(() => {
   const client = ensureHub();
   const statusClient = ensureStatus(client);
+  if (!hubSupervisor) hubSupervisor = new HubSupervisor();
   if (!ipcReady) {
     registerIpc(client, () => webPane, () => desktopPane, () => status);
     ipcReady = true;
   }
-  client.start();
-  statusClient.start();
   openWindow();
+  void hubSupervisor.ensureRunning().finally(() => {
+    if (shuttingDown) return;
+    client.start();
+    statusClient.start();
+  });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) openWindow();
@@ -165,20 +172,21 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
   hub?.stop();
-  // 这里不再直接 void status.stop()：它会与 before-quit 的串行 stop 竞争，
-  // 第二次调用因 child 已置空而跳过 terminate，留下孤儿。统一交给 before-quit。
+  // 子进程停止统一交给 before-quit，避免竞态留下孤儿进程。
   app.quit();
 });
 
 app.on('before-quit', (event) => {
+  shuttingDown = true;
   hub?.stop();
-  // Go 子进程要 SIGTERM + 等 3s 再 SIGKILL：异步收尾期间先拦住退出，
-  // 否则 app 立刻 quit 会留下孤儿进程。
-  const client = status;
-  if (client && !statusStopped) {
+  // Go sidecar 与本进程自启的 Hub 都需要 SIGTERM + 等 3s 再 SIGKILL。
+  if (!shutdownDone && (status || hubSupervisor)) {
     event.preventDefault();
-    void client.stop().finally(() => {
-      statusStopped = true;
+    void Promise.allSettled([
+      status?.stop() ?? Promise.resolve(),
+      hubSupervisor?.stop() ?? Promise.resolve(),
+    ]).finally(() => {
+      shutdownDone = true;
       app.quit();
     });
   }

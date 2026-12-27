@@ -93,12 +93,23 @@ export function scanTerminals(): TerminalInfo[] {
   });
 }
 
-/** 探测 CLI：存在性 + 探测参数输出的第一行。找不到命令时 installed=false，不抛错。 */
+/** 从探测命令输出提取简洁版本信息；非零退出码不把报错堆栈当成版本号展示。 */
+function extractProbeVersion(status: number | null, stdout: string, stderr: string): string | undefined {
+  if (status !== 0) return undefined;
+  const pickLines = (text: string): string[] => text.split('\n').map((l) => l.trim()).filter(Boolean);
+  const stdoutLines = pickLines(stdout);
+  const lines = stdoutLines.length ? stdoutLines : pickLines(stderr);
+  const versionLine = lines.find((l) => /\bv?\d+\.\d+(?:\.\d+)?/.test(l)) ?? lines[0];
+  return versionLine ? versionLine.slice(0, 60) : undefined;
+}
+
+/** 探测 CLI：存在性 + 探测参数输出的版本行。找不到命令时 installed=false，不抛错。 */
 function probeCommandArgs(command: string, args: string[]): { installed: boolean; version?: string } {
-  const r = spawnSync(command, args, { timeout: 3000, encoding: 'utf8' });
+  const cwd = existsSync(homedir()) ? homedir() : undefined;
+  const r = spawnSync(command, args, { timeout: 3000, encoding: 'utf8', ...(cwd ? { cwd } : {}) });
   if (r.error || r.status === null) return { installed: false };
-  const out = ((r.stdout ?? '') + '\n' + (r.stderr ?? '')).split('\n').map((l) => l.trim()).find(Boolean);
-  return { installed: true, ...(out ? { version: out.slice(0, 60) } : {}) };
+  const version = extractProbeVersion(r.status, r.stdout ?? '', r.stderr ?? '');
+  return { installed: true, ...(version ? { version } : {}) };
 }
 
 interface CommandResult {
@@ -124,7 +135,8 @@ function runCommandAsync(command: string, args: string[], timeout = 3000): Promi
       finish({ code: null, stdout, stderr });
     }, timeout);
     try {
-      child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+      const cwd = existsSync(homedir()) ? homedir() : undefined;
+      child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], ...(cwd ? { cwd } : {}) });
     } catch {
       finish({ code: null, stdout, stderr });
       return;
@@ -139,8 +151,8 @@ function runCommandAsync(command: string, args: string[], timeout = 3000): Promi
 async function probeCommandArgsAsync(command: string, args: string[]): Promise<{ installed: boolean; version?: string }> {
   const r = await runCommandAsync(command, args);
   if (r.code === null) return { installed: false };
-  const out = (r.stdout + '\n' + r.stderr).split('\n').map((l) => l.trim()).find(Boolean);
-  return { installed: true, ...(out ? { version: out.slice(0, 60) } : {}) };
+  const version = extractProbeVersion(r.code, r.stdout, r.stderr);
+  return { installed: true, ...(version ? { version } : {}) };
 }
 
 /** 兼容旧调用：插件 detect.cli 没有目录条目，沿用 --version。 */

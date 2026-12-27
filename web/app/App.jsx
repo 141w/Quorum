@@ -862,8 +862,8 @@ export default function App({skin, setSkin}) {
   async function openSettings(tab) {
     await closeNativeView();
     setMarketOpen(false);
-    // 顶栏模型胶囊点击时直接落到「模型」页，而不是让用户再点一次。
-    if (tab) setSettingsInitialTab(tab);
+    // 顶栏模型胶囊点击时直接落到「模型」页，从侧栏齿轮进入时回到「通用设置」。
+    setSettingsInitialTab(tab || 'general');
     setSettingsOpen(true);
   }
 
