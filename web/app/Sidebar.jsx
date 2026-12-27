@@ -131,22 +131,36 @@ export default function Sidebar({quorum, members, selected, selectedWorkspaceId,
     setProjectView(next);
     onProjectViewChange?.(next);
   }
+
+  // 展开/折叠按钮：优先用 App 传入的回调，缺省时退回合成 ⌘B，避免宿主没接线时按钮完全失效。
+  function requestToggleRail() {
+    if (onToggleRail) { onToggleRail(); return; }
+    if (onExpandRail) { onExpandRail(); return; }
+    try { window.dispatchEvent(new KeyboardEvent('keydown', {key: 'b', metaKey: true, bubbles: true})); } catch { /* ignore */ }
+  }
+  function requestExpandRail() {
+    if (onExpandRail) { onExpandRail(); return; }
+    requestToggleRail();
+  }
   function openWorkspacesQuick() {
     const target = (workspaces || []).find((w) => String(w.id) === String(selectedWorkspaceId || '')) || (workspaces || [])[0];
     if (!target || !onOpenWorkspace) {
       changeProjectView(true);
       return;
     }
-    // 直接切到项目视图并打开目标工作区，避免与 handleProjectViewChange 的异步 closeNativeView 竞态清掉 pane。
-    setProjectView(true);
-    const wsAgents = members.filter((agent) => (target.agentIds || []).some((id) => String(id) === String(agent.id)));
-    onOpenWorkspace({
-      key: target.cwd || target.id,
-      name: target.name || '未命名工作区',
-      cwd: target.cwd || '',
-      agents: wsAgents,
-      workspace: {id: target.id, name: target.name || '未命名工作区', cwd: target.cwd || '', agentIds: target.agentIds || []},
-      defaultAgent: 'quorum',
+    // 先走共享的项目视图切换（关闭设置/市场/额度/原生等覆盖层并清空旧窗格），
+    // 再在它完成后打开目标工作区；串行执行避免 closeNativeView 的异步清空覆盖刚设置的窗格。
+    Promise.resolve(onProjectViewChange?.(true)).then(() => {
+      setProjectView(true);
+      const wsAgents = members.filter((agent) => (target.agentIds || []).some((id) => String(id) === String(agent.id)));
+      onOpenWorkspace({
+        key: target.cwd || target.id,
+        name: target.name || '未命名工作区',
+        cwd: target.cwd || '',
+        agents: wsAgents,
+        workspace: {id: target.id, name: target.name || '未命名工作区', cwd: target.cwd || '', agentIds: target.agentIds || []},
+        defaultAgent: 'quorum',
+      });
     });
   }
   function handleRailKeyDown(event) {
@@ -178,8 +192,8 @@ export default function Sidebar({quorum, members, selected, selectedWorkspaceId,
             tabIndex={0}
             aria-label="展开侧边栏"
             title="展开侧边栏（⌘B）"
-            onClick={onExpandRail}
-            onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onExpandRail?.(); } }}
+            onClick={requestExpandRail}
+            onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); requestExpandRail(); } }}
           >
             <Icon icon={ViewColumnsIcon} size="sm" color="secondary" />
           </Card>
@@ -191,8 +205,8 @@ export default function Sidebar({quorum, members, selected, selectedWorkspaceId,
             tabIndex={0}
             aria-label="切换侧边栏"
             title="切换侧边栏（⌘B）"
-            onClick={onToggleRail}
-            onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onToggleRail?.(); } }}
+            onClick={requestToggleRail}
+            onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); requestToggleRail(); } }}
           >
             <Icon icon={ViewColumnsIcon} size="sm" color="secondary" />
           </Card>

@@ -126,6 +126,15 @@ jobs:
               /Require status sidecar in release package[\s\S]*?test -s "\$FILE"[\s\S]*?head -n 1 "\$FILE"/,
               job + ' 发布包必须断言 status version.txt 非空且首行匹配',
             );
+            assert.match(
+              releaseJobs[job],
+              /Verify release tag matches package versions[\s\S]*?ROOT_VER[\s\S]*?SHELL_VER/,
+              job + ' 发布包必须校验 tag 与根包/shell 包版本一致',
+            );
+            assert.ok(
+              releaseJobs[job].indexOf('Verify release tag matches package versions') < releaseJobs[job].indexOf('Install Hub deps'),
+              job + ' tag/version 校验必须前移到依赖安装与构建之前',
+            );
           }
 
           const verify = read('.github/workflows/verify.yml');
@@ -147,6 +156,7 @@ jobs:
           assert.match(stageScript, /expectedLine = 'quorum-status ' \+ expectedVersion/);
           assert.match(stageScript, /requireStatus && firstLine !== expectedLine/);
           assert.match(stageScript, /const rootPkg = pkgJson\(repoDir\);/);
+          assert.match(stageScript, /const expectedStatusVersion = rootPkg\.version;/);
           assert.match(stageScript, /stageStatusVersion\(versionFile, binDir, \{ requireStatus, expectedVersion: expectedStatusVersion \}\)/);
           assert.match(stageScript, /module\.exports = \{[^}]*stageStatusVersion/);
           const app = read('shell/scripts/package-app.cjs');

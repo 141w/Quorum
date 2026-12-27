@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** React/Astryx OMB 迁移的静态守护：入口、IconButton、Grid、窄侧栏、主题、构建链路。 */
-import {readFileSync} from 'node:fs';
+import {existsSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import vm from 'node:vm';
 
@@ -188,10 +188,11 @@ check('构建脚本存在并接入 verify', pkg.scripts['build:web'] && pkg.scri
 
 check('Orca 风侧栏：工具栏 / 搜索 / section 行', sidebar.includes('sidebar-toolrail') && sidebar.includes('sidebarSearch') && sidebar.includes('sidebar-section-row') && !sidebar.includes('sidebar-brandrow') && !sidebar.includes('sidebar-nav'))
 check('底部状态栏已移除且主区全高铺开', !app.includes('<StatusBar') && app.includes('app-body'));
-check('Orca 风 token 已定义', read('web/app/quorum-theme.ts').includes('--quorum-sidebar-bg') && read('web/app/quorum-theme.ts').includes('--quorum-statusbar-bg'));
+check('StatusBar 组件、主题与样式残留已彻底移除', !existsSync(join(ROOT, 'web/app/StatusBar.jsx')) && !read('web/app/app-theme.ts').includes('statusbar') && !read('web/app/quorum-theme.ts').includes('--quorum-statusbar-') && !read('web/app/global-styles.txt').includes('data-statusbar'));
+check('Orca 风 token 已定义', read('web/app/quorum-theme.ts').includes('--quorum-sidebar-bg'));
 
 check('workspace / worktree 树接入侧栏', sidebar.includes('WorkspaceTree') && read('web/app/WorkspaceTree.jsx').includes('workspace-project-row') && read('web/app/WorkspaceTree.jsx').includes('workspace-row'));
-check('usage popover 已实现', read('web/app/StatusBar.jsx').includes('Popover') && read('web/app/StatusBar.jsx').includes('usage-panel') && read('web/app/StatusBar.jsx').includes('maxOpenThreads'));
+check('QuotaView 已接入工具栏入口', sidebar.includes('tool-quota-btn') && app.includes('<QuotaView') && read('web/app/QuotaView.jsx').includes('data-testid="quota-page"'));
 
 check('侧栏毛玻璃与独立工具栏', read('web/app/quorum-theme.ts').includes('--quorum-sidebar-bg-glass') && read('web/app/quorum-theme.ts').includes('backdropFilter: ') && read('web/app/quorum-theme.ts').includes("'variant:sidebar-toolrail'") && sidebar.includes('sidebar-toolrail'));
 check('工具栏图标无底部重复', sidebar.includes('tool-market-btn') && sidebar.includes('tool-settings-btn') && sidebar.includes('tool-notifications-btn') && !sidebar.includes('sidebar-footer') && !sidebar.includes('id="market-btn"') && !sidebar.includes('id="settings-btn"') && !sidebar.includes('id="notifications-btn"'));
@@ -260,8 +261,8 @@ const handoffHelper = app.match(/function latestHandoffThread\(threads, agentId\
 const workspaceSendBlock = app.match(/async function sendWorkspaceMessage\(text\) \{[\s\S]*?\n  \}/)?.[0] || '';
 check('OCR M296: handoff 只路由到当前工作区 Agent', handoffHelper.includes('String(t.toAgent) === String(agentId)') && workspaceSendBlock.includes('latestHandoffThread(workspaceServerThreads, workspacePane?.focusAgent?.id || workspacePane?.defaultAgent)'));
 
-const statusBar = read('web/app/StatusBar.jsx');
-check('OCR M297: 状态栏优先使用实时 snapshot', statusBar.includes('hub.quorum_enabled ?? q.enabled') && statusBar.includes('hub.quorum_running ?? q.running'));
+const quotaView = read('web/app/QuotaView.jsx');
+check('OCR M297: 额度页优先使用实时 snapshot', quotaView.includes('snapshot?.quorum') && quotaView.includes('snapshot?.hub') && quotaView.includes('hub.dispatches_last_hour'));
 
 const marketShotBlock = market.match(/function MarketShot\(\{ src \}\) \{[\s\S]*?\n  return data/)?.[0] || '';
 const shotClearAt = marketShotBlock.indexOf("setData('');");

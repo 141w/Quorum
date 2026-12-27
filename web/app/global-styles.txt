@@ -3417,7 +3417,9 @@ input::placeholder, textarea::placeholder { color: var(--color-text-disabled); o
 [data-variant="bubble-wrap"]:focus-within [data-variant="bubble-copy"],
 [data-variant="bubble-wrap"]:focus-within [data-variant="bubble-copy-user"],
 [data-variant="bubble-copy"][data-copied="1"],
-[data-variant="bubble-copy-user"][data-copied="1"] {
+[data-variant="bubble-copy-user"][data-copied="1"],
+[data-variant="bubble-copy"][data-copy-state="error"],
+[data-variant="bubble-copy-user"][data-copy-state="error"] {
   opacity: 1;
 }
 [data-variant="bubble-copy"]:hover,
@@ -3559,8 +3561,6 @@ html[data-skin="midnight"] img[src*="chatgpt.png"] {
 [data-variant="model-menu-manage"]:hover,
 [data-variant="agent-menu-row"]:hover,
 [data-variant="agent-menu-action"]:hover,
-[data-variant="statusbar-refresh"]:hover,
-[data-variant="statusbar-usage-trigger"]:hover,
 [data-variant="plus-item"]:hover {
   background-color: var(--quorum-panel-hover);
 }
@@ -3589,17 +3589,6 @@ html[data-focus-modality="key"] a:focus-visible {
   outline-offset: 2px;
 }
 
-/* Keep StatusBar readable and unclipped at narrower desktop window widths. */
-@media (max-width: 1080px) {
-  [data-statusbar-host] {
-    display: none;
-  }
-}
-[data-statusbar-model] {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 /* 让玻璃透出桌面：侧栏背景层不再被实色 body 盖住 */
 html[data-skin="daylight"] body,
 html[data-skin="midnight"] body {

@@ -434,9 +434,13 @@ export default function App({skin, setSkin}) {
     try { return window.localStorage.getItem('quorum.omb.onboarded') === '1'; } catch { return true; }
   });
 
+  // 记住最近一次展开态宽度：rail 展开时回到它，而不是每次都固定 280。
+  const expandedWidthRef = useRef(size >= 168 ? size : 280);
   const toggleRail = useCallback(() => {
     setSize((prev) => {
-      const next = prev < 168 ? 280 : 64;
+      let next;
+      if (prev < 168) next = expandedWidthRef.current || 280;
+      else { expandedWidthRef.current = prev; next = 64; }
       try { window.localStorage.setItem('quorum.omb.sidebarWidth', String(next)); } catch { /* 隐私模式忽略 */ }
       return next;
     });
@@ -868,8 +872,9 @@ export default function App({skin, setSkin}) {
     await closeNativeView();
     setMarketOpen(false);
     setQuotaOpen(false);
-    // 顶栏模型胶囊点击时直接落到「模型」页，从侧栏齿轮进入时回到「通用设置」。
-    setSettingsInitialTab(tab || 'general');
+    // 顶栏模型胶囊点击时直接落到「模型」页；侧栏齿轮进入时传 null，
+    // 让 SettingsView 保留原有 tab（首次打开才由它自己回落到 general）。
+    setSettingsInitialTab(tab || null);
     setSettingsOpen(true);
   }
 
@@ -957,7 +962,7 @@ export default function App({skin, setSkin}) {
         onCreateWorkspace={(group) => openWorkspaceForm(group)}
         onCreateProject={() => openWorkspaceForm(null, 'project')}
         selectedWorkspaceId={workspacePane?.workspace?.id || ''}
-        onExpandRail={() => { setSize(280); try { window.localStorage.setItem('quorum.omb.sidebarWidth', '280'); } catch { /* ignore */ } }}
+        onExpandRail={toggleRail}
         onToggleRail={toggleRail}
         filter={filter}
         setFilter={setFilter}

@@ -99,9 +99,11 @@ async function runSidecar(messages) {
   let stdout = '';
   child.stdout.on('data', (chunk) => { stdout += chunk; });
   for (const m of messages) child.stdin.write(JSON.stringify(m) + '\n');
+  // 等 close（stdio 已排空）再解析 stdout，避免 exit 事件先到导致最后一行 JSON 被截断。
   const exit = await new Promise((resolve) => {
-    const timer = setTimeout(() => { child.kill('SIGKILL'); resolve(null); }, 3000);
-    child.once('exit', (code) => { clearTimeout(timer); resolve(code); });
+    const timer = setTimeout(() => { child.kill('SIGKILL'); }, 3000);
+    child.once('close', (code) => { clearTimeout(timer); resolve(code); });
+    child.once('error', () => { clearTimeout(timer); resolve(null); });
   });
   const replies = stdout.split('\n').filter(Boolean).map((line) => JSON.parse(line));
   return { exit, replies, stdout };

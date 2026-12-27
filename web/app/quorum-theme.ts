@@ -69,9 +69,6 @@ export const quorumTheme = defineTheme({
     '--quorum-sidebar-accent': ['#eaeaea', '#353535'],
     '--quorum-sidebar-accent-fg': ['#171717', '#f0f0f0'],
     '--quorum-sidebar-section-divider': ['#d4d4d8', 'rgba(255,255,255,0.14)'],
-    '--quorum-statusbar-bg': ['#f5f5f5', '#2a2a2a'],
-    '--quorum-statusbar-fg': ['#0a0a0a', '#f0f0f0'],
-    '--quorum-statusbar-muted': ['rgba(10,10,10,0.55)', 'rgba(240,240,240,0.55)'],
     '--quorum-app-base': ['transparent', 'color-mix(in srgb, #121212 85%, transparent)'],
     '--quorum-glow-accent': [
       'color-mix(in srgb, #3b82f6 14%, transparent)',

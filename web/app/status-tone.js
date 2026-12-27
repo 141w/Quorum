@@ -32,5 +32,5 @@ export function formatAddAgentStatus(name, result) {
   if (mcp.refreshed) return '已添加 ' + name + '（已刷新 MCP 接入' + warn + '）';
   if (mcp.installed) return '已添加 ' + name + '（已自动接入 MCP' + warn + '）';
   if (mcp.reused) return '已添加 ' + name + '（已复用 MCP 接入' + warn + '）';
-  return '已添加 ' + name;
+  return '已添加 ' + name + warn;
 }

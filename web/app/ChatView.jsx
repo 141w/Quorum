@@ -97,7 +97,8 @@ const Bubble = React.memo(function Bubble({type, text, joined = false}) {
       <Card ref={ref} variant={variant} />
       <Card
         variant={type === 'bubble-user' ? 'bubble-copy-user' : 'bubble-copy'}
-        data-copied={copyState ? '1' : '0'}
+        data-copied={copyState === 'ok' ? '1' : '0'}
+        data-copy-state={copyState || 'idle'}
         role="button"
         tabIndex={0}
         aria-label={copyLabel}
