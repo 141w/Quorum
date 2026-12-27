@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Text} from '@astryxdesign/core/Text';
 import {Heading} from '@astryxdesign/core/Heading';
 import {TextInput} from '@astryxdesign/core/TextInput';
@@ -7,7 +7,7 @@ import {useCollapsible} from '@astryxdesign/core/Collapsible';
 import {Card} from '@astryxdesign/core/Card';
 import {AlertDialog} from '@astryxdesign/core/AlertDialog';
 import {Icon} from '@astryxdesign/core/Icon';
-import {ArrowLeftIcon, ChevronDownIcon, ComputerDesktopIcon, CpuChipIcon, MoonIcon, PuzzlePieceIcon, ServerStackIcon, SunIcon, WrenchScrewdriverIcon} from '@heroicons/react/24/outline';
+import {ChevronDownIcon, ComputerDesktopIcon, CpuChipIcon, FolderIcon, InformationCircleIcon, MoonIcon, PuzzlePieceIcon, ServerStackIcon, SunIcon, WrenchScrewdriverIcon, XMarkIcon} from '@heroicons/react/24/outline';
 import {brandSrc} from './bridge';
 import {formatAddAgentStatus, statusTone, toneAria} from './status-tone.js';
 
@@ -66,17 +66,81 @@ const LIMIT_LABELS = {
   maxHops: '线程跳数上限',
   consultTimeoutS: '会诊超时',
   ratePerMin: '每分钟派发上限',
+  humanMentionRatePerMin: '人工 @提及/分钟',
   budgetTokens: '线程 token 预算',
   maxConcurrentPerAgent: '每 Agent 并发',
   maxReplyChars: '回复字数上限',
 };
 
+const LIMIT_HINTS = {
+  maxHops: '范围 1–20',
+  consultTimeoutS: '范围 10–600 秒',
+  ratePerMin: '范围 1–120',
+  humanMentionRatePerMin: '范围 1–300',
+  budgetTokens: '范围 1000–10000000',
+  maxConcurrentPerAgent: '范围 1–10',
+  maxReplyChars: '范围 200–200000',
+};
+
+const QUORUM_ADVANCED_FIELDS = [
+  { key: 'intervalS', label: '巡检间隔（秒）', min: 15, max: 3600 },
+  { key: 'reviewTimeoutS', label: '复评超时（秒）', min: 10, max: 600 },
+  { key: 'maxActions', label: '单轮最大动作', min: 1, max: 10 },
+  { key: 'maxDispatchesPerHour', label: '每小时派发上限', min: 1, max: 200 },
+  { key: 'maxOpenThreads', label: '最大活跃线程', min: 1, max: 200 },
+  { key: 'dispatchCooldownS', label: '派发冷却（秒）', min: 0, max: 86400 },
+];
+
+const SHORTCUTS = [
+  { keys: '⌘B', desc: '展开 / 折叠侧边栏' },
+  { keys: '⌘⌃F', desc: '切换全屏模式' },
+  { keys: 'Esc', desc: '关闭表单或设置弹窗' },
+  { keys: '@', desc: '在输入框中提及 Agent' },
+  { keys: 'Enter / ⇧Enter', desc: '发送消息 / 换行' },
+];
+
 const SETTINGS_TABS = [
   { id: 'general', label: '通用设置', icon: WrenchScrewdriverIcon },
   { id: 'agents', label: 'Agent 预设', icon: CpuChipIcon },
-  { id: 'model', label: '模型', icon: ServerStackIcon },
+  { id: 'model', label: '模型与群主', icon: ServerStackIcon },
+  { id: 'workspaces', label: '工作区', icon: FolderIcon },
   { id: 'limits', label: '运行限制', icon: PuzzlePieceIcon },
+  { id: 'about', label: '状态与关于', icon: InformationCircleIcon },
 ];
+
+function percentOf(value, max) {
+  const n = Number(value) || 0;
+  const m = Number(max) || 0;
+  if (m <= 0) return 0;
+  return Math.max(0, Math.min(100, Math.round((n / m) * 100)));
+}
+
+function UsageBar({label, value, max}) {
+  const pct = percentOf(value, max);
+  return (
+    <Card variant="settings-usage-row">
+      <Text type="settings-usage-label">{label}</Text>
+      <Card variant="settings-usage-track">
+        <Card variant="settings-usage-fill" style={{width: pct + '%', minWidth: pct > 0 ? '3px' : '0px'}} />
+      </Card>
+      <Text type="settings-usage-num">{value}/{max || '—'}</Text>
+      <Text type="settings-usage-pct">{pct}%</Text>
+    </Card>
+  );
+}
+
+function QuorumAdvancedCollapsible({children}) {
+  const {isOpen, toggle} = useCollapsible({isCollapsible: {defaultIsOpen: false}});
+  return (
+    <Card variant="settings-support">
+      <ClickableCard label="高级参数" variant="settings-support-trigger" aria-expanded={isOpen} aria-controls="quorum-advanced-params" onClick={toggle}>
+        <Heading level={3} type="settings-subsection" accessibilityLevel={3} color="primary">高级参数</Heading>
+        {React.createElement(Icon, {icon: ChevronDownIcon, style: {width: '17px', height: '17px'}})}
+      </ClickableCard>
+      {isOpen ? <Card id="quorum-advanced-params" variant="settings-support-content">{children}</Card> : null}
+    </Card>
+  );
+}
 
 function parseLimit(key, value) {
   if (String(value ?? '').trim() === '') return '';
@@ -124,9 +188,17 @@ function candidateKind(candidate) {
   return candidate.kind === 'desktop' ? '桌面应用' : (candidate.version || '命令行');
 }
 
-export default function SettingsView({onBack, members, refresh, skin = 'auto', setSkin, initialTab = null, onModelSaved = null}) {
+export default function SettingsView({onBack, members, refresh, skin = 'auto', setSkin, initialTab = null, onModelSaved = null, online = true, workspaces = [], onWorkspacesChanged = null, onOpenMarket = null, onRerunOnboarding = null}) {
   const shell = window.shell;
   const [config, setConfig] = useState(null);
+  const [snapshot, setSnapshot] = useState(null);
+  const [plugins, setPlugins] = useState([]);
+  const [workspaceList, setWorkspaceList] = useState(workspaces);
+  const [editingWsId, setEditingWsId] = useState('');
+  const [wsDraft, setWsDraft] = useState({name: '', cwd: '', agentIds: []});
+  const [expandedAgentId, setExpandedAgentId] = useState('');
+  const [quorumAdvanced, setQuorumAdvanced] = useState({});
+  const [reviewingNow, setReviewingNow] = useState(false);
   // 群主行为（F11）：开关、运行模式与两档配额。
   const [quorumEnabled, setQuorumEnabled] = useState(true);
   const [quorumMode, setQuorumMode] = useState('auto');
@@ -171,6 +243,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   const [limits, setLimits] = useState(null);
   const [pendingConfirmation, setPendingConfirmation] = useState(null);
   const [confirmationBusy, setConfirmationBusy] = useState(false);
+  const backdropPressRef = useRef(false);
 
   const applyProbes = useCallback((hosts) => {
     const list = Array.isArray(hosts?.candidates) && hosts.candidates.length
@@ -183,23 +256,37 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   const loadSettings = useCallback(async () => {
     // 插件可能在设置页打开后新增/更新；先刷新一次图标与分组元数据。
     try { await window.__ombData?.reloadPlugins?.(); } catch { /* 插件元数据不可用 */ }
-    const [cfg, terms, hosts, quorum] = await Promise.all([
+    const [cfg, terms, hosts, quorum, snap, pluginRows, wsRows] = await Promise.all([
       shell?.getConfig?.().catch(() => null),
       shell?.listTerminals?.().catch(() => []),
       shell?.getHosts?.().catch(() => null),
       shell?.quorumModels?.().catch(() => null),
+      shell?.snapshot?.().catch(() => null),
+      shell?.plugins?.().catch(() => []),
+      shell?.workspaces?.().catch(() => null),
     ]);
     const terminalList = Array.isArray(terms) ? terms : [];
     const installedTerminalCount = terminalList.filter((terminal) => terminal && terminal.installed !== false).length;
     const probeList = applyProbes(hosts);
     const installedProbeCount = probeList.filter((candidate) => candidate && candidate.installed !== false).length;
     setConfig(cfg);
+    setSnapshot(snap);
+    setPlugins(Array.isArray(pluginRows) ? pluginRows : []);
+    if (Array.isArray(wsRows)) setWorkspaceList(wsRows);
     // 群主行为回填
     const q = cfg?.quorum || {};
     setQuorumEnabled(q.enabled !== false);
     setQuorumMode(q.mode === 'suggest' ? 'suggest' : 'auto');
     setMaxReviews(Number(q.maxReviewsPerHour ?? 12));
     setMaxMentions(Number(q.maxMentionsPerHour ?? 30));
+    setQuorumAdvanced({
+      intervalS: String(q.intervalS ?? 60),
+      reviewTimeoutS: String(q.reviewTimeoutS ?? 180),
+      maxActions: String(q.maxActions ?? 3),
+      maxDispatchesPerHour: String(q.maxDispatchesPerHour ?? 20),
+      maxOpenThreads: String(q.maxOpenThreads ?? 20),
+      dispatchCooldownS: String(q.dispatchCooldownS ?? 600),
+    });
     setTerminals(terminalList);
     setTerminalStatus(installedTerminalCount ? '已安装 ' + installedTerminalCount + ' 个终端' : '未检测到已安装终端');
     setProbeStatus('已探测：' + installedProbeCount + ' 个已安装，' + (probeList.length - installedProbeCount) + ' 个未安装');
@@ -325,12 +412,130 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
         await performRemoveAgent(request.candidate);
       } else if (request.kind === 'delete-provider') {
         await performDeleteProvider(request.providerId);
+      } else if (request.kind === 'delete-workspace') {
+        await performDeleteWorkspace(request.workspaceId, request.name);
       } else if (request.kind === 'factory-reset') {
         await performFactoryReset(request.keepAgents);
       }
       setPendingConfirmation(null);
     } finally {
       setConfirmationBusy(false);
+    }
+  }
+
+  async function copySettingText(text, label) {
+    try {
+      if (typeof shell?.copyText === 'function') await shell.copyText(String(text));
+      else if (typeof navigator.clipboard?.writeText === 'function') await navigator.clipboard.writeText(String(text));
+      else throw new Error('当前环境不支持复制');
+      setStatus('已复制' + label);
+    } catch (err) {
+      setStatus('复制失败：' + String(err?.message || err));
+    }
+  }
+
+  async function testNotification() {
+    try {
+      const ok = await shell?.notify?.({title: 'Quorum 测试通知', body: '系统通知工作正常。'});
+      setStatus(ok === false ? '当前系统不支持或未授权通知' : '已发送测试通知');
+    } catch (err) {
+      setStatus('发送失败：' + String(err?.message || err));
+    }
+  }
+
+  async function triggerQuorumReview() {
+    if (reviewingNow) return;
+    setReviewingNow(true);
+    setStatus('正在触发群主巡检…');
+    try {
+      await shell?.quorumReview?.();
+      setStatus('已触发群主巡检');
+      await loadSettings();
+      await refresh?.();
+    } catch (err) {
+      setStatus('巡检失败：' + String(err?.message || err));
+    } finally {
+      setReviewingNow(false);
+    }
+  }
+
+  async function saveQuorumAdvanced() {
+    const patch = {};
+    for (const field of QUORUM_ADVANCED_FIELDS) {
+      const raw = String(quorumAdvanced[field.key] ?? '').trim();
+      if (!raw) continue;
+      const num = Number(raw);
+      if (!Number.isFinite(num) || num < field.min || num > field.max) {
+        setStatus(field.label + ' 需在 ' + field.min + '–' + field.max + ' 之间');
+        return;
+      }
+      patch[field.key] = Math.round(num);
+    }
+    await saveQuorum(patch);
+  }
+
+  function startEditWorkspace(ws) {
+    setEditingWsId(ws.id);
+    setWsDraft({name: ws.name || '', cwd: ws.cwd || '', agentIds: Array.isArray(ws.agentIds) ? ws.agentIds.map(String) : []});
+  }
+
+  async function browseWorkspaceCwd() {
+    try {
+      const picked = await shell?.pickDirectory?.({defaultPath: wsDraft.cwd || undefined, title: '选择工作区目录'});
+      if (picked) setWsDraft((prev) => ({...prev, cwd: String(picked)}));
+    } catch (err) {
+      setStatus('选择目录失败：' + String(err?.message || err));
+    }
+  }
+
+  async function saveWorkspaceEdit(id) {
+    const name = wsDraft.name.trim();
+    if (!name) { setStatus('工作区名称不能为空'); return; }
+    setStatus('保存中…');
+    try {
+      await shell?.updateWorkspace?.(id, {name, cwd: wsDraft.cwd.trim(), agentIds: wsDraft.agentIds});
+      setEditingWsId('');
+      setStatus('已更新工作区 ' + name);
+      await loadSettings();
+      await onWorkspacesChanged?.();
+    } catch (err) {
+      setStatus('保存失败：' + String(err?.message || err));
+    }
+  }
+
+  function confirmDeleteWorkspace(ws) {
+    setPendingConfirmation({
+      kind: 'delete-workspace',
+      workspaceId: ws.id,
+      name: ws.name || ws.id,
+      title: '删除工作区？',
+      description: '将删除工作区「' + (ws.name || ws.id) + '」（不会删除本地文件夹和历史消息）。',
+      actionLabel: '删除工作区',
+    });
+  }
+
+  async function performDeleteWorkspace(id, name) {
+    try {
+      await shell?.deleteWorkspace?.(id);
+      if (editingWsId === id) setEditingWsId('');
+      setStatus('已删除工作区 ' + name);
+      await loadSettings();
+      await onWorkspacesChanged?.();
+    } catch (err) {
+      setStatus('删除失败：' + String(err?.message || err));
+      throw err;
+    }
+  }
+
+  async function reconnectHub() {
+    setStatus('正在重连 Hub…');
+    try {
+      await shell?.refreshConnection?.();
+      await loadSettings();
+      await refresh?.();
+      setStatus('已刷新连接');
+    } catch (err) {
+      setStatus('重连失败：' + String(err?.message || err));
     }
   }
 
@@ -605,11 +810,17 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   }
 
   return (
-    <Card variant="settings-view">
-      <Card variant="settings-shell">
+    <Card
+      variant="settings-view"
+      onMouseDown={(event) => { backdropPressRef.current = event.target === event.currentTarget; }}
+      onClick={(event) => {
+        if (backdropPressRef.current && event.target === event.currentTarget && !pendingConfirmation) onBack?.();
+        backdropPressRef.current = false;
+      }}
+    >
+      <Card variant="settings-shell" role="dialog" aria-modal="true" aria-label="设置">
         <Card variant="settings-nav">
           <Card variant="settings-nav-head">
-            <ClickableCard label="返回" variant="settings-icon-btn" onClick={onBack}><Icon icon={ArrowLeftIcon} size="sm" /></ClickableCard>
             <Heading level={3} type="settings-nav" accessibilityLevel={1} color="row-primary">设置</Heading>
           </Card>
           <Card variant="settings-nav-list">
@@ -626,12 +837,18 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
               </ClickableCard>
             ))}
           </Card>
+          <Card variant="settings-nav-footer">
+            <Text type="settings-version">{config?.version ? 'Quorum v' + config.version : 'Quorum'}</Text>
+          </Card>
         </Card>
 
         <Card variant="settings-scroll">
           <Card variant="settings-head">
-            <Heading level={1} color="row-primary">{SETTINGS_TABS.find((item) => item.id === tab)?.label || '设置'}</Heading>
-            {status ? <Text type="settings-inline-status" color={statusTone(status) === 'error' ? 'error' : statusTone(status) === 'ok' ? 'success' : 'secondary'} {...toneAria(statusTone(status))}>{status}</Text> : null}
+            <Card variant="settings-head-title-wrap">
+              <Heading level={1} color="row-primary">{SETTINGS_TABS.find((item) => item.id === tab)?.label || '设置'}</Heading>
+              {status ? <Text type="settings-inline-status" color={statusTone(status) === 'error' ? 'error' : statusTone(status) === 'ok' ? 'success' : 'secondary'} {...toneAria(statusTone(status))}>{status}</Text> : null}
+            </Card>
+            <ClickableCard label="关闭设置" title="关闭（Esc）" variant="settings-icon-btn" onClick={onBack}><Icon icon={XMarkIcon} size="sm" /></ClickableCard>
           </Card>
 
           <Card variant="settings-sections">
@@ -663,6 +880,26 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 <ClickableCard label="重新扫描" variant="settings-ctl" hoverVariant="settings-ctl-hover" onClick={() => void scanHosts()}>重新扫描</ClickableCard>
                 {terminalStatus ? <Text type="settings-status" color="primary" role="status">{terminalStatus}</Text> : null}
               </Card>
+              <Card variant="settings-row">
+                <Text type="settings-label" color="primary">系统通知</Text>
+                <ClickableCard label="测试系统通知" variant="settings-ctl" hoverVariant="settings-ctl-hover" onClick={() => void testNotification()}>测试通知</ClickableCard>
+                <Text type="settings-inline-hint" color="secondary">确认 macOS 通知权限是否已开启</Text>
+              </Card>
+            </Section>
+
+            <Section title="快捷键与引导" hidden={tab !== 'general'}>
+              {SHORTCUTS.map((item, index) => (
+                <Card key={item.keys} variant={index === SHORTCUTS.length - 1 ? 'settings-kv-row-last' : 'settings-kv-row'}>
+                  <Text type="settings-status" color="primary">{item.desc}</Text>
+                  <Card variant="settings-shortcut-key"><Text type="inherit">{item.keys}</Text></Card>
+                </Card>
+              ))}
+              {onRerunOnboarding ? (
+                <Card variant="settings-kv-row-last">
+                  <Text type="settings-status" color="primary">重新体验首次初始化向导</Text>
+                  <ClickableCard label="重新运行首次引导" variant="settings-ctl" hoverVariant="settings-ctl-hover" onClick={onRerunOnboarding}>重新运行引导</ClickableCard>
+                </Card>
+              ) : null}
             </Section>
 
             <Section title="本机已探测的 Agent" hidden={tab !== 'agents'}>
@@ -673,6 +910,10 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
               <Grid columns={{minWidth: 280, max: 3}} gap={2}>
                 {installedAgents.map((candidate) => {
                   const added = addedIds.has(candidate.id) || addedIds.has(candidate.runtime);
+                  const cfgAgent = (config?.agents || []).find((a) => a && a.id === candidate.id)
+                    || (config?.agents || []).find((a) => a && a.runtime === (candidate.runtime || candidate.id));
+                  const mcp = cfgAgent?.mcp || null;
+                  const expanded = expandedAgentId === candidate.id;
                   return (
                     <Card key={candidate.id} variant="settings-agent-card">
                       <Card variant="settings-agent-row">
@@ -691,6 +932,34 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                           <ClickableCard label="添加" variant="settings-small-btn" onClick={() => void addAgent(candidate)}>添加</ClickableCard>
                         )}
                       </Card>
+                      {added && cfgAgent ? (
+                        <>
+                          <Card variant="settings-agent-meta-row">
+                            {mcp ? (
+                              <Text type={mcp.installed ? 'settings-agent-state-done' : 'settings-agent-state-idle'} color={mcp.installed ? 'success' : 'disabled'}>
+                                {mcp.installed ? 'MCP 已连接' : 'MCP 未配置'}
+                              </Text>
+                            ) : null}
+                            {cfgAgent.dispatchable === false ? <Text type="settings-agent-state-idle" color="disabled">不可派发</Text> : null}
+                            <Card variant="settings-spacer" />
+                            <ClickableCard label={(expanded ? '收起 ' : '查看 ') + (candidate.name || candidate.id) + ' 详情'} variant="settings-small-btn" onClick={() => setExpandedAgentId(expanded ? '' : candidate.id)}>
+                              {expanded ? '收起' : '详情'}
+                            </ClickableCard>
+                          </Card>
+                          {expanded ? (
+                            <Card variant="settings-mcp-panel">
+                              {cfgAgent.cwd ? <Text type="settings-mono" color="secondary">目录：{cfgAgent.cwd}</Text> : null}
+                              {mcp?.configFile ? <Text type="settings-mono" color="secondary">配置：{mcp.configFile}</Text> : null}
+                              {mcp?.snippet ? (
+                                <>
+                                  <Card variant="settings-code-box"><Text type="settings-mono">{mcp.snippet}</Text></Card>
+                                  <ClickableCard label="复制 MCP 配置" variant="settings-small-btn" onClick={() => void copySettingText(mcp.snippet, ' MCP 配置')}>复制 MCP 配置</ClickableCard>
+                                </>
+                              ) : null}
+                            </Card>
+                          ) : null}
+                        </>
+                      ) : null}
                     </Card>
                   );
                 })}
@@ -731,14 +1000,31 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
               </Card>
               <Card variant="settings-row">
                 <Text as="label" htmlFor="maxReviews" type="settings-label" color="primary">巡检配额</Text>
-                <NativeInput id="maxReviews" label="巡检配额" type="number" min="1" max="120" value={maxReviews} onChange={(e) => setMaxReviews(e.target.value)} onBlur={(e) => void saveQuorum({ maxReviewsPerHour: Number(e.target.value) })} />
-                <Text type="settings-inline-hint" color="secondary">次 / 小时</Text>
+                <NativeInput id="maxReviews" label="巡检配额" type="number" min="1" max="200" value={maxReviews} onChange={(e) => setMaxReviews(e.target.value)} onBlur={(e) => void saveQuorum({ maxReviewsPerHour: Number(e.target.value) })} />
+                <Text type="settings-inline-hint" color="secondary">次 / 小时（1–200）</Text>
               </Card>
               <Card variant="settings-row">
                 <Text as="label" htmlFor="maxMentions" type="settings-label" color="primary">@提及配额</Text>
-                <NativeInput id="maxMentions" label="@提及配额" type="number" min="1" max="300" value={maxMentions} onChange={(e) => setMaxMentions(e.target.value)} onBlur={(e) => void saveQuorum({ maxMentionsPerHour: Number(e.target.value) })} />
-                <Text type="settings-inline-hint" color="secondary">次 / 小时（与巡检独立）</Text>
+                <NativeInput id="maxMentions" label="@提及配额" type="number" min="1" max="200" value={maxMentions} onChange={(e) => setMaxMentions(e.target.value)} onBlur={(e) => void saveQuorum({ maxMentionsPerHour: Number(e.target.value) })} />
+                <Text type="settings-inline-hint" color="secondary">次 / 小时（1–200）</Text>
               </Card>
+              <Card variant="settings-row">
+                <ClickableCard label="立即巡检一次" variant="settings-ctl" hoverVariant="settings-ctl-hover" isDisabled={reviewingNow} onClick={() => void triggerQuorumReview()}>{reviewingNow ? '巡检中…' : '立即巡检一次'}</ClickableCard>
+                <Text type="settings-inline-hint" color="secondary">手动唤醒群主检查一次当前群聊与待办线程</Text>
+              </Card>
+              <QuorumAdvancedCollapsible>
+                <Grid columns={{minWidth: 170, max: 3}} gap={2}>
+                  {QUORUM_ADVANCED_FIELDS.map((field) => (
+                    <Card key={field.key} variant="settings-field">
+                      <TextInput label={field.label} value={String(quorumAdvanced[field.key] ?? '')} onChange={(v) => setQuorumAdvanced((prev) => ({...prev, [field.key]: v}))} />
+                      <Text type="settings-limit-hint">范围 {field.min}–{field.max}</Text>
+                    </Card>
+                  ))}
+                </Grid>
+                <Card variant="settings-form-footer">
+                  <ClickableCard label="保存高级参数" variant="settings-ctl" onClick={() => void saveQuorumAdvanced()}>保存高级参数</ClickableCard>
+                </Card>
+              </QuorumAdvancedCollapsible>
             </Section>
 
             <Section title="群主 Quorum 与模型" hidden={tab !== 'model'}>
@@ -839,12 +1125,79 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
               )}
             </Section>
 
+            <Section title="工作区管理" hidden={tab !== 'workspaces'}>
+              {workspaceList.length ? (
+                <Card variant="settings-provider-list">
+                  {workspaceList.map((ws) => {
+                    const editing = editingWsId === ws.id;
+                    return (
+                      <Card key={ws.id} variant="settings-ws-row">
+                        {editing ? (
+                          <>
+                            <Card variant="settings-provider-form-row">
+                              <Text type="settings-provider-label" color="secondary">名称</Text>
+                              <NativeInput label="工作区名称" value={wsDraft.name} onChange={(e) => setWsDraft((prev) => ({...prev, name: e.target.value}))} />
+                            </Card>
+                            <Card variant="settings-provider-form-row">
+                              <Text type="settings-provider-label" color="secondary">目录</Text>
+                              <Card variant="settings-provider-form-inline">
+                                <NativeInput label="工作区目录" value={wsDraft.cwd} onChange={(e) => setWsDraft((prev) => ({...prev, cwd: e.target.value}))} />
+                                <ClickableCard label="浏览目录" variant="settings-ctl" onClick={() => void browseWorkspaceCwd()}>浏览…</ClickableCard>
+                              </Card>
+                            </Card>
+                            <Card variant="settings-provider-form-row">
+                              <Text type="settings-provider-label" color="secondary">参与 Agent</Text>
+                              <Card variant="settings-ws-agents">
+                                {(members || []).map((ag) => {
+                                  const id = String(ag.id);
+                                  const on = wsDraft.agentIds.includes(id);
+                                  return (
+                                    <ClickableCard
+                                      key={id}
+                                      label={(ag.display_name || id) + (on ? ' 已选' : ' 未选')}
+                                      aria-pressed={on}
+                                      variant={on ? 'settings-chip-on' : 'settings-chip'}
+                                      onClick={() => setWsDraft((prev) => ({...prev, agentIds: on ? prev.agentIds.filter((x) => x !== id) : [...prev.agentIds, id]}))}
+                                    >
+                                      {ag.display_name || id}
+                                    </ClickableCard>
+                                  );
+                                })}
+                              </Card>
+                            </Card>
+                            <Card variant="settings-form-footer">
+                              <ClickableCard label="取消" variant="settings-ctl" onClick={() => setEditingWsId('')}>取消</ClickableCard>
+                              <ClickableCard label="保存工作区" variant="settings-ctl" onClick={() => void saveWorkspaceEdit(ws.id)}>保存</ClickableCard>
+                            </Card>
+                          </>
+                        ) : (
+                          <Card variant="settings-ws-head">
+                            <Card variant="settings-ws-info">
+                              <Text type="settings-provider-name" color="primary">{ws.name || ws.id}</Text>
+                              <Text type="settings-agent-sub" color="secondary">{ws.cwd || '未指定目录'} · {(ws.agentIds || []).length} 个 Agent</Text>
+                            </Card>
+                            <ClickableCard label={'编辑 ' + (ws.name || ws.id)} variant="settings-ctl" hoverVariant="settings-ctl-hover" onClick={() => startEditWorkspace(ws)}>编辑</ClickableCard>
+                            <ClickableCard label={'删除 ' + (ws.name || ws.id)} variant="settings-ctl-danger" hoverVariant="settings-ctl-danger-hover" onClick={() => confirmDeleteWorkspace(ws)}>删除</ClickableCard>
+                          </Card>
+                        )}
+                      </Card>
+                    );
+                  })}
+                </Card>
+              ) : (
+                <Text type="settings-hint" color="secondary">还没有已创建的工作区，可在侧栏「项目」视图点击 + 创建。</Text>
+              )}
+            </Section>
+
             <Section title={null} hidden={tab !== 'limits'}>
               {limits ? (
                 <>
                   <Grid columns={{minWidth: 180, max: 3}} gap={2}>
                     {Object.entries(LIMIT_LABELS).map(([key, label]) => (
-                      <TextInput key={key} label={key === 'consultTimeoutS' ? '会诊超时（秒）' : label} value={String(limits[key] ?? '')} onChange={(v) => updateLimit(key, v)} />
+                      <Card key={key} variant="settings-field">
+                        <TextInput label={key === 'consultTimeoutS' ? '会诊超时（秒）' : label} value={String(limits[key] ?? '')} onChange={(v) => updateLimit(key, v)} />
+                        {LIMIT_HINTS[key] ? <Text type="settings-limit-hint">{LIMIT_HINTS[key]}</Text> : null}
+                      </Card>
                     ))}
                   </Grid>
                   <Card variant="settings-form-footer">
@@ -854,6 +1207,85 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
               ) : (
                 <Text type="settings-hint" color="secondary">暂未读取到运行限制配置，连接 Hub 后重试。</Text>
               )}
+            </Section>
+
+            <Section title="连接与环境" hidden={tab !== 'about'}>
+              <Card variant="settings-kv-row">
+                <Text type="settings-status" color="secondary">Hub 状态</Text>
+                <Card variant="settings-agent-actions">
+                  <Card variant={(snapshot?.hub?.online ?? online) ? 'settings-dot-ok' : 'settings-dot-err'} />
+                  <Text type="settings-status" color="primary">{(snapshot?.hub?.online ?? online) ? '在线' : '离线'}</Text>
+                  <ClickableCard label="立即重连" variant="settings-small-btn" onClick={() => void reconnectHub()}>重连</ClickableCard>
+                </Card>
+              </Card>
+              <Card variant="settings-kv-row">
+                <Text type="settings-status" color="secondary">版本</Text>
+                <Text type="settings-mono">{config?.version || '—'}</Text>
+              </Card>
+              <Card variant="settings-kv-row">
+                <Text type="settings-status" color="secondary">Hub 地址</Text>
+                <Text type="settings-mono">{config?.host && config?.port ? 'http://' + config.host + ':' + config.port : (snapshot?.hub?.base_url || '—')}</Text>
+              </Card>
+              <Card variant="settings-kv-row-last">
+                <Text type="settings-status" color="secondary">数据目录</Text>
+                <Card variant="settings-agent-actions">
+                  <Text type="settings-mono">{config?.home || '—'}</Text>
+                  {config?.home ? <ClickableCard label="复制数据目录" variant="settings-small-btn" onClick={() => void copySettingText(config.home, '数据目录')}>复制</ClickableCard> : null}
+                </Card>
+              </Card>
+            </Section>
+
+            <Section title="用量与配额" hidden={tab !== 'about'}>
+              {(() => {
+                const q = snapshot?.quorum || {};
+                const qCfg = config?.quorum || {};
+                const reviews = Number(q.reviews_last_hour) || 0;
+                const mentions = Number(q.mentions_last_hour) || 0;
+                const dispatches = Number(q.dispatches_last_hour ?? snapshot?.hub?.dispatches_last_hour) || 0;
+                const threads = Number(q.open_threads ?? snapshot?.hub?.open_threads) || 0;
+                const lastReview = snapshot?.hub?.last_review_at ? new Date(snapshot.hub.last_review_at).toLocaleString('zh-CN', {hour12: false}) : '—';
+                return (
+                  <>
+                    <UsageBar label="评审" value={reviews} max={Number(q.max_reviews_per_hour || qCfg.maxReviewsPerHour) || 0} />
+                    <UsageBar label="提及" value={mentions} max={Number(q.max_mentions_per_hour || qCfg.maxMentionsPerHour) || 0} />
+                    <UsageBar label="派发" value={dispatches} max={Number(qCfg.maxDispatchesPerHour) || 0} />
+                    <UsageBar label="活跃线程" value={threads} max={Number(qCfg.maxOpenThreads) || 0} />
+                    <Card variant="settings-kv-row-last">
+                      <Text type="settings-status" color="secondary">最近复评</Text>
+                      <Text type="settings-mono">{lastReview}</Text>
+                    </Card>
+                    {snapshot?.hub?.last_error ? <Text type="settings-inline-status" color="error">最近错误：{String(snapshot.hub.last_error)}</Text> : null}
+                  </>
+                );
+              })()}
+            </Section>
+
+            <Section title="已安装插件" hidden={tab !== 'about'}>
+              {plugins.length ? (
+                <Card variant="settings-provider-list">
+                  {plugins.map((plugin) => {
+                    const id = plugin?.id || plugin?.manifest?.id || plugin?.lock?.id || 'unknown';
+                    const name = plugin?.displayName || plugin?.manifest?.displayName || id;
+                    const ver = plugin?.version || plugin?.manifest?.version || plugin?.lock?.version || '';
+                    return (
+                      <Card key={id} variant="settings-plugin-row">
+                        <Card variant="settings-ws-info">
+                          <Text type="settings-provider-name" color="primary">{name}</Text>
+                          <Text type="settings-agent-sub" color="secondary">{id}{ver ? ' · v' + ver : ''}</Text>
+                        </Card>
+                        <Text type="settings-agent-state-done" color="success">已安装</Text>
+                      </Card>
+                    );
+                  })}
+                </Card>
+              ) : (
+                <Text type="settings-hint" color="secondary">暂未安装第三方插件。</Text>
+              )}
+              {onOpenMarket ? (
+                <Card variant="settings-form-footer">
+                  <ClickableCard label="打开插件市场" variant="settings-ctl" hoverVariant="settings-ctl-hover" onClick={onOpenMarket}>浏览插件市场</ClickableCard>
+                </Card>
+              ) : null}
             </Section>
 
             <Section title="清理历史数据" hidden={tab !== 'general'}>

@@ -187,7 +187,7 @@ check('Astryx 组件按皮肤强制 color-scheme', css.includes('html[data-skin=
 check('构建脚本存在并接入 verify', pkg.scripts['build:web'] && pkg.scripts.verify.includes('build:web'));
 
 check('Orca 风侧栏：工具栏 / 搜索 / section 行', sidebar.includes('sidebar-toolrail') && sidebar.includes('sidebarSearch') && sidebar.includes('sidebar-section-row') && !sidebar.includes('sidebar-brandrow') && !sidebar.includes('sidebar-nav'))
-check('底部信号栏接入 App 且含数据指标', app.includes('StatusBar') && app.includes('app-body') && read('web/app/StatusBar.jsx').includes('data-testid="statusbar"') && read('web/app/StatusBar.jsx').includes('reviews_last_hour') && read('web/app/StatusBar.jsx').includes('statusbar-meter'));
+check('底部状态栏已移除且主区全高铺开', !app.includes('<StatusBar') && app.includes('app-body'));
 check('Orca 风 token 已定义', read('web/app/quorum-theme.ts').includes('--quorum-sidebar-bg') && read('web/app/quorum-theme.ts').includes('--quorum-statusbar-bg'));
 
 check('workspace / worktree 树接入侧栏', sidebar.includes('WorkspaceTree') && read('web/app/WorkspaceTree.jsx').includes('workspace-project-row') && read('web/app/WorkspaceTree.jsx').includes('workspace-row'));
@@ -214,7 +214,7 @@ check('主进程精确 setTypeOfService EINVAL 过滤', read('shell/src/main/ind
 check('OCR: 工作区 live agents / 服务端线程 / 真实发送', read('web/app/App.jsx').includes('workspaceAgents') && read('web/app/App.jsx').includes('workspaceThreads') && read('web/app/App.jsx').includes('sendWorkspaceMessage') && read('web/app/App.jsx').includes('postWorkspaceMessage') && !read('web/app/App.jsx').includes('工作区消息仅本地显示'));
 check('OCR: Agent 状态一致与 no-drag 按钮', read('web/app/ChatView.jsx').includes('stateMeta(agent)') && read('web/app/chat-theme.ts').includes("WebkitAppRegion: 'no-drag'") && read('web/app/agent-state.js').includes('waiting:'));
 check('OCR 复评：cwd 合并与待你回复独立徽标', read('web/omb-data.js').includes("shellCall(s, 'snapshot', { optional: true })") && read('web/omb-data.js').includes('cwd: agent.cwd ||') && read('web/app/agent-state.js').includes('needsYouBadge') && !read('web/app/agent-state.js').includes("return ['待你回复', 'warning']") && read('web/app/WorkspaceTree.jsx').includes('workspace-needs-you'));
-check('项目视图入口移到工具栏', read('web/app/Sidebar.jsx').includes('tool-projects-btn') && read('web/app/Sidebar.jsx').includes('active={!settingsOpen && !marketOpen && projectView}') && !read('web/app/Sidebar.jsx').includes('sidebar-nav-item-active') && read('web/app/App.jsx').includes('onProjectViewChange={handleProjectViewChange}'))
+check('项目视图入口移到工具栏', read('web/app/Sidebar.jsx').includes('tool-projects-btn') && read('web/app/Sidebar.jsx').includes('active={!settingsOpen && !marketOpen && !quotaOpen && projectView}') && !read('web/app/Sidebar.jsx').includes('sidebar-nav-item-active') && read('web/app/App.jsx').includes('onProjectViewChange={handleProjectViewChange}'))
 
 check('项目视图按文件夹（cwd）分组', read('web/app/WorkspaceTree.jsx').includes('pathParts') && read('web/app/WorkspaceTree.jsx').includes('projectName(parts)') && read('web/app/WorkspaceTree.jsx').includes('data-testid="workspace-project-row"') && read('web/app/Sidebar.jsx').includes('>项目<'));
 

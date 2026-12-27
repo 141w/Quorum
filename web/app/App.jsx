@@ -5,12 +5,12 @@ import {Card} from '@astryxdesign/core/Card';
 import Sidebar from './Sidebar';
 import Onboarding from './Onboarding';
 import ChatView from './ChatView';
-import StatusBar from './StatusBar';
 import NewWorkspaceDialog from './NewWorkspaceDialog';
 import {AlertDialog} from '@astryxdesign/core/AlertDialog';
 import NativeView from './NativeView';
 import SettingsView from './SettingsView';
 import PluginMarketView from './PluginMarketView';
+import QuotaView from './QuotaView';
 import {useOmb} from './useOmb';
 import {attachAgentSession, closeNative, openNative, syncThreadTurn} from './bridge';
 
@@ -145,6 +145,7 @@ export default function App({skin, setSkin}) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState(null);
   const [marketOpen, setMarketOpen] = useState(false);
+  const [quotaOpen, setQuotaOpen] = useState(false);
   const [native, setNative] = useState(null);
   const [doneAgents, setDoneAgents] = useState({});
   useEffect(() => {
@@ -615,7 +616,7 @@ export default function App({skin, setSkin}) {
 
   // 只有真的停在群聊视图才算「在看群聊」：打开了某个会诊线程时
   // 新消息仍然是未读，不能因为 selected === 'quorum' 就清零。
-  const inGroup = !settingsOpen && !marketOpen && !native && selected === 'quorum' && omb.view?.kind === 'group';
+  const inGroup = !settingsOpen && !marketOpen && !quotaOpen && !native && selected === 'quorum' && omb.view?.kind === 'group';
   useEffect(() => {
     inGroupRef.current = inGroup;
     if (!inGroup) return;
@@ -776,6 +777,7 @@ export default function App({skin, setSkin}) {
     writeLastView(agent.id);
     setSettingsOpen(false);
     setMarketOpen(false);
+    setQuotaOpen(false);
     setDoneAgents((previous) => {
       if (!previous[agent.id]) return previous;
       const next = {...previous};
@@ -793,6 +795,7 @@ export default function App({skin, setSkin}) {
     if (native) await closeNativeView();
     setSettingsOpen(false);
     setMarketOpen(false);
+    setQuotaOpen(false);
     const next = group ? {...group, defaultAgent: group.focusAgent?.runtime === 'quorum' ? 'quorum' : (group.focusAgent?.id || group.defaultAgent || 'quorum')} : null;
     setWorkspacePane(next);
     setSelected(next?.defaultAgent === 'quorum' ? 'quorum' : '');
@@ -805,6 +808,7 @@ export default function App({skin, setSkin}) {
     if (native) await closeNativeView();
     setSettingsOpen(false);
     setMarketOpen(false);
+    setQuotaOpen(false);
     setWorkspacePane(null);
     setSelected('quorum');
     writeLastView('quorum');
@@ -817,6 +821,7 @@ export default function App({skin, setSkin}) {
     if (native) await closeNativeView();
     setSettingsOpen(false);
     setMarketOpen(false);
+    setQuotaOpen(false);
     // 点击的工作区优先于当前打开的工作区窗格：否则会去查错工作区的线程。
     const clickedWs = group?.workspace?.id ? String(group.workspace.id) : '';
     const targetWorkspaceId = (clickedWs || workspaceId).trim();
@@ -862,6 +867,7 @@ export default function App({skin, setSkin}) {
   async function openSettings(tab) {
     await closeNativeView();
     setMarketOpen(false);
+    setQuotaOpen(false);
     // 顶栏模型胶囊点击时直接落到「模型」页，从侧栏齿轮进入时回到「通用设置」。
     setSettingsInitialTab(tab || 'general');
     setSettingsOpen(true);
@@ -870,7 +876,19 @@ export default function App({skin, setSkin}) {
   async function openMarket() {
     await closeNativeView();
     setSettingsOpen(false);
+    setQuotaOpen(false);
     setMarketOpen(true);
+  }
+
+  async function openQuota() {
+    await closeNativeView();
+    setSettingsOpen(false);
+    setMarketOpen(false);
+    setQuotaOpen(true);
+  }
+
+  function closeQuota() {
+    setQuotaOpen(false);
   }
 
   function closeMarket() {
@@ -883,6 +901,7 @@ export default function App({skin, setSkin}) {
     setWorkspacePane(null);
     setSettingsOpen(false);
     setMarketOpen(false);
+    setQuotaOpen(false);
     await closeNativeView();
     await omb.openGroup();
   }
@@ -901,6 +920,7 @@ export default function App({skin, setSkin}) {
       if (native) await closeNativeView();
       setSettingsOpen(false);
       setMarketOpen(false);
+      setQuotaOpen(false);
       setWorkspacePane(null);
       await omb.openThread(item.action.id);
       return;
@@ -918,15 +938,17 @@ export default function App({skin, setSkin}) {
       <Sidebar
         quorum={omb.quorum}
         members={omb.members}
-        selected={settingsOpen || marketOpen ? '' : selected}
+        selected={settingsOpen || marketOpen || quotaOpen ? '' : selected}
         settingsOpen={settingsOpen}
         marketOpen={marketOpen}
+        quotaOpen={quotaOpen}
         onSelect={selectAgent}
         onQuorum={selectQuorum}
         // Sidebar 接收的 prop 名是 onSettings；这里写成 onOpenSettings 会让
         // 侧栏「设置」按钮点了完全没反应（T6 改 prop 名时漏改了这一处）。
         onSettings={() => void openSettings()}
         onMarket={() => void openMarket()}
+        onQuota={() => void openQuota()}
         onRefresh={() => void omb.refresh()}
         onOpenWorkspace={(group) => void openWorkspaceMessage(group)}
         onViewAgent={(agent, group) => void viewWorkspaceAgent(agent, group)}
@@ -951,15 +973,14 @@ export default function App({skin, setSkin}) {
       />
       {groupUnread > 0 && !inGroup ? <UnreadBar count={groupUnread} onClick={() => void selectQuorum()} /> : null}
       <Card variant="app-main" id="ombNativeHost">
-        {settingsOpen ? (
-          <SettingsView
-            onBack={() => setSettingsOpen(false)}
+        {quotaOpen ? (
+          <QuotaView
             members={omb.members}
-            refresh={omb.refresh}
-            skin={skin}
-            setSkin={setSkin}
-            initialTab={settingsInitialTab}
-            onModelSaved={() => { void refreshModel(); void omb.refresh(); }}
+            threads={omb.threads}
+            quorum={omb.quorum}
+            onBack={closeQuota}
+            onViewAgent={(agent) => void selectAgent(agent)}
+            onOpenSettings={(tab) => void openSettings(tab)}
           />
         ) : marketOpen ? (
           <PluginMarketView onBack={closeMarket} />
@@ -990,7 +1011,29 @@ export default function App({skin, setSkin}) {
         )}
       </Card>
       </Card>
-      <StatusBar online={omb.online} model={model} snapshot={omb.quorum?.snapshot} onRefresh={() => { void omb.refresh(); void refreshModel(); }} />
+      {settingsOpen ? (
+        <SettingsView
+          onBack={() => setSettingsOpen(false)}
+          members={omb.members}
+          refresh={omb.refresh}
+          skin={skin}
+          setSkin={setSkin}
+          initialTab={settingsInitialTab}
+          online={omb.online}
+          workspaces={workspaces}
+          onWorkspacesChanged={async () => {
+            const list = await window.__ombData?.loadWorkspaces?.();
+            if (Array.isArray(list)) setWorkspaces(list);
+          }}
+          onOpenMarket={() => void openMarket()}
+          onRerunOnboarding={() => {
+            try { window.localStorage.removeItem('quorum.omb.onboarded'); } catch { /* ignore */ }
+            setSettingsOpen(false);
+            setOnboarded(false);
+          }}
+          onModelSaved={() => { void refreshModel(); void omb.refresh(); }}
+        />
+      ) : null}
       <AlertDialog
         isOpen={!!resumeConfirm}
         onOpenChange={(open) => { if (!open && !resumeBusy) setResumeConfirm(null); }}

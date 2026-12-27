@@ -86,14 +86,32 @@ export default function NewWorkspaceDialog({isOpen, onOpenChange, agents = [], w
   const duplicate = workspaces.some((w) => String(w.cwd || '').replace(/\/+$/, '') === cwd.replace(/\/+$/, '') && cwd.trim());
 
   return (
-    <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" width={520}>
-      <DialogHeader title={isProject ? '新建项目' : '新建工作区'} subtitle={isProject ? '选择一个项目目录，创建后自动打开 Quorum 默认会话。' : '一个目录 + 一组参与的 Agent，对应侧栏里的一张工作区卡片。'} />
+    <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" width={480} padding={0}>
+      <DialogHeader
+        onOpenChange={onOpenChange}
+        title={isProject ? '新建项目' : '新建工作区'}
+        subtitle={isProject ? '选择或输入项目目录，创建后自动打开 Quorum 默认会话。' : '选择目录和参与的 Agent，在侧栏创建一张工作区卡片。'}
+      />
       <Card variant="ws-form">
         <Card variant="ws-form-row">
           <Text type="ws-form-label" color="row-primary">{isProject ? '项目目录' : '工作目录'}</Text>
           <Card variant="ws-form-dir">
-            <Text type="ws-form-dir-text" color={cwd ? 'row-primary' : 'secondary'} maxLines={1}>{cwd || '尚未选择目录'}</Text>
-            <StackItem size="fill" />
+            <TextInput
+              id="newWorkspaceCwd"
+              size="sm"
+              type="text"
+              label={isProject ? '项目目录' : '工作目录'}
+              isLabelHidden
+              value={cwd}
+              onChange={(val) => {
+                setCwd(val);
+                if (!name.trim()) {
+                  const tail = String(val || '').replace(/\/+$/, '').split('/').filter(Boolean).pop() || '';
+                  if (tail) setName(tail);
+                }
+              }}
+              placeholder="输入绝对路径或点击右侧浏览…"
+            />
             <Card variant="ws-form-browse" role="button" tabIndex={0} aria-label="浏览目录" onClick={() => void browse()} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); void browse(); } }}>
               <Icon icon={FolderOpenIcon} size="xsm" color="secondary" />
               <Text type="ws-form-browse-text">浏览…</Text>

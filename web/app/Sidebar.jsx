@@ -6,7 +6,7 @@ import {TextInput} from '@astryxdesign/core/TextInput';
 import {Icon} from '@astryxdesign/core/Icon';
 import {Popover} from '@astryxdesign/core/Popover';
 import {Item} from '@astryxdesign/core/Item';
-import {ArrowPathIcon, BellIcon, Cog6ToothIcon, FolderIcon, ListBulletIcon, MagnifyingGlassIcon, PlusIcon, PuzzlePieceIcon, Squares2X2Icon, ViewColumnsIcon} from '@heroicons/react/24/outline';
+import {ArrowPathIcon, BellIcon, ChartBarIcon, Cog6ToothIcon, FolderIcon, ListBulletIcon, MagnifyingGlassIcon, PlusIcon, PuzzlePieceIcon, Squares2X2Icon, ViewColumnsIcon} from '@heroicons/react/24/outline';
 import AgentHud from './AgentHud';
 import WorkspaceTree from './WorkspaceTree';
 import {stateMeta} from './agent-state';
@@ -109,7 +109,7 @@ function NotificationPanel({notifications, onClear, onOpen, onItemClick}) {
   );
 }
 
-export default function Sidebar({quorum, members, selected, selectedWorkspaceId, settingsOpen = false, marketOpen = false, onSelect, onQuorum, onSettings, onMarket, onRefresh, onExpandRail, onToggleRail, onOpenWorkspace, onViewAgent, onProjectViewChange, workspaces = [], onCreateWorkspace, onCreateProject, filter, setFilter, size, onResizeStart, doneAgents = {}, groupUnread = 0, notifications = [], unreadNotifications = 0, onNotificationsOpen, onNotificationClear, onNotificationOpen}) {
+export default function Sidebar({quorum, members, selected, selectedWorkspaceId, settingsOpen = false, marketOpen = false, quotaOpen = false, onSelect, onQuorum, onSettings, onMarket, onQuota, onRefresh, onExpandRail, onToggleRail, onOpenWorkspace, onViewAgent, onProjectViewChange, workspaces = [], onCreateWorkspace, onCreateProject, filter, setFilter, size, onResizeStart, doneAgents = {}, groupUnread = 0, notifications = [], unreadNotifications = 0, onNotificationsOpen, onNotificationClear, onNotificationOpen}) {
   const q = filter.trim().toLowerCase();
   const visible = members.filter((a) => !q || String(a.display_name || a.id).toLowerCase().includes(q) || String(a.id).toLowerCase().includes(q));
   const rail = size < 168;
@@ -200,7 +200,7 @@ export default function Sidebar({quorum, members, selected, selectedWorkspaceId,
       </Card>
       <Card variant="sidebar-body-row">
       <Card variant="sidebar-toolrail" role="toolbar" aria-orientation="vertical" aria-label="主导航" onKeyDown={handleRailKeyDown}>
-        <ToolIcon id="tool-projects-btn" label="项目" icon={Squares2X2Icon} active={!settingsOpen && !marketOpen && projectView} onClick={() => changeProjectView(true)} />
+        <ToolIcon id="tool-projects-btn" label="项目" icon={Squares2X2Icon} active={!settingsOpen && !marketOpen && !quotaOpen && projectView} onClick={() => changeProjectView(true)} />
         <Popover
           label="通知中心"
           placement="right"
@@ -213,8 +213,9 @@ export default function Sidebar({quorum, members, selected, selectedWorkspaceId,
         >
           <ToolIcon id="tool-notifications-btn" label="通知" icon={BellIcon} active={notificationsOpen} badge={unreadNotifications} />
         </Popover>
-        <ToolIcon id="tool-sessions-btn" label="会话" icon={ListBulletIcon} active={!settingsOpen && !marketOpen && !projectView} onClick={() => changeProjectView(false)} />
-        <ToolIcon id="tool-workspaces-btn" label="工作区会话" icon={FolderIcon} active={!settingsOpen && !marketOpen && Boolean(selectedWorkspaceId)} onClick={openWorkspacesQuick} />
+        <ToolIcon id="tool-sessions-btn" label="会话" icon={ListBulletIcon} active={!settingsOpen && !marketOpen && !quotaOpen && !projectView} onClick={() => changeProjectView(false)} />
+        <ToolIcon id="tool-workspaces-btn" label="工作区会话" icon={FolderIcon} active={!settingsOpen && !marketOpen && !quotaOpen && Boolean(selectedWorkspaceId)} onClick={openWorkspacesQuick} />
+        <ToolIcon id="tool-quota-btn" label="额度与用量" icon={ChartBarIcon} active={quotaOpen} onClick={onQuota} />
         <ToolIcon id="tool-market-btn" label="插件市场" icon={PuzzlePieceIcon} active={marketOpen} onClick={onMarket} />
         <StackItem size="fill" />
         <ToolIcon id="tool-refresh-btn" label="刷新" icon={ArrowPathIcon} onClick={onRefresh} />

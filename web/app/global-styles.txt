@@ -3504,9 +3504,37 @@ html[data-skin="midnight"] img[src*="chatgpt.png"] {
   transform: scale(0.76);
 }
 
-/* Keep Astryx Dialog / AlertDialog opaque (quorum-theme sets --color-background-surface translucent for cards). */
+/* Keep Astryx Dialog / AlertDialog centered with standard modal chrome and soft frosted backdrop. */
 .astryx-dialog {
   background-color: var(--color-background-popover) !important;
+  border: 1px solid var(--quorum-edge) !important;
+  border-radius: 14px !important;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.36), 0 4px 16px rgba(0, 0, 0, 0.16) !important;
+  margin: auto !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+}
+.astryx-dialog::backdrop {
+  background-color: light-dark(rgba(0, 0, 0, 0.32), rgba(0, 0, 0, 0.56)) !important;
+  backdrop-filter: blur(6px);
+}
+.astryx-dialog-header {
+  padding: 18px 22px 14px !important;
+  border-bottom: 1px solid var(--quorum-edge) !important;
+}
+.astryx-alert-dialog-body,
+.astryx-dialog > .astryx-card:not([data-variant^="ws-form"]) {
+  padding-inline: 22px;
+}
+#newWorkspaceCwd {
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding-inline: 0 !important;
+}
+[data-variant="settings-icon-btn"]:hover {
+  background-color: var(--quorum-panel-hover);
+  color: var(--color-text-primary);
 }
 
 /* Subtle interactive hover states across controls. */
