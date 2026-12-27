@@ -12,7 +12,7 @@ import { isTerminalId, type TerminalId } from './host-discovery.js';
 import { findCatalogEntry } from './agent-catalog.js';
 import { canonicalRuntime, resolveBundledDesktopCli } from './desktop-runtime.js';
 
-export const HUB_VERSION = '0.3.1-beta.2';
+export const HUB_VERSION = '0.3.1-beta.3';
 
 export function defaultHome(): string {
   return process.env.AGENT_HUB_HOME ?? join(homedir(), '.agent-hub');

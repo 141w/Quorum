@@ -40,7 +40,7 @@ async function hubRpc(method: string, params: unknown, signal?: AbortSignal): Pr
 }
 
 const server = new Server(
-  { name: 'agent-hub', version: '0.3.1-beta.2' },
+  { name: 'agent-hub', version: '0.3.1-beta.3' },
   { capabilities: { tools: {} } },
 );
 

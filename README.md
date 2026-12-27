@@ -2,7 +2,7 @@
 
 Quorum（包名与 CLI 名为 `agent-hub`）是一个本地优先的多 Agent 协作系统：用 MCP 接入不同厂商的 Agent，用 Hub 统一管理线程、委派、配额与审计，并提供 React + Astryx + Electron 桌面工作台。群主 **Quorum** 由仓库内构建的 pi 驱动，只做分诊与决策，动作由 Hub 校验后执行。
 
-> **当前版本：v0.3.1-beta.2（2026-12-19）**。Hub 为 TypeScript + Node.js + SQLite；桌面壳为 Electron 44 + React 19 + Astryx。macOS 可构建 `.app` / `.dmg`，Windows / Linux 的 x64 便携目录与安装包由 CI 构建。LaunchAgent 服务化与桌面窗口贴合仍为 macOS 功能。
+> **当前版本：v0.3.1-beta.3（2026-12-27）**。Hub 为 TypeScript + Node.js + SQLite；桌面壳为 Electron 44 + React 19 + Astryx。macOS 可构建 `.app` / `.dmg`，Windows / Linux 的 x64 便携目录与安装包由 CI 构建。LaunchAgent 服务化与桌面窗口贴合仍为 macOS 功能。
 
 ## 核心能力
 
