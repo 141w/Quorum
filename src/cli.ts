@@ -6,6 +6,8 @@ import { readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { defaultHome, defaultWakeSpec, HUB_VERSION, loadConfig, makeAgent, peekPort, saveConfig, resolveAgent, configPath } from './config.js';
+import { registerAgent, unregisterAgent } from './agent-lifecycle.js';
+import { HubError } from './router.js';
 import type { Runtime, WakeSpec } from './types.js';
 import { installMcp, uninstallMcp, rollback, type InstallTarget, type InstallTransport } from './installers.js';
 import { buildLaunchAgentPlist, buildServiceSpec, installService, restartService, serviceStatus, startService, stopService, uninstallService, waitForHealth } from './service.js';
@@ -722,7 +724,6 @@ export async function runCli(argv: string[]): Promise<number> {
         const id = flagStr(flags, 'id');
         if (!id) { console.error('缺少 --id'); return 2; }
         const cfg = loadConfig(home);
-        if (resolveAgent(cfg, id)) { console.error('Agent 已存在: ' + id); return 2; }
         const runtime = (flagStr(flags, 'runtime') ?? 'generic') as Runtime;
         const wakeMode = flagStr(flags, 'wake-mode') === 'manual' ? 'manual' : 'consult';
         let wake: WakeSpec | undefined;
@@ -739,21 +740,38 @@ export async function runCli(argv: string[]): Promise<number> {
         const roleFlag = flagStr(flags, 'role');
         // --role quorum|steward|human：steward 是 quorum 的旧名，这里就归一成 quorum
         const roleArg = roleFlag === 'quorum' || roleFlag === 'steward' ? 'quorum' : roleFlag === 'human' ? 'human' : undefined;
-        const agent = makeAgent({
-          id, runtime,
-          displayName: flagStr(flags, 'name'),
-          cwd: flagStr(flags, 'cwd'),
-          wakeMode, wake,
-          role: roleArg,
-          dispatchable: flags['no-dispatch'] === true ? false : undefined,
-          skills: flagStr(flags, 'skills') ? flagStr(flags, 'skills')!.split(',').map((s) => s.trim()) : undefined,
-        });
-        cfg.agents.push(agent);
-        saveConfig(cfg);
-        console.log('已注册 Agent: ' + id + '（' + runtime + ' / ' + wakeMode + '）');
+        let result;
+        try {
+          result = registerAgent(
+            cfg,
+            {
+              id,
+              runtime,
+              displayName: flagStr(flags, 'name'),
+              cwd: flagStr(flags, 'cwd'),
+              wakeMode,
+              wake,
+              role: roleArg,
+              dispatchable: flags['no-dispatch'] === true ? false : undefined,
+              skills: flagStr(flags, 'skills') ? flagStr(flags, 'skills')!.split(',').map((s) => s.trim()) : undefined,
+            },
+            { installMcp: !flagBool(flags, 'no-mcp') },
+          );
+        } catch (err) {
+          console.error(err instanceof HubError ? err.message : String(err instanceof Error ? err.message : err));
+          return 2;
+        }
+        const { agent, mcp } = result;
+        console.log('已注册 Agent: ' + agent.id + '（' + agent.runtime + ' / ' + agent.wakeMode + '）');
         console.log('  token: ' + (flagBool(flags, 'show-token') ? agent.token : maskToken(agent.token)));
         if (!flagBool(flags, 'show-token')) console.log('  （完整 token 见 hub.json；--show-token 可显示）');
         console.log('  配置: ' + configPath(home));
+        if (mcp.error) console.error('  MCP:  失败 — ' + mcp.error);
+        else if (mcp.refreshed) console.log('  MCP:  已刷新接入 → ' + (mcp.file ?? mcp.key ?? ''));
+        else if (mcp.installed) console.log('  MCP:  已自动接入 → ' + (mcp.file ?? mcp.key ?? ''));
+        else if (mcp.reused) console.log('  MCP:  ' + (mcp.reason ?? '复用现有接入'));
+        else if (mcp.reason) console.log('  MCP:  ' + mcp.reason);
+        if (mcp.warning) console.warn('  提示: ' + mcp.warning);
         const id2 = cliIdentity(home);
         await pokeReload(id2.url, id2.token);
         return 0;
@@ -762,11 +780,16 @@ export async function runCli(argv: string[]): Promise<number> {
         const id = flagStr(flags, 'id');
         if (!id) { console.error('缺少 --id'); return 2; }
         const cfg = loadConfig(home);
-        const idx = cfg.agents.findIndex((a) => a.id === id);
-        if (idx < 0) { console.error('Agent 不存在: ' + id); return 2; }
-        cfg.agents.splice(idx, 1);
-        saveConfig(cfg);
+        let result;
+        try {
+          result = unregisterAgent(cfg, id, { uninstallMcp: !flagBool(flags, 'no-mcp') });
+        } catch (err) {
+          console.error(err instanceof HubError ? err.message : String(err instanceof Error ? err.message : err));
+          return 2;
+        }
         console.log('已删除 Agent: ' + id);
+        if (result.mcp.error) console.error('  MCP 卸载失败: ' + result.mcp.error);
+        else if (result.mcp.removed) console.log('  MCP: 已卸载接入（' + (result.mcp.file ?? '') + '）');
         const id2 = cliIdentity(home);
         await pokeReload(id2.url, id2.token);
         return 0;
@@ -1261,8 +1284,8 @@ function printHelp(): void {
                                                   macOS LaunchAgent 服务化（开机/崩溃拉起）
   agent-hub agents                               列出已注册 Agent
   agent-hub agent add --id ID --runtime claude [--cwd DIR] [--wake-mode consult|manual]
-                   [--command CMD --args "..."] [--pty] [--skills a,b] [--name 名字] [--show-token]
-  agent-hub agent rm --id ID
+                   [--command CMD --args "..."] [--pty] [--skills a,b] [--name 名字] [--no-mcp] [--show-token]
+  agent-hub agent rm --id ID [--no-mcp]
   agent-hub ask --to ID --q "问题" [--context-json FILE] [--timeout-s 120]
   agent-hub reply --thread THR --text "答案"      人工回复（网页版 AI 半自动链路）
   agent-hub close --thread THR --resolution adopted

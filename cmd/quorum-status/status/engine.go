@@ -1,6 +1,7 @@
 package status
 
 import (
+	"sort"
 	"sync"
 	"time"
 
@@ -131,8 +132,26 @@ func (e *Engine) Apply(snap upstream.Snapshot, hubOnline bool, meta Meta, now ti
 			since = prev.since
 		}
 		nextAgents[a.ID] = agentPrev{state: a.State, since: since}
-		if ok && prev.state != a.State {
+		if !ok && e.ready {
+			emit("agent.added", a.ID, "", map[string]any{
+				"runtime":      a.Runtime,
+				"display_name": a.DisplayName,
+				"state":        a.State,
+			})
+		} else if ok && prev.state != a.State {
 			emit("agent.state_changed", a.ID, "", map[string]any{"from": prev.state, "to": a.State})
+		}
+	}
+	if e.ready {
+		removedIDs := make([]string, 0)
+		for id := range e.agents {
+			if _, exists := nextAgents[id]; !exists {
+				removedIDs = append(removedIDs, id)
+			}
+		}
+		sort.Strings(removedIDs)
+		for _, id := range removedIDs {
+			emit("agent.removed", id, "", map[string]any{"last_state": e.agents[id].state})
 		}
 	}
 

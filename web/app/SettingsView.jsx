@@ -9,7 +9,7 @@ import {AlertDialog} from '@astryxdesign/core/AlertDialog';
 import {Icon} from '@astryxdesign/core/Icon';
 import {ArrowLeftIcon, ChevronDownIcon, ComputerDesktopIcon, CpuChipIcon, MoonIcon, PuzzlePieceIcon, ServerStackIcon, SunIcon, WrenchScrewdriverIcon} from '@heroicons/react/24/outline';
 import {brandSrc} from './bridge';
-import {statusTone, toneAria} from './status-tone.js';
+import {formatAddAgentStatus, statusTone, toneAria} from './status-tone.js';
 
 const nativeControlStyle = {
   font: 'inherit', fontSize: '13px', letterSpacing: 'normal', color: 'light-dark(#1c1c1c, #f5f5f5)',
@@ -283,11 +283,8 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
         display_name: candidate.name || candidate.display_name || id,
         wake_mode: 'consult',
       };
-      if (candidate.kind === 'desktop' && (candidate.bundleId || candidate.appPath)) {
-        spec.desktopPane = {appPath: candidate.appPath, bundleId: candidate.bundleId};
-      }
-      await shell?.addAgent?.(spec);
-      setStatus('已添加 ' + (candidate.name || id));
+      const result = await shell?.addAgent?.(spec);
+      setStatus(formatAddAgentStatus(candidate.name || id, result));
       await loadSettings();
       await refresh?.();
     } catch (err) { setStatus('添加失败：' + String(err?.message || err)); }
@@ -426,7 +423,9 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
     try {
       const result = await shell?.removeAgent?.(id);
       const mcp = result && result.mcp;
-      const suffix = mcp && mcp.removed ? '（已卸载 MCP 接入）' : '';
+      const suffix = mcp && mcp.error
+        ? '，但 MCP 卸载失败：' + mcp.error
+        : (mcp && mcp.removed ? '（已卸载 MCP 接入）' : '');
       setStatus('已移除 ' + (candidate.name || id) + suffix);
       await loadSettings();
       await refresh?.();

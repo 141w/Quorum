@@ -113,11 +113,14 @@ try {
     }
   });
 
-  test('MCP 复用前校验 Hub 地址，跨 home 不再静默串线', () => {
+  test('MCP 复用/刷新前校验 Hub 地址，跨 home 不再静默串线', () => {
     const info = readFileSync(join(ROOT, 'src', 'mcp-info.ts'), 'utf8');
     const http = readFileSync(join(ROOT, 'src', 'http.ts'), 'utf8');
+    const lifecycle = readFileSync(join(ROOT, 'src', 'agent-lifecycle.ts'), 'utf8');
     assert.ok(info.includes('mcpEntryUrlConflict'), '必须有 URL 冲突检测');
-    assert.ok(http.includes('mcpEntryUrlConflict(target') && http.includes('已被另一个 Hub 占用'), '注册复用时必须拒绝冲突并报错');
+    assert.ok(info.includes('mcpEntryMatchesToken'), '必须有 token 一致性校验，避免复用过期凭证导致 401');
+    assert.ok(http.includes('registerAgent('), 'POST /v1/agents 必须委托给统一生命周期服务');
+    assert.ok(lifecycle.includes('mcpEntryUrlConflict(target') && lifecycle.includes('已被另一个 Hub 占用'), '注册复用时必须拒绝跨 Hub 冲突并报错');
   });
 
   test('plist 合并安装时 PATH，版本管理器装的 CLI 也能被 Hub 看见', () => {

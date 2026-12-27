@@ -7,9 +7,8 @@ import { BlockList, isIP } from 'node:net';
 import { statSync, existsSync, readFileSync, writeFileSync, appendFileSync, chmodSync } from 'node:fs';
 import { join, dirname, extname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { HubConfig, Agent, Runtime } from './types.js';
+import type { HubConfig, Agent } from './types.js';
 import { isQuorumRole } from './types.js';
-import { resolveBundledDesktopCli } from './desktop-runtime.js';
 import type { Store } from './store.js';
 import type { Router, EventSink } from './router.js';
 import type { Waker } from './waker.js';
@@ -18,14 +17,14 @@ import type { TranscriptSyncer } from './transcript-sync.js';
 import { buildDesktopDeepLink, canonicalRuntime, hasLocalLedgerSupport, isSafeProviderSessionId } from './desktop-runtime.js';
 import { buildInteractiveResumeSpec } from './session-extract.js';
 import { buildHandoff } from './handoff.js';
-import { HUB_VERSION, loadConfig, saveConfig, makeAgent, resolveAgent, resolveCapabilities, defaultConfig, defaultQuorumConfig, defaultWakeSpec } from './config.js';
+import { HUB_VERSION, loadConfig, saveConfig, resolveAgent, resolveCapabilities, defaultConfig, defaultQuorumConfig } from './config.js';
 import { applyQuorumConfig, deleteQuorumProvider, listQuorumProviders, PI_HUB_PROVIDER, PI_PROVIDERS, readQuorumModelSetup, syncBrowseOff, writeQuorumModelSetup } from './quorum.js';
 import { HubError } from './router.js';
 import { shortId } from './util.js';
-import { mcpInfoForAgent, mcpTargetForRuntime, isMcpInstalled, mcpEntryUrlConflict } from './mcp-info.js';
-import { installMcp, uninstallMcp, agentMcpKey } from './installers.js';
+import { mcpInfoForAgent } from './mcp-info.js';
+import { registerAgent, unregisterAgent } from './agent-lifecycle.js';
 import { isTerminalId, scanHostsAsync, scanHostsBase, type AgentCandidate } from './host-discovery.js';
-import { loadTrustedPlugins, pluginWakeFor } from './plugins.js';
+import { loadTrustedPlugins } from './plugins.js';
 import { normalizeShell } from './config.js';
 import { isCap, issueSession, looksLikeSessionToken, verifySession, type Cap } from './session.js';
 import type { DelegateInput, Orchestrator } from './orchestration.js';
@@ -237,10 +236,9 @@ async function handle(
 ): Promise<void> {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   const path = url.pathname.replace(/\/+$/, '') || '/';
-  void broadcast;
 
-  // hub.json 被外部（CLI / 手改）修改时自动热重载
-  maybeReload(svc);
+  // hub.json 被外部（CLI / 手改）修改时自动热重载；/v1/reload 自身负责重载，避免重复广播。
+  if (!(req.method === 'POST' && path === '/v1/reload')) maybeReload(svc, broadcast);
 
   if (req.method === 'GET' && path === '/v1/health') {
     sendJson(res, 200, { ok: true, version: HUB_VERSION, agents: svc.cfg.agents.length });
@@ -1404,87 +1402,38 @@ async function handle(
   if (req.method === 'POST' && path === '/v1/reload') {
     requireCap(auth, 'orchestrate');
     requireHuman(agent);
-    svc.cfg = loadConfig(svc.cfg.home);
-    svc.router.setConfig(svc.cfg);
+    const fresh = loadConfig(svc.cfg.home);
+    applyReloadedConfig(svc, fresh, broadcast, 'api');
     sendJson(res, 200, { ok: true, agents: svc.cfg.agents.length });
     return;
   }
 
-  // 注册 Agent
+  // 注册 Agent（委托给统一生命周期服务：精确判重 + 落盘 + 自动 MCP 同步/刷新 + 广播 agent.registered）
   if (req.method === 'POST' && path === '/v1/agents') {
     requireCap(auth, 'orchestrate');
     requireHuman(agent);
     const body = await readJson(req);
-    const id = String(body.id ?? '').trim();
-    if (!/^[a-zA-Z0-9._-]+$/.test(id)) return sendJson(res, 400, { error: 'id 只能包含字母数字 . _ -' });
-    if (resolveAgent(svc.cfg, id)) return sendJson(res, 409, { error: 'Agent 已存在: ' + id });
-    const runtime = String(body.runtime ?? 'generic') as Runtime;
-    // 桌面应用（dsh-desktop 等）没有 wake.command，注册成 consult 会让
-    // 群聊 @它 时必报错。没有可执行 wake 的一律归正为 manual + 不可派发。
-    // 显式 wake > 已信任插件模板 > 内置 runtime 的默认模板。
-    // 少了最后一级，claude/codex/opencode/pi/dsh 这些内置 runtime 注册时
-    // 会被误判为「没有可执行 wake」而被强制归正成 manual。
-    const defaultRuntime = canonicalRuntime(runtime);
-    const bundledDshCLI = defaultRuntime === 'dsh' && Boolean(resolveBundledDesktopCli(runtime) || resolveBundledDesktopCli(id));
-    const wakeCfg = (body.wake as Agent['wake'] | undefined)
-      ?? pluginWakeFor(svc.cfg.home, runtime)
-      ?? defaultWakeSpec((bundledDshCLI || !/(?:^|-)desktop$/i.test(runtime) ? defaultRuntime : runtime) as Runtime);
-    const hasWakableCommand = Boolean(String(wakeCfg?.command ?? '').trim());
-    const requestedManual = body.wake_mode === 'manual';
-    const wakeMode: Agent['wakeMode'] = requestedManual || !hasWakableCommand ? 'manual' : 'consult';
-    const a = makeAgent({
-      id,
-      runtime,
-      displayName: body.display_name ? String(body.display_name) : undefined,
-      cwd: body.cwd ? String(body.cwd) : undefined,
-      skills: Array.isArray(body.skills) ? (body.skills as string[]) : undefined,
-      capabilities: body.capabilities as Agent['capabilities'],
-      wakeMode,
-      // 显式 wake 优先；否则用已信任插件的 wake 模板（仍由 makeAgent/hardenConsultWake 兜底）。
-      wake: wakeCfg,
-      role: body.role === 'quorum' || body.role === 'steward' ? 'quorum' : body.role === 'human' ? 'human' : 'member',
-      // 没有可执行 wake 的一律不可派发，避免注册出一个「@它必失败」的成员。
-      dispatchable: hasWakableCommand
-        ? (typeof body.dispatchable === 'boolean' ? body.dispatchable : undefined)
-        : false,
-      token: body.token ? String(body.token) : undefined,
-    });
-    svc.cfg.agents.push(a);
-    saveConfig(svc.cfg);
-    svc.router.setConfig(svc.cfg);
-    // F26: 注册后自动把 Hub 的 MCP 接入写进该 Agent 的运行时配置。
-    // 只有 CLI 类 runtime 有对应 MCP target；桌面应用走 desk-pane，不走 MCP shim。
-    let mcpResult: Record<string, unknown> = { installed: false, reason: 'runtime 无需 MCP 接入' };
-    const target = mcpTargetForRuntime(runtime);
-    // pi 无 installMcp 通道；桌面 runtime 无 MCP target。
-    if (target && target !== 'pi') {
-      try {
-        // 关键：同一 runtime 的 MCP key 是共享的（如 ~/.claude.json 的 quorum）。
-        // 已装则复用，绝不覆盖现有 agent 的 token。
-        // F27: 按 Agent 自身 key 判断；别的 Agent 装过不影响本 Agent 新建自己的接入。
-        const hubUrl = 'http://127.0.0.1:' + svc.cfg.port;
-        const already = isMcpInstalled(target, 'desktop', a.id);
-        if (already) {
-          // 同一个 key 可能属于另一个 Hub home：静默复用会把这个 Agent 的 MCP
-          // 工具调用打到别的实例（或直接 401）。地址不一致就拒绝复用并说清楚。
-          const conflict = mcpEntryUrlConflict(target, 'desktop', a.id, hubUrl);
-          if (conflict) {
-            mcpResult = {
-              installed: false, reused: false,
-              error: 'MCP 键 ' + agentMcpKey(a.id) + ' 已被另一个 Hub 占用（现有地址 ' + conflict + '）。请先在目标配置里清理该条目再重试。',
-            };
-          } else {
-            mcpResult = { installed: false, reused: true, reason: '该运行时已装 MCP，复用现有接入（不覆盖）' };
-          }
-        } else {
-          const r = installMcp({ target, agent: a, hubUrl: 'http://127.0.0.1:' + svc.cfg.port });
-          mcpResult = { installed: r.changed, file: r.file, key: r.key || (r.keys && r.keys[0]) || 'quorum', backup: r.backup, preview: r.preview };
-        }
-      } catch (err) {
-        mcpResult = { installed: false, error: String((err as Error) && (err as Error).message || err) };
-      }
-    }
-    sendJson(res, 201, { agent: publicAgent(a, true, svc.cfg.port), mcp: mcpResult });
+    const { agent: a, mcp } = registerAgent(
+      svc.cfg,
+      {
+        id: String(body.id ?? ''),
+        runtime: body.runtime ? String(body.runtime) : undefined,
+        displayName: body.display_name ? String(body.display_name) : undefined,
+        cwd: body.cwd ? String(body.cwd) : undefined,
+        skills: Array.isArray(body.skills) ? (body.skills as string[]) : undefined,
+        capabilities: body.capabilities as Agent['capabilities'],
+        wakeMode: body.wake_mode ? String(body.wake_mode) : undefined,
+        wake: body.wake as Agent['wake'] | undefined,
+        role: body.role ? String(body.role) : undefined,
+        dispatchable: typeof body.dispatchable === 'boolean' ? body.dispatchable : undefined,
+        token: body.token ? String(body.token) : undefined,
+      },
+      {
+        emit: broadcast,
+        onConfigUpdated: (cfg) => svc.router.setConfig(cfg),
+      },
+    );
+    sendJson(res, 201, { agent: publicAgent(a, true, svc.cfg.port), mcp });
     return;
   }
 
@@ -1492,24 +1441,11 @@ async function handle(
     requireCap(auth, 'orchestrate');
     requireHuman(agent);
     const id = decodeURIComponent(path.slice('/v1/agents/'.length));
-    const idx = svc.cfg.agents.findIndex((a) => a.id === id);
-    if (idx < 0) return sendJson(res, 404, { error: 'Agent 不存在: ' + id });
-    const removed = svc.cfg.agents[idx];
-    svc.cfg.agents.splice(idx, 1);
-    saveConfig(svc.cfg);
-    svc.router.setConfig(svc.cfg);
-    // F28: 删 Agent 时一并摘掉它的 MCP 接入，否则删掉后客户端配置里会留孤儿键。
-    let mcpRemoved: Record<string, unknown> = { removed: false };
-    const target = mcpTargetForRuntime(removed.runtime);
-    if (target && target !== 'pi') {
-      try {
-        const r = uninstallMcp(target, undefined, undefined, removed.id);
-        mcpRemoved = { removed: r.changed, file: r.file };
-      } catch (err) {
-        mcpRemoved = { removed: false, error: String((err as Error) && (err as Error).message || err) };
-      }
-    }
-    sendJson(res, 200, { ok: true, mcp: mcpRemoved });
+    const { mcp } = unregisterAgent(svc.cfg, id, {
+      emit: broadcast,
+      onConfigUpdated: (cfg) => svc.router.setConfig(cfg),
+    });
+    sendJson(res, 200, { ok: true, mcp });
     return;
   }
 
@@ -1591,6 +1527,7 @@ async function handle(
       ...defaultConfig(svc.cfg.home).limits,
       humanMentionRatePerMin: svc.cfg.limits.humanMentionRatePerMin,
     };
+    const removedAgents = keepAgents ? [] : svc.cfg.agents.slice();
     if (!keepAgents) svc.cfg.agents = [];
     // browse 中继的 mcp.json 条目必须显式断开：只把 cfg 改回 false 会留下
     // 「开关显示关闭、只读闸门实际还开着」的不一致（见 quorum.ts 的 syncBrowseOff 不变量）。
@@ -1599,6 +1536,21 @@ async function handle(
     // 直接按这份配置断开 mcp.json 条目，路径仍是用户原来的 agentDir。
     try { syncBrowseOff(svc.cfg); } catch { /* 尽力而为 */ }
     saveConfig(svc.cfg);
+    svc.router.setConfig(svc.cfg);
+    for (const removed of removedAgents) {
+      broadcast('agent.removed', null, removed.id, {
+        id: removed.id,
+        runtime: removed.runtime,
+        displayName: removed.displayName,
+        source: 'factory_reset',
+      });
+    }
+    broadcast('config.reloaded', null, null, {
+      source: 'factory_reset',
+      agents: svc.cfg.agents.length,
+      added: [],
+      removed: removedAgents.map((a) => a.id),
+    });
     sendJson(res, 200, { ok: true, done, keptAgents: keepAgents ? svc.cfg.agents.length : 0 });
     return;
   }
@@ -1711,16 +1663,55 @@ async function handle(
   sendJson(res, 404, { error: '未知路由: ' + req.method + ' ' + path });
 }
 
+/** 应用重载后的配置，并对外部变更（CLI / 手改 hub.json）广播 agent 与 reload 事件。 */
+function applyReloadedConfig(
+  svc: HubServices,
+  fresh: HubConfig,
+  broadcast: EventSink,
+  source: 'api' | 'mtime',
+): void {
+  const prevById = new Map(svc.cfg.agents.map((a) => [a.id, a]));
+  const nextById = new Map(fresh.agents.map((a) => [a.id, a]));
+  const added = fresh.agents.filter((a) => !prevById.has(a.id));
+  const removed = svc.cfg.agents.filter((a) => !nextById.has(a.id));
+  svc.cfg = fresh;
+  svc.router.setConfig(fresh);
+  for (const a of added) {
+    broadcast('agent.registered', null, a.id, {
+      id: a.id,
+      runtime: a.runtime,
+      displayName: a.displayName,
+      wakeMode: a.wakeMode,
+      role: a.role,
+      dispatchable: a.dispatchable,
+      source,
+    });
+  }
+  for (const a of removed) {
+    broadcast('agent.removed', null, a.id, {
+      id: a.id,
+      runtime: a.runtime,
+      displayName: a.displayName,
+      source,
+    });
+  }
+  broadcast('config.reloaded', null, null, {
+    source,
+    agents: fresh.agents.length,
+    added: added.map((a) => a.id),
+    removed: removed.map((a) => a.id),
+  });
+}
+
 /** 配置文件 mtime 变化则重载（agent add / 手改 hub.json 立即生效） */
-function maybeReload(svc: HubServices): void {
+function maybeReload(svc: HubServices, broadcast: EventSink): void {
   try {
     const p = join(svc.cfg.home, 'hub.json');
     const mtime = statSync(p).mtimeMs;
     if (mtime !== svc.cfg.__mtime) {
       const fresh = loadConfig(svc.cfg.home);
       fresh.__mtime = mtime;
-      svc.cfg = fresh;
-      svc.router.setConfig(fresh);
+      applyReloadedConfig(svc, fresh, broadcast, 'mtime');
     }
   } catch { /* 配置文件不存在或读取失败：保持现状 */ }
 }

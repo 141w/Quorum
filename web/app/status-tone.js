@@ -22,3 +22,15 @@ export function toneAria(tone) {
     ? { role: 'alert', 'aria-live': 'assertive' }
     : { role: 'status', 'aria-live': 'polite' };
 }
+
+/** 统一格式化添加 Agent 后的状态回显（包含 MCP 接入/刷新/复用/冲突/共享配置提示）。 */
+export function formatAddAgentStatus(name, result) {
+  const mcp = result && result.mcp;
+  if (!mcp) return '已添加 ' + name;
+  if (mcp.error) return '已添加 ' + name + '，但 MCP 接入失败：' + mcp.error;
+  const warn = mcp.warning ? '；' + mcp.warning : '';
+  if (mcp.refreshed) return '已添加 ' + name + '（已刷新 MCP 接入' + warn + '）';
+  if (mcp.installed) return '已添加 ' + name + '（已自动接入 MCP' + warn + '）';
+  if (mcp.reused) return '已添加 ' + name + '（已复用 MCP 接入' + warn + '）';
+  return '已添加 ' + name;
+}

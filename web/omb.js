@@ -573,15 +573,20 @@
     btn.disabled = true;
     btn.textContent = '添加中…';
     try {
-      const spec = { id: id, runtime: id, wake_mode: 'consult' };
-      if (candidate.kind === 'desktop' && (candidate.bundleId || candidate.appPath)) {
-        spec.desktopPane = { appPath: candidate.appPath, bundleId: candidate.bundleId };
-      }
+      const spec = {
+        id: id,
+        runtime: candidate.runtime || id,
+        display_name: candidate.name || candidate.display_name || id,
+        wake_mode: 'consult',
+      };
       const r = await s.addAgent(spec);
       markAgentAdded(id);
-      // F26: 展示 MCP 自动安装结果（CLI 类会写入运行时配置；桌面类无需）。
+      // F26: 展示 MCP 自动安装/刷新/复用/失败结果。
       const m = r && r.mcp;
-      if (m && m.installed) {
+      if (m && m.refreshed) {
+        btn.textContent = '已添加 · MCP 已刷新';
+        btn.title = m.file ? 'MCP 已更新凭证并写入 ' + m.file : 'MCP 接入已更新';
+      } else if (m && m.installed) {
         btn.textContent = '已添加 · MCP 已装';
         btn.title = m.file ? 'MCP 已写入 ' + m.file : 'MCP 接入已写入运行时配置';
       } else if (m && m.reused) {

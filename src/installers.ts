@@ -185,7 +185,7 @@ function dshItemLines(opts: InstallOptions): string[] {
  * 不能只认 managed block 标记：dsh 运行时会重写 cordis.patch.yml 并丢掉标记，
  * 只按标记清理会留下重复项。任何 id 以 agent-hub 开头的 insert 都算本项目的。
  */
-function dshPartition(text: string): { text: string; items: Map<string, string[]> } {
+export function dshPartition(text: string): { text: string; items: Map<string, string[]> } {
   const lines = text.split('\n');
   const items = new Map<string, string[]>();
   const out: string[] = [];
@@ -345,6 +345,92 @@ function codexSections(opts: InstallOptions): Array<[string, string[]]> {
       'omit_tools_from = ["code_mode", "deferred"]',
     ]],
   ];
+}
+
+/** 解析 TOML 文件里所有 [mcp_servers.<name>] 表段（不限 managed block，供冲突检测与无头隔离复用）。 */
+export function parseCodexTableSections(text: string): Map<string, string[]> {
+  const sections = new Map<string, string[]>();
+  const lines = text.split(/\r?\n/);
+  let bucket: string[] | null = null;
+  let bucketKey = '';
+  const flush = (): void => {
+    if (bucket) {
+      while (bucket.length && bucket[bucket.length - 1].trim() === '') bucket.pop();
+      if (bucket.length) sections.set(bucketKey, bucket);
+    }
+    bucket = null;
+  };
+  for (const line of lines) {
+    const t = line.trim().replace(/\s+#.*$/, '');
+    if (t === BEGIN_MARK || t === END_MARK) {
+      if (t === END_MARK) flush();
+      continue;
+    }
+    const m = /^\[mcp_servers\.("(?:[^"\\]|\\.)*"|[^.\]\s]+)\]$/.exec(t);
+    if (m) {
+      flush();
+      bucket = [line];
+      try {
+        bucketKey = m[1].startsWith('"') ? JSON.parse(m[1]) as string : m[1];
+      } catch {
+        bucketKey = m[1];
+      }
+      continue;
+    }
+    if (/^\[/.test(t)) {
+      flush();
+      continue;
+    }
+    if (bucket) bucket.push(line);
+  }
+  flush();
+  return sections;
+}
+
+/** 列出 Codex config.toml 中所有由本项目托管的 MCP server 键名（含 -direct 与旧共享键）。 */
+export function listManagedCodexServerKeys(codexHome?: string): string[] {
+  const file = codexHome ? join(codexHome, 'config.toml') : codexConfigPath();
+  if (!existsSync(file)) return [];
+  try {
+    const sections = parseCodexTableSections(readFileSync(file, 'utf8'));
+    return Array.from(sections.keys()).filter((key) => isManagedMcpKey(key));
+  } catch {
+    return [];
+  }
+}
+
+/** 列出 OpenCode 配置中所有由本项目托管的 MCP server 键名（兼容 mcp 与旧 mcpServers）。 */
+export function listManagedOpencodeServerKeys(homeDir?: string): string[] {
+  const file = homeDir ? join(homeDir, '.config', 'opencode', 'opencode.json') : opencodeConfigPath();
+  if (!existsSync(file)) return [];
+  try {
+    const json = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    const found = new Set<string>();
+    for (const rootKey of ['mcp', 'mcpServers']) {
+      const root = json[rootKey];
+      if (!root || typeof root !== 'object' || Array.isArray(root)) continue;
+      for (const key of Object.keys(root as Record<string, unknown>)) {
+        if (isManagedMcpKey(key)) found.add(key);
+      }
+    }
+    return Array.from(found);
+  } catch {
+    return [];
+  }
+}
+
+/** 列出 Claude 配置中所有由本项目托管的 MCP server 键名。 */
+export function listManagedClaudeServerKeys(homeDir?: string): string[] {
+  const file = homeDir ? join(homeDir, '.claude.json') : claudeConfigPath();
+  if (!existsSync(file)) return [];
+  try {
+    const json = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    const servers = json.mcpServers;
+    if (!servers || typeof servers !== 'object' || Array.isArray(servers)) return [];
+    return Object.keys(servers as Record<string, unknown>).filter((key) => isManagedMcpKey(key));
+  } catch {
+    return [];
+  }
 }
 
 /** 从既有 managed block 里按 [mcp_servers.<name>] 提取各段。 */

@@ -209,4 +209,42 @@ func TestEngineDiffAndEvents(t *testing.T) {
 	if !sawChange {
 		t.Fatal("未收到 agent.state_changed 事件")
 	}
+
+	// 第三帧：新增 claude → 应发 agent.added
+	snap.Agents = append(snap.Agents, ag("claude", "member", "consult"))
+	e.Apply(snap, true, meta, time.Now().Add(4*time.Second))
+	var sawAdded bool
+	for {
+		select {
+		case ev := <-ch:
+			if ev.Kind == "agent.added" && ev.AgentID == "claude" {
+				sawAdded = true
+			}
+			continue
+		default:
+		}
+		break
+	}
+	if !sawAdded {
+		t.Fatal("未收到 agent.added 事件")
+	}
+
+	// 第四帧：移除 codex → 应发 agent.removed
+	snap.Agents = []upstream.Agent{ag("claude", "member", "consult")}
+	e.Apply(snap, true, meta, time.Now().Add(6*time.Second))
+	var sawRemoved bool
+	for {
+		select {
+		case ev := <-ch:
+			if ev.Kind == "agent.removed" && ev.AgentID == "codex" {
+				sawRemoved = true
+			}
+			continue
+		default:
+		}
+		break
+	}
+	if !sawRemoved {
+		t.Fatal("未收到 agent.removed 事件")
+	}
 }

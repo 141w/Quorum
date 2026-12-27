@@ -298,5 +298,9 @@ check('Web 资产全部参与内容哈希避免旧缓存',
   ["'app.js'", "'omb-data.js'", "'omb-brand.js'", "'omb-markdown.js'"].every((asset) => buildWebSource.includes(asset)) &&
   buildWebSource.includes('app.css') &&
   ['app.js', 'omb-data.js', 'omb-brand.js', 'omb-markdown.js'].every((asset) => new RegExp(asset.replace('.', '\\.') + '\\?v=[a-f0-9]{8}').test(appHtmlSource)));
+check('添加 Agent 回显 MCP 安装/刷新/失败状态且去掉死字段 desktopPane',
+  read('web/app/status-tone.js').includes('export function formatAddAgentStatus') &&
+  settings.includes('formatAddAgentStatus') && !settings.includes('spec.desktopPane') &&
+  onboarding.includes('formatAddAgentStatus') && onboarding.includes('display_name:') && !onboarding.includes('spec.desktopPane'));
 console.log('\nomb-react-smoke: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

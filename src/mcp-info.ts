@@ -5,7 +5,20 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { BEGIN_MARK, agentMcpKey, dshPluginId, shimPath, tomlKey, type InstallTransport } from './installers.js';
+import {
+  BEGIN_MARK,
+  agentMcpKey,
+  dshPartition,
+  dshPluginId,
+  isManagedMcpKey,
+  listManagedClaudeServerKeys,
+  listManagedCodexServerKeys,
+  listManagedOpencodeServerKeys,
+  parseCodexTableSections,
+  shimPath,
+  tomlKey,
+  type InstallTransport,
+} from './installers.js';
 import { canonicalRuntime } from './desktop-runtime.js';
 
 export type McpTarget = 'dsh' | 'claude' | 'codex' | 'opencode' | 'pi';
@@ -14,6 +27,8 @@ export interface McpInfo {
   target: McpTarget;
   configFile: string;
   installed: boolean;
+  /** config-file = 静态写入客户端配置文件；dynamic-extension = 回合时按需注入扩展与短时令牌（Pi）。 */
+  mode?: 'config-file' | 'dynamic-extension';
   shim: string;
   snippet: string;
   tokenNote: string;
@@ -77,24 +92,163 @@ function hasCodexTable(text: string, key: string): boolean {
   return text.split(/\r?\n/).some((line) => line.trim().replace(/\s+#.*$/, '') === header);
 }
 
-export function isMcpInstalled(target: McpTarget, profile = 'desktop', agentId?: string, _token?: string): boolean {
+function tomlStringScalar(raw: string): string | null {
+  const value = raw.trim();
+  if (value.startsWith('"')) {
+    const match = /^("(?:[^"\\]|\\.)*")/.exec(value);
+    if (!match) return null;
+    try { return JSON.parse(match[1]) as string; } catch { return null; }
+  }
+  if (value.startsWith("'")) {
+    const match = /^'([^']*)'/.exec(value);
+    return match ? match[1] : null;
+  }
+  return null;
+}
+
+function codexSectionUrl(lines: string[]): string | null {
+  for (const line of lines) {
+    const m = /^\s*url\s*=\s*(.+)$/.exec(line);
+    if (m) return tomlStringScalar(m[1]);
+  }
+  return null;
+}
+
+function codexSectionBearerToken(lines: string[]): string | null {
+  for (const line of lines) {
+    const m = /\bAuthorization\s*=\s*("(?:[^"\\]|\\.)*"|'[^']*')/.exec(line);
+    if (!m) continue;
+    const val = tomlStringScalar(m[1]);
+    if (val && val.startsWith('Bearer ')) return val.slice(7);
+  }
+  return null;
+}
+
+function dshItemEnvScalar(lines: string[], envName: string): string | null {
+  const re = new RegExp('^\\s*' + envName + '\\s*:\\s*(.*?)\\s*$');
+  for (const line of lines) {
+    const m = re.exec(line);
+    if (m) return yamlScalar(m[1] ?? '');
+  }
+  return null;
+}
+
+function jsonEntryEnv(entry: Record<string, unknown>): Record<string, unknown> {
+  // opencode stdio 写入字段为 environment；claude / 其余客户端为 env，两者都要兼容。
+  const environment = entry.environment && typeof entry.environment === 'object' && !Array.isArray(entry.environment)
+    ? entry.environment as Record<string, unknown>
+    : {};
+  const env = entry.env && typeof entry.env === 'object' && !Array.isArray(entry.env)
+    ? entry.env as Record<string, unknown>
+    : {};
+  return { ...env, ...environment };
+}
+
+function jsonEntryUrl(entry: Record<string, unknown>): string {
+  const env = jsonEntryEnv(entry);
+  return String(entry.url ?? env.AGENT_HUB_URL ?? '');
+}
+
+function jsonEntryToken(entry: Record<string, unknown>): string | null {
+  const headers = entry.headers && typeof entry.headers === 'object' && !Array.isArray(entry.headers)
+    ? entry.headers as Record<string, unknown>
+    : {};
+  const authHeader = headers.Authorization ?? headers.authorization;
+  if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+    return authHeader.slice(7);
+  }
+  const env = jsonEntryEnv(entry);
+  if (typeof env.AGENT_HUB_TOKEN === 'string' && env.AGENT_HUB_TOKEN) {
+    return env.AGENT_HUB_TOKEN;
+  }
+  return null;
+}
+
+/**
+ * 校验目标配置中指定 Agent 的 MCP 条目是否与当前 token 一致。
+ * 用于避免删后重加 / 重置 hub.json 时复用旧 token 导致静默 401。
+ */
+export function mcpEntryMatchesToken(target: McpTarget, profile = 'desktop', agentId?: string, token?: string): boolean {
+  if (!agentId || !token) return false;
+  const file = mcpConfigPath(target, profile);
+  if (!existsSync(file)) return false;
+  let text = '';
+  try { text = readFileSync(file, 'utf8'); } catch { return false; }
+  const key = agentMcpKey(agentId);
+
+  if (target === 'claude' || target === 'opencode' || target === 'pi') {
+    const roots = target === 'opencode' ? ['mcp', 'mcpServers'] : ['mcpServers'];
+    const entry = jsonServerEntry(text, roots, key);
+    return entry ? jsonEntryToken(entry) === token : false;
+  }
+  if (target === 'codex') {
+    const sections = parseCodexTableSections(text);
+    const mainLines = sections.get(key);
+    if (!mainLines || codexSectionBearerToken(mainLines) !== token) return false;
+    // codex 同时维护 <key>-direct：如果存在但 token 过期，同样视为不匹配以便刷新。
+    const directLines = sections.get(key + '-direct');
+    if (directLines && codexSectionBearerToken(directLines) !== token) return false;
+    return true;
+  }
+  const item = dshPartition(text).items.get(key);
+  return item ? dshItemEnvScalar(item, 'AGENT_HUB_TOKEN') === token : false;
+}
+
+/** 列出同一运行时共享配置文件中除当前 Agent 之外的其它 Quorum 托管 MCP 键名。 */
+export function listOtherManagedMcpKeys(target: McpTarget, profile = 'desktop', ownAgentId?: string): string[] {
+  const ownKey = ownAgentId ? agentMcpKey(ownAgentId) : '';
+  let keys: string[] = [];
+  if (target === 'claude') {
+    keys = listManagedClaudeServerKeys();
+  } else if (target === 'opencode') {
+    keys = listManagedOpencodeServerKeys();
+  } else if (target === 'codex') {
+    // 折叠 <k>-direct，避免同一 Agent 在提示里出现两次。
+    const raw = listManagedCodexServerKeys();
+    const seen = new Set<string>();
+    for (const k of raw) {
+      if (ownKey && (k === ownKey || k === ownKey + '-direct')) continue;
+      const base = k.endsWith('-direct') && k !== 'quorum-direct' ? k.slice(0, -'-direct'.length) : k;
+      if (ownKey && base === ownKey) continue;
+      seen.add(base);
+    }
+    return Array.from(seen);
+  } else if (target === 'dsh') {
+    const file = mcpConfigPath('dsh', profile);
+    if (existsSync(file)) {
+      try {
+        keys = Array.from(dshPartition(readFileSync(file, 'utf8')).items.keys()).filter((k) => isManagedMcpKey(k));
+      } catch { keys = []; }
+    }
+  }
+  return keys.filter((k) => k !== ownKey);
+}
+
+export function isMcpInstalled(target: McpTarget, profile = 'desktop', agentId?: string, token?: string): boolean {
   const file = mcpConfigPath(target, profile);
   if (!existsSync(file)) return false;
   try {
     const text = readFileSync(file, 'utf8');
     // F27: 传 agentId 时优先看该 Agent 自己的 key，避免「别人装了就算我装了」。
     const key = agentId ? agentMcpKey(agentId) : '';
-    if (target === 'pi') return hasJsonKey(text, 'mcpServers', key ? [key] : ['quorum']);
-    if (target === 'claude') {
-      return hasJsonKey(text, 'mcpServers', key ? [key] : ['quorum', 'agenthub']);
-    }
-    if (target === 'opencode') {
-      return hasJsonKey(text, 'mcp', key ? [key] : ['quorum', 'agenthub']) ||
+    let present = false;
+    if (target === 'pi') {
+      present = hasJsonKey(text, 'mcpServers', key ? [key] : ['quorum']);
+    } else if (target === 'claude') {
+      present = hasJsonKey(text, 'mcpServers', key ? [key] : ['quorum', 'agenthub']);
+    } else if (target === 'opencode') {
+      present = hasJsonKey(text, 'mcp', key ? [key] : ['quorum', 'agenthub']) ||
         hasJsonKey(text, 'mcpServers', key ? [key] : ['quorum', 'agenthub']);
+    } else if (key) {
+      // dsh / codex 用文本配置：只认完整 serverName 值或 TOML 表头，避免 key 包含关系误判。
+      present = target === 'codex' ? hasCodexTable(text, key) : hasDshServerName(text, key);
+    } else {
+      present = text.includes(BEGIN_MARK);
     }
-    // dsh / codex 用文本配置：只认完整 serverName 值或 TOML 表头，避免 key 包含关系误判。
-    if (key) return target === 'codex' ? hasCodexTable(text, key) : hasDshServerName(text, key);
-    return text.includes(BEGIN_MARK);
+    if (!present) return false;
+    // 同时提供 agentId 与 token 时，校验条目内的 token 与当前 Agent 一致，避免过期凭证误报已连接。
+    if (agentId && token) return mcpEntryMatchesToken(target, profile, agentId, token);
+    return true;
   } catch {
     return false;
   }
@@ -120,8 +274,9 @@ function jsonServerEntry(text: string, roots: string[], key: string): Record<str
 }
 
 /**
- * 复用 MCP 接入前的冲突检查：同一个 key 可能被另一个 Hub home 占用。
- * 命中时返回现有地址（调用方拒绝复用并报错），否则返回 null。
+ * 复用/刷新 MCP 接入前的冲突检查：同一个 key 可能被另一个 Hub home 占用。
+ * 严格按指定 key 所属的段/条目读取 URL（不拿整文件做子串包含），避免多 Hub 共存漏检。
+ * 命中时返回现有地址（调用方拒绝覆盖并报错），否则返回 null。
  */
 export function mcpEntryUrlConflict(target: McpTarget, profile: string, agentId: string, hubUrl: string): string | null {
   const file = mcpConfigPath(target, profile);
@@ -129,22 +284,44 @@ export function mcpEntryUrlConflict(target: McpTarget, profile: string, agentId:
   const key = agentMcpKey(agentId);
   let text = '';
   try { text = readFileSync(file, 'utf8'); } catch { return null; }
+  const want = hostPort(hubUrl);
 
   if (target === 'claude' || target === 'opencode' || target === 'pi') {
     const roots = target === 'opencode' ? ['mcp', 'mcpServers'] : ['mcpServers'];
     const entry = jsonServerEntry(text, roots, key);
     if (!entry) return null;
-    const env = (entry.env && typeof entry.env === 'object') ? entry.env as Record<string, unknown> : {};
-    const url = String(entry.url ?? env.AGENT_HUB_URL ?? '');
+    const url = jsonEntryUrl(entry);
     if (!url) return null;
-    const want = hostPort(hubUrl);
     const got = hostPort(url);
     return want && got && want !== got ? url : null;
   }
 
-  // dsh / codex 是文本配置：精确 key 存在但全文没有当前 Hub 地址，视为疑似冲突。
-  const hasKey = target === 'codex' ? hasCodexTable(text, key) : hasDshServerName(text, key);
-  if (hasKey && !text.includes(hubUrl)) return '配置中没有当前 Hub 地址';
+  if (target === 'codex') {
+    const sections = parseCodexTableSections(text);
+    const lines = sections.get(key);
+    if (!lines) return null;
+    const url = codexSectionUrl(lines);
+    if (!url) return null;
+    const got = hostPort(url);
+    return want && got && want !== got ? url : null;
+  }
+
+  // dsh：优先按 dshPartition 提取本 Agent 对应 insert 项内的 AGENT_HUB_URL。
+  const item = dshPartition(text).items.get(key);
+  if (item) {
+    const url = dshItemEnvScalar(item, 'AGENT_HUB_URL');
+    if (!url) return null;
+    const got = hostPort(url);
+    return want && got && want !== got ? url : null;
+  }
+  // 非托管格式的零散条目（例如手工写入或测试最小样本）：没有 AGENT_HUB_URL 不误判冲突。
+  if (hasDshServerName(text, key)) {
+    const fallbackUrl = dshItemEnvScalar(text.split(/\r?\n/), 'AGENT_HUB_URL');
+    if (fallbackUrl) {
+      const got = hostPort(fallbackUrl);
+      if (want && got && want !== got) return fallbackUrl;
+    }
+  }
   return null;
 }
 
@@ -223,12 +400,16 @@ export function mcpInfoForAgent(agent: { runtime: string; id?: string; token?: s
   const target = mcpTargetForRuntime(agent.runtime);
   if (!target) return null;
   const agentId = agent.id;
+  const isPi = target === 'pi';
   return {
     target,
     configFile: mcpConfigPath(target),
     installed: isMcpInstalled(target, 'desktop', agentId, agent.token),
+    mode: isPi ? 'dynamic-extension' : 'config-file',
     shim: shimPath(),
     snippet: buildMcpSnippet(target, port, transport, agentId),
-    tokenNote: '实际 token 由 agent-hub install 写入目标配置；控制台不读取也不展示 token。',
+    tokenNote: isPi
+      ? 'Pi 运行时在委派回合动态注入扩展与短时会话令牌，无需写入静态 mcp.json。'
+      : '实际 token 由 agent-hub install 或注册流程写入目标配置；控制台不读取也不展示 token。',
   };
 }

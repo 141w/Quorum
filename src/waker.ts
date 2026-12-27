@@ -3,10 +3,12 @@
  * 每个 Agent 同时最多 1 个会诊（由 Router 控制）；这里只负责"跑一个、可杀"。
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { resolveBundledDesktopCli } from './desktop-runtime.js';
+import { basename, join } from 'node:path';
+import { canonicalRuntime, resolveBundledDesktopCli } from './desktop-runtime.js';
 import { existsSync, readFileSync } from 'node:fs';
 import type { Agent, HostSpec, WakeSpec } from './types.js';
 import { isRemote, wrapRemote } from './host-router.js';
+import { listManagedCodexServerKeys, listManagedOpencodeServerKeys, tomlKey } from './installers.js';
 import { estimateTokens } from './util.js';
 import { revokeSession } from './session.js';
 import { SessionDaemon, type SessionRecord } from './session-daemon.js';
@@ -232,7 +234,9 @@ export class Waker {
         };
       }
       spawnCmd = resolvedCmd;
-      spawnArgs = spec.args;
+      const isolated = applyHeadlessMcpIsolation(agent, spawnCmd, spec.args, env);
+      spawnArgs = isolated.args;
+      Object.assign(env, isolated.env);
     }
 
     // 持久会话：本地、非 steer 的回合交给 detached supervisor，Hub 重启后仍能重连。
@@ -325,6 +329,67 @@ export class Waker {
       rawStdout: stdout,
     };
   }
+}
+
+/**
+ * 无头会诊/委派实例的 MCP 隔离闸门（与 claude 的 --strict-mcp-config、dsh 的 --profile headless 对齐）。
+ * 防止 codex / opencode 无头子进程加载全局共享配置里的 Quorum MCP 条目而发生递归求助或越权冒充。
+ * 若 Agent 显式声明 capabilities.mcp === true 则放行。
+ */
+export function applyHeadlessMcpIsolation(
+  agent: Pick<Agent, 'runtime' | 'capabilities'>,
+  spawnCmd: string,
+  spawnArgs: string[],
+  env: Record<string, string>,
+): { args: string[]; env: Record<string, string> } {
+  if (agent.capabilities?.mcp === true) return { args: spawnArgs, env };
+  const family = canonicalRuntime(agent.runtime);
+  const cmdName = basename(spawnCmd).toLowerCase();
+
+  if (family === 'codex' && (cmdName === 'codex' || cmdName === 'codex.exe')) {
+    const codexHome = env.CODEX_HOME?.trim() || (env.HOME ? join(env.HOME, '.codex') : undefined);
+    const managedKeys = listManagedCodexServerKeys(codexHome);
+    if (managedKeys.length === 0) return { args: spawnArgs, env };
+    const existing = new Set<string>();
+    for (let i = 0; i < spawnArgs.length - 1; i++) {
+      if (spawnArgs[i] === '-c' || spawnArgs[i] === '--config') existing.add(spawnArgs[i + 1]);
+    }
+    const prefix: string[] = [];
+    for (const key of managedKeys) {
+      const override = 'mcp_servers.' + tomlKey(key) + '.enabled=false';
+      if (!existing.has(override)) prefix.push('-c', override);
+    }
+    return { args: prefix.length ? [...prefix, ...spawnArgs] : spawnArgs, env };
+  }
+
+  if (family === 'opencode' && (cmdName === 'opencode' || cmdName === 'opencode.exe')) {
+    const managedKeys = listManagedOpencodeServerKeys(env.HOME || undefined);
+    if (managedKeys.length === 0) return { args: spawnArgs, env };
+    let base: Record<string, unknown> = {};
+    if (env.OPENCODE_CONFIG_CONTENT) {
+      try {
+        const parsed = JSON.parse(env.OPENCODE_CONFIG_CONTENT) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          base = parsed as Record<string, unknown>;
+        }
+      } catch { /* 非法 JSON 时重建干净对象 */ }
+    }
+    const existingMcp = base.mcp && typeof base.mcp === 'object' && !Array.isArray(base.mcp)
+      ? { ...(base.mcp as Record<string, unknown>) }
+      : {};
+    for (const key of managedKeys) {
+      const prev = existingMcp[key] && typeof existingMcp[key] === 'object' && !Array.isArray(existingMcp[key])
+        ? existingMcp[key] as Record<string, unknown>
+        : {};
+      existingMcp[key] = { ...prev, enabled: false };
+    }
+    return {
+      args: spawnArgs,
+      env: { ...env, OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...base, mcp: existingMcp }) },
+    };
+  }
+
+  return { args: spawnArgs, env };
 }
 
 function resolveCommand(cmd: string, pathEnv: string): string | null {

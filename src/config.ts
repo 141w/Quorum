@@ -545,6 +545,7 @@ export function saveConfig(cfg: HubConfig): void {
     writeConfigFile(p, stripInternal(merged));
     Object.assign(cfg, merged);
     cfg.__baseline = JSON.stringify(stripInternal(cfg));
+    try { cfg.__mtime = statSync(p).mtimeMs; } catch { /* 忽略 */ }
   });
 }
 

@@ -3,7 +3,7 @@ import {Heading} from '@astryxdesign/core/Heading';
 import {Text} from '@astryxdesign/core/Text';
 import {Card} from '@astryxdesign/core/Card';
 import {brandSrc} from './bridge';
-import {statusTone, toneAria} from './status-tone.js';
+import {formatAddAgentStatus, statusTone, toneAria} from './status-tone.js';
 
 const nativeControlStyle = {
   font: 'inherit', fontSize: '13px', letterSpacing: 'normal', color: 'light-dark(#1c1c1c, #f5f5f5)',
@@ -119,13 +119,15 @@ export default function Onboarding({onDone}) {
 
   async function addCandidate(candidate) {
     try {
-      const spec = {id: candidate.id, runtime: candidate.id, wake_mode: 'consult'};
-      if (candidate.kind === 'desktop' && (candidate.bundleId || candidate.appPath)) {
-        spec.desktopPane = {appPath: candidate.appPath, bundleId: candidate.bundleId};
-      }
-      await shell?.addAgent?.(spec);
+      const spec = {
+        id: candidate.id,
+        runtime: candidate.runtime || candidate.id,
+        display_name: candidate.name || candidate.display_name || candidate.id,
+        wake_mode: 'consult',
+      };
+      const result = await shell?.addAgent?.(spec);
       setRegistered((previous) => new Set(previous).add(candidate.id).add(candidate.runtime || candidate.id));
-      setStatus('已添加 ' + (candidate.name || candidate.id));
+      setStatus(formatAddAgentStatus(candidate.name || candidate.id, result));
     } catch (err) {
       setStatus('添加失败：' + String(err?.message || err));
     }
