@@ -274,7 +274,7 @@ export default function Sidebar({quorum, members, selected, selectedWorkspaceId,
         )}
         {projectView && !rail && !filter.trim() && treeVisible.length === 0 && workspaces.length === 0 ? (
           <Card variant="workspace-empty"><Text type="supporting" color="secondary">暂无项目，点 + 新建</Text></Card>
-        ) : !projectView && visible.length === 0 && !rail ? (
+        ) : (filter.trim() || !projectView) && visible.length === 0 && !rail ? (
           <Text type="supporting" padding={2}>{filter.trim() ? '没有匹配的 Agent' : '还没有已注册的 Agent'}</Text>
         ) : null}
       </VStack>

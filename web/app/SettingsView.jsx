@@ -440,12 +440,15 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
     const typedKey = apiKey.trim();
     const selected = String(model || '').trim();
     if (!selected) { setStatus('请先选择或填写模型'); return; }
+    const isEditingSame = Boolean(editingProviderId) && providerId.trim() === editingProviderId;
+    const existingEnv = isEditingSame ? currentApiKeyEnv : '';
+    const existingMask = isEditingSame ? editingKeyMask : '';
     const envName = String(apiKeyEnv || '').trim();
     const usingEnv = keySource === 'env';
     if (usingEnv) {
-      if (!envName && !currentApiKeyEnv) { setStatus('请填写环境变量名'); return; }
+      if (!envName && !existingEnv) { setStatus('请填写环境变量名'); return; }
       if (envName && !/^[A-Z][A-Z0-9_]*$/.test(envName)) { setStatus('环境变量名必须是大写字母/数字/下划线'); return; }
-    } else if (!typedKey && !apiKeyMask) {
+    } else if (!typedKey && !existingMask) {
       setStatus('请输入 API Key');
       return;
     }
@@ -465,6 +468,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
       if (result && result.ok === false) throw new Error(result.error || '保存失败');
       setApiKey('');
       setEditingKeyMask('');
+      setEditingProviderId(null);
       setShowProviderForm(false);
       setStatus('已保存凭据与模型 ' + selected);
       await loadSettings();
@@ -520,6 +524,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   }
 
   function cancelProviderForm() {
+    setEditingProviderId(null);
     setShowProviderForm(false);
     void loadSettings();
   }

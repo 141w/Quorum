@@ -199,11 +199,10 @@ export default function Onboarding({onDone}) {
               </Card>
               <Card variant="onboard-row">
                 <Text as="label" htmlFor="obModel" type="settings-label" color="primary">模型</Text>
-                <NativeSelect id="obModel" label="模型" value={model} onChange={(e) => setModel(e.target.value)}>
-                  {model ? <option value={model}>{model}</option> : null}
-                  {models.filter((m) => m !== model).map((m) => <option key={m} value={m}>{m}</option>)}
-                  {!model && models.length === 0 ? <option value="">填入 BaseURL 后检测</option> : null}
-                </NativeSelect>
+                <NativeInput id="obModel" label="模型" list="obModelOptions" value={model} onChange={(e) => setModel(e.target.value)} placeholder="填入 BaseURL 后检测，或手动输入模型名" />
+                <datalist id="obModelOptions">
+                  {models.map((m) => <option key={m} value={m} />)}
+                </datalist>
                 <ClickableCard label="检测模型" variant="settings-ctl" onClick={() => void detectModels()}>检测模型</ClickableCard>
               </Card>
               <Text as="label" htmlFor="obQuorum" type="onboard-switch" color="primary">
