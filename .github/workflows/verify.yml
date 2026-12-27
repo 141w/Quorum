@@ -146,7 +146,8 @@ jobs:
           assert.match(stageScript, /versionStaged/);
           assert.match(stageScript, /expectedLine = 'quorum-status ' \+ expectedVersion/);
           assert.match(stageScript, /requireStatus && firstLine !== expectedLine/);
-          assert.match(stageScript, /stageStatusVersion\(versionFile, binDir, \{ requireStatus, expectedVersion: pkg\.version \}\)/);
+          assert.match(stageScript, /const rootPkg = pkgJson\(repoDir\);/);
+          assert.match(stageScript, /stageStatusVersion\(versionFile, binDir, \{ requireStatus, expectedVersion: expectedStatusVersion \}\)/);
           assert.match(stageScript, /module\.exports = \{[^}]*stageStatusVersion/);
           const app = read('shell/scripts/package-app.cjs');
           assert.match(app, /QUORUM_REQUIRE_STATUS === '1'/);

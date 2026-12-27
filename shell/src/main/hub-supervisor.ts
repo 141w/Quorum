@@ -17,6 +17,7 @@ interface ResolvedTarget {
   port: number;
   host: string;
   isLoopback: boolean;
+  hasEnvUrl: boolean;
 }
 
 const DEFAULT_HOST = '127.0.0.1';
@@ -52,9 +53,10 @@ function resolveTarget(): ResolvedTarget {
         port,
         host,
         isLoopback: isLoopbackHost(host),
+        hasEnvUrl: true,
       };
     } catch {
-      return { home, baseUrl: envUrl.replace(/\/+$/, ''), port, host, isLoopback: false };
+      return { home, baseUrl: envUrl.replace(/\/+$/, ''), port, host, isLoopback: false, hasEnvUrl: true };
     }
   }
   return {
@@ -63,6 +65,7 @@ function resolveTarget(): ResolvedTarget {
     port,
     host,
     isLoopback: isLoopbackHost(host),
+    hasEnvUrl: false,
   };
 }
 
@@ -107,7 +110,8 @@ export class HubSupervisor {
   private async doStart(): Promise<{ mode: 'external' | 'spawned' | 'skipped' | 'failed'; error?: string }> {
     if (process.env.QUORUM_NO_AUTO_HUB === '1') return { mode: 'skipped' };
     const target = resolveTarget();
-    if (!target.isLoopback) return { mode: 'skipped' };
+    // 显式指定 AGENT_HUB_URL 时只连外部目标，避免误绑错误 host 或用 --port 改写 hub.json。
+    if (target.hasEnvUrl || !target.isLoopback) return { mode: 'skipped' };
     if (await probeHealth(target.baseUrl)) return { mode: 'external' };
     if (this.closed) return { mode: 'skipped' };
 
@@ -122,10 +126,10 @@ export class HubSupervisor {
     if (this.closed) return { mode: 'skipped' };
 
     let stderrTail = '';
-    const child = spawn(process.execPath, [entry, 'serve', '--home', target.home, '--port', String(target.port)], {
+    const child = spawn(process.execPath, [entry, 'serve', '--home', target.home, '--port', String(target.port), '--watch-parent'], {
       cwd: target.home,
       env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', AGENT_HUB_HOME: target.home },
-      stdio: ['ignore', 'ignore', 'pipe'],
+      stdio: ['pipe', 'ignore', 'pipe'],
     });
     this.child = child;
     let exitedCode: number | null = null;
@@ -155,19 +159,24 @@ export class HubSupervisor {
     while (!this.closed && Date.now() < deadline) {
       if (exited) {
         // 可能是竞态下另一个 Hub 实例刚好抢先监听成功，复探一次健康检查。
-        if (await probeHealth(target.baseUrl, 800)) return { mode: 'external' };
+        const healthy = await probeHealth(target.baseUrl, 800);
+        if (this.closed) return { mode: 'skipped' };
+        if (healthy) return { mode: 'external' };
         const msg = spawnErr || ('退出码 ' + String(exitedCode ?? 'null') + (stderrTail.trim() ? '：' + stderrTail.trim() : ''));
         console.warn('[hub-supervisor] 自启 Hub 提前退出:', msg);
         return { mode: 'failed', error: msg };
       }
-      if (existsSync(configPath) && await probeHealth(target.baseUrl, 800)) {
-        return { mode: 'spawned' };
+      if (existsSync(configPath)) {
+        const healthy = await probeHealth(target.baseUrl, 800);
+        if (this.closed) return { mode: 'skipped' };
+        if (healthy) return { mode: 'spawned' };
       }
       await new Promise((resolveDelay) => setTimeout(resolveDelay, 150));
     }
 
     if (this.closed) return { mode: 'skipped' };
     console.warn('[hub-supervisor] 自启 Hub 等待健康检查超时:', target.baseUrl);
+    await this.stop();
     return { mode: 'failed', error: '等待 Hub 启动超时（' + target.baseUrl + '）' };
   }
 
@@ -194,6 +203,7 @@ export class HubSupervisor {
         try { child.kill('SIGKILL'); } catch { /* ignore */ }
         done();
       }, STOP_TIMEOUT_MS);
+      try { child.stdin?.end(); } catch { /* ignore */ }
       try { child.kill('SIGTERM'); } catch { done(); }
     });
     return this.stopPromise;

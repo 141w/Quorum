@@ -195,7 +195,10 @@ async function main(): Promise<number> {
     console.log('[agent-hub] Quorum: ' + (cfg.quorum.enabled ? '已启用（' + cfg.quorum.agentId + ' / ' + cfg.quorum.mode + '）' : '未启用'));
     console.log('[agent-hub] 日志: agent-hub log --follow   群聊: agent-hub chat   急停: agent-hub stop');
 
+    let shuttingDown = false;
     const shutdown = async () => {
+      if (shuttingDown) return;
+      shuttingDown = true;
       console.log('\n[agent-hub] 正在退出…');
       stopAuditSync();
       await effectWorker.stop();
@@ -210,6 +213,13 @@ async function main(): Promise<number> {
     };
     process.on('SIGINT', shutdown);
     process.on('SIGTERM', shutdown);
+    if (flags['watch-parent']) {
+      // 由桌面壳自启时通过 stdin 管道感知父进程退出（含 SIGKILL 崩溃），避免遗留孤儿 Hub。
+      process.stdin.resume();
+      process.stdin.once('end', () => { void shutdown(); });
+      process.stdin.once('close', () => { void shutdown(); });
+      process.stdin.once('error', () => { void shutdown(); });
+    }
     return 0;
   }
 
