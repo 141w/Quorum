@@ -132,6 +132,8 @@ export class HubSupervisor {
       stdio: ['pipe', 'ignore', 'pipe'],
     });
     this.child = child;
+    // 子进程已退出或关闭 stdin 时，异步 EPIPE / ERR_STREAM_DESTROYED 会升级成主进程 uncaughtException。
+    child.stdin?.on('error', () => { /* 忽略子进程关闭管道引发的异步写入错误 */ });
     let exitedCode: number | null = null;
     let exited = false;
     let spawnErr: string | null = null;
@@ -186,10 +188,10 @@ export class HubSupervisor {
     const child = this.child;
     if (!child || child.exitCode !== null || child.killed) {
       this.child = null;
-      this.stopPromise = Promise.resolve();
-      return this.stopPromise;
+      // 不缓存已完成的 Promise：若并发 stop() 发生在 this.child 赋值之前，后续调用仍需真正终止子进程。
+      return Promise.resolve();
     }
-    this.stopPromise = new Promise<void>((resolveStop) => {
+    const promise = new Promise<void>((resolveStop) => {
       let settled = false;
       const done = (): void => {
         if (settled) return;
@@ -205,7 +207,10 @@ export class HubSupervisor {
       }, STOP_TIMEOUT_MS);
       try { child.stdin?.end(); } catch { /* ignore */ }
       try { child.kill('SIGTERM'); } catch { done(); }
+    }).finally(() => {
+      if (this.stopPromise === promise) this.stopPromise = null;
     });
-    return this.stopPromise;
+    this.stopPromise = promise;
+    return promise;
   }
 }

@@ -199,17 +199,24 @@ async function main(): Promise<number> {
     const shutdown = async () => {
       if (shuttingDown) return;
       shuttingDown = true;
+      let exitCode = 0;
       console.log('\n[agent-hub] 正在退出…');
-      stopAuditSync();
-      await effectWorker.stop();
-      clearInterval(replyTimer);
-      clearInterval(syncTimer);
-      quorum?.stop();
-      // 正常退出不杀持久会话，留给下个 Hub 接管；急停走 /v1/stop（stopAll 默认杀）。
-      waker.stopAll({ keepPersistent: true });
-      server.close();
-      store.close();
-      process.exit(0);
+      try {
+        stopAuditSync();
+        await effectWorker.stop();
+        clearInterval(replyTimer);
+        clearInterval(syncTimer);
+        quorum?.stop();
+        // 正常退出不杀持久会话，留给下个 Hub 接管；急停走 /v1/stop（stopAll 默认杀）。
+        waker.stopAll({ keepPersistent: true });
+        server.close();
+        store.close();
+      } catch (err) {
+        exitCode = 1;
+        console.error('[agent-hub] 退出清理失败: ' + String(err instanceof Error ? err.message : err));
+      } finally {
+        process.exit(exitCode);
+      }
     };
     process.on('SIGINT', shutdown);
     process.on('SIGTERM', shutdown);
