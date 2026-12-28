@@ -8,12 +8,21 @@ import {Dialog, DialogHeader} from '@astryxdesign/core/Dialog';
 import {Button} from '@astryxdesign/core/Button';
 import {FolderOpenIcon, CheckIcon} from '@heroicons/react/24/outline';
 
+/** 兼容 POSIX 与 Windows 路径尾部目录名。 */
+function dirTail(path) {
+  const raw = String(path || '').replace(/[\\/]+$/, '');
+  if (!raw) return '';
+  const parts = raw.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] || '';
+}
+
 /**
  * 新建工作区表单：参考 Orca 的 New Workspace 对话框——
  * 名称、目录（可浏览选择）、参与 Agent 多选。替代原来的 window.prompt。
  */
 export default function NewWorkspaceDialog({isOpen, onOpenChange, agents = [], workspaces = [], defaultCwd = '', mode = 'workspace', onSubmit}) {
   const [name, setName] = useState('');
+  const [nameEdited, setNameEdited] = useState(false);
   const [cwd, setCwd] = useState('');
   const [selected, setSelected] = useState([]);
   const [busy, setBusy] = useState(false);
@@ -26,6 +35,7 @@ export default function NewWorkspaceDialog({isOpen, onOpenChange, agents = [], w
   useEffect(() => {
     if (!isOpen) return;
     setName('');
+    setNameEdited(false);
     setCwd(defaultCwd || '');
     setSelected(agents.map((a) => String(a.id)));
     seenAgentsRef.current = new Set(agents.map((a) => String(a.id)));
@@ -44,10 +54,7 @@ export default function NewWorkspaceDialog({isOpen, onOpenChange, agents = [], w
 
   // 目录名作为默认工作区名（Orca 同样用目录/仓库名预填）。
   const suggestedName = useMemo(() => {
-    const raw = String(cwd || '').replace(/\/+$/, '');
-    if (!raw) return '';
-    const parts = raw.split('/').filter(Boolean);
-    return parts[parts.length - 1] || '';
+    return dirTail(cwd);
   }, [cwd]);
 
   async function browse() {
@@ -55,7 +62,7 @@ export default function NewWorkspaceDialog({isOpen, onOpenChange, agents = [], w
       const picked = await window.shell?.pickDirectory?.({ defaultPath: cwd || undefined, title: '选择工作区目录' });
       if (picked) {
         setCwd(String(picked));
-        if (!name.trim()) setName(String(picked).replace(/\/+$/, '').split('/').filter(Boolean).pop() || '');
+        if (!nameEdited) setName(dirTail(picked));
       }
     } catch (err) {
       setError('选择目录失败：' + String(err?.message || err));
@@ -83,7 +90,7 @@ export default function NewWorkspaceDialog({isOpen, onOpenChange, agents = [], w
     }
   }
 
-  const duplicate = workspaces.some((w) => String(w.cwd || '').replace(/\/+$/, '') === cwd.replace(/\/+$/, '') && cwd.trim());
+  const duplicate = workspaces.some((w) => String(w.cwd || '').replace(/[\\/]+$/, '') === cwd.replace(/[\\/]+$/, '') && cwd.trim());
 
   return (
     <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" width={480} padding={0}>
@@ -105,10 +112,7 @@ export default function NewWorkspaceDialog({isOpen, onOpenChange, agents = [], w
               value={cwd}
               onChange={(val) => {
                 setCwd(val);
-                if (!name.trim()) {
-                  const tail = String(val || '').replace(/\/+$/, '').split('/').filter(Boolean).pop() || '';
-                  if (tail) setName(tail);
-                }
+                if (!nameEdited) setName(dirTail(val));
               }}
               placeholder="输入绝对路径或点击右侧浏览…"
             />
@@ -129,7 +133,7 @@ export default function NewWorkspaceDialog({isOpen, onOpenChange, agents = [], w
             label="工作区名称"
             isLabelHidden
             value={name}
-            onChange={setName}
+            onChange={(val) => { setName(val); setNameEdited(true); }}
             placeholder={suggestedName || '例如 checkout-flow'}
           />
         </Card>

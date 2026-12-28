@@ -162,7 +162,7 @@ async function behaviorTests({js, data}) {
     const React = {
       createElement: (type, props, ...children) => ({type, props: {...props, children}}),
       memo: (component) => component,
-      forwardRef: (component) => component,
+      forwardRef: (component) => function ForwardRef(props) { return component(props, props ? props.ref : undefined); },
       useRef: (initial) => { const i = cursor++; if (!slots[i]) slots[i] = {current: initial}; return slots[i]; },
       useState: (initial) => {
         const i = cursor++;
@@ -394,7 +394,7 @@ async function main() {
   check('设置样式有 settings-hint', css.includes('.settings-hint'));
   check('F21 终端只列已安装项', js.indexOf('terminals || []).filter((t) => t && t.installed !== false)') >= 0);
   let lifecycleSrc = '';
-  try { lifecycleSrc = readFileSync(join(ROOT, 'src', 'agent-lifecycle.ts'), 'utf8'); } catch { /* x */ }
+  try { lifecycleSrc = readFileSync(join(ROOT, 'src', 'agent-lifecycle.ts'), 'utf8'); } catch (err) { console.log('  FAIL read src/agent-lifecycle.ts: ' + err.message); failures++; }
   check('F26 注册 Agent 自动装 MCP（同 token 复用 / 过期 token 刷新）',
     src.includes('registerAgent(') &&
     lifecycleSrc.includes('installMcp({ target, agent, hubUrl })') &&

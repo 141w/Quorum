@@ -159,11 +159,17 @@ app.whenReady().then(() => {
     ipcReady = true;
   }
   openWindow();
-  void hubSupervisor.ensureRunning().finally(() => {
-    if (shuttingDown) return;
-    client.start();
-    statusClient.start();
-  });
+  void hubSupervisor
+    .ensureRunning()
+    .then((result) => {
+      if (result.mode === 'failed') console.error('[hub-supervisor] 自启 Hub 失败:', result.error ?? 'unknown');
+    })
+    .catch((err) => { console.error('[hub-supervisor] 自启 Hub 异常:', err); })
+    .finally(() => {
+      if (shuttingDown) return;
+      client.start();
+      statusClient.start();
+    });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) openWindow();

@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import type { LookupAddress } from 'node:dns';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
-import { resolveHubHome } from './hub-home';
+import { resolveHubEndpoint } from './hub-home';
 // 与 web-pane / ipc 共用同一份判定，避免三处实现漂移。
 import { isBlockedHost as isBlockedProbeHost, pinnedLookup, resolvePublicHost } from './host-guard';
 import { homedir } from 'node:os';
@@ -725,21 +725,16 @@ export class HubClient {
 
   private refreshConfig(): ResolvedConfig {
     // Finder 启动没有 AGENT_HUB_HOME：从 LaunchAgent plist 反查，别固定读 ~/.agent-hub。
-    const home = resolveHubHome();
-    let port = 7676;
-    let host = '127.0.0.1';
+    const endpoint = resolveHubEndpoint();
+    const home = endpoint.home;
     let fileToken = '';
     let fileFound = false;
 
     try {
       const raw = JSON.parse(readFileSync(join(home, 'hub.json'), 'utf8')) as {
-        port?: number;
-        host?: string;
         agents?: Array<{ id?: string; token?: string }>;
       };
       fileFound = true;
-      if (typeof raw.port === 'number') port = raw.port;
-      if (typeof raw.host === 'string') host = raw.host;
       fileToken = raw.agents?.find((a) => a.id === 'human')?.token ?? '';
     } catch {
       // 配置缺失：仍允许 AGENT_HUB_URL + AGENT_HUB_TOKEN 覆盖
@@ -747,7 +742,7 @@ export class HubClient {
 
     const envToken = process.env.AGENT_HUB_TOKEN?.trim() ?? '';
     const token = envToken || fileToken;
-    const baseUrl = (process.env.AGENT_HUB_URL?.trim() || 'http://' + host + ':' + port).replace(/\/+$/, '');
+    const baseUrl = endpoint.baseUrl;
 
     this.cfg = {
       home,

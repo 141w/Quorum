@@ -142,7 +142,16 @@ func (e *Engine) Apply(snap upstream.Snapshot, hubOnline bool, meta Meta, now ti
 			emit("agent.state_changed", a.ID, "", map[string]any{"from": prev.state, "to": a.State})
 		}
 	}
-	if e.ready {
+	if e.ready && !hubOnline {
+		// 上游暂时不可达：保留上一帧的 Agent 记忆，断线期间不判移除，
+		// 恢复后仍按同一 ID 对比状态并发出 agent.state_changed。
+		for id, prev := range e.agents {
+			if _, exists := nextAgents[id]; !exists {
+				nextAgents[id] = prev
+			}
+		}
+	}
+	if e.ready && hubOnline {
 		removedIDs := make([]string, 0)
 		for id := range e.agents {
 			if _, exists := nextAgents[id]; !exists {

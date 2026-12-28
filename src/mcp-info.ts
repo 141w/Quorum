@@ -87,6 +87,52 @@ function hasDshServerName(text: string, key: string): boolean {
   return false;
 }
 
+/**
+ * 取 dsh 配置中 serverName 等于 key 的零散条目（非 agent-hub 托管项）所在行范围。
+ * 只在对应条目内查找 env，避免多 Agent 同文件时串用别人的 AGENT_HUB_URL。
+ */
+function dshLooseEntryLines(text: string, key: string): string[] | null {
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^(\s*)serverName\s*:\s*(.*?)\s*$/.exec(lines[i]);
+    if (!m || yamlScalar(m[2] ?? '') !== key) continue;
+    const serverIndent = m[1].length;
+    let start = i;
+    let stopIndent = serverIndent;
+    for (let j = i - 1; j >= 0; j--) {
+      const prev = lines[j];
+      if (!prev.trim()) continue;
+      const indent = /^\s*/.exec(prev)?.[0].length ?? 0;
+      const item = /^(\s*)-\s/.exec(prev);
+      if (item && indent < serverIndent) {
+        start = j;
+        stopIndent = indent;
+        break;
+      }
+      if (indent < serverIndent) break;
+    }
+    let end = lines.length;
+    for (let j = start + 1; j < lines.length; j++) {
+      const cur = lines[j];
+      if (!cur.trim()) continue;
+      const indent = /^\s*/.exec(cur)?.[0].length ?? 0;
+      if (start === i) {
+        // 顶层零散条目：忽略空行；遇到列表项、任意缩进的 serverName、或 env 之外的同级键即止。
+        if (/^\s*-\s/.test(cur) || /^\s*serverName\s*:/.test(cur)) { end = j; break; }
+        if (indent <= stopIndent) {
+          const keyMatch = /^\s*([A-Za-z0-9_.-]+)\s*:/.exec(cur);
+          if (keyMatch && keyMatch[1] !== 'env') { end = j; break; }
+        }
+      } else if (indent <= stopIndent) {
+        end = j;
+        break;
+      }
+    }
+    return lines.slice(start, end);
+  }
+  return null;
+}
+
 function hasCodexTable(text: string, key: string): boolean {
   const header = '[mcp_servers.' + tomlKey(key) + ']';
   return text.split(/\r?\n/).some((line) => line.trim().replace(/\s+#.*$/, '') === header);
@@ -177,6 +223,7 @@ export function mcpEntryMatchesToken(target: McpTarget, profile = 'desktop', age
   const key = agentMcpKey(agentId);
 
   if (target === 'claude' || target === 'opencode' || target === 'pi') {
+    // pi 现在走 dynamic-extension 注入（syncAgentMcp 不再静态安装）；这里保留对旧版 ~/.pi/agent/mcp.json 静态条目的兼容读取。
     const roots = target === 'opencode' ? ['mcp', 'mcpServers'] : ['mcpServers'];
     const entry = jsonServerEntry(text, roots, key);
     return entry ? jsonEntryToken(entry) === token : false;
@@ -191,7 +238,9 @@ export function mcpEntryMatchesToken(target: McpTarget, profile = 'desktop', age
     return true;
   }
   const item = dshPartition(text).items.get(key);
-  return item ? dshItemEnvScalar(item, 'AGENT_HUB_TOKEN') === token : false;
+  if (item) return dshItemEnvScalar(item, 'AGENT_HUB_TOKEN') === token;
+  const loose = dshLooseEntryLines(text, key);
+  return loose ? dshItemEnvScalar(loose, 'AGENT_HUB_TOKEN') === token : false;
 }
 
 /** 列出同一运行时共享配置文件中除当前 Agent 之外的其它 Quorum 托管 MCP 键名。 */
@@ -287,6 +336,7 @@ export function mcpEntryUrlConflict(target: McpTarget, profile: string, agentId:
   const want = hostPort(hubUrl);
 
   if (target === 'claude' || target === 'opencode' || target === 'pi') {
+    // 同上：旧版 pi 静态条目仍可做 URL 冲突检查，新安装不会再写该文件。
     const roots = target === 'opencode' ? ['mcp', 'mcpServers'] : ['mcpServers'];
     const entry = jsonServerEntry(text, roots, key);
     if (!entry) return null;
@@ -298,12 +348,16 @@ export function mcpEntryUrlConflict(target: McpTarget, profile: string, agentId:
 
   if (target === 'codex') {
     const sections = parseCodexTableSections(text);
-    const lines = sections.get(key);
-    if (!lines) return null;
-    const url = codexSectionUrl(lines);
-    if (!url) return null;
-    const got = hostPort(url);
-    return want && got && want !== got ? url : null;
+    // codex 会写 <key> 与 <key>-direct 两段：任一段指向别的 Hub 都要报冲突。
+    for (const name of [key, key + '-direct']) {
+      const lines = sections.get(name);
+      if (!lines) continue;
+      const url = codexSectionUrl(lines);
+      if (!url) continue;
+      const got = hostPort(url);
+      if (want && got && want !== got) return url;
+    }
+    return null;
   }
 
   // dsh：优先按 dshPartition 提取本 Agent 对应 insert 项内的 AGENT_HUB_URL。
@@ -315,12 +369,11 @@ export function mcpEntryUrlConflict(target: McpTarget, profile: string, agentId:
     return want && got && want !== got ? url : null;
   }
   // 非托管格式的零散条目（例如手工写入或测试最小样本）：没有 AGENT_HUB_URL 不误判冲突。
-  if (hasDshServerName(text, key)) {
-    const fallbackUrl = dshItemEnvScalar(text.split(/\r?\n/), 'AGENT_HUB_URL');
-    if (fallbackUrl) {
-      const got = hostPort(fallbackUrl);
-      if (want && got && want !== got) return fallbackUrl;
-    }
+  const loose = dshLooseEntryLines(text, key);
+  const fallbackUrl = loose ? dshItemEnvScalar(loose, 'AGENT_HUB_URL') : null;
+  if (fallbackUrl) {
+    const got = hostPort(fallbackUrl);
+    if (want && got && want !== got) return fallbackUrl;
   }
   return null;
 }

@@ -27,10 +27,10 @@ export function toneAria(tone) {
 export function formatAddAgentStatus(name, result) {
   const mcp = result && result.mcp;
   if (!mcp) return '已添加 ' + name;
-  if (mcp.error) return '已添加 ' + name + '，但 MCP 接入失败：' + mcp.error;
+  if (mcp.error) return '已添加 ' + name + '，但 MCP 接入失败：' + mcp.error + (mcp.warning ? '；' + mcp.warning : '');
   const warn = mcp.warning ? '；' + mcp.warning : '';
   if (mcp.refreshed) return '已添加 ' + name + '（已刷新 MCP 接入' + warn + '）';
   if (mcp.installed) return '已添加 ' + name + '（已自动接入 MCP' + warn + '）';
   if (mcp.reused) return '已添加 ' + name + '（已复用 MCP 接入' + warn + '）';
-  return '已添加 ' + name + warn;
+  return '已添加 ' + name + warn + (mcp.reason ? '；' + mcp.reason : '');
 }

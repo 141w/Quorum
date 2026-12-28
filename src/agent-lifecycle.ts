@@ -83,6 +83,29 @@ export interface UnregisterAgentResult {
   mcp: McpRemoveResult;
 }
 
+function normalizeRole(role: string | undefined): Agent['role'] {
+  if (role === 'quorum' || role === 'steward') return 'quorum';
+  if (role === 'human') return 'human';
+  return 'member';
+}
+
+function normalizeDispatchable(hasWakableCommand: boolean, value: boolean | undefined): boolean | undefined {
+  if (!hasWakableCommand) return false;
+  return typeof value === 'boolean' ? value : undefined;
+}
+
+/** 尽力卸载某 Agent 的 MCP 接入（不抛错），供注销与恢复出厂共用。 */
+export function uninstallAgentMcp(agent: Pick<Agent, 'id' | 'runtime'>): McpRemoveResult {
+  const target = mcpTargetForRuntime(agent.runtime);
+  if (!target || target === 'pi') return { removed: false };
+  try {
+    const r = uninstallMcp(target, undefined, undefined, agent.id);
+    return { removed: r.changed, target, file: r.file };
+  } catch (err) {
+    return { removed: false, target, error: String((err as Error) && (err as Error).message || err) };
+  }
+}
+
 /**
  * 为已注册 Agent 同步 MCP 接入（F26/F27）。
  * - 跨 Hub 占用同一 key：拒绝覆盖并报错
@@ -108,18 +131,19 @@ export function syncAgentMcp(agent: Agent, port: number): McpSyncResult {
     const warning = otherKeys.length > 0
       ? '该运行时全局配置已有其他 Quorum MCP 入口（' + otherKeys.join('、') + '）；交互会话将同时挂载多个入口'
       : undefined;
+    // 同一个 key 可能属于另一个 Hub home（含 codex 的 <key>-direct 段）：地址不一致时拒绝覆盖。
+    const conflict = mcpEntryUrlConflict(target, 'desktop', agent.id, hubUrl);
+    if (conflict) {
+      return {
+        installed: false,
+        reused: false,
+        target,
+        error: 'MCP 键 ' + agentMcpKey(agent.id) + ' 已被另一个 Hub 占用（现有地址 ' + conflict + '）。请先在目标配置里清理该条目再重试。',
+        ...(warning ? { warning } : {}),
+      };
+    }
     const already = isMcpInstalled(target, 'desktop', agent.id);
     if (already) {
-      // 同一个 key 可能属于另一个 Hub home：地址不一致时拒绝覆盖并说清楚。
-      const conflict = mcpEntryUrlConflict(target, 'desktop', agent.id, hubUrl);
-      if (conflict) {
-        return {
-          installed: false,
-          reused: false,
-          target,
-          error: 'MCP 键 ' + agentMcpKey(agent.id) + ' 已被另一个 Hub 占用（现有地址 ' + conflict + '）。请先在目标配置里清理该条目再重试。',
-        };
-      }
       // token 已匹配时复用不重写；若 token 不匹配（旧残留凭证），自动刷新以免静默 401。
       if (mcpEntryMatchesToken(target, 'desktop', agent.id, agent.token)) {
         return {
@@ -186,11 +210,7 @@ export function registerAgent(
   const hasWakableCommand = Boolean(String(wakeCfg?.command ?? '').trim());
   const requestedManual = input.wakeMode === 'manual';
   const wakeMode: Agent['wakeMode'] = requestedManual || !hasWakableCommand ? 'manual' : 'consult';
-  const role: Agent['role'] = input.role === 'quorum' || input.role === 'steward'
-    ? 'quorum'
-    : input.role === 'human'
-      ? 'human'
-      : 'member';
+  const role: Agent['role'] = normalizeRole(input.role);
 
   const agent = makeAgent({
     id,
@@ -202,14 +222,18 @@ export function registerAgent(
     wakeMode,
     wake: wakeCfg,
     role,
-    dispatchable: hasWakableCommand
-      ? (typeof input.dispatchable === 'boolean' ? input.dispatchable : undefined)
-      : false,
+    dispatchable: normalizeDispatchable(hasWakableCommand, input.dispatchable),
     token: input.token ? String(input.token) : undefined,
   });
 
   cfg.agents.push(agent);
-  saveConfig(cfg);
+  try {
+    saveConfig(cfg);
+  } catch (err) {
+    // 落盘失败时回滚内存，避免 /v1/agents 报告一个并未写入 hub.json 的 Agent。
+    cfg.agents.pop();
+    throw err;
+  }
   opts.onConfigUpdated?.(cfg);
 
   const mcp: McpSyncResult = opts.installMcp === false
@@ -242,27 +266,25 @@ export function unregisterAgent(
   id: string,
   opts: UnregisterAgentOptions = {},
 ): UnregisterAgentResult {
+  id = String(id).trim();
   const idx = cfg.agents.findIndex((a) => a.id === id);
   if (idx < 0) {
     throw new HubError('Agent 不存在: ' + id, 'agent_not_found', 404);
   }
   const removed = cfg.agents[idx];
   cfg.agents.splice(idx, 1);
-  saveConfig(cfg);
+  try {
+    saveConfig(cfg);
+  } catch (err) {
+    cfg.agents.splice(idx, 0, removed);
+    throw err;
+  }
   opts.onConfigUpdated?.(cfg);
 
   // F28: 删除 Agent 时一并摘掉它的 MCP 接入，避免客户端配置残留孤儿键。
   let mcp: McpRemoveResult = { removed: false };
   if (opts.uninstallMcp !== false) {
-    const target = mcpTargetForRuntime(removed.runtime);
-    if (target && target !== 'pi') {
-      try {
-        const r = uninstallMcp(target, undefined, undefined, removed.id);
-        mcp = { removed: r.changed, target, file: r.file };
-      } catch (err) {
-        mcp = { removed: false, target, error: String((err as Error) && (err as Error).message || err) };
-      }
-    }
+    mcp = uninstallAgentMcp(removed);
   }
 
   opts.emit?.('agent.removed', null, removed.id, {

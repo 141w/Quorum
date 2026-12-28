@@ -6,7 +6,8 @@
  */
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -14,8 +15,8 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
 const WORK = join(ROOT, '.agent-lifecycle-test-home');
 const HUB_HOME = join(WORK, 'hub-home');
 const FAKE_HOME = join(WORK, 'fake-home');
-const PORT = 7831;
-const URL_BASE = 'http://127.0.0.1:' + PORT;
+let PORT = 0;
+let URL_BASE = '';
 const MAIN = join(ROOT, 'dist', 'main.js');
 
 let failures = 0;
@@ -36,10 +37,13 @@ function runCli(args, env) {
   return { status: res.status, stdout: res.stdout ?? '', stderr: res.stderr ?? '' };
 }
 
-async function waitForHealth(serve) {
+async function waitForHealth(serve, stderrRef) {
   const deadline = Date.now() + 15_000;
   for (;;) {
-    if (serve.exitCode !== null) throw new Error('Hub 提前退出: ' + serve.exitCode);
+    if (serve.exitCode !== null || serve.signalCode !== null) {
+      const detail = stderrRef && stderrRef.text ? '：' + stderrRef.text.trim() : '';
+      throw new Error('Hub 提前退出: ' + String(serve.exitCode ?? serve.signalCode) + detail);
+    }
     try { if ((await fetch(URL_BASE + '/v1/health')).ok) return; } catch { /* retry */ }
     if (Date.now() > deadline) throw new Error('Hub 启动超时');
     await new Promise((r) => setTimeout(r, 150));
@@ -47,10 +51,10 @@ async function waitForHealth(serve) {
 }
 
 async function stopChild(child) {
-  if (!child || child.exitCode !== null) return;
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
   child.kill('SIGTERM');
   await new Promise((resolve) => {
-    const t = setTimeout(resolve, 2000);
+    const t = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* ignore */ } resolve(); }, 2000);
     child.once('exit', () => { clearTimeout(t); resolve(); });
   });
 }
@@ -63,6 +67,7 @@ async function openSseCollector(token) {
     signal: ac.signal,
   });
   assert.equal(res.status, 200, 'SSE 连接应返回 200');
+  if (!res.body) throw new Error('SSE 响应缺少 body');
   const reader = res.body.getReader();
   const dec = new TextDecoder();
   let buf = '';
@@ -73,11 +78,12 @@ async function openSseCollector(token) {
         if (done) break;
         buf += dec.decode(value, { stream: true });
         for (;;) {
-          const idx = buf.indexOf('\n\n');
-          if (idx < 0) break;
-          const frame = buf.slice(0, idx);
-          buf = buf.slice(idx + 2);
-          for (const line of frame.split('\n')) {
+          // SSE 帧分隔符允许 \r\n\r\n / \n\n / \r\r 三种换行风格。
+          const sep = /\r\n\r\n|\n\n|\r\r/.exec(buf);
+          if (!sep) break;
+          const frame = buf.slice(0, sep.index);
+          buf = buf.slice(sep.index + sep[0].length);
+          for (const line of frame.split(/\r\n|\n|\r/)) {
             if (line.startsWith('data: ')) {
               try { events.push(JSON.parse(line.slice(6))); } catch { /* ignore */ }
             }
@@ -102,10 +108,24 @@ async function main() {
   rmSync(WORK, { recursive: true, force: true });
   mkdirSync(HUB_HOME, { recursive: true });
   mkdirSync(FAKE_HOME, { recursive: true });
+  // 优先向系统要一个空闲端口，避免固定 7831 与其他并发测试冲突。
+  PORT = await new Promise((resolvePort, rejectPort) => {
+    const srv = createServer();
+    srv.on('error', rejectPort);
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      const port = addr && typeof addr === 'object' ? addr.port : 0;
+      srv.close(() => resolvePort(port));
+    });
+  });
+  URL_BASE = 'http://127.0.0.1:' + PORT;
   const env = { AGENT_HUB_HOME: HUB_HOME, HOME: FAKE_HOME, USERPROFILE: FAKE_HOME };
 
   const previousHome = process.env.HOME;
+  const previousUserProfile = process.env.USERPROFILE;
   process.env.HOME = FAKE_HOME;
+  // Windows 上 os.homedir() 优先读 USERPROFILE，必须一起隔离，否则会读写真实用户配置。
+  process.env.USERPROFILE = FAKE_HOME;
 
   let serve = null;
   let sse = null;
@@ -130,7 +150,7 @@ async function main() {
     installMcp({ target: 'codex', agent: mk('cx-a', 'codex'), hubUrl: 'http://127.0.0.1:7676' });
     installMcp({ target: 'codex', agent: mk('cx-b', 'codex'), hubUrl: 'http://127.0.0.1:8888' });
     check('codex 多 Hub 同文件：检查 cx-a 对 8888 仍准确报冲突',
-      String(mcpEntryUrlConflict('codex', 'desktop', 'cx-a', 'http://127.0.0.1:8888') || '').includes('7676'));
+      mcpEntryUrlConflict('codex', 'desktop', 'cx-a', 'http://127.0.0.1:8888') === 'http://127.0.0.1:7676/mcp?profile=standard');
     check('codex 多 Hub 同文件：检查 cx-b 对 8888 无冲突',
       mcpEntryUrlConflict('codex', 'desktop', 'cx-b', 'http://127.0.0.1:8888') === null);
     check('codex token 精确校验', mcpEntryMatchesToken('codex', 'desktop', 'cx-a', 'tok-cx-a') === true && mcpEntryMatchesToken('codex', 'desktop', 'cx-a', 'tok-cx-b') === false);
@@ -143,6 +163,15 @@ async function main() {
     check('dsh 多 Hub 同文件：检查 dsh-b 对 8888 无冲突',
       mcpEntryUrlConflict('dsh', 'desktop', 'dsh-b', 'http://127.0.0.1:8888') === null);
     check('dsh token 精确校验', mcpEntryMatchesToken('dsh', 'desktop', 'dsh-a', 'tok-dsh-a') === true && mcpEntryMatchesToken('dsh', 'desktop', 'dsh-a', 'stale') === false);
+
+    // 零散（非 agent-hub 托管）dsh 条目：token/URL 必须只取该 serverName 自己的段，不串用其他 Agent。
+    const dshFile = join(FAKE_HOME, '.dsh', 'profiles', 'desktop', 'cordis.patch.yml');
+    writeFileSync(dshFile, readFileSync(dshFile, 'utf8') + '\n- insert:\n    - id: custom-loose\n      serverName: ' + agentMcpKey('loose-a') + '\n      env:\n        AGENT_HUB_URL: http://127.0.0.1:8888\n        AGENT_HUB_TOKEN: tok-loose-a\n');
+    check('dsh 零散条目 token 校验读取自身段',
+      mcpEntryMatchesToken('dsh', 'desktop', 'loose-a', 'tok-loose-a') === true &&
+      mcpEntryMatchesToken('dsh', 'desktop', 'loose-a', 'tok-dsh-b') === false);
+    check('dsh 零散条目 URL 冲突不串用其他 Agent',
+      mcpEntryUrlConflict('dsh', 'desktop', 'loose-a', 'http://127.0.0.1:7676') === 'http://127.0.0.1:8888');
 
     // pi mcpInfoForAgent mode/tokenNote clarity
     const piInfo = mcpInfoForAgent({ runtime: 'pi', id: 'pi-worker', token: 'tok-pi' }, PORT);
@@ -188,6 +217,17 @@ async function main() {
       ocParsed.mcp['user-mcp']?.enabled === true &&
       ocParsed.mcp[agentMcpKey('oc-stdio')]?.enabled === false,
       ocParsed);
+    const ocLegacyIso = applyHeadlessMcpIsolation(
+      { runtime: 'opencode' },
+      'npx',
+      ['opencode', 'run'],
+      { HOME: FAKE_HOME, OPENCODE_CONFIG_CONTENT: JSON.stringify({ mcpServers: { [agentMcpKey('oc-stdio')]: { enabled: true } }, mcp: { 'user-mcp': { enabled: true } } }) },
+    );
+    const ocLegacyParsed = JSON.parse(ocLegacyIso.env.OPENCODE_CONFIG_CONTENT || '{}');
+    check('opencode 包装器与 mcpServers 旧根同样禁用托管键',
+      ocLegacyParsed.mcpServers[agentMcpKey('oc-stdio')]?.enabled === false &&
+      ocLegacyParsed.mcp['user-mcp']?.enabled === true,
+      ocLegacyParsed);
 
     // 清空临时配置开始真实 Hub 端到端测试
     rmSync(FAKE_HOME, { recursive: true, force: true });
@@ -199,8 +239,9 @@ async function main() {
       env: { ...process.env, ...env },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    serve.stderr.on('data', () => {});
-    await waitForHealth(serve);
+    const serveStderr = { text: '' };
+    serve.stderr.on('data', (chunk) => { serveStderr.text = (serveStderr.text + String(chunk)).slice(-2000); });
+    await waitForHealth(serve, serveStderr);
 
     const hubJson = JSON.parse(readFileSync(join(HUB_HOME, 'hub.json'), 'utf8'));
     const humanToken = hubJson.agents.find((a) => a.id === 'human').token;
@@ -216,7 +257,7 @@ async function main() {
     check('注册 claude-a 返回 201 且自动装 MCP', r1.status === 201 && b1.mcp?.installed === true, b1);
     const ev1 = await sse.waitFor((e) => e.kind === 'agent.registered' && e.agentId === 'claude-a');
     check('SSE 实时收到 agent.registered (claude-a)', !!ev1 && ev1.detail?.runtime === 'claude' && ev1.detail?.mcp?.installed === true, ev1);
-    check('agent.registered 事件绝不泄漏 token', !JSON.stringify(ev1).includes(b1.agent.token), ev1);
+    check('agent.registered 事件绝不泄漏 token', !!ev1 && typeof b1.agent?.token === 'string' && b1.agent.token.length > 0 && !JSON.stringify(ev1).includes(b1.agent.token), ev1);
 
     // 同 runtime 下再注册 id='claude'：旧版用 resolveAgent 判重会误报 409！
     const r2 = await fetch(URL_BASE + '/v1/agents', {
@@ -248,7 +289,7 @@ async function main() {
     });
     const bReadd = await rReadd.json();
     check('重新注册 claude 生成新 token 并自动刷新 MCP（refreshed=true）',
-      rReadd.status === 201 && bReadd.agent.token !== oldToken && bReadd.mcp?.installed === true && bReadd.mcp?.refreshed === true,
+      rReadd.status === 201 && bReadd.agent?.token !== oldToken && bReadd.mcp?.installed === true && bReadd.mcp?.refreshed === true,
       bReadd.mcp);
 
     // 用写入 ~/.claude.json 里的真实 Authorization 头直接调用 /mcp 验证不会 401！
@@ -261,7 +302,7 @@ async function main() {
     });
     check('刷新后的 MCP 配置实际调 /mcp 返回 200（无 401）', mcpCall.status === 200, mcpCall.status);
     check('isMcpInstalled 传入新 token 为 true、旧 token 为 false',
-      isMcpInstalled('claude', 'desktop', 'claude', bReadd.agent.token) === true &&
+      isMcpInstalled('claude', 'desktop', 'claude', bReadd.agent?.token) === true &&
       isMcpInstalled('claude', 'desktop', 'claude', oldToken) === false);
 
     // 跨 Hub 冲突仍然必须拒绝覆盖！
@@ -304,6 +345,7 @@ async function main() {
       cliRm.stdout + cliRm.stderr);
   } finally {
     if (previousHome === undefined) delete process.env.HOME; else process.env.HOME = previousHome;
+    if (previousUserProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = previousUserProfile;
     if (sse) await sse.close();
     if (serve) await stopChild(serve);
     rmSync(WORK, { recursive: true, force: true });

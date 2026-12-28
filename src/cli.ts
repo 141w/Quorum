@@ -6,8 +6,7 @@ import { readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { defaultHome, defaultWakeSpec, HUB_VERSION, loadConfig, makeAgent, peekPort, saveConfig, resolveAgent, configPath } from './config.js';
-import { registerAgent, unregisterAgent } from './agent-lifecycle.js';
-import { HubError } from './router.js';
+import { registerAgent, unregisterAgent, type RegisterAgentResult, type UnregisterAgentResult } from './agent-lifecycle.js';
 import type { Runtime, WakeSpec } from './types.js';
 import { installMcp, uninstallMcp, rollback, type InstallTarget, type InstallTransport } from './installers.js';
 import { buildLaunchAgentPlist, buildServiceSpec, installService, restartService, serviceStatus, startService, stopService, uninstallService, waitForHealth } from './service.js';
@@ -29,6 +28,10 @@ const DOCTOR_LEVEL_TAG: Record<DoctorLevel, string> = {
   warn: '[WARN]',
   fail: '[FAIL]',
 };
+
+function formatCliError(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
 
 interface ParsedArgs {
   _: string[];
@@ -740,7 +743,7 @@ export async function runCli(argv: string[]): Promise<number> {
         const roleFlag = flagStr(flags, 'role');
         // --role quorum|steward|human：steward 是 quorum 的旧名，这里就归一成 quorum
         const roleArg = roleFlag === 'quorum' || roleFlag === 'steward' ? 'quorum' : roleFlag === 'human' ? 'human' : undefined;
-        let result;
+        let result: RegisterAgentResult;
         try {
           result = registerAgent(
             cfg,
@@ -758,7 +761,7 @@ export async function runCli(argv: string[]): Promise<number> {
             { installMcp: !flagBool(flags, 'no-mcp') },
           );
         } catch (err) {
-          console.error(err instanceof HubError ? err.message : String(err instanceof Error ? err.message : err));
+          console.error(formatCliError(err));
           return 2;
         }
         const { agent, mcp } = result;
@@ -780,11 +783,11 @@ export async function runCli(argv: string[]): Promise<number> {
         const id = flagStr(flags, 'id');
         if (!id) { console.error('缺少 --id'); return 2; }
         const cfg = loadConfig(home);
-        let result;
+        let result: UnregisterAgentResult;
         try {
           result = unregisterAgent(cfg, id, { uninstallMcp: !flagBool(flags, 'no-mcp') });
         } catch (err) {
-          console.error(err instanceof HubError ? err.message : String(err instanceof Error ? err.message : err));
+          console.error(formatCliError(err));
           return 2;
         }
         console.log('已删除 Agent: ' + id);

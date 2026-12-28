@@ -9,6 +9,7 @@ import {AlertDialog} from '@astryxdesign/core/AlertDialog';
 import {Icon} from '@astryxdesign/core/Icon';
 import {ChevronDownIcon, ComputerDesktopIcon, CpuChipIcon, FolderIcon, InformationCircleIcon, MoonIcon, PuzzlePieceIcon, ServerStackIcon, SunIcon, WrenchScrewdriverIcon, XMarkIcon} from '@heroicons/react/24/outline';
 import {brandSrc} from './bridge';
+import {percentOf} from './usage-meter.js';
 import {formatAddAgentStatus, statusTone, toneAria} from './status-tone.js';
 
 const nativeControlStyle = {
@@ -107,13 +108,6 @@ const SETTINGS_TABS = [
   { id: 'limits', label: '运行限制', icon: PuzzlePieceIcon },
   { id: 'about', label: '状态与关于', icon: InformationCircleIcon },
 ];
-
-function percentOf(value, max) {
-  const n = Number(value) || 0;
-  const m = Number(max) || 0;
-  if (m <= 0) return 0;
-  return Math.max(0, Math.min(100, Math.round((n / m) * 100)));
-}
 
 function UsageBar({label, value, max}) {
   const pct = percentOf(value, max);
@@ -628,9 +622,9 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
     try {
       const result = await shell?.removeAgent?.(id);
       const mcp = result && result.mcp;
-      const suffix = mcp && mcp.error
-        ? '，但 MCP 卸载失败：' + mcp.error
-        : (mcp && mcp.removed ? '（已卸载 MCP 接入）' : '');
+      let suffix = '';
+      if (mcp && mcp.error) suffix = '，但 MCP 卸载失败：' + mcp.error;
+      else if (mcp && mcp.removed) suffix = '（已卸载 MCP 接入）';
       setStatus('已移除 ' + (candidate.name || id) + suffix);
       await loadSettings();
       await refresh?.();
@@ -1243,7 +1237,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 const mentions = Number(q.mentions_last_hour) || 0;
                 const dispatches = Number(q.dispatches_last_hour ?? snapshot?.hub?.dispatches_last_hour) || 0;
                 const threads = Number(q.open_threads ?? snapshot?.hub?.open_threads) || 0;
-                const lastReview = snapshot?.hub?.last_review_at ? new Date(snapshot.hub.last_review_at).toLocaleString('zh-CN', {hour12: false}) : '—';
+                const lastReview = q.last_review_at ? new Date(q.last_review_at).toLocaleString('zh-CN', {hour12: false}) : '—';
                 return (
                   <>
                     <UsageBar label="评审" value={reviews} max={Number(q.max_reviews_per_hour || qCfg.maxReviewsPerHour) || 0} />
@@ -1254,7 +1248,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                       <Text type="settings-status" color="secondary">最近复评</Text>
                       <Text type="settings-mono">{lastReview}</Text>
                     </Card>
-                    {snapshot?.hub?.last_error ? <Text type="settings-inline-status" color="error">最近错误：{String(snapshot.hub.last_error)}</Text> : null}
+                    {q.last_error ? <Text type="settings-inline-status" color="error">最近错误：{String(q.last_error)}</Text> : null}
                   </>
                 );
               })()}
@@ -1265,7 +1259,7 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
                 <Card variant="settings-provider-list">
                   {plugins.map((plugin) => {
                     const id = plugin?.id || plugin?.manifest?.id || plugin?.lock?.id || 'unknown';
-                    const name = plugin?.displayName || plugin?.manifest?.displayName || id;
+                    const name = plugin?.ui?.displayName || plugin?.displayName || id;
                     const ver = plugin?.version || plugin?.manifest?.version || plugin?.lock?.version || '';
                     return (
                       <Card key={id} variant="settings-plugin-row">

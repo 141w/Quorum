@@ -1,15 +1,4 @@
-function padding(top, right, bottom, left = right) {
-  return {
-    padding: top + 'px ' + right + 'px ' + bottom + 'px ' + left + 'px',
-    paddingInline: left + 'px ' + right + 'px',
-    paddingBlock: top + 'px ' + bottom + 'px',
-    '--astryx-card-padding-inline': left + 'px ' + right + 'px',
-    '--astryx-card-padding-inline-start': left + 'px',
-    '--astryx-card-padding-inline-end': right + 'px',
-    '--astryx-card-padding-block-start': top + 'px',
-    '--astryx-card-padding-block-end': bottom + 'px',
-  };
-}
+import { padding } from './theme-utils.js';
 
 export const onboardingComponents = {
   card: {
@@ -29,18 +18,16 @@ export const onboardingComponents = {
     'variant:onboard-pane': {display: 'flex', flexDirection: 'column', gap: '12px', backgroundColor: 'transparent', border: '0', borderRadius: '0', ...padding(0, 0, 0)},
     'variant:onboard-section-head': {display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', backgroundColor: 'transparent', border: '0', borderRadius: '0', ...padding(0, 0, 0)},
     'variant:onboard-row': {display: 'flex', alignItems: 'center', gap: '10px', minHeight: '38px', fontSize: '13px', backgroundColor: 'transparent', border: '0', borderRadius: '0', ...padding(0, 0, 0)},
-    'variant:onboard-terminal-row': {display: 'flex', alignItems: 'center', gap: '10px', minHeight: '40px', marginTop: '4px', paddingTop: '12px', borderTop: '1px solid var(--quorum-edge)', backgroundColor: 'transparent', borderRadius: '0', ...padding(12, 0, 0)},
+    'variant:onboard-terminal-row': {display: 'flex', alignItems: 'center', gap: '10px', minHeight: '40px', marginTop: '4px', borderTop: '1px solid var(--quorum-edge)', backgroundColor: 'transparent', borderRadius: '0', ...padding(12, 0, 0)},
     'variant:onboard-presets': {display: 'flex', flexWrap: 'wrap', gap: '6px', backgroundColor: 'transparent', border: '0', borderRadius: '0', ...padding(0, 0, 2)},
     'variant:onboard-preset': {height: '28px', minHeight: '28px', borderRadius: '9999px', border: '1px solid var(--quorum-edge)', backgroundColor: 'var(--color-background-muted)', color: 'var(--color-text-secondary)', fontSize: '12px', fontWeight: 450, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', ...padding(0, 12, 0)},
     'variant:onboard-preset-active': {height: '28px', minHeight: '28px', borderRadius: '9999px', border: '1px solid color-mix(in srgb, var(--color-accent) 55%, transparent)', backgroundColor: 'color-mix(in srgb, var(--color-accent) 16%, transparent)', color: 'var(--color-text-primary)', fontSize: '12px', fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', ...padding(0, 12, 0)},
-    'variant:onboard-switch': {display: 'flex', alignItems: 'center', gap: '8px', minHeight: '24px', cursor: 'pointer', backgroundColor: 'transparent', border: '0', borderRadius: '0', ...padding(0, 0, 0)},
     'variant:onboard-probe-list': {display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '196px', overflowY: 'auto', backgroundColor: 'transparent', border: '0', borderRadius: '0', ...padding(0, 0, 0)},
     'variant:onboard-probe-item': {display: 'flex', alignItems: 'center', gap: '10px', minHeight: '48px', backgroundColor: 'var(--color-background-card)', border: '1px solid var(--quorum-edge)', borderRadius: '10px', fontSize: '13px', ...padding(8, 12, 8)},
     'variant:onboard-probe-info': {display: 'flex', flexDirection: 'column', gap: '1px', minWidth: '0', flex: '1 1 auto', backgroundColor: 'transparent', border: '0', borderRadius: '0', ...padding(0, 0, 0)},
     'variant:onboard-probe-icon': {width: '30px', height: '30px', flex: 'none', borderRadius: '8px', overflow: 'hidden', backgroundColor: 'var(--color-background-muted)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', border: '0', ...padding(0, 0, 0)},
     'variant:onboard-probe-add': {marginInlineStart: 'auto', flex: 'none', border: '1px solid var(--quorum-edge)', borderRadius: '9999px', backgroundColor: 'var(--quorum-raised)', color: 'var(--color-text-primary)', fontSize: '12px', lineHeight: '16px', letterSpacing: 'normal', cursor: 'pointer', ...padding(4, 12, 4)},
     'variant:onboard-empty': {minHeight: '96px', display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: 'var(--color-background-card)', border: '1px dashed var(--quorum-edge)', borderRadius: '10px', ...padding(16, 16, 16)},
-    'variant:onboard-terminal-list': {display: 'flex', flexDirection: 'column', gap: '6px', backgroundColor: 'transparent', border: '0', borderRadius: '0', ...padding(0, 0, 0)},
     'variant:onboard-foot': {display: 'flex', alignItems: 'center', gap: '8px', marginTop: '18px', borderTop: '1px solid var(--quorum-edge)', backgroundColor: 'transparent', borderRadius: '0', ...padding(14, 0, 0)},
     'variant:onboard-ctl-primary': {height: '34px', minHeight: '34px', flex: 'none', whiteSpace: 'nowrap', borderRadius: '9999px', backgroundColor: 'var(--color-accent)', border: '0.5px solid transparent', color: '#ffffff', fontSize: '13px', fontWeight: 500, letterSpacing: 'normal', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '8px', cursor: 'pointer', ...padding(0, 16, 0)},
   },
@@ -57,9 +44,7 @@ export const onboardingComponents = {
     'type:onboard-probe-version': {fontSize: '11px', lineHeight: '16px', color: 'var(--color-text-disabled)', fontVariantNumeric: 'tabular-nums', letterSpacing: 'normal'},
     'type:onboard-probe-badge': {marginInlineStart: 'auto', flex: 'none', fontSize: '11px', fontWeight: 500, lineHeight: '16px', padding: '2px 9px', borderRadius: '9999px', backgroundColor: 'color-mix(in srgb, var(--color-success) 14%, transparent)', color: 'var(--color-success)', letterSpacing: 'normal'},
     'type:onboard-switch': {display: 'flex', alignItems: 'center', gap: '8px', minHeight: '24px', cursor: 'pointer', fontSize: '13px', color: 'var(--color-text-primary)', letterSpacing: 'normal'},
-    'type:onboard-terminal-opt': {display: 'flex', alignItems: 'center', gap: '10px', minHeight: '40px', backgroundColor: 'var(--color-background-card)', borderRadius: '10px', cursor: 'pointer', fontSize: '13px', color: 'var(--color-text-primary)', letterSpacing: 'normal', ...padding(8, 12, 8)},
     'type:onboard-switch-label': {fontSize: '13px', fontWeight: 400, lineHeight: '18px', letterSpacing: 'normal'},
-    'type:onboard-terminal-name': {fontSize: '13px', fontWeight: 500, lineHeight: '19.5px', color: 'var(--color-text-primary)', letterSpacing: 'normal'},
     'type:onboard-status': {flex: '1 1 auto', minWidth: '0', fontSize: '12px', lineHeight: '17px', margin: '0', letterSpacing: 'normal'},
   },
 };

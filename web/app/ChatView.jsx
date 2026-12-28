@@ -88,9 +88,13 @@ const Bubble = React.memo(function Bubble({type, text, joined = false}) {
     if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
     copyTimerRef.current = window.setTimeout(() => setCopyState(''), 1400);
   }
-  const copyLabel = copyState === 'ok' ? '已复制' : copyState === 'error' ? '复制失败' : '复制消息';
-  const copyIcon = copyState === 'ok' ? CheckIcon : copyState === 'error' ? ExclamationCircleIcon : ClipboardDocumentIcon;
-  const copyColor = copyState === 'ok' ? 'success' : copyState === 'error' ? 'error' : 'secondary';
+  const copyMeta = {
+    ok: {label: '已复制', icon: CheckIcon, color: 'success'},
+    error: {label: '复制失败', icon: ExclamationCircleIcon, color: 'error'},
+  }[copyState] || {label: '复制消息', icon: ClipboardDocumentIcon, color: 'secondary'};
+  const copyLabel = copyMeta.label;
+  const copyIcon = copyMeta.icon;
+  const copyColor = copyMeta.color;
   const variant = joined ? (type === 'bubble-user' ? 'bubble-user-joined' : 'bubble-agent-joined') : (type === 'bubble-user' ? 'bubble-user' : 'bubble-agent');
   return (
     <Card variant="bubble-wrap">

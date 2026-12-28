@@ -142,7 +142,7 @@ export default function Sidebar({quorum, members, selected, selectedWorkspaceId,
     if (onExpandRail) { onExpandRail(); return; }
     requestToggleRail();
   }
-  function openWorkspacesQuick() {
+  async function openWorkspacesQuick() {
     const target = (workspaces || []).find((w) => String(w.id) === String(selectedWorkspaceId || '')) || (workspaces || [])[0];
     if (!target || !onOpenWorkspace) {
       changeProjectView(true);
@@ -150,7 +150,8 @@ export default function Sidebar({quorum, members, selected, selectedWorkspaceId,
     }
     // 先走共享的项目视图切换（关闭设置/市场/额度/原生等覆盖层并清空旧窗格），
     // 再在它完成后打开目标工作区；串行执行避免 closeNativeView 的异步清空覆盖刚设置的窗格。
-    Promise.resolve(onProjectViewChange?.(true)).then(() => {
+    try {
+      await onProjectViewChange?.(true);
       setProjectView(true);
       const wsAgents = members.filter((agent) => (target.agentIds || []).some((id) => String(id) === String(agent.id)));
       onOpenWorkspace({
@@ -161,7 +162,9 @@ export default function Sidebar({quorum, members, selected, selectedWorkspaceId,
         workspace: {id: target.id, name: target.name || '未命名工作区', cwd: target.cwd || '', agentIds: target.agentIds || []},
         defaultAgent: 'quorum',
       });
-    });
+    } catch (err) {
+      console.error('[sidebar] 打开工作区失败', err);
+    }
   }
   function handleRailKeyDown(event) {
     const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End'];

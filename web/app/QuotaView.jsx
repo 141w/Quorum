@@ -7,6 +7,7 @@ import {Icon} from '@astryxdesign/core/Icon';
 import {ArrowLeftIcon, CpuChipIcon} from '@heroicons/react/24/outline';
 import {brandSrc} from './bridge';
 import {ageLabel, stateMeta} from './agent-state';
+import {percentOf} from './usage-meter.js';
 
 const avatarImgStyle = {width: '24px', height: '24px', objectFit: 'contain', display: 'block'};
 
@@ -15,13 +16,6 @@ function formatTokens(n) {
   if (value >= 1000000) return (value / 1000000).toFixed(value % 1000000 === 0 ? 0 : 1) + 'M';
   if (value >= 1000) return (value / 1000).toFixed(value % 1000 === 0 ? 0 : 1) + 'K';
   return String(value);
-}
-
-function percentOf(value, max) {
-  const n = Number(value) || 0;
-  const m = Number(max) || 0;
-  if (m <= 0) return 0;
-  return Math.max(0, Math.min(100, Math.round((n / m) * 100)));
 }
 
 function ClickableCard({label, variant, hoverVariant, onClick, children, ...props}) {
@@ -101,10 +95,12 @@ export default function QuotaView({members = [], threads = [], quorum, onBack, o
   const maxDispatches = Number(qCfg.maxDispatchesPerHour) || 0;
   const openThreads = Number(q.open_threads ?? hub.open_threads) || 0;
   const maxOpenThreads = Number(qCfg.maxOpenThreads) || 0;
-  const lastReview = hub.last_review_at ? new Date(hub.last_review_at).toLocaleString('zh-CN', {hour12: false}) : '—';
+  const lastReview = q.last_review_at ? new Date(q.last_review_at).toLocaleString('zh-CN', {hour12: false}) : '—';
 
   const addedAgents = useMemo(() => {
     const liveById = new Map((members || []).map((a) => [String(a.id), a]));
+    // members 在 useOmb 里显式排除了 quorum（id/runtime 为 quorum），这里补回它的实时状态。
+    if (quorum && quorum.id) liveById.set(String(quorum.id), quorum);
     const cfgAgents = Array.isArray(config?.agents) ? config.agents.filter((a) => a && a.role !== 'human' && a.id !== 'human') : [];
     const seen = new Set();
     const list = [];
@@ -120,14 +116,14 @@ export default function QuotaView({members = [], threads = [], quorum, onBack, o
       list.push({id, cfg: null, live});
     }
     return list;
-  }, [config?.agents, members]);
+  }, [config?.agents, members, quorum]);
 
   const statsByAgent = useMemo(() => {
     const map = new Map();
     for (const t of threadList || []) {
       if (!t) continue;
       const participants = new Set([t.toAgent, t.fromAgent].filter(Boolean).map(String));
-      const active = t.status === 'submitted' || t.status === 'working' || t.state === 'busy';
+      const active = t.status === 'submitted' || t.status === 'working';
       const tokens = Number(t.tokensUsed) || 0;
       for (const id of participants) {
         const cur = map.get(id) || {total: 0, active: 0, tokens: 0};

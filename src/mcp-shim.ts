@@ -12,6 +12,7 @@ import {
   ListToolsRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import { MCP_TOOLS } from './mcp-tools.js';
+import { HUB_VERSION } from './config.js';
 
 const HUB_URL = (process.env.AGENT_HUB_URL ?? 'http://127.0.0.1:7676').replace(/\/+$/, '');
 const TOKEN = process.env.AGENT_HUB_TOKEN ?? '';
@@ -40,7 +41,7 @@ async function hubRpc(method: string, params: unknown, signal?: AbortSignal): Pr
 }
 
 const server = new Server(
-  { name: 'agent-hub', version: '0.3.1-beta.3' },
+  { name: 'agent-hub', version: HUB_VERSION },
   { capabilities: { tools: {} } },
 );
 

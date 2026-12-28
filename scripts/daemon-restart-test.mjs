@@ -28,7 +28,7 @@ const workerPid = () => {
 // Windows 上 supervisor 存活不等于 worker 已启动：必须以 fixture 写的启动标记为准。
 const workerStarted = () => {
   const pid = workerPid();
-  return pid > 0 && isAlive(pid);
+  return pid > 0 && pid !== process.pid && isAlive(pid);
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 

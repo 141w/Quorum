@@ -39,9 +39,15 @@ function ClickableCard({label, role = 'button', variant, isDisabled = false, onC
 }
 
 const STEPS = [
-  { label: '连接环境', sub: '探测本机 Agent 与终端' },
-  { label: '群主模型', sub: '可选 · 稍后也可在设置中配置' },
+  { label: '连接环境' },
+  { label: '群主模型' },
 ];
+
+function stepDotVariant(index, step) {
+  if (index < step) return 'onboard-step-dot-done';
+  if (index === step) return 'onboard-step-dot-active';
+  return 'onboard-step-dot';
+}
 
 const MODEL_PRESETS = [
   { id: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
@@ -208,6 +214,10 @@ export default function Onboarding({onDone}) {
       setStatus('BaseURL 须以 http:// 或 https:// 开头');
       return;
     }
+    if (trimmedKey && (!trimmedUrl || !trimmedModel)) {
+      setStatus('已填写 API Key，请补全 BaseURL 与模型后再保存，或先清空 API Key');
+      return;
+    }
     setSaving(true);
     setStatus('保存中…');
     try {
@@ -256,7 +266,7 @@ export default function Onboarding({onDone}) {
                 variant={step === index ? 'onboard-tab-active' : 'onboard-tab'}
                 onClick={() => setStep(index)}
               >
-                <Card variant={index < step ? 'onboard-step-dot-done' : step === index ? 'onboard-step-dot-active' : 'onboard-step-dot'}>
+                <Card variant={stepDotVariant(index, step)}>
                   {index < step ? <Icon icon={CheckIcon} size="xsm" /> : <Text type="inherit">{index + 1}</Text>}
                 </Card>
                 <Text type="inherit">{item.label}</Text>

@@ -48,3 +48,47 @@ export function resolveHubHome(): string {
   cached = discoverHubHome() ?? join(homedir(), '.agent-hub');
   return cached;
 }
+
+
+export interface HubEndpoint {
+  home: string;
+  host: string;
+  port: number;
+  baseUrl: string;
+  hasEnvUrl: boolean;
+  isLoopback: boolean;
+}
+
+export function isLoopbackHost(host: string): boolean {
+  const h = host.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  return h === '127.0.0.1' || h === 'localhost' || h === '::1';
+}
+
+function urlHost(host: string): string {
+  const bare = host.trim().replace(/^\[|\]$/g, '');
+  return bare.includes(':') ? '[' + bare + ']' : bare;
+}
+
+/** Hub 目标解析的唯一实现：hub.json 的 host/port + AGENT_HUB_URL 覆盖，供 HubClient 与 HubSupervisor 共用。 */
+export function resolveHubEndpoint(): HubEndpoint {
+  const home = resolveHubHome();
+  let host = '127.0.0.1';
+  let port = 7676;
+  try {
+    const raw = JSON.parse(readFileSync(join(home, 'hub.json'), 'utf8')) as {host?: unknown; port?: unknown};
+    if (typeof raw.host === 'string' && raw.host.trim()) host = raw.host.trim();
+    if (typeof raw.port === 'number' && Number.isInteger(raw.port) && raw.port > 0 && raw.port <= 65535) port = raw.port;
+  } catch { /* 干净机器尚无 hub.json */ }
+  const envUrl = process.env.AGENT_HUB_URL?.trim();
+  if (envUrl) {
+    try {
+      const parsed = new URL(envUrl);
+      const h = (parsed.hostname || host).replace(/^\[|\]$/g, '');
+      const p = parsed.port ? Number(parsed.port) : (parsed.protocol === 'https:' ? 443 : 80);
+      return { home, host: h, port: p, baseUrl: envUrl.replace(/\/+$/, ''), hasEnvUrl: true, isLoopback: isLoopbackHost(h) };
+    } catch {
+      return { home, host, port, baseUrl: envUrl.replace(/\/+$/, ''), hasEnvUrl: true, isLoopback: false };
+    }
+  }
+  return { home, host, port, baseUrl: 'http://' + urlHost(host) + ':' + port, hasEnvUrl: false, isLoopback: isLoopbackHost(host) };
+}

@@ -40,45 +40,82 @@ func pluginParentRunning(pid int) bool {
 	if pid <= 0 {
 		return false
 	}
-	// Windows 上 os.FindProcess 只是打开句柄，Release/任意 Signal(0) 都不能
-	// 用来判活（Go 的 Windows Process.signal 只支持 Kill）。优先申请最小权限
-	// PROCESS_QUERY_LIMITED_INFORMATION|SYNCHRONIZE，权限不足时退回只查存在性：
-	// 零超时 WaitForSingleObject 返回 WAIT_OBJECT_0 才判定已退出；WAIT_TIMEOUT
-	// 或受保护进程返回 ERROR_ACCESS_DENIED 均视为仍在运行，避免误杀插件。
-	const processQueryLimitedInformation = 0x1000
-	h, err := syscall.OpenProcess(processQueryLimitedInformation|syscall.SYNCHRONIZE, false, uint32(pid))
-	if err == syscall.ERROR_ACCESS_DENIED {
-		h, err = syscall.OpenProcess(processQueryLimitedInformation, false, uint32(pid))
-		if err == syscall.ERROR_ACCESS_DENIED {
-			return true
-		}
-		if err != nil {
-			return false
-		}
-		defer syscall.CloseHandle(h)
-		return true
+	running, known := pluginParentState(pid)
+	if known {
+		return running
 	}
-	if err != nil {
-		return false
-	}
-	defer syscall.CloseHandle(h)
-	status, err := syscall.WaitForSingleObject(h, 0)
-	if err != nil {
-		// WAIT_FAILED 不能当成父进程已退出；保守视为存活，等下一次轮询确认。
-		return true
-	}
-	return status != syscall.WAIT_OBJECT_0
+	// 单次调用无法判定（受保护进程）：保守视为存活，由 watchParentPID 做有界宽限。
+	return true
 }
+
+// pluginParentState 判定父进程是否仍在运行；known=false 表示权限不足无法判定。
+// 优先申请 PROCESS_QUERY_LIMITED_INFORMATION|SYNCHRONIZE，用零超时 WaitForSingleObject
+// 判定退出（WAIT_OBJECT_0）；拿不到 SYNCHRONIZE 时退回 GetExitCodeProcess，
+// 不再把「能打开句柄」等同于「进程存活」。
+func pluginParentState(pid int) (running bool, known bool) {
+	if pid <= 0 {
+		return false, true
+	}
+	const processQueryLimitedInformation = 0x1000
+	const stillActive = 259
+	h, err := syscall.OpenProcess(processQueryLimitedInformation|syscall.SYNCHRONIZE, false, uint32(pid))
+	if err == nil {
+		defer syscall.CloseHandle(h)
+		status, err := syscall.WaitForSingleObject(h, 0)
+		if err != nil {
+			// WAIT_FAILED 不能当成父进程已退出；保守视为存活，等下一次轮询确认。
+			return true, true
+		}
+		return status != syscall.WAIT_OBJECT_0, true
+	}
+	if err != syscall.ERROR_ACCESS_DENIED {
+		return false, true
+	}
+	h, err = syscall.OpenProcess(processQueryLimitedInformation, false, uint32(pid))
+	if err == nil {
+		defer syscall.CloseHandle(h)
+		var code uint32
+		if err := syscall.GetExitCodeProcess(h, &code); err != nil {
+			return true, false
+		}
+		if code == stillActive {
+			// 259 既可能是 STILL_ACTIVE，也可能是真实退出码，无法区分：交回 unknown 由宽限期兜底。
+			return true, false
+		}
+		return false, true
+	}
+	if err == syscall.ERROR_ACCESS_DENIED {
+		return true, false
+	}
+	return false, true
+}
+
+// 受保护进程长期无法判定时，超过该宽限期后按父进程已退出处理，避免 supervisor 永驻。
+const parentUnknownGrace = 5 * time.Second
 
 func watchParentPID(ctx context.Context, pid int, result chan<- parentWatchResult) {
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
+	var unknownSince time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if !pluginParentRunning(pid) {
+			running, known := pluginParentState(pid)
+			if known {
+				unknownSince = time.Time{}
+				if running {
+					continue
+				}
+				sendParentWatchResult(result, parentWatchResult{exited: true})
+				return
+			}
+			if unknownSince.IsZero() {
+				unknownSince = time.Now()
+				continue
+			}
+			if time.Since(unknownSince) >= parentUnknownGrace {
 				sendParentWatchResult(result, parentWatchResult{exited: true})
 				return
 			}

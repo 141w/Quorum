@@ -7,67 +7,18 @@
  * - 只有本进程亲手 spawn 的 Hub 子进程，才会在应用退出时 SIGTERM（3s 后 SIGKILL）清理。
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { resolve, join } from 'node:path';
-import { resolveHubHome } from './hub-home';
+import { resolveHubEndpoint } from './hub-home';
 
-interface ResolvedTarget {
-  home: string;
-  baseUrl: string;
-  port: number;
-  host: string;
-  isLoopback: boolean;
-  hasEnvUrl: boolean;
-}
-
-const DEFAULT_HOST = '127.0.0.1';
-const DEFAULT_PORT = 7676;
 const START_TIMEOUT_MS = 10_000;
 const STOP_TIMEOUT_MS = 3_000;
+const MAX_RESTARTS = 5;
+const RESTART_BASE_MS = 1_000;
+const RESTART_MAX_MS = 10_000;
+const STABLE_UPTIME_MS = 60_000;
 
-function isLoopbackHost(host: string): boolean {
-  const h = host.trim().toLowerCase().replace(/^\[|\]$/g, '');
-  return h === '127.0.0.1' || h === 'localhost' || h === '::1';
-}
-
-function resolveTarget(): ResolvedTarget {
-  const home = resolveHubHome();
-  let host = DEFAULT_HOST;
-  let port = DEFAULT_PORT;
-  try {
-    const raw = JSON.parse(readFileSync(join(home, 'hub.json'), 'utf8')) as { host?: unknown; port?: unknown };
-    if (typeof raw.host === 'string' && raw.host.trim()) host = raw.host.trim();
-    if (typeof raw.port === 'number' && Number.isInteger(raw.port) && raw.port > 0 && raw.port <= 65535) port = raw.port;
-  } catch {
-    // 干净机器尚无 hub.json：使用默认 127.0.0.1:7676，Hub 启动时会自动创建 0600 hub.json
-  }
-  const envUrl = process.env.AGENT_HUB_URL?.trim();
-  if (envUrl) {
-    try {
-      const parsed = new URL(envUrl);
-      host = parsed.hostname || host;
-      port = parsed.port ? Number(parsed.port) : (parsed.protocol === 'https:' ? 443 : 80);
-      return {
-        home,
-        baseUrl: envUrl.replace(/\/+$/, ''),
-        port,
-        host,
-        isLoopback: isLoopbackHost(host),
-        hasEnvUrl: true,
-      };
-    } catch {
-      return { home, baseUrl: envUrl.replace(/\/+$/, ''), port, host, isLoopback: false, hasEnvUrl: true };
-    }
-  }
-  return {
-    home,
-    baseUrl: 'http://' + host + ':' + port,
-    port,
-    host,
-    isLoopback: isLoopbackHost(host),
-    hasEnvUrl: false,
-  };
-}
+type StartResult = { mode: 'external' | 'spawned' | 'skipped' | 'failed'; error?: string };
 
 function locateHubEntry(): string | null {
   const override = process.env.QUORUM_HUB_ENTRY?.trim();
@@ -97,19 +48,28 @@ async function probeHealth(baseUrl: string, timeoutMs = 1200): Promise<boolean> 
 export class HubSupervisor {
   private child: ChildProcess | null = null;
   private closed = false;
-  private startPromise: Promise<{ mode: 'external' | 'spawned' | 'skipped' | 'failed'; error?: string }> | null = null;
+  private startPromise: Promise<StartResult> | null = null;
   private stopPromise: Promise<void> | null = null;
+  private restartTimer: ReturnType<typeof setTimeout> | null = null;
+  private restarts = 0;
+  private childStartedAt = 0;
 
-  ensureRunning(): Promise<{ mode: 'external' | 'spawned' | 'skipped' | 'failed'; error?: string }> {
+  ensureRunning(): Promise<StartResult> {
+    if (this.closed) return Promise.resolve({ mode: 'skipped' });
     if (this.startPromise) return this.startPromise;
-    this.closed = false;
-    this.startPromise = this.doStart();
+    this.startPromise = this.doStart()
+      .catch((err): StartResult => ({ mode: 'failed', error: err instanceof Error ? err.message : String(err) }))
+      .then((result) => {
+        // 失败/跳过时清空缓存，允许后续重新探测或重试；已启动子进程由 exit 监听接管。
+        if (result.mode === 'failed' || result.mode === 'skipped') this.startPromise = null;
+        return result;
+      });
     return this.startPromise;
   }
 
-  private async doStart(): Promise<{ mode: 'external' | 'spawned' | 'skipped' | 'failed'; error?: string }> {
+  private async doStart(): Promise<StartResult> {
     if (process.env.QUORUM_NO_AUTO_HUB === '1') return { mode: 'skipped' };
-    const target = resolveTarget();
+    const target = resolveHubEndpoint();
     // 显式指定 AGENT_HUB_URL 时只连外部目标，避免误绑错误 host 或用 --port 改写 hub.json。
     if (target.hasEnvUrl || !target.isLoopback) return { mode: 'skipped' };
     if (await probeHealth(target.baseUrl)) return { mode: 'external' };
@@ -136,6 +96,7 @@ export class HubSupervisor {
     child.stdin?.on('error', () => { /* 忽略子进程关闭管道引发的异步写入错误 */ });
     let exitedCode: number | null = null;
     let exited = false;
+    let live = false;
     let spawnErr: string | null = null;
     child.stderr?.on('data', (chunk) => {
       stderrTail = (stderrTail + String(chunk)).slice(-1000);
@@ -149,10 +110,12 @@ export class HubSupervisor {
       exitedCode = code;
       exited = true;
       if (this.child === child) this.child = null;
+      // 仅已确认健康的常驻子进程意外退出才触发自动重启；启动阶段退出由 doStart 自己处理。
+      if (live) this.handleUnexpectedExit(code);
     });
 
     if (this.closed) {
-      await this.stop();
+      await this.terminateChild();
       return { mode: 'skipped' };
     }
 
@@ -171,19 +134,65 @@ export class HubSupervisor {
       if (existsSync(configPath)) {
         const healthy = await probeHealth(target.baseUrl, 800);
         if (this.closed) return { mode: 'skipped' };
-        if (healthy) return { mode: 'spawned' };
+        if (healthy) {
+          live = true;
+          this.childStartedAt = Date.now();
+          return { mode: 'spawned' };
+        }
       }
       await new Promise((resolveDelay) => setTimeout(resolveDelay, 150));
     }
 
     if (this.closed) return { mode: 'skipped' };
     console.warn('[hub-supervisor] 自启 Hub 等待健康检查超时:', target.baseUrl);
-    await this.stop();
+    await this.terminateChild();
     return { mode: 'failed', error: '等待 Hub 启动超时（' + target.baseUrl + '）' };
+  }
+
+  private handleUnexpectedExit(code: number | null): void {
+    if (this.closed) return;
+    this.startPromise = null;
+    // 稳定运行超过阈值后重置重启计数，避免偶发崩溃耗尽重启额度。
+    if (this.childStartedAt && Date.now() - this.childStartedAt > STABLE_UPTIME_MS) this.restarts = 0;
+    console.warn('[hub-supervisor] 自启 Hub 意外退出: 退出码 ' + String(code ?? 'null'));
+    this.scheduleRestart();
+  }
+
+  private scheduleRestart(): void {
+    if (this.closed || this.restartTimer) return;
+    if (this.restarts >= MAX_RESTARTS) {
+      console.warn('[hub-supervisor] 自启 Hub 连续退出 ' + this.restarts + ' 次，放弃自动重启');
+      return;
+    }
+    this.restarts += 1;
+    const delay = Math.min(RESTART_MAX_MS, RESTART_BASE_MS * 2 ** (this.restarts - 1));
+    this.restartTimer = setTimeout(() => {
+      this.restartTimer = null;
+      if (this.closed) return;
+      void this.ensureRunning()
+        .then((result) => {
+          // external：已有其他 Hub 在监听，无需再拉；spawned：由退出监听继续接管。
+          if (result.mode === 'spawned' || result.mode === 'external') return;
+          // 配置性跳过（QUORUM_NO_AUTO_HUB / 非回环地址）不会因重试而改变：立即放弃，别烧完重启预算。
+          if (result.mode === 'skipped') return;
+          this.scheduleRestart();
+        })
+        .catch(() => { this.scheduleRestart(); });
+    }, delay);
+    (this.restartTimer as { unref?: () => void }).unref?.();
   }
 
   stop(): Promise<void> {
     this.closed = true;
+    if (this.restartTimer) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = null;
+    }
+    this.startPromise = null;
+    return this.terminateChild();
+  }
+
+  private terminateChild(): Promise<void> {
     if (this.stopPromise) return this.stopPromise;
     const child = this.child;
     if (!child || child.exitCode !== null || child.killed) {

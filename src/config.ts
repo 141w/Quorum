@@ -3,6 +3,7 @@
  * home 默认 ~/.agent-hub，可用 --home 或 AGENT_HUB_HOME 覆盖。
  */
 import { mkdirSync, readFileSync, writeFileSync, existsSync, statSync, chmodSync, renameSync, unlinkSync, openSync, closeSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +14,16 @@ import { findCatalogEntry } from './agent-catalog.js';
 import { canonicalRuntime, resolveBundledDesktopCli } from './desktop-runtime.js';
 
 export const HUB_VERSION = '0.3.1-beta.3';
+
+/** hub.json 指纹：mtime + size + 内容哈希，粗粒度 mtime 同 tick 写入也能被热重载发现。 */
+export function configFingerprint(p: string, text?: string): string {
+  try {
+    const st = statSync(p);
+    const body = text ?? readFileSync(p, 'utf8');
+    const hash = createHash('sha1').update(body).digest('hex').slice(0, 16);
+    return st.mtimeMs + ':' + st.size + ':' + hash;
+  } catch { return ''; }
+}
 
 export function defaultHome(): string {
   return process.env.AGENT_HUB_HOME ?? join(homedir(), '.agent-hub');
@@ -401,10 +412,11 @@ export function loadConfig(home: string): HubConfig {
   cfg.quorum.browse = normalizeBrowse(defaultQuorumConfig(home).browse!, quorumRaw?.browse);
   cfg.agents = (raw.agents ?? []).map((a) => makeAgent(a as Agent, {legacyDshMigration: true}));
   try { cfg.__mtime = statSync(p).mtimeMs; } catch { /* 忽略 */ }
+  cfg.__stamp = configFingerprint(p, text);
   return withBaseline(cfg);
 }
 
-const INTERNAL_CONFIG_KEYS = new Set(['__mtime', '__baseline']);
+const INTERNAL_CONFIG_KEYS = new Set(['__mtime', '__baseline', '__stamp']);
 
 function stripInternal(cfg: HubConfig): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -546,6 +558,7 @@ export function saveConfig(cfg: HubConfig): void {
     Object.assign(cfg, merged);
     cfg.__baseline = JSON.stringify(stripInternal(cfg));
     try { cfg.__mtime = statSync(p).mtimeMs; } catch { /* 忽略 */ }
+    cfg.__stamp = configFingerprint(p);
   });
 }
 

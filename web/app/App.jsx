@@ -437,14 +437,11 @@ export default function App({skin, setSkin}) {
   // 记住最近一次展开态宽度：rail 展开时回到它，而不是每次都固定 280。
   const expandedWidthRef = useRef(size >= 168 ? size : 280);
   const toggleRail = useCallback(() => {
-    setSize((prev) => {
-      let next;
-      if (prev < 168) next = expandedWidthRef.current || 280;
-      else { expandedWidthRef.current = prev; next = 64; }
-      try { window.localStorage.setItem('quorum.omb.sidebarWidth', String(next)); } catch { /* 隐私模式忽略 */ }
-      return next;
-    });
-  }, []);
+    const next = size < 168 ? (expandedWidthRef.current || 280) : 64;
+    if (size >= 168) expandedWidthRef.current = size;
+    setSize(next);
+    try { window.localStorage.setItem('quorum.omb.sidebarWidth', String(next)); } catch { /* 隐私模式忽略 */ }
+  }, [size]);
 
   // F25：⌘B / Ctrl+B 在展开(280)与 rail(64)之间切换，并记住宽度。
   useEffect(() => {

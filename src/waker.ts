@@ -8,7 +8,7 @@ import { canonicalRuntime, resolveBundledDesktopCli } from './desktop-runtime.js
 import { existsSync, readFileSync } from 'node:fs';
 import type { Agent, HostSpec, WakeSpec } from './types.js';
 import { isRemote, wrapRemote } from './host-router.js';
-import { listManagedCodexServerKeys, listManagedOpencodeServerKeys, tomlKey } from './installers.js';
+import { isManagedMcpKey, listManagedCodexServerKeys, listManagedOpencodeServerKeys, tomlKey } from './installers.js';
 import { estimateTokens } from './util.js';
 import { revokeSession } from './session.js';
 import { SessionDaemon, type SessionRecord } from './session-daemon.js';
@@ -346,7 +346,12 @@ export function applyHeadlessMcpIsolation(
   const family = canonicalRuntime(agent.runtime);
   const cmdName = basename(spawnCmd).toLowerCase();
 
-  if (family === 'codex' && (cmdName === 'codex' || cmdName === 'codex.exe')) {
+  if (family === 'codex') {
+    if (cmdName !== 'codex' && cmdName !== 'codex.exe') {
+      // npx / 包装脚本 / 版本化二进制：无法安全注入 codex 的 -c 参数，至少显式告警避免静默绕过。
+      console.warn('[waker] codex 无头 MCP 隔离已跳过：启动命令不是 codex 可执行文件（' + spawnCmd + '），请确认包装器不会加载全局 Quorum MCP 条目');
+      return { args: spawnArgs, env };
+    }
     const codexHome = env.CODEX_HOME?.trim() || (env.HOME ? join(env.HOME, '.codex') : undefined);
     const managedKeys = listManagedCodexServerKeys(codexHome);
     if (managedKeys.length === 0) return { args: spawnArgs, env };
@@ -362,9 +367,8 @@ export function applyHeadlessMcpIsolation(
     return { args: prefix.length ? [...prefix, ...spawnArgs] : spawnArgs, env };
   }
 
-  if (family === 'opencode' && (cmdName === 'opencode' || cmdName === 'opencode.exe')) {
-    const managedKeys = listManagedOpencodeServerKeys(env.HOME || undefined);
-    if (managedKeys.length === 0) return { args: spawnArgs, env };
+  if (family === 'opencode') {
+    const managedKeys = new Set(listManagedOpencodeServerKeys(env.HOME || undefined));
     let base: Record<string, unknown> = {};
     if (env.OPENCODE_CONFIG_CONTENT) {
       try {
@@ -374,18 +378,34 @@ export function applyHeadlessMcpIsolation(
         }
       } catch { /* 非法 JSON 时重建干净对象 */ }
     }
-    const existingMcp = base.mcp && typeof base.mcp === 'object' && !Array.isArray(base.mcp)
-      ? { ...(base.mcp as Record<string, unknown>) }
-      : {};
-    for (const key of managedKeys) {
-      const prev = existingMcp[key] && typeof existingMcp[key] === 'object' && !Array.isArray(existingMcp[key])
-        ? existingMcp[key] as Record<string, unknown>
-        : {};
-      existingMcp[key] = { ...prev, enabled: false };
+    // OPENCODE_CONFIG_CONTENT 里可能还带着磁盘配置之外的托管键，一并纳入隔离。
+    for (const rootName of ['mcp', 'mcpServers']) {
+      const root = base[rootName];
+      if (root && typeof root === 'object' && !Array.isArray(root)) {
+        for (const key of Object.keys(root as Record<string, unknown>)) {
+          if (isManagedMcpKey(key)) managedKeys.add(key);
+        }
+      }
+    }
+    if (managedKeys.size === 0) return { args: spawnArgs, env };
+    const managed = Array.from(managedKeys);
+    const disableManaged = (root: unknown): Record<string, unknown> => {
+      const out = root && typeof root === 'object' && !Array.isArray(root) ? { ...(root as Record<string, unknown>) } : {};
+      for (const key of managed) {
+        const prev = out[key] && typeof out[key] === 'object' && !Array.isArray(out[key])
+          ? out[key] as Record<string, unknown>
+          : {};
+        out[key] = { ...prev, enabled: false };
+      }
+      return out;
+    };
+    const next: Record<string, unknown> = { ...base, mcp: disableManaged(base.mcp) };
+    if (base.mcpServers && typeof base.mcpServers === 'object' && !Array.isArray(base.mcpServers)) {
+      next.mcpServers = disableManaged(base.mcpServers);
     }
     return {
       args: spawnArgs,
-      env: { ...env, OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...base, mcp: existingMcp }) },
+      env: { ...env, OPENCODE_CONFIG_CONTENT: JSON.stringify(next) },
     };
   }
 

@@ -96,12 +96,14 @@ async function runSidecar(messages) {
   const dist = new URL('../dist/index.js', import.meta.url).href;
   const code = `import { runPlugin } from ${JSON.stringify(dist)};\nrunPlugin({ runtime: 'demo', status: () => null });`;
   const child = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['pipe', 'pipe', 'pipe'] });
+  // 子进程提前关闭 stdin 时 write 会异步触发 EPIPE；不监听会升级为未捕获异常直接崩掉测试进程。
+  child.stdin.on('error', () => { /* 子进程已退出，忽略写入错误 */ });
   let stdout = '';
   child.stdout.on('data', (chunk) => { stdout += chunk; });
   for (const m of messages) child.stdin.write(JSON.stringify(m) + '\n');
   // 等 close（stdio 已排空）再解析 stdout，避免 exit 事件先到导致最后一行 JSON 被截断。
   const exit = await new Promise((resolve) => {
-    const timer = setTimeout(() => { child.kill('SIGKILL'); }, 3000);
+    const timer = setTimeout(() => { child.kill('SIGKILL'); resolve(null); }, 3000);
     child.once('close', (code) => { clearTimeout(timer); resolve(code); });
     child.once('error', () => { clearTimeout(timer); resolve(null); });
   });

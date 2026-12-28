@@ -17,12 +17,12 @@ import type { TranscriptSyncer } from './transcript-sync.js';
 import { buildDesktopDeepLink, canonicalRuntime, hasLocalLedgerSupport, isSafeProviderSessionId } from './desktop-runtime.js';
 import { buildInteractiveResumeSpec } from './session-extract.js';
 import { buildHandoff } from './handoff.js';
-import { HUB_VERSION, loadConfig, saveConfig, resolveAgent, resolveCapabilities, defaultConfig, defaultQuorumConfig } from './config.js';
+import { HUB_VERSION, configFingerprint, loadConfig, saveConfig, resolveAgent, resolveCapabilities, defaultConfig, defaultQuorumConfig } from './config.js';
 import { applyQuorumConfig, deleteQuorumProvider, listQuorumProviders, PI_HUB_PROVIDER, PI_PROVIDERS, readQuorumModelSetup, syncBrowseOff, writeQuorumModelSetup } from './quorum.js';
 import { HubError } from './router.js';
 import { shortId } from './util.js';
 import { mcpInfoForAgent } from './mcp-info.js';
-import { registerAgent, unregisterAgent } from './agent-lifecycle.js';
+import { registerAgent, uninstallAgentMcp, unregisterAgent } from './agent-lifecycle.js';
 import { isTerminalId, scanHostsAsync, scanHostsBase, type AgentCandidate } from './host-discovery.js';
 import { loadTrustedPlugins } from './plugins.js';
 import { normalizeShell } from './config.js';
@@ -116,12 +116,16 @@ function threadInScope(svc: HubServices, bound: string | null, threadId: string 
   return false;
 }
 
+// 全局生命周期广播（无 threadId）也要送达会话绑定令牌的 SSE 客户端，否则事件被静默过滤。
+const GLOBAL_LIFECYCLE_EVENT_KINDS = new Set(['agent.registered', 'agent.removed', 'config.reloaded']);
+
 function eventInScope(
   svc: HubServices,
   bound: string | null,
-  event: { threadId: string | null; detail?: Record<string, unknown> },
+  event: { kind?: string; threadId: string | null; detail?: Record<string, unknown> },
 ): boolean {
   if (!bound) return true;
+  if (event.kind && GLOBAL_LIFECYCLE_EVENT_KINDS.has(event.kind)) return true;
   const detailThread = typeof event.detail?.threadId === 'string' ? event.detail.threadId : null;
   return threadInScope(svc, bound, event.threadId ?? detailThread);
 }
@@ -138,7 +142,7 @@ function scopeSseResponse(res: ServerResponse, svc: HubServices, bound: string |
         : '';
     if (text.startsWith('data: ')) {
       try {
-        const event = JSON.parse(text.slice(6)) as { threadId: string | null; detail?: Record<string, unknown> };
+        const event = JSON.parse(text.slice(6)) as { kind?: string; threadId: string | null; detail?: Record<string, unknown> };
         if (!eventInScope(svc, bound, event)) {
           if (typeof callback === 'function') callback();
           return true;
@@ -1538,6 +1542,8 @@ async function handle(
     saveConfig(svc.cfg);
     svc.router.setConfig(svc.cfg);
     for (const removed of removedAgents) {
+      // F28: 与单 Agent 注销保持一致，一并卸载被移除 Agent 的 MCP 接入，避免残留指向已删除 token 的孤儿键。
+      try { uninstallAgentMcp(removed); } catch { /* 尽力而为，不阻断恢复出厂 */ }
       broadcast('agent.removed', null, removed.id, {
         id: removed.id,
         runtime: removed.runtime,
@@ -1707,14 +1713,30 @@ function applyReloadedConfig(
 function maybeReload(svc: HubServices, broadcast: EventSink): void {
   try {
     const p = join(svc.cfg.home, 'hub.json');
-    const mtime = statSync(p).mtimeMs;
-    if (mtime !== svc.cfg.__mtime) {
+    // 指纹包含 mtime + size + 内容哈希：Windows/粗粒度 mtime 同 tick 的 CLI 写入也能被发现。
+    // 该函数在每次 HTTP 请求的入口都会调用：先比 stat 快指纹（mtime+size）即时响应变化，
+    // 快指纹未变时对内容哈希做 500ms 节流，避免请求热路径每个都读盘哈希。
+    const st = statSync(p);
+    const quick = st.mtimeMs + ':' + st.size;
+    const now = Date.now();
+    if (p !== lastStampPath || quick !== lastStampQuick || now - lastStampAt >= 500) {
+      lastStampValue = configFingerprint(p);
+      lastStampPath = p;
+      lastStampQuick = quick;
+      lastStampAt = now;
+    }
+    const stamp = lastStampValue;
+    if (stamp && stamp !== svc.cfg.__stamp) {
       const fresh = loadConfig(svc.cfg.home);
-      fresh.__mtime = mtime;
       applyReloadedConfig(svc, fresh, broadcast, 'mtime');
     }
   } catch { /* 配置文件不存在或读取失败：保持现状 */ }
 }
+
+let lastStampPath = '';
+let lastStampQuick = '';
+let lastStampAt = 0;
+let lastStampValue = '';
 
 /**
  * 对外可见信息。token 只在注册那一刻返回一次（includeToken=true），
