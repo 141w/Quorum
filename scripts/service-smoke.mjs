@@ -122,7 +122,8 @@ try {
     assert.ok(http.includes('registerAgent('), 'POST /v1/agents 必须委托给统一生命周期服务');
     assert.ok(lifecycle.includes('mcpEntryUrlConflict(target') && lifecycle.includes('已被另一个 Hub 占用'), '注册复用时必须拒绝跨 Hub 冲突并报错');
     assert.ok(lifecycle.includes("mcpEntryMatchesToken(target, 'desktop', agent.id, agent.token)"), '注册复用时必须调用 token 一致性校验');
-    assert.ok((http.match(/emit: broadcast/g) || []).length >= 2, 'HTTP 注册与注销两条生命周期调用都必须传 emit: broadcast');
+    assert.ok(/registerAgent\([\s\S]{0,600}?emit:\s*broadcast/.test(http), 'POST /v1/agents 必须传 emit: broadcast');
+    assert.ok(/unregisterAgent\([\s\S]{0,400}?emit:\s*broadcast/.test(http), 'DELETE /v1/agents/:id 必须传 emit: broadcast');
   });
 
   test('plist 合并安装时 PATH，版本管理器装的 CLI 也能被 Hub 看见', () => {

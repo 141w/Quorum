@@ -162,7 +162,8 @@ async function behaviorTests({js, data}) {
     const React = {
       createElement: (type, props, ...children) => ({type, props: {...props, children}}),
       memo: (component) => component,
-      forwardRef: (component) => function ForwardRef(props) { return component(props, props ? props.ref : undefined); },
+      // React 19 把 ref 放在 props 里；这里去掉保留字段后转发，兼容两种调用形状。
+      forwardRef: (component) => function ForwardRef(props) { const rest = {...props}; delete rest.ref; return component(rest, props ? props.ref : undefined); },
       useRef: (initial) => { const i = cursor++; if (!slots[i]) slots[i] = {current: initial}; return slots[i]; },
       useState: (initial) => {
         const i = cursor++;

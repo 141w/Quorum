@@ -57,6 +57,10 @@ export interface HubEndpoint {
   baseUrl: string;
   hasEnvUrl: boolean;
   isLoopback: boolean;
+  /** 同一次读取 hub.json 得到的 human token（空串表示缺失）；供 HubClient 复用，避免二次读盘。 */
+  humanToken: string;
+  /** hub.json 是否成功读取并解析。 */
+  configFound: boolean;
 }
 
 export function isLoopbackHost(host: string): boolean {
@@ -74,10 +78,18 @@ export function resolveHubEndpoint(): HubEndpoint {
   const home = resolveHubHome();
   let host = '127.0.0.1';
   let port = 7676;
+  let humanToken = '';
+  let configFound = false;
   try {
-    const raw = JSON.parse(readFileSync(join(home, 'hub.json'), 'utf8')) as {host?: unknown; port?: unknown};
+    const raw = JSON.parse(readFileSync(join(home, 'hub.json'), 'utf8')) as {
+      host?: unknown; port?: unknown; agents?: Array<{ id?: unknown; token?: unknown }>;
+    };
+    configFound = true;
     if (typeof raw.host === 'string' && raw.host.trim()) host = raw.host.trim();
     if (typeof raw.port === 'number' && Number.isInteger(raw.port) && raw.port > 0 && raw.port <= 65535) port = raw.port;
+    // human token 与 host/port 出自同一次读盘：避免 HubClient 再读一遍时拿到不同代的文件。
+    const human = Array.isArray(raw.agents) ? raw.agents.find((a) => a && a.id === 'human') : undefined;
+    if (human && typeof human.token === 'string') humanToken = human.token;
   } catch { /* 干净机器尚无 hub.json */ }
   const envUrl = process.env.AGENT_HUB_URL?.trim();
   if (envUrl) {
@@ -85,10 +97,11 @@ export function resolveHubEndpoint(): HubEndpoint {
       const parsed = new URL(envUrl);
       const h = (parsed.hostname || host).replace(/^\[|\]$/g, '');
       const p = parsed.port ? Number(parsed.port) : (parsed.protocol === 'https:' ? 443 : 80);
-      return { home, host: h, port: p, baseUrl: envUrl.replace(/\/+$/, ''), hasEnvUrl: true, isLoopback: isLoopbackHost(h) };
+      return { home, host: h, port: p, baseUrl: envUrl.replace(/\/+$/, ''), hasEnvUrl: true, isLoopback: isLoopbackHost(h), humanToken, configFound };
     } catch {
-      return { home, host, port, baseUrl: envUrl.replace(/\/+$/, ''), hasEnvUrl: true, isLoopback: false };
+      // 非法 AGENT_HUB_URL：baseUrl 是原始环境值，host/port 仍来自 hub.json，调用方不得据此拼地址。
+      return { home, host, port, baseUrl: envUrl.replace(/\/+$/, ''), hasEnvUrl: true, isLoopback: false, humanToken, configFound };
     }
   }
-  return { home, host, port, baseUrl: 'http://' + urlHost(host) + ':' + port, hasEnvUrl: false, isLoopback: isLoopbackHost(host) };
+  return { home, host, port, baseUrl: 'http://' + urlHost(host) + ':' + port, hasEnvUrl: false, isLoopback: isLoopbackHost(host), humanToken, configFound };
 }

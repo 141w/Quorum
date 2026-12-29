@@ -1709,34 +1709,44 @@ function applyReloadedConfig(
   });
 }
 
-/** 配置文件 mtime 变化则重载（agent add / 手改 hub.json 立即生效） */
+interface StampCache {
+  path: string;
+  quick: string;
+  at: number;
+  value: string;
+}
+
+/** 每个 HubServices 各自缓存指纹：同进程多 home 时不会互相覆盖。 */
+const stampCache = new WeakMap<HubServices, StampCache>();
+
+/**
+ * 当前 hub.json 指纹。先比 stat 快指纹（mtime+size）即时响应变化，
+ * 快指纹未变时对内容哈希做 500ms 节流，避免每次请求都读盘哈希。
+ */
+function currentStamp(svc: HubServices, p: string): string {
+  const st = statSync(p);
+  const quick = st.mtimeMs + ':' + st.size;
+  const now = Date.now();
+  const prev = stampCache.get(svc);
+  if (!prev || prev.path !== p || prev.quick !== quick || now - prev.at >= 500) {
+    const value = configFingerprint(p);
+    stampCache.set(svc, { path: p, quick, at: now, value });
+    return value;
+  }
+  return prev.value;
+}
+
+/** 配置文件变化则重载（agent add / 手改 hub.json 立即生效） */
 function maybeReload(svc: HubServices, broadcast: EventSink): void {
   try {
     const p = join(svc.cfg.home, 'hub.json');
-    // 指纹包含 mtime + size + 内容哈希：Windows/粗粒度 mtime 同 tick 的 CLI 写入也能被发现。
-    // 该函数在每次 HTTP 请求的入口都会调用：先比 stat 快指纹（mtime+size）即时响应变化，
-    // 快指纹未变时对内容哈希做 500ms 节流，避免请求热路径每个都读盘哈希。
-    const st = statSync(p);
-    const quick = st.mtimeMs + ':' + st.size;
-    const now = Date.now();
-    if (p !== lastStampPath || quick !== lastStampQuick || now - lastStampAt >= 500) {
-      lastStampValue = configFingerprint(p);
-      lastStampPath = p;
-      lastStampQuick = quick;
-      lastStampAt = now;
-    }
-    const stamp = lastStampValue;
+    const stamp = currentStamp(svc, p);
     if (stamp && stamp !== svc.cfg.__stamp) {
       const fresh = loadConfig(svc.cfg.home);
       applyReloadedConfig(svc, fresh, broadcast, 'mtime');
     }
   } catch { /* 配置文件不存在或读取失败：保持现状 */ }
 }
-
-let lastStampPath = '';
-let lastStampQuick = '';
-let lastStampAt = 0;
-let lastStampValue = '';
 
 /**
  * 对外可见信息。token 只在注册那一刻返回一次（includeToken=true），

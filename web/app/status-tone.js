@@ -27,10 +27,20 @@ export function toneAria(tone) {
 export function formatAddAgentStatus(name, result) {
   const mcp = result && result.mcp;
   if (!mcp) return '已添加 ' + name;
-  if (mcp.error) return '已添加 ' + name + '，但 MCP 接入失败：' + mcp.error + (mcp.warning ? '；' + mcp.warning : '');
-  const warn = mcp.warning ? '；' + mcp.warning : '';
+  if (mcp.error) return '已添加 ' + name + '，但 MCP 接入失败：' + mcp.error + joinSentence(mcp.warning);
+  const warn = joinSentence(mcp.warning);
   if (mcp.refreshed) return '已添加 ' + name + '（已刷新 MCP 接入' + warn + '）';
   if (mcp.installed) return '已添加 ' + name + '（已自动接入 MCP' + warn + '）';
   if (mcp.reused) return '已添加 ' + name + '（已复用 MCP 接入' + warn + '）';
-  return '已添加 ' + name + warn + (mcp.reason ? '；' + mcp.reason : '');
+  return '已添加 ' + name + warn + joinSentence(mcp.reason);
+}
+
+/**
+ * 追加一句提示：前文已以句末标点结尾时不再重复补「；」，避免出现「…再重试。；该配置…」。
+ */
+function joinSentence(text) {
+  const value = String(text || '').trim();
+  if (!value) return '';
+  if (/[。！？；，、]$/.test(value)) return value;
+  return '；' + value;
 }

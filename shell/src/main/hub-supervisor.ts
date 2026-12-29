@@ -62,6 +62,8 @@ export class HubSupervisor {
       .then((result) => {
         // 失败/跳过时清空缓存，允许后续重新探测或重试；已启动子进程由 exit 监听接管。
         if (result.mode === 'failed' || result.mode === 'skipped') this.startPromise = null;
+        // 首次启动失败（端口瞬时占用 / 首启偏慢）同样进入退避重试，否则应用会一直没有 Hub。
+        if (result.mode === 'failed' && !this.closed) this.scheduleRestart();
         return result;
       });
     return this.startPromise;
@@ -176,8 +178,7 @@ export class HubSupervisor {
           // 配置性跳过（QUORUM_NO_AUTO_HUB / 非回环地址）不会因重试而改变：立即放弃，别烧完重启预算。
           if (result.mode === 'skipped') return;
           this.scheduleRestart();
-        })
-        .catch(() => { this.scheduleRestart(); });
+        });
     }, delay);
     (this.restartTimer as { unref?: () => void }).unref?.();
   }

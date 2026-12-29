@@ -399,10 +399,13 @@ export function applyHeadlessMcpIsolation(
       }
       return out;
     };
-    const next: Record<string, unknown> = { ...base, mcp: disableManaged(base.mcp) };
-    if (base.mcpServers && typeof base.mcpServers === 'object' && !Array.isArray(base.mcpServers)) {
-      next.mcpServers = disableManaged(base.mcpServers);
-    }
+    const hasMcpRoot = Boolean(base.mcp && typeof base.mcp === 'object' && !Array.isArray(base.mcp));
+    const hasLegacyRoot = Boolean(base.mcpServers && typeof base.mcpServers === 'object' && !Array.isArray(base.mcpServers));
+    const next: Record<string, unknown> = { ...base };
+    if (hasMcpRoot) next.mcp = disableManaged(base.mcp);
+    if (hasLegacyRoot) next.mcpServers = disableManaged(base.mcpServers);
+    // 内容里两个根都不存在时，仍需借 mcp 根写入 enabled:false，覆盖磁盘配置里的托管项。
+    if (!hasMcpRoot && !hasLegacyRoot) next.mcp = disableManaged(undefined);
     return {
       args: spawnArgs,
       env: { ...env, OPENCODE_CONFIG_CONTENT: JSON.stringify(next) },

@@ -727,18 +727,9 @@ export class HubClient {
     // Finder 启动没有 AGENT_HUB_HOME：从 LaunchAgent plist 反查，别固定读 ~/.agent-hub。
     const endpoint = resolveHubEndpoint();
     const home = endpoint.home;
-    let fileToken = '';
-    let fileFound = false;
-
-    try {
-      const raw = JSON.parse(readFileSync(join(home, 'hub.json'), 'utf8')) as {
-        agents?: Array<{ id?: string; token?: string }>;
-      };
-      fileFound = true;
-      fileToken = raw.agents?.find((a) => a.id === 'human')?.token ?? '';
-    } catch {
-      // 配置缺失：仍允许 AGENT_HUB_URL + AGENT_HUB_TOKEN 覆盖
-    }
+    // 复用同一次读盘的结果，避免 baseUrl 与 token 来自不同代 hub.json（重启期会 401）。
+    const fileFound = endpoint.configFound;
+    const fileToken = endpoint.humanToken;
 
     const envToken = process.env.AGENT_HUB_TOKEN?.trim() ?? '';
     const token = envToken || fileToken;

@@ -4,6 +4,7 @@ package status
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"strconv"
@@ -116,7 +117,8 @@ func watchParentPID(ctx context.Context, pid int, result chan<- parentWatchResul
 				continue
 			}
 			if time.Since(unknownSince) >= parentUnknownGrace {
-				sendParentWatchResult(result, parentWatchResult{exited: true})
+				// 宽限期到点仍无法判定：fail-closed 终止插件，但必须与「父进程已确认退出」区分。
+				sendParentWatchResult(result, parentWatchResult{err: errors.New("父进程状态超过宽限期仍无法判定")})
 				return
 			}
 		}

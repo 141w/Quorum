@@ -109,7 +109,9 @@ function dshLooseEntryLines(text: string, key: string): string[] | null {
         stopIndent = indent;
         break;
       }
-      if (indent < serverIndent) break;
+      // 上一条目的 serverName：条目边界，不能跨条目取 env（否则会串用别人的 URL / token）。
+      if (/^\s*serverName\s*:/.test(prev)) break;
+      // 其余缩进更小的行是祖先映射键（config: / name: / id:），同一 insert 项内必须继续向上找列表项。
     }
     let end = lines.length;
     for (let j = start + 1; j < lines.length; j++) {
@@ -337,13 +339,17 @@ export function mcpEntryUrlConflict(target: McpTarget, profile: string, agentId:
 
   if (target === 'claude' || target === 'opencode' || target === 'pi') {
     // 同上：旧版 pi 静态条目仍可做 URL 冲突检查，新安装不会再写该文件。
+    // 逐个根检查：jsonServerEntry 只返回第一个命中的根，旧残留条目可能落在另一个根里。
     const roots = target === 'opencode' ? ['mcp', 'mcpServers'] : ['mcpServers'];
-    const entry = jsonServerEntry(text, roots, key);
-    if (!entry) return null;
-    const url = jsonEntryUrl(entry);
-    if (!url) return null;
-    const got = hostPort(url);
-    return want && got && want !== got ? url : null;
+    for (const root of roots) {
+      const entry = jsonServerEntry(text, [root], key);
+      if (!entry) continue;
+      const url = jsonEntryUrl(entry);
+      if (!url) continue;
+      const got = hostPort(url);
+      if (want && got && want !== got) return url;
+    }
+    return null;
   }
 
   if (target === 'codex') {
