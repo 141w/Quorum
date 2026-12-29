@@ -27,20 +27,24 @@ export function toneAria(tone) {
 export function formatAddAgentStatus(name, result) {
   const mcp = result && result.mcp;
   if (!mcp) return '已添加 ' + name;
-  if (mcp.error) return '已添加 ' + name + '，但 MCP 接入失败：' + mcp.error + joinSentence(mcp.warning);
-  const warn = joinSentence(mcp.warning);
-  if (mcp.refreshed) return '已添加 ' + name + '（已刷新 MCP 接入' + warn + '）';
-  if (mcp.installed) return '已添加 ' + name + '（已自动接入 MCP' + warn + '）';
-  if (mcp.reused) return '已添加 ' + name + '（已复用 MCP 接入' + warn + '）';
-  return '已添加 ' + name + warn + joinSentence(mcp.reason);
+  const failed = '已添加 ' + name + '，但 MCP 接入失败：' + mcp.error;
+  if (mcp.error) return failed + joinSentence(failed, mcp.warning);
+  const refreshed = '已添加 ' + name + '（已刷新 MCP 接入';
+  const installed = '已添加 ' + name + '（已自动接入 MCP';
+  const reused = '已添加 ' + name + '（已复用 MCP 接入';
+  if (mcp.refreshed) return refreshed + joinSentence(refreshed, mcp.warning) + '）';
+  if (mcp.installed) return installed + joinSentence(installed, mcp.warning) + '）';
+  if (mcp.reused) return reused + joinSentence(reused, mcp.warning) + '）';
+  const base = '已添加 ' + name + joinSentence('已添加 ' + name, mcp.warning);
+  return base + joinSentence(base, mcp.reason);
 }
 
 /**
- * 追加一句提示：前文已以句末标点结尾时不再重复补「；」，避免出现「…再重试。；该配置…」。
+ * 追加一句提示：检查前文（prefix）末尾是否已带句读，避免「…再重试。；该配置…」；
+ * 前文未带句读时用「；」分隔，保证括号内分支始终有分隔符。
  */
-function joinSentence(text) {
+function joinSentence(prefix, text) {
   const value = String(text || '').trim();
   if (!value) return '';
-  if (/[。！？；，、]$/.test(value)) return value;
-  return '；' + value;
+  return /[。！？；，、]$/.test(String(prefix || '').trim()) ? value : '；' + value;
 }
