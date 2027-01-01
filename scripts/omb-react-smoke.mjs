@@ -86,7 +86,7 @@ check('statusTone 抽成共享模块', read('web/app/status-tone.js').includes('
 check('引导页状态分语气', read('web/app/Onboarding.jsx').includes('statusTone'));
 check('插件市场状态分语气', read('web/app/PluginMarketView.jsx').includes('statusTone'));
 check('顶栏胶囊可点击去设置', chat.includes('onOpenSettings?.') && chat.includes('head-model'));
-check('openSettings 支持指定 tab', app.includes('setSettingsInitialTab'));
+check('openSettings 支持指定 tab', app.includes('setSettingsTab(tab)'));
 check('模型保存后通知刷新', settings.includes('onModelSaved'));
 check('设置页有群主开关与模式', settings.includes('quorumEnabled') && settings.includes('quorumMode') && settings.includes('setQuorumConfig'));
 check('设置页可移除 Agent', settings.includes('removeAgent') && settings.includes('shell?.removeAgent'));

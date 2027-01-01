@@ -154,7 +154,9 @@ export default function Sidebar({quorum, members, selected, selectedWorkspaceId,
       await onProjectViewChange?.(true);
       setProjectView(true);
       const wsAgents = members.filter((agent) => (target.agentIds || []).some((id) => String(id) === String(agent.id)));
-      onOpenWorkspace({
+      // 必须 await：App 侧 openWorkspaceMessage 会 await closeNativeView/openGroup，
+      // 不 await 的话它内部的失败不会进上面的 catch，用户仍然看不到提示。
+      await onOpenWorkspace({
         key: target.cwd || target.id,
         name: target.name || '未命名工作区',
         cwd: target.cwd || '',

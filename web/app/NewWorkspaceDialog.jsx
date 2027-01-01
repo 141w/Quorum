@@ -16,9 +16,15 @@ function dirTail(path) {
   return parts[parts.length - 1] || '';
 }
 
-/** 目录归一化：分隔符统一、去尾分隔符、路径大小写不敏感，用于重复判定。 */
+/**
+ * 目录归一化（仅用于「重复工作区」提示）：去首尾空白、分隔符统一、去尾分隔符。
+ * 不做大小写折叠：Linux 与区分大小写的 macOS 卷上 /repo/App 与 /repo/app 是两个目录。
+ * 保留根路径（'/' 与 'C:\\'），避免所有根目录被折叠成同一个值而误报重复。
+ */
 function normalizeDir(path) {
-  return String(path || '').replace(/[\\/]+/g, '/').replace(/\/+$/, '').toLowerCase();
+  const unified = String(path || '').trim().replace(/[\\/]+/g, '/');
+  if (/^[A-Za-z]:\/?$/.test(unified)) return unified.slice(0, 2);
+  return unified.replace(/\/+$/, '') || '/';
 }
 
 /**

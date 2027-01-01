@@ -143,7 +143,6 @@ export default function App({skin, setSkin}) {
     return () => { if (window.__quorumToast === showToast) delete window.__quorumToast; };
   }, [showToast]);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState(null);
   // 设置页当前 tab 提升到 App：SettingsView 关闭即卸载，内部 state 会丢，这里记住上次停留。
   const [settingsTab, setSettingsTab] = useState('general');
   const [marketOpen, setMarketOpen] = useState(false);
@@ -757,8 +756,9 @@ export default function App({skin, setSkin}) {
       const raw = startW + ev.clientX - startX;
       // 低于折叠阈值直接吸附到 64；否则保留 168–420 的真实宽度。
       const next = raw < 168 ? 64 : Math.max(168, Math.min(420, raw));
-      // 拖出来的展开宽度同样记进 ref，否则折叠后再展开会回到初始 280。
-      if (next >= 168) expandedWidthRef.current = next;
+      // 只记录「从 rail 往外拖」得到的宽度：从展开态一路拖到折叠时，168 附近的中间采样
+      // 会把 ref 覆盖成 ~168，导致 ⌘B 再展开回不到折叠前宽度。
+      if (startW < 168 && next >= 168) expandedWidthRef.current = next;
       setSize(next);
       try { window.localStorage.setItem('quorum.omb.sidebarWidth', String(next)); } catch { /* ignore */ }
     };
@@ -873,9 +873,8 @@ export default function App({skin, setSkin}) {
     await closeNativeView();
     setMarketOpen(false);
     setQuotaOpen(false);
-    // 顶栏模型胶囊点击时直接落到「模型」页；侧栏齿轮进入时传 null，
-    // 让 SettingsView 保留原有 tab（首次打开才由它自己回落到 general）。
-    setSettingsInitialTab(tab || null);
+    // 明确指定落点（顶栏模型胶囊、额度页「调整配额」）就跳过去；侧栏齿轮不带 tab，保留上次停留。
+    if (tab) setSettingsTab(tab);
     setSettingsOpen(true);
   }
 
@@ -956,7 +955,7 @@ export default function App({skin, setSkin}) {
         onMarket={() => void openMarket()}
         onQuota={() => void openQuota()}
         onRefresh={() => void omb.refresh()}
-        onOpenWorkspace={(group) => void openWorkspaceMessage(group)}
+        onOpenWorkspace={openWorkspaceMessage}
         onViewAgent={(agent, group) => void viewWorkspaceAgent(agent, group)}
         onProjectViewChange={handleProjectViewChange}
         onToast={showToast}
@@ -1025,7 +1024,6 @@ export default function App({skin, setSkin}) {
           refresh={omb.refresh}
           skin={skin}
           setSkin={setSkin}
-          initialTab={settingsInitialTab}
           activeTab={settingsTab}
           onTabChange={setSettingsTab}
           online={omb.online}

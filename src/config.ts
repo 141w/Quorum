@@ -403,9 +403,9 @@ export function loadConfig(home: string): HubConfig {
     // 配置损坏时不要把 Hub 打死：退到默认配置，把损坏文件留成 .corrupt 供人工排查。
     try { renameSync(p, p + '.corrupt-' + Date.now()); } catch { /* 尽力而为 */ }
     console.error('[agent-hub] hub.json 损坏，已备份并回退默认配置: ' + String(err instanceof Error ? err.message : err));
-    const cfg = defaultConfig(home);
-    cfg.__stamp = configFingerprint(p);
-    return withBaseline(cfg);
+    // 损坏文件已被 rename 走，此处 p 不存在、指纹必然为空串；不写 __stamp，
+    // 让 maybeReload 的 `stamp &&` 短路，避免用空串参与比较。
+    return withBaseline(defaultConfig(home));
   }
   const cfg = defaultConfig(home);
   cfg.port = raw.port ?? cfg.port;

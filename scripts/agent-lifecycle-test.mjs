@@ -180,6 +180,10 @@ async function main() {
     check('dsh 嵌套零散条目仍读取自身 token/URL',
       mcpEntryMatchesToken('dsh', 'desktop', 'loose-b', looseTokB) === true &&
       mcpEntryUrlConflict('dsh', 'desktop', 'loose-b', 'http://127.0.0.1:7676') === 'http://127.0.0.1:9999');
+    // loose-b（9999）在文件末尾：若解析退化成“整文件取最后一个”，只有这条能发现串读。
+    check('dsh 两条零散条目互不串读（loose-a 仍读自身 8888 与自身 token）',
+      mcpEntryMatchesToken('dsh', 'desktop', 'loose-a', looseTokA) === true &&
+      mcpEntryUrlConflict('dsh', 'desktop', 'loose-a', 'http://127.0.0.1:7676') === 'http://127.0.0.1:8888');
 
     // pi mcpInfoForAgent mode/tokenNote clarity
     const piInfo = mcpInfoForAgent({ runtime: 'pi', id: 'pi-worker', token: 'tok-pi' }, PORT);
@@ -193,6 +197,7 @@ async function main() {
       { HOME: FAKE_HOME },
     );
     check('codex 无头注入 -c 禁用全部托管 key 且置于 exec 之前',
+      codexIso.blocked === undefined &&
       codexIso.args.indexOf('exec') > 0 &&
       codexIso.args.includes('mcp_servers.' + agentMcpKey('cx-a') + '.enabled=false') &&
       codexIso.args.includes('mcp_servers.' + agentMcpKey('cx-a') + '-direct.enabled=false') &&
@@ -213,7 +218,10 @@ async function main() {
       ['exec'],
       { HOME: FAKE_HOME },
     );
-    check('codex 版本化二进制同样 fail closed', typeof codexVersioned.blocked === 'string');
+    check('codex 版本化二进制同样 fail closed 且不注入参数',
+      JSON.stringify(codexVersioned.args) === JSON.stringify(['exec']) &&
+      typeof codexVersioned.blocked === 'string' &&
+      codexVersioned.blocked.includes('/usr/local/bin/codex-0.99'));
     const codexOptIn = applyHeadlessMcpIsolation(
       { runtime: 'codex', capabilities: { mcp: true } },
       '/usr/local/bin/codex',

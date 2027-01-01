@@ -62,8 +62,8 @@ export class HubSupervisor {
       .then((result) => {
         // 失败/跳过时清空缓存，允许后续重新探测或重试；已启动子进程由 exit 监听接管。
         if (result.mode === 'failed' || result.mode === 'skipped') this.startPromise = null;
-        // 启动成功即清空重启计数：否则「慢启动重试 + 一分钟内崩一次」会直接耗尽额度。
-        if (result.mode === 'spawned' || result.mode === 'external') this.restarts = 0;
+        // 启动成功不能清零 restarts：持续崩溃的 Hub 会变成「spawn → 立刻崩 → 清零 → 再 spawn」
+        // 的无限 1s 重启循环。计数只在稳定运行超过 STABLE_UPTIME_MS 后由 handleUnexpectedExit 重置。
         // 首次启动失败（端口瞬时占用 / 首启偏慢）同样进入退避重试，否则应用会一直没有 Hub。
         if (result.mode === 'failed' && !this.closed) this.scheduleRestart();
         return result;
@@ -140,7 +140,13 @@ export class HubSupervisor {
         if (this.closed) return { mode: 'skipped' };
         if (healthy) {
           // 探活期间子进程可能已退出（另一个 Hub 抢先监听）：不能再把它登记为受管子进程。
-          if (exited) return { mode: 'external' };
+          if (exited) {
+            // 也可能是自己刚死、恰有外部 Hub 接管：再探一次确认，否则误判 external 后无人重启。
+            await new Promise((resolveDelay) => setTimeout(resolveDelay, 200));
+            const stillHealthy = await probeHealth(target.baseUrl, 800);
+            if (stillHealthy) return { mode: 'external' };
+            return { mode: 'failed', error: 'Hub 探活通过后立即退出（' + target.baseUrl + '）' };
+          }
           live = true;
           this.childStartedAt = Date.now();
           return { mode: 'spawned' };

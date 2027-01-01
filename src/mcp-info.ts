@@ -85,6 +85,16 @@ interface DshServerLine { index: number; indent: number }
 /** 零散 dsh 条目里与 serverName 同级、仍属于本条目的键。 */
 const DSH_LOOSE_SIBLING_KEYS = new Set(['env', 'transport', 'command', 'args', 'type', 'url', 'headers', 'timeout', 'cwd', 'name', 'oauth', 'enabled']);
 
+function indentOf(line: string): number {
+  return /^\s*/.exec(line)?.[0].length ?? 0;
+}
+
+/** 空行与 YAML 注释不参与条目边界判定（注释夹在 serverName 与 env 之间不代表条目结束）。 */
+function isDshFiller(line: string): boolean {
+  const t = line.trim();
+  return !t || t.startsWith('#');
+}
+
 function isLooseSiblingKey(line: string): boolean {
   const m = /^\s*([A-Za-z0-9_.-]+)\s*:/.exec(line);
   return Boolean(m && DSH_LOOSE_SIBLING_KEYS.has(m[1]));
@@ -120,26 +130,42 @@ function dshLooseEntryLines(text: string, key: string): string[] | null {
   const { index: at, indent: serverIndent } = hits[hits.length - 1];
   let start = at;
   let boundary = serverIndent;
+  let hasItem = false;
   for (let j = at - 1; j >= 0; j--) {
+    if (isDshFiller(lines[j])) continue;
     const line = lines[j];
-    if (!line.trim()) continue;
-    const indent = /^\s*/.exec(line)?.[0].length ?? 0;
-    if (indent >= boundary) continue; // 与当前边界同级或更深：仍属本条目
+    const indent = indentOf(line);
+    // 同级或更浅的列表项是新条目的起点（含 serverName 内联在 "- " 行上的写法），
+    // 必须先于缩进比较判定，否则会越过它继续向上、把范围扩到整份文件。
     const item = /^(\s*)-\s/.exec(line);
-    // 祖先映射键（config: / name: / id: 等）要并入条目，boundary 收窄到它的缩进；
-    // 碰到列表项才是真正的条目起点。
+    if (item && indent <= boundary) {
+      start = j;
+      boundary = indent;
+      hasItem = true;
+      break;
+    }
+    if (indent >= boundary) continue; // 与当前边界同级或更深：仍属本条目
+    // 祖先映射键（config: / name: / id: 等）要并入条目，boundary 收窄到它的缩进。
     start = j;
-    boundary = item ? item[1].length : indent;
-    if (item) break;
+    boundary = indent;
+  }
+  // 顶层零散映射（没有列表项祖先）：把写在 serverName 之前的同级兄弟键也纳入范围。
+  if (!hasItem && serverIndent === 0) {
+    for (let j = start - 1; j >= 0; j--) {
+      if (isDshFiller(lines[j])) { start = j; continue; }
+      const indent = indentOf(lines[j]);
+      if (indent > 0 || isLooseSiblingKey(lines[j])) { start = j; continue; }
+      break;
+    }
   }
   let end = lines.length;
   for (let j = start + 1; j < lines.length; j++) {
     if (j === at) continue;
     const line = lines[j];
-    if (!line.trim()) continue;
-    const indent = /^\s*/.exec(line)?.[0].length ?? 0;
+    if (isDshFiller(line)) continue;
+    const indent = indentOf(line);
     if (indent > boundary) continue; // 条目内部
-    if (indent === boundary && isLooseSiblingKey(line)) continue; // 同级的 env / transport 等
+    if (!hasItem && indent === boundary && isLooseSiblingKey(line)) continue; // 同级的 env / transport 等
     end = j;
     break;
   }

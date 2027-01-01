@@ -162,6 +162,14 @@ export class Waker {
       return { ok: false, text: 'Agent ' + agent.id + ' 未配置 wake.command', timedOut: false, exitCode: null, elapsedMs: 0, stderrTail: '', tokensEstimated: 0 };
     }
     const startedAt = Date.now();
+    // 统一失败返回：吊销临时令牌并复用同一份骨架，避免每处闸门各写一遍、漏掉吊销。
+    const fail = (text: string): ConsultResult => {
+      if (opts?.tempToken) revokeSession(opts.tempToken);
+      return {
+        ok: false, text, timedOut: false, exitCode: null,
+        elapsedMs: Date.now() - startedAt, stderrTail: '', tokensEstimated: estimateTokens(prompt),
+      };
+    };
     const env: Record<string, string> = { ...cleanEnv(process.env), ...(spec.env ?? {}) };
     // QUORUM_MCP_* 只在这次 Pi 子进程里注入；cleanEnv 会先剔除所有外部同名变量。
     if (agent.runtime === 'pi') {
@@ -173,12 +181,7 @@ export class Waker {
     // 远端宿主：cwd 由 ssh 的 cd 前缀承担，本地不做存在性检查（本机看不到远端路径）。
     const cwd = remote ? process.cwd() : (opts?.cwdOverride || agent.cwd || process.cwd());
     if (!remote && !existsSync(cwd)) {
-      if (opts?.tempToken) revokeSession(opts.tempToken);
-      return {
-        ok: false,
-        text: '会诊实例启动失败：工作目录不存在 ' + cwd + '（Agent ' + agent.id + ' 的 cwd 配置有误；用 agent rm 后重新 agent add --cwd <真实路径> 修正）',
-        timedOut: false, exitCode: null, elapsedMs: Date.now() - startedAt, stderrTail: '', tokensEstimated: estimateTokens(prompt),
-      };
+      return fail('会诊实例启动失败：工作目录不存在 ' + cwd + '（Agent ' + agent.id + ' 的 cwd 配置有误；用 agent rm 后重新 agent add --cwd <真实路径> 修正）');
     }
     // 远端宿主的可执行文件解析交给远端 shell 的 PATH；本地仍做起飞前检查，避免 spawn ENOENT。
     let spawnCmd: string;
@@ -187,24 +190,14 @@ export class Waker {
       // pi 的 MCP 扩展路径与 QUORUM_MCP_* 回调地址都是 Hub 本机资源，远端无法使用：明确拒绝，
       // 避免静默退化成「没有 submit_output / pending_question 回调」的残缺回合。
       if (agent.runtime === 'pi') {
-        if (opts?.tempToken) revokeSession(opts.tempToken);
-        return {
-          ok: false,
-          text: '远端宿主暂不支持 pi 运行时（MCP 扩展与回调地址都在 Hub 本机）',
-          timedOut: false, exitCode: null, elapsedMs: Date.now() - startedAt, stderrTail: '', tokensEstimated: estimateTokens(prompt),
-        };
+        return fail('远端宿主暂不支持 pi 运行时（MCP 扩展与回调地址都在 Hub 本机）');
       }
       // 远端工作目录：worktree 隔离用远端 worktreePath；否则必须用 host.cwd。
       // 绝不用 agent.cwd —— 它是 Hub 本机路径（makeAgent 恒填 process.cwd()），
       // 若远端恰好有同名路径会静默跑错目录，否则得到看不懂的 cd 错误。
       const remoteCwd = (opts?.worktreePath || opts?.host?.cwd || '').trim();
       if (!remoteCwd) {
-        if (opts?.tempToken) revokeSession(opts.tempToken);
-        return {
-          ok: false,
-          text: '远端宿主 ' + (opts?.host?.id ?? '') + ' 未指定工作目录：请在 hub.json 的 hosts 里配置 cwd，或让 Agent 指定远端 cwd',
-          timedOut: false, exitCode: null, elapsedMs: Date.now() - startedAt, stderrTail: '', tokensEstimated: estimateTokens(prompt),
-        };
+        return fail('远端宿主 ' + (opts?.host?.id ?? '') + ' 未指定工作目录：请在 hub.json 的 hosts 里配置 cwd，或让 Agent 指定远端 cwd');
       }
       // 只透传显式声明的 spec.env；QUORUM_MCP_* 指向本机 127.0.0.1，不能带到远端（远端拿不到本机 Hub）。
       // 已知限制：远端回合超时只会杀掉本地 ssh 客户端，远端进程可能残留（持有 worktree/branch）。
@@ -215,34 +208,19 @@ export class Waker {
         wrapped = wrapRemote(opts?.host, spec.command, spec.args, { cwd: remoteCwd, env: remoteEnv });
       } catch (err) {
         // target 非法（前导 - / 空白）等：返回 ok:false，避免异常逃逸导致线程卡在 running。
-        if (opts?.tempToken) revokeSession(opts.tempToken);
-        return {
-          ok: false,
-          text: '远端宿主 ' + (opts?.host?.id ?? '') + ' 启动失败: ' + String(err instanceof Error ? err.message : err),
-          timedOut: false, exitCode: null, elapsedMs: Date.now() - startedAt, stderrTail: '', tokensEstimated: estimateTokens(prompt),
-        };
+        return fail('远端宿主 ' + (opts?.host?.id ?? '') + ' 启动失败: ' + String(err instanceof Error ? err.message : err));
       }
       spawnCmd = wrapped.command;
       spawnArgs = wrapped.args;
     } else {
       const resolvedCmd = resolveCommand(spec.command, env.PATH ?? '');
       if (!resolvedCmd) {
-        if (opts?.tempToken) revokeSession(opts.tempToken);
-        return {
-          ok: false,
-          text: '会诊实例启动失败：找不到可执行文件 ' + spec.command + '（已在这些目录里找过：' + (env.PATH ?? '').split(':').slice(0, 6).join('、') + ' …）。请在 wake.command 里写绝对路径，或把该命令加进 PATH',
-          timedOut: false, exitCode: null, elapsedMs: Date.now() - startedAt, stderrTail: '', tokensEstimated: estimateTokens(prompt),
-        };
+        return fail('会诊实例启动失败：找不到可执行文件 ' + spec.command + '（已在这些目录里找过：' + (env.PATH ?? '').split(':').slice(0, 6).join('、') + ' …）。请在 wake.command 里写绝对路径，或把该命令加进 PATH');
       }
       spawnCmd = resolvedCmd;
       const isolated = applyHeadlessMcpIsolation(agent, spawnCmd, spec.args, env);
       if (isolated.blocked) {
-        if (opts?.tempToken) revokeSession(opts.tempToken);
-        return {
-          ok: false,
-          text: isolated.blocked,
-          timedOut: false, exitCode: null, elapsedMs: Date.now() - startedAt, stderrTail: '', tokensEstimated: estimateTokens(prompt),
-        };
+        return fail(isolated.blocked);
       }
       spawnArgs = isolated.args;
       Object.assign(env, isolated.env);
@@ -352,13 +330,18 @@ export interface HeadlessIsolation {
   blocked?: string;
 }
 
+/** cleanEnv 在 HOME 缺失时注入的兜底值；与下面共用同一常量，避免两处漂移。 */
+const DEFAULT_CHILD_HOME = '/tmp';
+
 /** 解析真实用户 home：cleanEnv 在缺失时会填 '/tmp'，Windows 的用户目录来自 USERPROFILE。 */
 function resolveUserHome(env: Record<string, string>): string {
   const fromEnv = env.HOME?.trim();
-  if (fromEnv && fromEnv !== '/tmp') return fromEnv;
-  const fromProcess = process.env.HOME?.trim() || process.env.USERPROFILE?.trim();
-  return fromProcess || homedir();
+  if (fromEnv && fromEnv !== DEFAULT_CHILD_HOME) return fromEnv;
+  return process.env.HOME?.trim() || process.env.USERPROFILE?.trim() || homedir();
 }
+
+/** Windows 上 npm 安装的 codex 入口（会原样转发参数），与 codex 本体同等对待。 */
+const CODEX_BIN_NAMES = new Set(['codex', 'codex.exe', 'codex.cmd', 'codex.bat', 'codex.ps1']);
 
 export function applyHeadlessMcpIsolation(
   agent: Pick<Agent, 'runtime' | 'capabilities'>,
@@ -369,9 +352,13 @@ export function applyHeadlessMcpIsolation(
   if (agent.capabilities?.mcp === true) return { args: spawnArgs, env };
   const family = canonicalRuntime(agent.runtime);
   const cmdName = basename(spawnCmd).toLowerCase();
+  // 子进程若拿的是 cleanEnv 的兜底 home，检查到的配置与它实际加载的配置会不是同一目录：
+  // 统一改成真实用户 home，保证隔离针对的正是子进程会读的那份配置。
+  const userHome = resolveUserHome(env);
+  if (env.HOME !== userHome) env = { ...env, HOME: userHome };
 
   if (family === 'codex') {
-    if (cmdName !== 'codex' && cmdName !== 'codex.exe') {
+    if (!CODEX_BIN_NAMES.has(cmdName)) {
       // npx / 包装脚本 / 版本化二进制：无法安全注入 codex 的 -c 参数。
       // 静默放行会让无头子进程加载全局 Quorum 条目并递归求助/越权冒充，因此必须 fail closed。
       return {
@@ -380,7 +367,7 @@ export function applyHeadlessMcpIsolation(
         blocked: 'codex 无头隔离失败：启动命令不是 codex 可执行文件（' + spawnCmd + '），无法安全禁用全局 Quorum MCP 条目。请把 wake.command 指向真实的 codex 可执行文件，或为该 Agent 显式声明 capabilities.mcp=true。',
       };
     }
-    const codexHome = env.CODEX_HOME?.trim() || join(resolveUserHome(env), '.codex');
+    const codexHome = env.CODEX_HOME?.trim() || join(userHome, '.codex');
     const managedKeys = listManagedCodexServerKeys(codexHome);
     if (managedKeys.length === 0) return { args: spawnArgs, env };
     const existing = new Set<string>();
@@ -396,7 +383,7 @@ export function applyHeadlessMcpIsolation(
   }
 
   if (family === 'opencode') {
-    const managedKeys = new Set(listManagedOpencodeServerKeys(resolveUserHome(env)));
+    const managedKeys = new Set(listManagedOpencodeServerKeys(userHome));
     let base: Record<string, unknown> = {};
     if (env.OPENCODE_CONFIG_CONTENT) {
       try {
@@ -464,7 +451,7 @@ function cleanEnv(src: NodeJS.ProcessEnv): Record<string, string> {
     out[k] = v;
   }
   out.PATH = src.PATH ?? '/usr/bin:/bin';
-  out.HOME = src.HOME ?? '/tmp';
+  out.HOME = src.HOME ?? DEFAULT_CHILD_HOME;
   return out;
 }
 
