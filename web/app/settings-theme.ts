@@ -1,4 +1,4 @@
-import { padding } from './theme-utils.js';
+import { padding } from './theme-utils';
 
 export const settingsComponents = {
   card: {
@@ -137,4 +137,3 @@ export const settingsComponents = {
   },
 
 };
-

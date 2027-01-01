@@ -109,7 +109,7 @@ function NotificationPanel({notifications, onClear, onOpen, onItemClick}) {
   );
 }
 
-export default function Sidebar({quorum, members, selected, selectedWorkspaceId, settingsOpen = false, marketOpen = false, quotaOpen = false, onSelect, onQuorum, onSettings, onMarket, onQuota, onRefresh, onExpandRail, onToggleRail, onOpenWorkspace, onViewAgent, onProjectViewChange, workspaces = [], onCreateWorkspace, onCreateProject, filter, setFilter, size, onResizeStart, doneAgents = {}, groupUnread = 0, notifications = [], unreadNotifications = 0, onNotificationsOpen, onNotificationClear, onNotificationOpen}) {
+export default function Sidebar({quorum, members, selected, selectedWorkspaceId, settingsOpen = false, marketOpen = false, quotaOpen = false, onSelect, onQuorum, onSettings, onMarket, onQuota, onRefresh, onExpandRail, onToggleRail, onOpenWorkspace, onViewAgent, onProjectViewChange, workspaces = [], onCreateWorkspace, onCreateProject, filter, setFilter, size, onResizeStart, doneAgents = {}, groupUnread = 0, notifications = [], unreadNotifications = 0, onNotificationsOpen, onNotificationClear, onNotificationOpen, onToast = null}) {
   const q = filter.trim().toLowerCase();
   const visible = members.filter((a) => !q || String(a.display_name || a.id).toLowerCase().includes(q) || String(a.id).toLowerCase().includes(q));
   const rail = size < 168;
@@ -164,6 +164,8 @@ export default function Sidebar({quorum, members, selected, selectedWorkspaceId,
       });
     } catch (err) {
       console.error('[sidebar] 打开工作区失败', err);
+      // 失败必须让用户看见，否则点了工作区毫无反应。
+      onToast?.({body: '打开工作区失败：' + String(err?.message || err), type: 'error', uniqueID: 'workspace-open-failed'});
     }
   }
   function handleRailKeyDown(event) {

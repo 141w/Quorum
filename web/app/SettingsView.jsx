@@ -182,7 +182,7 @@ function candidateKind(candidate) {
   return candidate.kind === 'desktop' ? '桌面应用' : (candidate.version || '命令行');
 }
 
-export default function SettingsView({onBack, members, refresh, skin = 'auto', setSkin, initialTab = null, onModelSaved = null, online = true, workspaces = [], onWorkspacesChanged = null, onOpenMarket = null, onRerunOnboarding = null}) {
+export default function SettingsView({onBack, members, refresh, skin = 'auto', setSkin, initialTab = null, activeTab = null, onTabChange = null, onModelSaved = null, online = true, workspaces = [], onWorkspacesChanged = null, onOpenMarket = null, onRerunOnboarding = null}) {
   const shell = window.shell;
   const [config, setConfig] = useState(null);
   const [snapshot, setSnapshot] = useState(null);
@@ -223,7 +223,12 @@ export default function SettingsView({onBack, members, refresh, skin = 'auto', s
   const [modelConfigured, setModelConfigured] = useState(false);
   const [newModel, setNewModel] = useState('');
   const [providers, setProviders] = useState([]);
-  const [tab, setTab] = useState(initialTab || 'general');
+  const [tab, setTabState] = useState(initialTab || activeTab || 'general');
+  // 设置页是条件渲染，关闭即卸载；tab 同步回写 App，下次打开才能回到上次停留。
+  function setTab(next) {
+    setTabState(next);
+    onTabChange?.(next);
+  }
   // 外部（顶栏模型胶囊）指定了落点 tab 时跟随它。
   useEffect(() => {
     if (initialTab) setTab(initialTab);

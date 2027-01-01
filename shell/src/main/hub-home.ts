@@ -81,7 +81,10 @@ export function resolveHubEndpoint(): HubEndpoint {
   let humanToken = '';
   let configFound = false;
   try {
-    const raw = JSON.parse(readFileSync(join(home, 'hub.json'), 'utf8')) as {
+    const parsed = JSON.parse(readFileSync(join(home, 'hub.json'), 'utf8')) as unknown;
+    // null / 数组 / 标量都不算可用配置，否则会把「读不到配置」误报成已找到。
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('hub.json 结构非法');
+    const raw = parsed as {
       host?: unknown; port?: unknown; agents?: Array<{ id?: unknown; token?: unknown }>;
     };
     configFound = true;
@@ -96,7 +99,8 @@ export function resolveHubEndpoint(): HubEndpoint {
     try {
       const parsed = new URL(envUrl);
       const h = (parsed.hostname || host).replace(/^\[|\]$/g, '');
-      const p = parsed.port ? Number(parsed.port) : (parsed.protocol === 'https:' ? 443 : 80);
+      const fallbackPort = parsed.protocol === 'https:' ? 443 : 80;
+      const p = parsed.port ? Number(parsed.port) : fallbackPort;
       return { home, host: h, port: p, baseUrl: envUrl.replace(/\/+$/, ''), hasEnvUrl: true, isLoopback: isLoopbackHost(h), humanToken, configFound };
     } catch {
       // 非法 AGENT_HUB_URL：baseUrl 是原始环境值，host/port 仍来自 hub.json，调用方不得据此拼地址。

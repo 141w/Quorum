@@ -62,6 +62,8 @@ export class HubSupervisor {
       .then((result) => {
         // 失败/跳过时清空缓存，允许后续重新探测或重试；已启动子进程由 exit 监听接管。
         if (result.mode === 'failed' || result.mode === 'skipped') this.startPromise = null;
+        // 启动成功即清空重启计数：否则「慢启动重试 + 一分钟内崩一次」会直接耗尽额度。
+        if (result.mode === 'spawned' || result.mode === 'external') this.restarts = 0;
         // 首次启动失败（端口瞬时占用 / 首启偏慢）同样进入退避重试，否则应用会一直没有 Hub。
         if (result.mode === 'failed' && !this.closed) this.scheduleRestart();
         return result;
@@ -137,6 +139,8 @@ export class HubSupervisor {
         const healthy = await probeHealth(target.baseUrl, 800);
         if (this.closed) return { mode: 'skipped' };
         if (healthy) {
+          // 探活期间子进程可能已退出（另一个 Hub 抢先监听）：不能再把它登记为受管子进程。
+          if (exited) return { mode: 'external' };
           live = true;
           this.childStartedAt = Date.now();
           return { mode: 'spawned' };
@@ -171,14 +175,9 @@ export class HubSupervisor {
     this.restartTimer = setTimeout(() => {
       this.restartTimer = null;
       if (this.closed) return;
-      void this.ensureRunning()
-        .then((result) => {
-          // external：已有其他 Hub 在监听，无需再拉；spawned：由退出监听继续接管。
-          if (result.mode === 'spawned' || result.mode === 'external') return;
-          // 配置性跳过（QUORUM_NO_AUTO_HUB / 非回环地址）不会因重试而改变：立即放弃，别烧完重启预算。
-          if (result.mode === 'skipped') return;
-          this.scheduleRestart();
-        });
+      // 重试结果统一由 ensureRunning 内的钩子处理（failed 再排期、spawned/external 清零计数），
+      // 这里再挂一份回调只会重复调度。
+      void this.ensureRunning();
     }, delay);
     (this.restartTimer as { unref?: () => void }).unref?.();
   }

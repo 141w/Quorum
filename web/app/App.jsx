@@ -144,6 +144,8 @@ export default function App({skin, setSkin}) {
   }, [showToast]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState(null);
+  // 设置页当前 tab 提升到 App：SettingsView 关闭即卸载，内部 state 会丢，这里记住上次停留。
+  const [settingsTab, setSettingsTab] = useState('general');
   const [marketOpen, setMarketOpen] = useState(false);
   const [quotaOpen, setQuotaOpen] = useState(false);
   const [native, setNative] = useState(null);
@@ -755,6 +757,8 @@ export default function App({skin, setSkin}) {
       const raw = startW + ev.clientX - startX;
       // 低于折叠阈值直接吸附到 64；否则保留 168–420 的真实宽度。
       const next = raw < 168 ? 64 : Math.max(168, Math.min(420, raw));
+      // 拖出来的展开宽度同样记进 ref，否则折叠后再展开会回到初始 280。
+      if (next >= 168) expandedWidthRef.current = next;
       setSize(next);
       try { window.localStorage.setItem('quorum.omb.sidebarWidth', String(next)); } catch { /* ignore */ }
     };
@@ -955,6 +959,7 @@ export default function App({skin, setSkin}) {
         onOpenWorkspace={(group) => void openWorkspaceMessage(group)}
         onViewAgent={(agent, group) => void viewWorkspaceAgent(agent, group)}
         onProjectViewChange={handleProjectViewChange}
+        onToast={showToast}
         workspaces={workspaces}
         onCreateWorkspace={(group) => openWorkspaceForm(group)}
         onCreateProject={() => openWorkspaceForm(null, 'project')}
@@ -1021,6 +1026,8 @@ export default function App({skin, setSkin}) {
           skin={skin}
           setSkin={setSkin}
           initialTab={settingsInitialTab}
+          activeTab={settingsTab}
+          onTabChange={setSettingsTab}
           online={omb.online}
           workspaces={workspaces}
           onWorkspacesChanged={async () => {

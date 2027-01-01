@@ -1,5 +1,5 @@
 /** 主题变体共用：padding() 返回 Astryx Card 需要的 padding 变量四件套。 */
-export function padding(top, right, bottom, left = right) {
+export function padding(top: number, right: number, bottom: number, left: number = right) {
   return {
     padding: top + 'px ' + right + 'px ' + bottom + 'px ' + left + 'px',
     paddingInline: left + 'px ' + right + 'px',

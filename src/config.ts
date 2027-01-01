@@ -387,17 +387,25 @@ export function loadConfig(home: string): HubConfig {
     mkdirSync(home, { recursive: true });
     // 首次创建就要 0600：hub.json 里是全部 Agent token，默认 0644 会有一段时间可被同机他人读取。
     writeFileSync(p, JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600 });
+    cfg.__stamp = configFingerprint(p);
     return withBaseline(cfg);
   }
   let text = '';
   try { text = readFileSync(p, 'utf8'); } catch { text = ''; }
-  if (!text.trim()) return withBaseline(defaultConfig(home));
+  if (!text.trim()) {
+    // 空文件/读取失败也要给出指纹，否则 maybeReload 的条件恒成立，会每个请求都重载一次。
+    const cfg = defaultConfig(home);
+    cfg.__stamp = configFingerprint(p);
+    return withBaseline(cfg);
+  }
   let raw: Partial<HubConfig> & { steward?: Partial<QuorumConfig> };
   try { raw = JSON.parse(text) as Partial<HubConfig> & { steward?: Partial<QuorumConfig> }; } catch (err) {
     // 配置损坏时不要把 Hub 打死：退到默认配置，把损坏文件留成 .corrupt 供人工排查。
     try { renameSync(p, p + '.corrupt-' + Date.now()); } catch { /* 尽力而为 */ }
     console.error('[agent-hub] hub.json 损坏，已备份并回退默认配置: ' + String(err instanceof Error ? err.message : err));
-    return withBaseline(defaultConfig(home));
+    const cfg = defaultConfig(home);
+    cfg.__stamp = configFingerprint(p);
+    return withBaseline(cfg);
   }
   const cfg = defaultConfig(home);
   cfg.port = raw.port ?? cfg.port;
@@ -411,12 +419,12 @@ export function loadConfig(home: string): HubConfig {
   cfg.quorum = { ...defaultQuorumConfig(home), ...(quorumRaw ?? {}), enabled: quorumRaw?.enabled === true };
   cfg.quorum.browse = normalizeBrowse(defaultQuorumConfig(home).browse!, quorumRaw?.browse);
   cfg.agents = (raw.agents ?? []).map((a) => makeAgent(a as Agent, {legacyDshMigration: true}));
-  try { cfg.__mtime = statSync(p).mtimeMs; } catch { /* 忽略 */ }
   cfg.__stamp = configFingerprint(p, text);
   return withBaseline(cfg);
 }
 
-const INTERNAL_CONFIG_KEYS = new Set(['__mtime', '__baseline', '__stamp']);
+// __mtime 已由 __stamp（mtime + size + 内容哈希）取代，不再保留写而不读的死字段。
+const INTERNAL_CONFIG_KEYS = new Set(['__baseline', '__stamp']);
 
 function stripInternal(cfg: HubConfig): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -557,7 +565,6 @@ export function saveConfig(cfg: HubConfig): void {
     writeConfigFile(p, stripInternal(merged));
     Object.assign(cfg, merged);
     cfg.__baseline = JSON.stringify(stripInternal(cfg));
-    try { cfg.__mtime = statSync(p).mtimeMs; } catch { /* 忽略 */ }
     cfg.__stamp = configFingerprint(p);
   });
 }

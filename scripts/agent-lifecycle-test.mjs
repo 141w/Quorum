@@ -166,12 +166,20 @@ async function main() {
 
     // 零散（非 agent-hub 托管）dsh 条目：token/URL 必须只取该 serverName 自己的段，不串用其他 Agent。
     const dshFile = join(FAKE_HOME, '.dsh', 'profiles', 'desktop', 'cordis.patch.yml');
-    writeFileSync(dshFile, readFileSync(dshFile, 'utf8') + '\n- insert:\n    - id: custom-loose\n      serverName: ' + agentMcpKey('loose-a') + '\n      env:\n        AGENT_HUB_URL: http://127.0.0.1:8888\n        AGENT_HUB_TOKEN: tok-loose-a\n');
+    const looseTokA = 'tok-' + 'loose-a';
+    const looseTokB = 'tok-' + 'loose-b';
+    writeFileSync(dshFile, readFileSync(dshFile, 'utf8') + '\n- insert:\n    - id: custom-loose\n      serverName: ' + agentMcpKey('loose-a') + '\n      env:\n        AGENT_HUB_URL: http://127.0.0.1:8888\n        AGENT_HUB_TOKEN: ' + looseTokA + '\n');
     check('dsh 零散条目 token 校验读取自身段',
-      mcpEntryMatchesToken('dsh', 'desktop', 'loose-a', 'tok-loose-a') === true &&
+      mcpEntryMatchesToken('dsh', 'desktop', 'loose-a', looseTokA) === true &&
       mcpEntryMatchesToken('dsh', 'desktop', 'loose-a', 'tok-dsh-b') === false);
     check('dsh 零散条目 URL 冲突不串用其他 Agent',
       mcpEntryUrlConflict('dsh', 'desktop', 'loose-a', 'http://127.0.0.1:7676') === 'http://127.0.0.1:8888');
+
+    // dsh 真实零散形状：serverName 挂在 config: 下，transport/command 夹在中间，env 在条目外层。
+    writeFileSync(dshFile, readFileSync(dshFile, 'utf8') + '\n- insert:\n    - id: custom-loose2\n      config:\n        serverName: ' + agentMcpKey('loose-b') + '\n        transport: stdio\n        command: node\n      env:\n        AGENT_HUB_URL: http://127.0.0.1:9999\n        AGENT_HUB_TOKEN: ' + looseTokB + '\n');
+    check('dsh 嵌套零散条目仍读取自身 token/URL',
+      mcpEntryMatchesToken('dsh', 'desktop', 'loose-b', looseTokB) === true &&
+      mcpEntryUrlConflict('dsh', 'desktop', 'loose-b', 'http://127.0.0.1:7676') === 'http://127.0.0.1:9999');
 
     // pi mcpInfoForAgent mode/tokenNote clarity
     const piInfo = mcpInfoForAgent({ runtime: 'pi', id: 'pi-worker', token: 'tok-pi' }, PORT);
@@ -196,7 +204,16 @@ async function main() {
       ['fake-worker.mjs'],
       { HOME: FAKE_HOME },
     );
-    check('codex 假脚本（node）不注入 -c 参数', JSON.stringify(codexFakeNode.args) === JSON.stringify(['fake-worker.mjs']));
+    check('codex 非 codex 可执行文件时 fail closed（不注入且拒绝启动）',
+      JSON.stringify(codexFakeNode.args) === JSON.stringify(['fake-worker.mjs']) &&
+      typeof codexFakeNode.blocked === 'string' && codexFakeNode.blocked.includes('无头隔离失败'));
+    const codexVersioned = applyHeadlessMcpIsolation(
+      { runtime: 'codex' },
+      '/usr/local/bin/codex-0.99',
+      ['exec'],
+      { HOME: FAKE_HOME },
+    );
+    check('codex 版本化二进制同样 fail closed', typeof codexVersioned.blocked === 'string');
     const codexOptIn = applyHeadlessMcpIsolation(
       { runtime: 'codex', capabilities: { mcp: true } },
       '/usr/local/bin/codex',

@@ -1543,7 +1543,8 @@ async function handle(
     svc.router.setConfig(svc.cfg);
     for (const removed of removedAgents) {
       // F28: 与单 Agent 注销保持一致，一并卸载被移除 Agent 的 MCP 接入，避免残留指向已删除 token 的孤儿键。
-      try { uninstallAgentMcp(removed); } catch { /* 尽力而为，不阻断恢复出厂 */ }
+      // uninstallAgentMcp 内部已吞掉异常，这里不再重复兜底。
+      uninstallAgentMcp(removed);
       broadcast('agent.removed', null, removed.id, {
         id: removed.id,
         runtime: removed.runtime,
@@ -1728,7 +1729,10 @@ function currentStamp(svc: HubServices, p: string): string {
   const quick = st.mtimeMs + ':' + st.size;
   const now = Date.now();
   const prev = stampCache.get(svc);
-  if (!prev || prev.path !== p || prev.quick !== quick || now - prev.at >= 500) {
+  // 缓存值与当前配置的 __stamp 不同（例如刚 saveConfig 落盘）时必须重算，
+  // 否则会用旧指纹和新的 __stamp 反复比对，每个请求都触发一次空重载。
+  const converged = Boolean(prev && svc.cfg.__stamp && prev.value === svc.cfg.__stamp);
+  if (!prev || prev.path !== p || prev.quick !== quick || !converged || now - prev.at >= 500) {
     const value = configFingerprint(p);
     stampCache.set(svc, { path: p, quick, at: now, value });
     return value;

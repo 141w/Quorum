@@ -3,6 +3,7 @@
  * 每个 Agent 同时最多 1 个会诊（由 Router 控制）；这里只负责"跑一个、可杀"。
  */
 import { spawn, type ChildProcess } from 'node:child_process';
+import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { canonicalRuntime, resolveBundledDesktopCli } from './desktop-runtime.js';
 import { existsSync, readFileSync } from 'node:fs';
@@ -235,6 +236,14 @@ export class Waker {
       }
       spawnCmd = resolvedCmd;
       const isolated = applyHeadlessMcpIsolation(agent, spawnCmd, spec.args, env);
+      if (isolated.blocked) {
+        if (opts?.tempToken) revokeSession(opts.tempToken);
+        return {
+          ok: false,
+          text: isolated.blocked,
+          timedOut: false, exitCode: null, elapsedMs: Date.now() - startedAt, stderrTail: '', tokensEstimated: estimateTokens(prompt),
+        };
+      }
       spawnArgs = isolated.args;
       Object.assign(env, isolated.env);
     }
@@ -336,23 +345,42 @@ export class Waker {
  * 防止 codex / opencode 无头子进程加载全局共享配置里的 Quorum MCP 条目而发生递归求助或越权冒充。
  * 若 Agent 显式声明 capabilities.mcp === true 则放行。
  */
+export interface HeadlessIsolation {
+  args: string[];
+  env: Record<string, string>;
+  /** 非空表示无法安全隔离（例如 codex 用包装器/版本化二进制启动）：调用方必须拒绝启动。 */
+  blocked?: string;
+}
+
+/** 解析真实用户 home：cleanEnv 在缺失时会填 '/tmp'，Windows 的用户目录来自 USERPROFILE。 */
+function resolveUserHome(env: Record<string, string>): string {
+  const fromEnv = env.HOME?.trim();
+  if (fromEnv && fromEnv !== '/tmp') return fromEnv;
+  const fromProcess = process.env.HOME?.trim() || process.env.USERPROFILE?.trim();
+  return fromProcess || homedir();
+}
+
 export function applyHeadlessMcpIsolation(
   agent: Pick<Agent, 'runtime' | 'capabilities'>,
   spawnCmd: string,
   spawnArgs: string[],
   env: Record<string, string>,
-): { args: string[]; env: Record<string, string> } {
+): HeadlessIsolation {
   if (agent.capabilities?.mcp === true) return { args: spawnArgs, env };
   const family = canonicalRuntime(agent.runtime);
   const cmdName = basename(spawnCmd).toLowerCase();
 
   if (family === 'codex') {
     if (cmdName !== 'codex' && cmdName !== 'codex.exe') {
-      // npx / 包装脚本 / 版本化二进制：无法安全注入 codex 的 -c 参数，至少显式告警避免静默绕过。
-      console.warn('[waker] codex 无头 MCP 隔离已跳过：启动命令不是 codex 可执行文件（' + spawnCmd + '），请确认包装器不会加载全局 Quorum MCP 条目');
-      return { args: spawnArgs, env };
+      // npx / 包装脚本 / 版本化二进制：无法安全注入 codex 的 -c 参数。
+      // 静默放行会让无头子进程加载全局 Quorum 条目并递归求助/越权冒充，因此必须 fail closed。
+      return {
+        args: spawnArgs,
+        env,
+        blocked: 'codex 无头隔离失败：启动命令不是 codex 可执行文件（' + spawnCmd + '），无法安全禁用全局 Quorum MCP 条目。请把 wake.command 指向真实的 codex 可执行文件，或为该 Agent 显式声明 capabilities.mcp=true。',
+      };
     }
-    const codexHome = env.CODEX_HOME?.trim() || (env.HOME ? join(env.HOME, '.codex') : undefined);
+    const codexHome = env.CODEX_HOME?.trim() || join(resolveUserHome(env), '.codex');
     const managedKeys = listManagedCodexServerKeys(codexHome);
     if (managedKeys.length === 0) return { args: spawnArgs, env };
     const existing = new Set<string>();
@@ -368,7 +396,7 @@ export function applyHeadlessMcpIsolation(
   }
 
   if (family === 'opencode') {
-    const managedKeys = new Set(listManagedOpencodeServerKeys(env.HOME || undefined));
+    const managedKeys = new Set(listManagedOpencodeServerKeys(resolveUserHome(env)));
     let base: Record<string, unknown> = {};
     if (env.OPENCODE_CONFIG_CONTENT) {
       try {
@@ -399,13 +427,13 @@ export function applyHeadlessMcpIsolation(
       }
       return out;
     };
-    const hasMcpRoot = Boolean(base.mcp && typeof base.mcp === 'object' && !Array.isArray(base.mcp));
-    const hasLegacyRoot = Boolean(base.mcpServers && typeof base.mcpServers === 'object' && !Array.isArray(base.mcpServers));
-    const next: Record<string, unknown> = { ...base };
-    if (hasMcpRoot) next.mcp = disableManaged(base.mcp);
-    if (hasLegacyRoot) next.mcpServers = disableManaged(base.mcpServers);
-    // 内容里两个根都不存在时，仍需借 mcp 根写入 enabled:false，覆盖磁盘配置里的托管项。
-    if (!hasMcpRoot && !hasLegacyRoot) next.mcp = disableManaged(undefined);
+    // 磁盘配置的托管键可能分别落在 mcp 与旧 mcpServers 两个根里：两个根都要写，
+    // 否则内存里只带一个根时，另一个根的托管条目仍会被加载，隔离被绕过。
+    const next: Record<string, unknown> = {
+      ...base,
+      mcp: disableManaged(base.mcp),
+      mcpServers: disableManaged(base.mcpServers),
+    };
     return {
       args: spawnArgs,
       env: { ...env, OPENCODE_CONFIG_CONTENT: JSON.stringify(next) },

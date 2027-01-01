@@ -16,6 +16,11 @@ function dirTail(path) {
   return parts[parts.length - 1] || '';
 }
 
+/** 目录归一化：分隔符统一、去尾分隔符、路径大小写不敏感，用于重复判定。 */
+function normalizeDir(path) {
+  return String(path || '').replace(/[\\/]+/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
 /**
  * 新建工作区表单：参考 Orca 的 New Workspace 对话框——
  * 名称、目录（可浏览选择）、参与 Agent 多选。替代原来的 window.prompt。
@@ -90,7 +95,7 @@ export default function NewWorkspaceDialog({isOpen, onOpenChange, agents = [], w
     }
   }
 
-  const duplicate = workspaces.some((w) => String(w.cwd || '').replace(/[\\/]+$/, '') === cwd.replace(/[\\/]+$/, '') && cwd.trim());
+  const duplicate = Boolean(cwd.trim()) && workspaces.some((w) => normalizeDir(w.cwd) === normalizeDir(cwd));
 
   return (
     <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" width={480} padding={0}>

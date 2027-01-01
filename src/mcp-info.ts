@@ -80,59 +80,70 @@ function yamlScalar(raw: string): string | null {
   return value.replace(/\s+#.*$/, '').trim() || null;
 }
 
-function hasDshServerName(text: string, key: string): boolean {
-  for (const match of text.matchAll(/^\s*serverName\s*:\s*(.*?)\s*$/gm)) {
-    if (yamlScalar(match[1] ?? '') === key) return true;
-  }
-  return false;
+interface DshServerLine { index: number; indent: number }
+
+/** 零散 dsh 条目里与 serverName 同级、仍属于本条目的键。 */
+const DSH_LOOSE_SIBLING_KEYS = new Set(['env', 'transport', 'command', 'args', 'type', 'url', 'headers', 'timeout', 'cwd', 'name', 'oauth', 'enabled']);
+
+function isLooseSiblingKey(line: string): boolean {
+  const m = /^\s*([A-Za-z0-9_.-]+)\s*:/.exec(line);
+  return Boolean(m && DSH_LOOSE_SIBLING_KEYS.has(m[1]));
 }
 
-/**
- * 取 dsh 配置中 serverName 等于 key 的零散条目（非 agent-hub 托管项）所在行范围。
- * 只在对应条目内查找 env，避免多 Agent 同文件时串用别人的 AGENT_HUB_URL。
- */
-function dshLooseEntryLines(text: string, key: string): string[] | null {
-  const lines = text.split(/\r?\n/);
+/** 扫描所有 serverName 行，返回与 key 精确匹配的行（按出现顺序）。 */
+function findDshServerLines(lines: string[], key: string): DshServerLine[] {
+  const out: DshServerLine[] = [];
   for (let i = 0; i < lines.length; i++) {
     const m = /^(\s*)serverName\s*:\s*(.*?)\s*$/.exec(lines[i]);
     if (!m || yamlScalar(m[2] ?? '') !== key) continue;
-    const serverIndent = m[1].length;
-    let start = i;
-    let stopIndent = serverIndent;
-    for (let j = i - 1; j >= 0; j--) {
-      const prev = lines[j];
-      if (!prev.trim()) continue;
-      const indent = /^\s*/.exec(prev)?.[0].length ?? 0;
-      const item = /^(\s*)-\s/.exec(prev);
-      if (item && indent < serverIndent) {
-        start = j;
-        stopIndent = indent;
-        break;
-      }
-      // 上一条目的 serverName：条目边界，不能跨条目取 env（否则会串用别人的 URL / token）。
-      if (/^\s*serverName\s*:/.test(prev)) break;
-      // 其余缩进更小的行是祖先映射键（config: / name: / id:），同一 insert 项内必须继续向上找列表项。
-    }
-    let end = lines.length;
-    for (let j = start + 1; j < lines.length; j++) {
-      const cur = lines[j];
-      if (!cur.trim()) continue;
-      const indent = /^\s*/.exec(cur)?.[0].length ?? 0;
-      if (start === i) {
-        // 顶层零散条目：忽略空行；遇到列表项、任意缩进的 serverName、或 env 之外的同级键即止。
-        if (/^\s*-\s/.test(cur) || /^\s*serverName\s*:/.test(cur)) { end = j; break; }
-        if (indent <= stopIndent) {
-          const keyMatch = /^\s*([A-Za-z0-9_.-]+)\s*:/.exec(cur);
-          if (keyMatch && keyMatch[1] !== 'env') { end = j; break; }
-        }
-      } else if (indent <= stopIndent) {
-        end = j;
-        break;
-      }
-    }
-    return lines.slice(start, end);
+    out.push({ index: i, indent: m[1].length });
   }
-  return null;
+  return out;
+}
+
+function hasDshServerName(text: string, key: string): boolean {
+  return findDshServerLines(text.split(/\r?\n/), key).length > 0;
+}
+
+/**
+ * 取 dsh 配置中 serverName 等于 key 的零散条目（非 agent-hub 托管项）的完整行范围。
+ *
+ * 条目边界取「列表项」或「最外层祖先映射键」，因此 transport / command / args / env
+ * 无论写在 serverName 之前还是之后都会被包含；同时绝不跨到相邻条目，
+ * 避免多 Agent 同文件时串用别人的 AGENT_HUB_URL / AGENT_HUB_TOKEN。
+ */
+function dshLooseEntryLines(text: string, key: string): string[] | null {
+  const lines = text.split(/\r?\n/);
+  const hits = findDshServerLines(lines, key);
+  if (!hits.length) return null;
+  // 多个同 serverName 条目时取后者：与 dshPartition 用 items.set 覆盖的结果保持一致。
+  const { index: at, indent: serverIndent } = hits[hits.length - 1];
+  let start = at;
+  let boundary = serverIndent;
+  for (let j = at - 1; j >= 0; j--) {
+    const line = lines[j];
+    if (!line.trim()) continue;
+    const indent = /^\s*/.exec(line)?.[0].length ?? 0;
+    if (indent >= boundary) continue; // 与当前边界同级或更深：仍属本条目
+    const item = /^(\s*)-\s/.exec(line);
+    // 祖先映射键（config: / name: / id: 等）要并入条目，boundary 收窄到它的缩进；
+    // 碰到列表项才是真正的条目起点。
+    start = j;
+    boundary = item ? item[1].length : indent;
+    if (item) break;
+  }
+  let end = lines.length;
+  for (let j = start + 1; j < lines.length; j++) {
+    if (j === at) continue;
+    const line = lines[j];
+    if (!line.trim()) continue;
+    const indent = /^\s*/.exec(line)?.[0].length ?? 0;
+    if (indent > boundary) continue; // 条目内部
+    if (indent === boundary && isLooseSiblingKey(line)) continue; // 同级的 env / transport 等
+    end = j;
+    break;
+  }
+  return lines.slice(start, end);
 }
 
 function hasCodexTable(text: string, key: string): boolean {

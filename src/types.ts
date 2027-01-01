@@ -342,8 +342,6 @@ export interface HubConfig {
   shell: ShellConfig;
   /** 执行宿主列表；首项恒为 local */
   hosts: HostSpec[];
-  /** 内部字段：hub.json 的 mtime，用于热重载判断 */
-  __mtime?: number;
   /** 内部字段：hub.json 指纹（mtime + size + 内容哈希），规避同 mtime tick 的漏检 */
   __stamp?: string;
   /** 内部字段：上次 load 时的配置快照，saveConfig 用它做三方合并，避免并发丢更新 */

@@ -1,4 +1,4 @@
-import { padding } from './theme-utils.js';
+import { padding } from './theme-utils';
 
 export const onboardingComponents = {
   card: {
