@@ -68,3 +68,7 @@ release/macos/
 release/ci/
 release-assets/
 Quorum-*-macos-arm64.zip
+
+# 集成包：源码入库，本地产物不入库
+integrations/*/node_modules/
+integrations/*/dist/

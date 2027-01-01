@@ -1,0 +1,10 @@
+{
+  "name": "magpie-agent-quorum",
+  "version": "0.1.0",
+  "description": "Quorum (Agent Hub) as a magpie agent: pick one of magpie's models for the quorum group leader on the Agents page",
+  "type": "module",
+  "files": ["agent.js", "README.md"],
+  "keywords": ["magpie", "magpie-agent", "quorum", "agent-hub", "llm-gateway"],
+  "license": "MIT",
+  "magpie": { "agent": "./agent.js" }
+}
